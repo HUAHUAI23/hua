@@ -2,7 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { ReactFlow, type Edge } from '@xyflow/react'
 import type { CanvasNode } from '@hua/contracts'
-import { newCanvasId, newEdgeId, newNodeId, newSlotItemId, type CanvasId, type NodeId } from '@hua/ids'
+import { newCanvasId, newEdgeId, newGenTaskId, newMediaObjectId, newNodeId, newSlotItemId, type CanvasId, type NodeId } from '@hua/ids'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import * as Y from 'yjs'
 import {
@@ -14,8 +14,7 @@ import {
   visibleGroupBounds,
 } from '../src/client/group-layout.ts'
 import {
-  FlowGroupNodeCard,
-  NodeGroupNodeCard,
+  GroupNodeCard,
   summarizeGroupRun,
 } from '../src/client/group-node.tsx'
 import type { Card } from '../src/client/mirror.ts'
@@ -81,7 +80,7 @@ it('reports only the visible group frame when folding hides a distant nested gro
   ]
   const metrics = new Map([[outer, { collapsedHeight: 77 }]])
   const folded = projectGroupedGraph(nodes, [], new Set([outer]), metrics)
-  expect(visibleGroupBounds(folded.nodes)).toEqual([{ x: 0, y: 0, width: 280, height: 77 }])
+  expect(visibleGroupBounds(folded.nodes)).toEqual([{ x: 0, y: 0, width: 320, height: 77 }])
   const expanded = projectGroupedGraph(nodes, [], new Set([inner]))
   expect(visibleGroupBounds(expanded.nodes)).toContainEqual({ x: 1200, y: 0, width: 320, height: 84 })
 })
@@ -93,7 +92,7 @@ function makeCanvasNode(
   parentId?: NodeId,
 ): CanvasNode {
   const frame = parentId ? { position: { x: 0, y: 0 }, parentId } : { position: { x: 0, y: 0 } }
-  if (nodeType === 'node_group' || nodeType === 'node_group') {
+  if (nodeType === 'node_group') {
     return { id, createdBy: 'person', frame, data: { nodeType, title } }
   }
   if (nodeType === 'video_generation') {
@@ -164,41 +163,33 @@ describe('group-layout pure helpers', () => {
     expect(groupSelectionTarget(cards)).toBeUndefined()
   })
 
-  it('enforces Host nesting rules in canGroupSelection', () => {
+  it('groups siblings of any kind except episode sections', () => {
     const outerId = newNodeId()
-    const flowId = newNodeId()
-    const leafA = newNodeId()
-    const leafB = newNodeId()
+    const inner = makeCard(newNodeId(), 'node_group', 20, 20)
+    const a = makeCard(newNodeId(), 'text', 0, 0)
+    const nested = makeCard(newNodeId(), 'text', 20, 80, outerId)
+    const nestedGroup = makeCard(newNodeId(), 'node_group', 320, 80, outerId)
+    const section = makeCard(newNodeId(), 'node_group', 800, 0)
+    section.data.section = true
 
-    const nodeMap = new Map<string, CanvasNode>([
-      [outerId, makeCanvasNode(outerId, 'node_group', 'Outer')],
-      [flowId, makeCanvasNode(flowId, 'node_group', 'Flow', outerId)],
-      [leafA, makeCanvasNode(leafA, 'text', 'A')],
-      [leafB, makeCanvasNode(leafB, 'text', 'B')],
-    ])
-    const getNode = (id: string) => nodeMap.get(id)
+    expect(canGroupSelection([])).toBe(false)
+    expect(canGroupSelection([a])).toBe(true)
+    expect(canGroupSelection([inner, a])).toBe(true)
+    expect(canGroupSelection([nested, nestedGroup])).toBe(true)
+    expect(canGroupSelection([a, nested])).toBe(false)
+    expect(canGroupSelection([section, a])).toBe(false)
+  })
 
-    const cardOuter = makeCard(outerId, 'node_group', 0, 0)
-    const cardFlowTop = makeCard(flowId, 'node_group', 20, 20)
-    const cardA = makeCard(leafA, 'text', 0, 0)
-    const cardB = makeCard(leafB, 'text', 320, 0)
-    const cardAInOuter = makeCard(leafA, 'text', 20, 80, outerId)
-    const cardBInOuter = makeCard(leafB, 'text', 320, 80, outerId)
-
-    expect(canGroupSelection([], 'node_group', getNode)).toBe(false)
-    expect(canGroupSelection([cardA, cardB], 'node_group', getNode)).toBe(true)
-    expect(canGroupSelection([cardA, cardB], 'node_group', getNode)).toBe(true)
-
-    // Mixed parents are rejected.
-    expect(canGroupSelection([cardA, cardBInOuter], 'node_group', getNode)).toBe(false)
-
-    expect(canGroupSelection([cardAInOuter, cardBInOuter], 'node_group', getNode)).toBe(true)
-    expect(canGroupSelection([cardAInOuter, cardBInOuter], 'node_group', getNode)).toBe(true)
-
-    // node_group may wrap a top-level flow_group, but flow_group may not wrap another flow_group or node_group.
-    expect(canGroupSelection([cardFlowTop, cardA], 'node_group', getNode)).toBe(true)
-    expect(canGroupSelection([cardFlowTop, cardA], 'node_group', getNode)).toBe(false)
-    expect(canGroupSelection([cardOuter, cardA], 'node_group', getNode)).toBe(false)
+  it('layers and folds groups nested three levels deep', () => {
+    const ids = [newNodeId(), newNodeId(), newNodeId()] as const
+    const leaf = makeCard(newNodeId(), 'text', 400, 400, ids[2])
+    const cards = [leaf, makeCard(ids[2], 'node_group', 0, 0, ids[1]), makeCard(ids[1], 'node_group', 0, 0, ids[0]), makeCard(ids[0], 'node_group', 0, 0)]
+    const { nodes } = projectGroupedGraph(cards, [], new Set())
+    expect(nodes.map(node => [node.id, node.zIndex])).toEqual([[ids[0], -3], [ids[1], -2], [ids[2], -1], [leaf.id, 1]])
+    // Every level encloses the next one, computed from the leaf outwards.
+    expect(nodes.map(node => node.position.x)).toEqual([328, 352, 376, 400])
+    const folded = projectGroupedGraph(cards, [], new Set([ids[1]]))
+    expect(folded.nodes.filter(node => node.hidden).map(node => node.id)).toEqual([ids[2], leaf.id])
   })
 
   it('computes nested group bounds, zIndex layering and hides descendants when collapsed', () => {
@@ -219,8 +210,8 @@ describe('group-layout pure helpers', () => {
 
     const expanded = projectGroupedGraph(cards, edges, new Set())
     expect(expanded.nodes.map(node => node.id)).toEqual([outerId, flowId, childA, childB])
-    expect(expanded.nodes[0]?.zIndex).toBe(-30)
-    expect(expanded.nodes[1]?.zIndex).toBe(-10)
+    expect(expanded.nodes[0]?.zIndex).toBe(-2)
+    expect(expanded.nodes[1]?.zIndex).toBe(-1)
     expect(expanded.nodes[2]?.zIndex).toBe(1)
 
     const flowCard = expanded.nodes.find(node => node.id === flowId)
@@ -381,11 +372,49 @@ describe('GroupContainerCard and summarizeGroupRun', () => {
     expect(succeededWithSoloFailure.error).toBeUndefined()
   })
 
+  it('drops a settled result once every member has run again elsewhere', () => {
+    const failed: CanvasNodeRuntimeState = { runId: 'group', status: 'failed', error: 'quota exceeded' }
+    expect(summarizeGroupRun(failed, [{ runId: 'outer', status: 'succeeded' }, { runId: 'group', status: 'skipped' }]))
+      .toMatchObject({ status: 'failed', error: 'quota exceeded' })
+    const rerun = summarizeGroupRun(failed, [{ runId: 'outer', status: 'succeeded' }, { runId: 'outer', status: 'succeeded' }])
+    expect(rerun).toMatchObject({ status: 'idle', runnableTotal: 2 })
+    expect(rerun.error).toBeUndefined()
+    expect(summarizeGroupRun({ runId: 'group', status: 'running' }, [{ runId: 'outer', status: 'succeeded' }]).status).toBe('running')
+  })
+
+  it('names the upstream outside the group before running and enables the run once it has output', async () => {
+    const outer = makeCanvasNode(newNodeId(), 'node_group', 'Sequence')
+    const inner = makeCanvasNode(newNodeId(), 'node_group', 'Shots', outer.id)
+    const shot = makeCanvasNode(newNodeId(), 'video_generation', 'Shot', inner.id)
+    const opening = makeCanvasNode(newNodeId(), 'video_generation', 'Opening')
+    const edges = [{ id: newEdgeId(), kind: 'continuation' as const, source: opening.id, target: shot.id }]
+    const runGroup = vi.fn(async () => ({ id: 'run' }))
+    const card = (upstream: CanvasNode, runtime?: CanvasNodeRuntimeState) => <GroupNodeCard id={outer.id} node={outer} selected={false}
+      urlFor={defaultMediaUrlFor} t={(key, params) => params ? `${key}:${JSON.stringify(params)}` : key}
+      nodes={[outer, inner, shot, upstream]} edges={edges} groupMembers={[inner]} {...(runtime && { runtime })}
+      flows={{ run: vi.fn(), cancel: vi.fn(), runGroup }} />
+    const { rerender } = render(card(opening))
+    const button = () => screen.getByRole<HTMLButtonElement>('button', { name: 'runGroup' })
+    expect(screen.getByRole('status').textContent).toContain('Opening')
+    expect(button().disabled).toBe(true)
+
+    if (!('mediaView' in opening.data)) throw new Error('Expected a generator')
+    const ready = { ...opening, data: { ...opening.data, mediaView: { versions: [{ taskId: newGenTaskId(), mediaIds: [newMediaObjectId()] }] } } }
+    rerender(card(ready))
+    expect(screen.queryByRole('status')).toBeNull()
+    fireEvent.click(button())
+    await waitFor(() => { expect(runGroup).toHaveBeenCalledWith({ groupId: outer.id }) })
+
+    rerender(card(ready, { runId: 'run', status: 'failed', error: 'quota exceeded', groupProgress: { total: 1, succeeded: 0, running: 0, queued: 0, failed: 1, cancelled: 0, unknown: 0 } }))
+    expect(screen.getByRole('alert').textContent).toBe('quota exceeded')
+    expect(screen.getByText('groupFailed · 1/1')).toBeTruthy()
+  })
+
   it('requires explicit confirmation before retrying when group or any runnable member is unknown', async () => {
     const groupId = newNodeId()
     const memberA = newNodeId()
     const memberB = newNodeId()
-    const flowGroup = makeCanvasNode(groupId, 'node_group', '待确认流程组')
+    const group = makeCanvasNode(groupId, 'node_group', '待确认组')
     const shotA = makeCanvasNode(memberA, 'video_generation', '镜头 A', groupId)
     const shotB = makeCanvasNode(memberB, 'video_generation', '镜头 B', groupId)
 
@@ -400,9 +429,9 @@ describe('GroupContainerCard and summarizeGroupRun', () => {
 
     // Case 1: Only a member is unknown while group itself is idle.
     const { rerender } = render(
-      <FlowGroupNodeCard
+      <GroupNodeCard
         id={groupId}
-        node={flowGroup}
+        node={group}
         selected={false}
         urlFor={defaultMediaUrlFor}
         t={t}
@@ -425,9 +454,9 @@ describe('GroupContainerCard and summarizeGroupRun', () => {
     confirmUnknown.mockClear()
     runGroup.mockClear()
     rerender(
-      <FlowGroupNodeCard
+      <GroupNodeCard
         id={groupId}
-        node={flowGroup}
+        node={group}
         selected={false}
         urlFor={defaultMediaUrlFor}
         t={t}
@@ -447,12 +476,12 @@ describe('GroupContainerCard and summarizeGroupRun', () => {
     await waitFor(() => { expect(runGroup).toHaveBeenCalledWith({ groupId }) })
   })
 
-  it('triggers runGroup, cancel, collapse and ungroup from FlowGroupNodeCard and NodeGroupNodeCard', async () => {
+  it('triggers runGroup, cancel, collapse and ungroup, and offers no run button without generators', async () => {
     const groupId = newNodeId()
     const nodeGroupId = newNodeId()
     const videoId = newNodeId()
     const textId = newNodeId()
-    const flowGroup = makeCanvasNode(groupId, 'node_group', '分镜流程组')
+    const group = makeCanvasNode(groupId, 'node_group', '分镜组')
     const nodeGroup = makeCanvasNode(nodeGroupId, 'node_group', '视觉参考组')
     const videoMember = makeCanvasNode(videoId, 'video_generation', '镜头 1', groupId)
     const textMember = makeCanvasNode(textId, 'text', '说明', nodeGroupId)
@@ -468,9 +497,9 @@ describe('GroupContainerCard and summarizeGroupRun', () => {
     }
 
     const { rerender } = render(
-      <FlowGroupNodeCard
+      <GroupNodeCard
         id={groupId}
-        node={flowGroup}
+        node={group}
         selected={false}
         urlFor={defaultMediaUrlFor}
         t={t}
@@ -492,9 +521,9 @@ describe('GroupContainerCard and summarizeGroupRun', () => {
 
     const runningState: CanvasNodeRuntimeState = { runId: 'run-group-1', status: 'running' }
     rerender(
-      <FlowGroupNodeCard
+      <GroupNodeCard
         id={groupId}
-        node={flowGroup}
+        node={group}
         selected={true}
         urlFor={defaultMediaUrlFor}
         t={t}
@@ -510,12 +539,13 @@ describe('GroupContainerCard and summarizeGroupRun', () => {
     await waitFor(() => { expect(cancel).toHaveBeenCalledWith('run-group-1') })
 
     render(
-      <NodeGroupNodeCard
+      <GroupNodeCard
         id={nodeGroupId}
         node={nodeGroup}
         selected={false}
         urlFor={defaultMediaUrlFor}
         t={t}
+        flows={flows}
         groupMembers={[textMember]}
         onToggleGroupCollapse={onToggleGroupCollapse}
         onUngroup={onUngroup}
@@ -527,7 +557,7 @@ describe('GroupContainerCard and summarizeGroupRun', () => {
 })
 
 describe('Surface group / ungroup / collapse / group run integration', () => {
-  it('groups selected nodes via Remote groupNodes, collapses/expands, runs & cancels flow_group, and ungroups', async () => {
+  it('groups selected nodes via Remote groupNodes, collapses/expands, runs, cancels and ungroups', async () => {
     const canvasId = newCanvasId()
     const nodeA = newNodeId()
     const nodeB = newNodeId()
@@ -580,10 +610,10 @@ describe('Surface group / ungroup / collapse / group run integration', () => {
       onReset: () => () => {},
     }
 
-    const groupNodesSpy = vi.fn(async (_cid, ids: readonly NodeId[] | 'node_group') => {
+    const groupNodesSpy = vi.fn(async (_cid, ids: readonly NodeId[]) => {
       const sv = Y.encodeStateVector(doc)
       doc.transact(() => {
-        writeYjsNode(doc, makeCanvasNode(createdGroupId, kind, '流程组'), { x: 40, y: 100 })
+        writeYjsNode(doc, makeCanvasNode(createdGroupId, 'node_group', '组'), { x: 40, y: 100 })
         for (const id of ids) {
           doc.getMap<Y.Map<unknown>>('nodeFrames').get(id)?.set('parentId', createdGroupId)
         }
@@ -664,16 +694,16 @@ describe('Surface group / ungroup / collapse / group run integration', () => {
 
     const toolbar = await screen.findByRole('toolbar', { name: 'selectionActions' })
     expect(toolbar.getAttribute('data-selected-count')).toBe('2')
-    const groupFlowBtn = toolbar.querySelector('[data-action="group-flow"]')
-    expect(groupFlowBtn).toBeInstanceOf(HTMLButtonElement)
-    fireEvent.click(groupFlowBtn as HTMLButtonElement)
+    const groupBtn = toolbar.querySelector('[data-action="group"]')
+    expect(groupBtn).toBeInstanceOf(HTMLButtonElement)
+    fireEvent.click(groupBtn as HTMLButtonElement)
 
     await waitFor(() => {
-      expect(groupNodesSpy).toHaveBeenCalledWith(canvasId, [nodeA, nodeB], 'node_group')
+      expect(groupNodesSpy).toHaveBeenCalledWith(canvasId, [nodeA, nodeB])
       expect(container.querySelector(`[data-group-id="${createdGroupId}"]`)).toBeTruthy()
     })
 
-    // Trigger flow_group run from the group header.
+    // Trigger the run from the group header.
     const runGroupBtn = container.querySelector(`[data-group-id="${createdGroupId}"] [data-action="run-group"]`) as HTMLButtonElement
     expect(runGroupBtn).toBeTruthy()
     expect(runGroupBtn.disabled).toBe(false)
@@ -741,7 +771,7 @@ describe('Surface group / ungroup / collapse / group run integration', () => {
     const nodeB = newNodeId()
 
     const doc = new Y.Doc()
-    writeYjsNode(doc, makeCanvasNode(groupId, 'node_group', '待保存流程组'), { x: 20, y: 40 })
+    writeYjsNode(doc, makeCanvasNode(groupId, 'node_group', '待保存组'), { x: 20, y: 40 })
     writeYjsNode(doc, makeCanvasNode(nodeA, 'video_generation', '镜头 A', groupId), { x: 40, y: 110 })
     const consumer = makeCanvasNode(nodeB, 'video_generation', '镜头 B', groupId)
     const slotId = newSlotItemId()
@@ -862,7 +892,7 @@ describe('Surface group / ungroup / collapse / group run integration', () => {
     const nodeA = newNodeId()
 
     const doc = new Y.Doc()
-    writeYjsNode(doc, makeCanvasNode(groupId, 'node_group', '保存失败流程组'), { x: 20, y: 40 })
+    writeYjsNode(doc, makeCanvasNode(groupId, 'node_group', '保存失败组'), { x: 20, y: 40 })
     writeYjsNode(doc, makeCanvasNode(nodeA, 'video_generation', '镜头 A', groupId), { x: 40, y: 110 })
 
     const actions: Actions = {
@@ -1103,16 +1133,27 @@ describe('Surface group / ungroup / collapse / group run integration', () => {
   })
 })
 
-it('expands selected visual groups without submitting a selected flow member twice', () => {
+it('submits a selected group once and joins nested selections into one plan', () => {
   const outer = makeCanvasNode(newNodeId(), 'node_group', 'Sequence')
-  const flow = makeCanvasNode(newNodeId(), 'node_group', 'Shots', outer.id)
-  const shot = makeCanvasNode(newNodeId(), 'video_generation', 'Shot', flow.id)
-  const extra = makeCanvasNode(newNodeId(), 'video_generation', 'Preview', outer.id)
+  const inner = makeCanvasNode(newNodeId(), 'node_group', 'Shots', outer.id)
+  const deep = makeCanvasNode(newNodeId(), 'node_group', 'Close-ups', inner.id)
+  const a = makeCanvasNode(newNodeId(), 'video_generation', 'A', deep.id)
+  const b = makeCanvasNode(newNodeId(), 'video_generation', 'B', inner.id)
+  const c = makeCanvasNode(newNodeId(), 'video_generation', 'C', outer.id)
+  const free = makeCanvasNode(newNodeId(), 'video_generation', 'Free')
   const note = makeCanvasNode(newNodeId(), 'text', 'Note')
-  const nodes = [outer, flow, shot, extra, note]
-  expect(selectionRunTargets(nodes, new Set([outer.id, note.id]))).toEqual([{ groupId: outer.id }])
-  expect(selectionRunTargets(nodes, new Set(nodes.map(node => node.id)))).toEqual([{ groupId: outer.id }])
-  expect(selectionRunTargets(nodes, new Set([note.id]))).toEqual([])
+  const nodes = [outer, inner, deep, a, b, c, free, note]
+  const targets = (...selected: CanvasNode[]) => selectionRunTargets(nodes, new Set(selected.map(node => node.id)))
+  expect(targets(outer, note)).toEqual([{ groupId: outer.id }])
+  expect(targets(...nodes)).toEqual([{ groupId: outer.id }, { nodeId: free.id }])
+  expect(targets(note)).toEqual([])
+  // One node or one group runs alone at any depth.
+  expect(targets(a)).toEqual([{ nodeId: a.id }])
+  expect(targets(deep)).toEqual([{ groupId: deep.id }])
+  // Several members use the innermost group that contains all of them.
+  expect(targets(a, b)).toEqual([{ groupId: inner.id, memberIds: [a.id, b.id] }])
+  expect(targets(deep, b)).toEqual([{ groupId: inner.id, memberIds: [a.id, b.id] }])
+  expect(targets(a, c, free)).toEqual([{ groupId: outer.id, memberIds: [a.id, c.id] }, { nodeId: free.id }])
 })
 
 it('keeps intermediate dependencies between selected members without running a sibling branch', () => {

@@ -50,11 +50,11 @@ function readCard(language: 'en' | 'zh', types: string[]) {
 }
 
 it.each(['en', 'zh'] as const)('labels M2 nodes in the %s canvas read card', language => {
-  const view = readCard(language, ['video_generation', 'node_group', 'node_group', 'document_ref'])
+  const view = readCard(language, ['video_generation', 'node_group', 'document_ref'])
   fireEvent.click(view.container.querySelector('summary')!)
   expect(Array.from(view.container.querySelectorAll('details > div small'), label => label.textContent)).toEqual(
-    language === 'en' ? ['Video generation', 'Flow group', 'Node group', 'Document reference']
-      : ['视频生成', '流程组', '节点组', '文档引用'],
+    language === 'en' ? ['Video generation', 'Group', 'Document reference']
+      : ['视频生成', '组', '文档引用'],
   )
 })
 

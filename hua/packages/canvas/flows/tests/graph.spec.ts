@@ -59,7 +59,7 @@ it('rejects non-group targets and groups without generators', () => {
 })
 
 it('rejects a run before submission while an upstream outside it has no output', () => {
-  const missing = expect.objectContaining({ code: 'HUA_FLOW_NO_OUTPUT' })
+  const missing: unknown = expect.objectContaining({ code: 'HUA_FLOW_NO_OUTPUT' })
   const plan = (source: CanvasNode, memberIds?: NodeId[]) => planGroup({
     ...snapshot, nodes: [group, a, b, source], edges: [ab, { ...ab, id: newEdgeId(), source: source.id, target: a.id }],
   }, groupId, memberIds)

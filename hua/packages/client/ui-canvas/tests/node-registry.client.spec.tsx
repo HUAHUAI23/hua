@@ -123,7 +123,6 @@ describe('NodeUiRegistry', () => {
     expect(registry.has('text')).toBe(true)
     expect(registry.has('video_generation')).toBe(true)
     expect(registry.has('node_group')).toBe(true)
-    expect(registry.has('node_group')).toBe(true)
     expect(registry.has('document_ref')).toBe(true)
 
     const listener = vi.fn()
@@ -141,7 +140,7 @@ describe('NodeUiRegistry', () => {
     expect(registry.get('storyboard_shot')).toBe(customDef)
     expect(listener).toHaveBeenCalledTimes(1)
     expect(Object.keys(buildNodeTypes(registry))).toEqual([
-      'text', 'image_generation', 'local_upload', 'video_generation', 'node_group', 'node_group', 'document_ref', 'storyboard_shot',
+      'text', 'image_generation', 'local_upload', 'video_generation', 'node_group', 'document_ref', 'storyboard_shot',
     ])
 
     expect(() => registry.register(customDef)).toThrow(/already registered/)

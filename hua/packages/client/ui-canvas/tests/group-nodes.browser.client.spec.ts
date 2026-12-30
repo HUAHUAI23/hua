@@ -50,9 +50,7 @@ const h = React.createElement
 
 const dict = {
   preview: '节点预览', add: '添加文本', title: '文本', fit: '适应视图', newNode: '新建节点', synced: '已同步',
-  nodeActions: '节点操作', fitContents: '适应内容', runMode: '运行方式', flowMode: '按连线运行', manualMode: '单独运行',
-  flowHint: '只运行本组内的节点，按连线从起点执行到终点，先完成组内依赖的步骤。',
-  manualHint: '点击哪个节点就运行哪个，其他节点不会自动跟着运行。请先准备好参考图。',
+  nodeActions: '节点操作', fitContents: '适应内容',
   loading: '正在打开画布…', empty: '添加文本节点以开始创作。',
   offline: '画布连接已断开。', retry: '重新连接', failed: '无法保存更改。',
   input: '新节点文本', zoomIn: '放大', zoomOut: '缩小',
@@ -68,14 +66,13 @@ const dict = {
   taskError: '生成失败，请检查模型连接后重试。',
   unknownRetryWarning: '上次运行结果未确认，可能已产生费用。再次运行存在重复收费风险，请先确认后再重试。',
   confirmUnknownRetry: '确认重试风险',
-  flowGroupLabel: '流程组', nodeGroupLabel: '视觉分组',
-  createFlowGroup: '成流程组', createNodeGroup: '成视觉组',
+  createGroup: '成组',
   ungroup: '解组', collapseGroup: '折叠分组', expandGroup: '展开分组',
   groupMembers: '个节点', groupRunnableMembers: '个可执行',
   runGroup: '运行整组', cancelGroupRun: '取消运行',
   groupRunning: '运行中', groupSucceeded: '已完成', groupFailed: '运行失败',
-  groupNoRunnableMembers: '流程组内需至少包含一个生图或生视频节点才能运行。',
-  groupRunError: '无法启动流程组运行。', groupCancelError: '无法取消流程组运行。',
+  groupMissingInputs: '请先完成组外节点：{names}',
+  groupRunError: '无法启动整组运行。', groupCancelError: '无法取消整组运行。',
 }
 
 const doc = new Y.Doc()
@@ -131,22 +128,22 @@ function addTextNode(id, title, text, x, y, parentId) {
 }
 
 const canvasId = newCanvasId()
-const flowGroupId = newNodeId()
+const shotGroupId = newNodeId()
 const shot1 = newNodeId()
 const shot2 = newNodeId()
-const nodeGroupId = newNodeId()
+const noteGroupId = newNodeId()
 const note1 = newNodeId()
 const note2 = newNodeId()
 
-addGroupNode(flowGroupId, 'node_group', '雨夜追逐 · 三镜头流程', 40, 20)
-addVideoNode(shot1, '镜头 1 · 霓虹全景', '雨夜霓虹街道全景，镜头缓慢推进，潮湿地面倒影。', 64, 96, flowGroupId)
-addVideoNode(shot2, '镜头 2 · 撑伞特写', '主角在雨中回头，镜头推近特写，发丝沾水反光。', 400, 96, flowGroupId)
+addGroupNode(shotGroupId, 'node_group', '雨夜追逐 · 三镜头流程', 40, 20)
+addVideoNode(shot1, '镜头 1 · 霓虹全景', '雨夜霓虹街道全景，镜头缓慢推进，潮湿地面倒影。', 64, 96, shotGroupId)
+addVideoNode(shot2, '镜头 2 · 撑伞特写', '主角在雨中回头，镜头推近特写，发丝沾水反光。', 400, 96, shotGroupId)
 
-addGroupNode(nodeGroupId, 'node_group', '美术与分镜参考', 780, 20)
-addTextNode(note1, '光影基调', '青橙冷暖对比，赛博雨夜氛围，低饱和雾气。', 804, 96, nodeGroupId)
-addTextNode(note2, '镜头节奏', '前 3 秒慢推建立空间，后 2 秒切近景人物反应。', 804, 252, nodeGroupId)
+addGroupNode(noteGroupId, 'node_group', '美术与分镜参考', 780, 20)
+addTextNode(note1, '光影基调', '青橙冷暖对比，赛博雨夜氛围，低饱和雾气。', 804, 96, noteGroupId)
+addTextNode(note2, '镜头节奏', '前 3 秒慢推建立空间，后 2 秒切近景人物反应。', 804, 252, noteGroupId)
 
-window.__groupTestIds = { flowGroupId, shot1, shot2, nodeGroupId, note1, note2 }
+window.__groupTestIds = { shotGroupId, shot1, shot2, noteGroupId, note1, note2 }
 
 let seq = 0
 const runQueue = []
@@ -195,12 +192,12 @@ const generation = {
       nextRunGroupError = null
       throw Object.assign(new Error(failure.message), failure.code ? { code: failure.code } : {})
     }
-    return { id: 'flow-group-run-1', createdAt: 1000 }
+    return { id: 'group-run-1', createdAt: 1000 }
   },
   cancelRun: async runId => {
     window.__groupTestBridge.cancelRequests.push(runId)
     runQueue.push(
-      { nodeId: flowGroupId, runId, status: 'cancelled', createdAt: 1000, updatedAt: 1020 },
+      { nodeId: shotGroupId, runId, status: 'cancelled', createdAt: 1000, updatedAt: 1020 },
       { nodeId: shot2, runId, status: 'cancelled', createdAt: 1000, updatedAt: 1020 },
     )
     wakeRuns?.()
@@ -259,6 +256,7 @@ root.render(h(Surface, {
     --dsw-alias-bg-overlay: #ffffff;
     --dsw-alias-border-l2: #cbd5e1;
     --dsw-alias-border-l3: #d8dee8;
+    --dsw-alias-border-l4: #94a3b8;
     --dsw-alias-label-primary: #0f172a;
     --dsw-alias-label-secondary: #475569;
     --dsw-alias-label-caption: #64748b;
@@ -292,7 +290,7 @@ root.render(h(Surface, {
 
 const chromium = loadChromium<BrowserInstance>()
 
-describe.skipIf(!chromium)('canvas flow_group and node_group browser flow', () => {
+describe.skipIf(!chromium)('canvas group browser flow', () => {
   async function launchCanvas() {
     const repoRoot = process.cwd()
     const pkgRoot = resolve(repoRoot, 'hua/packages/client/ui-canvas')
@@ -313,47 +311,7 @@ describe.skipIf(!chromium)('canvas flow_group and node_group browser flow', () =
     return { browser, url }
   }
 
-  it.each([
-    { top: 170, side: 'below' },
-    { top: 187, side: 'above' },
-  ])('scrolls the run mode menu $side the trigger when neither side fits it', async ({ top, side }) => {
-    const { browser, url } = await launchCanvas()
-    try {
-      const page = await browser.newPage({ viewport: { width: 860, height: 385 } })
-      await page.goto(url, { waitUntil: 'networkidle' })
-      await page.click('[data-group-kind="flow_group"] [data-group-header] strong')
-      await page.waitForSelector('[data-node-toolbar] button[data-mode]', { timeout: 5000 })
-      await page.evaluate((y: number) => {
-        const trigger = document.querySelector<HTMLElement>('[data-node-toolbar] button[data-mode]')!
-        const toolbar = trigger.closest<HTMLElement>('[data-node-toolbar]')!
-        toolbar.style.transform = `translateY(${y - trigger.getBoundingClientRect().top}px)`
-      }, top)
-      await page.click('[data-node-toolbar] button[data-mode]')
-      const result = await page.evaluate(() => {
-        const trigger = document.querySelector<HTMLElement>('[data-node-toolbar] button[data-mode]')!
-        const menu = document.querySelector<HTMLElement>('[role="menu"]:popover-open')!
-        const button = trigger.getBoundingClientRect()
-        const panel = menu.getBoundingClientRect()
-        const hit = document.elementFromPoint(button.left + button.width / 2, button.top + button.height / 2)
-        menu.scrollTop = menu.scrollHeight
-        return {
-          buttonTop: button.top, buttonBottom: button.bottom, menuTop: panel.top, menuBottom: panel.bottom,
-          clickable: trigger.contains(hit), scrolled: menu.scrollTop,
-        }
-      })
-      expect(result.buttonTop).toBeCloseTo(top)
-      expect(result.menuTop).toBeGreaterThanOrEqual(12)
-      expect(result.menuBottom).toBeLessThanOrEqual(385 - 12)
-      const gap = side === 'below' ? result.menuTop - result.buttonBottom : result.buttonTop - result.menuBottom
-      expect(gap).toBeGreaterThanOrEqual(12)
-      expect(result.clickable).toBe(true)
-      expect(result.scrolled).toBeGreaterThan(0)
-    } finally {
-      await browser.close()
-    }
-  }, 30000)
-
-  it('renders flow_group and node_group containers, triggers group run/cancel and collapse, and captures mock screenshot', async () => {
+  it('renders groups, triggers group run/cancel and collapse, and captures a screenshot', async () => {
     const { browser, url } = await launchCanvas()
     try {
       const page = await browser.newPage({ viewport: { width: 1240, height: 680 } })
@@ -361,26 +319,25 @@ describe.skipIf(!chromium)('canvas flow_group and node_group browser flow', () =
       page.on?.('pageerror', err => { errors.push(String(err)) })
 
       await page.goto(url, { waitUntil: 'networkidle' })
-      await page.waitForSelector('[data-group-kind="flow_group"]', { timeout: 10000 })
-      await page.waitForSelector('[data-group-kind="node_group"]', { timeout: 10000 })
+      await page.waitForSelector('[data-group-id] >> nth=1', { timeout: 10000 })
 
       const ids = await page.evaluate(() => Reflect.get(window, '__groupTestIds') as {
-        flowGroupId: string
-        nodeGroupId: string
+        shotGroupId: string
+        noteGroupId: string
         shot1: string
         shot2: string
       })
 
-      const group = `[data-group-id="${ids.flowGroupId}"]`
+      const group = `[data-group-id="${ids.shotGroupId}"]`
       const badge = `${group} [data-group-run-status="running"]`
       await page.click(`${group} [data-action="run-group"]`)
       await page.waitForSelector(`${badge}:has-text("0/2")`, { timeout: 5000 })
-      await page.evaluate(({ flowGroupId, shot1, shot2 }) => {
+      await page.evaluate(({ shotGroupId, shot1, shot2 }) => {
         const bridge = Reflect.get(window, '__groupTestBridge') as {
           pushRunUpdate(update: Record<string, unknown>): void
         }
-        const run = { runId: 'flow-group-run-1', createdAt: 1000, updatedAt: 1010 }
-        bridge.pushRunUpdate({ ...run, nodeId: flowGroupId, status: 'running' })
+        const run = { runId: 'group-run-1', createdAt: 1000, updatedAt: 1010 }
+        bridge.pushRunUpdate({ ...run, nodeId: shotGroupId, status: 'running' })
         bridge.pushRunUpdate({ ...run, nodeId: shot1, status: 'succeeded' })
         bridge.pushRunUpdate({ ...run, nodeId: shot2, status: 'running' })
       }, ids)
@@ -391,10 +348,15 @@ describe.skipIf(!chromium)('canvas flow_group and node_group browser flow', () =
       await page.screenshot({ path: screenshotPath })
       expect(existsSync(screenshotPath)).toBe(true)
 
+      // The title and its actions share one row while they fit the group width.
+      const headerHeight = await page.evaluate(id =>
+        document.querySelector(`[data-group-id="${id}"] [data-group-header]`)!.getBoundingClientRect().height, ids.noteGroupId)
+      expect(headerHeight).toBeLessThan(44)
+
       // Cancellation clears the badge and allows a new run once the last member stops.
       await page.click(`${group} [data-action="cancel-group-run"]`)
       await page.waitForSelector(`${group}[data-group-status="cancelled"]`, { timeout: 5000 })
-      await page.waitForSelector(`[data-node-toolbar="${ids.flowGroupId}"] button[aria-label="运行整组"]:enabled`, { timeout: 5000 })
+      await page.waitForSelector(`[data-node-toolbar="${ids.shotGroupId}"] button[aria-label="运行整组"]:enabled`, { timeout: 5000 })
       expect(await page.evaluate(selector => {
         const bridge = Reflect.get(window, '__groupTestBridge') as { cancelRequests: string[] }
         return {
@@ -402,11 +364,11 @@ describe.skipIf(!chromium)('canvas flow_group and node_group browser flow', () =
           badges: document.querySelectorAll(`${selector} [data-group-run-status]`).length,
           cancelButtons: document.querySelectorAll(`${selector} [data-action="cancel-group-run"]`).length,
         }
-      }, group)).toEqual({ cancelRequests: ['flow-group-run-1'], badges: 0, cancelButtons: 0 })
+      }, group)).toEqual({ cancelRequests: ['group-run-1'], badges: 0, cancelButtons: 0 })
 
-      // Collapse node_group and verify its collapsed attribute flips.
-      await page.click(`[data-group-id="${ids.nodeGroupId}"] [data-action="toggle-collapse"]`)
-      await page.waitForSelector(`[data-group-id="${ids.nodeGroupId}"][data-group-collapsed="true"]`, { timeout: 5000 })
+      // Collapse the text group and verify its collapsed attribute flips.
+      await page.click(`[data-group-id="${ids.noteGroupId}"] [data-action="toggle-collapse"]`)
+      await page.waitForSelector(`[data-group-id="${ids.noteGroupId}"][data-group-collapsed="true"]`, { timeout: 5000 })
 
       await page.click(`${group} [data-group-header] strong`)
       const waitForEdit = (op: string) => page.waitForFunction(name => {
@@ -424,7 +386,7 @@ describe.skipIf(!chromium)('canvas flow_group and node_group browser flow', () =
       await waitForEdit('paste_nodes')
       const edits = await page.evaluate(() => (Reflect.get(window, '__groupTestBridge') as GroupEditBridge).edits)
       for (const op of ['duplicate_nodes', 'paste_nodes']) {
-        expect(edits.find(edit => edit.op === op)?.groupBounds).toContainEqual(expect.objectContaining({ x: 780, y: 20, width: 280 }))
+        expect(edits.find(edit => edit.op === op)?.groupBounds).toContainEqual(expect.objectContaining({ x: 780, y: 20, width: 320 }))
       }
 
       expect(errors).toEqual([])
@@ -441,10 +403,10 @@ describe.skipIf(!chromium)('canvas flow_group and node_group browser flow', () =
       page.on?.('pageerror', err => { errors.push(String(err)) })
 
       await page.goto(url, { waitUntil: 'networkidle' })
-      await page.waitForSelector('[data-group-kind="flow_group"]', { timeout: 10000 })
+      await page.waitForSelector('[data-group-id]', { timeout: 10000 })
 
       const ids = await page.evaluate(() => Reflect.get(window, '__groupTestIds') as {
-        flowGroupId: string
+        shotGroupId: string
         shot1: string
         shot2: string
       })
@@ -463,13 +425,13 @@ describe.skipIf(!chromium)('canvas flow_group and node_group browser flow', () =
         })
       }, ids.shot1)
 
-      await page.waitForSelector(`[data-group-id="${ids.flowGroupId}"] [data-action="confirm-group-unknown"]`, { timeout: 5000 })
-      await page.waitForSelector(`[data-group-id="${ids.flowGroupId}"] [data-group-unknown-warning="true"]`, { timeout: 5000 })
+      await page.waitForSelector(`[data-group-id="${ids.shotGroupId}"] [data-action="confirm-group-unknown"]`, { timeout: 5000 })
+      await page.waitForSelector(`[data-group-id="${ids.shotGroupId}"] [data-group-unknown-warning="true"]`, { timeout: 5000 })
       // Wait two animation frames so ResizeObserver and React Flow layout projection settle.
       await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => { resolve() }))))
 
-      const expandedWarningCheck = await page.evaluate((args: { flowGroupId: string; shot1: string; shot2: string }) => {
-        const warning = document.querySelector(`[data-group-id="${args.flowGroupId}"] [data-group-unknown-warning="true"]`) as HTMLElement | null
+      const expandedWarningCheck = await page.evaluate((args: { shotGroupId: string; shot1: string; shot2: string }) => {
+        const warning = document.querySelector(`[data-group-id="${args.shotGroupId}"] [data-group-unknown-warning="true"]`) as HTMLElement | null
         const shot1 = document.querySelector(`[data-node-id="${args.shot1}"]`) as HTMLElement | null
         const shot2 = document.querySelector(`[data-node-id="${args.shot2}"]`) as HTMLElement | null
         if (!warning || !shot1 || !shot2) return null
@@ -500,14 +462,14 @@ describe.skipIf(!chromium)('canvas flow_group and node_group browser flow', () =
       expect(expandedWarningCheck?.clippedY).toBe(false)
       expect(expandedWarningCheck?.hits).toEqual([true, true, true])
 
-      // Collapse the flow_group and verify the full warning remains readable without truncation.
-      await page.click(`[data-group-id="${ids.flowGroupId}"] [data-action="toggle-collapse"]`)
-      await page.waitForSelector(`[data-group-id="${ids.flowGroupId}"][data-group-collapsed="true"]`, { timeout: 5000 })
+      // Collapse the group and verify the full warning remains readable without truncation.
+      await page.click(`[data-group-id="${ids.shotGroupId}"] [data-action="toggle-collapse"]`)
+      await page.waitForSelector(`[data-group-id="${ids.shotGroupId}"][data-group-collapsed="true"]`, { timeout: 5000 })
       await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => { resolve() }))))
 
-      const collapsedWarningCheck = await page.evaluate((flowGroupId: string) => {
-        const group = document.querySelector(`[data-group-id="${flowGroupId}"]`) as HTMLElement | null
-        const warning = document.querySelector(`[data-group-id="${flowGroupId}"] [data-group-unknown-warning="true"]`) as HTMLElement | null
+      const collapsedWarningCheck = await page.evaluate((shotGroupId: string) => {
+        const group = document.querySelector(`[data-group-id="${shotGroupId}"]`) as HTMLElement | null
+        const warning = document.querySelector(`[data-group-id="${shotGroupId}"] [data-group-unknown-warning="true"]`) as HTMLElement | null
         if (!group || !warning) return null
         const gRect = group.getBoundingClientRect()
         const wRect = warning.getBoundingClientRect()
@@ -523,7 +485,7 @@ describe.skipIf(!chromium)('canvas flow_group and node_group browser flow', () =
           clippedY: warning.scrollHeight > warning.clientHeight + 1,
           hits,
         }
-      }, ids.flowGroupId)
+      }, ids.shotGroupId)
 
       expect(collapsedWarningCheck).not.toBeNull()
       expect(collapsedWarningCheck?.text).toContain('再次运行存在重复收费风险，请先确认后再重试。')
@@ -533,9 +495,9 @@ describe.skipIf(!chromium)('canvas flow_group and node_group browser flow', () =
       expect(collapsedWarningCheck?.hits).toEqual([true, true, true])
 
       // Expand again, confirm unknown, reject runGroup with HUA_FLOW_CYCLE_DETECTED, and verify error banner is unobstructed.
-      await page.click(`[data-group-id="${ids.flowGroupId}"] [data-action="toggle-collapse"]`)
-      await page.waitForSelector(`[data-group-id="${ids.flowGroupId}"][data-group-collapsed="false"]`, { timeout: 5000 })
-      await page.click(`[data-group-id="${ids.flowGroupId}"] [data-action="confirm-group-unknown"]`)
+      await page.click(`[data-group-id="${ids.shotGroupId}"] [data-action="toggle-collapse"]`)
+      await page.waitForSelector(`[data-group-id="${ids.shotGroupId}"][data-group-collapsed="false"]`, { timeout: 5000 })
+      await page.click(`[data-group-id="${ids.shotGroupId}"] [data-action="confirm-group-unknown"]`)
 
       await page.evaluate(() => {
         const bridge = Reflect.get(window, '__groupTestBridge') as {
@@ -543,12 +505,12 @@ describe.skipIf(!chromium)('canvas flow_group and node_group browser flow', () =
         }
         bridge.setNextRunGroupError({ code: 'HUA_FLOW_CYCLE_DETECTED', message: 'HUA_FLOW_CYCLE_DETECTED' })
       })
-      await page.click(`[data-node-toolbar="${ids.flowGroupId}"] button[aria-label="运行整组"]`)
-      await page.waitForSelector(`[data-group-id="${ids.flowGroupId}"] [data-group-error="true"]`, { timeout: 5000 })
+      await page.click(`[data-node-toolbar="${ids.shotGroupId}"] button[aria-label="运行整组"]`)
+      await page.waitForSelector(`[data-group-id="${ids.shotGroupId}"] [data-group-error="true"]`, { timeout: 5000 })
       await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => { resolve() }))))
 
-      const errorCheck = await page.evaluate((args: { flowGroupId: string; shot1: string; shot2: string }) => {
-        const banner = document.querySelector(`[data-group-id="${args.flowGroupId}"] [data-group-error="true"]`) as HTMLElement | null
+      const errorCheck = await page.evaluate((args: { shotGroupId: string; shot1: string; shot2: string }) => {
+        const banner = document.querySelector(`[data-group-id="${args.shotGroupId}"] [data-group-error="true"]`) as HTMLElement | null
         const shot1 = document.querySelector(`[data-node-id="${args.shot1}"]`) as HTMLElement | null
         const shot2 = document.querySelector(`[data-node-id="${args.shot2}"]`) as HTMLElement | null
         if (!banner || !shot1 || !shot2) return null
@@ -616,7 +578,7 @@ describe.skipIf(!chromium)('canvas flow_group and node_group browser flow', () =
     }
   }, 30000)
 
-  it('shrinks collapsed group frame and hit area for both group kinds and adapts height as warnings appear and clear', async () => {
+  it('shrinks collapsed group frame and hit area with and without generators and adapts height as warnings appear and clear', async () => {
     const { browser, url } = await launchCanvas()
     try {
       const page = await browser.newPage({ viewport: { width: 1240, height: 680 } })
@@ -624,13 +586,12 @@ describe.skipIf(!chromium)('canvas flow_group and node_group browser flow', () =
       page.on?.('pageerror', err => { errors.push(String(err)) })
 
       await page.goto(url, { waitUntil: 'networkidle' })
-      await page.waitForSelector('[data-group-kind="flow_group"]', { timeout: 10000 })
-      await page.waitForSelector('[data-group-kind="node_group"]', { timeout: 10000 })
+      await page.waitForSelector('[data-group-id] >> nth=1', { timeout: 10000 })
       await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => { resolve() }))))
 
       const ids = await page.evaluate(() => Reflect.get(window, '__groupTestIds') as {
-        flowGroupId: string
-        nodeGroupId: string
+        shotGroupId: string
+        noteGroupId: string
         shot1: string
         note1: string
       })
@@ -662,42 +623,42 @@ describe.skipIf(!chromium)('canvas flow_group and node_group browser flow', () =
         }
       }, groupId)
 
-      const expandedFlow = await measureGroup(ids.flowGroupId)
-      const expandedNode = await measureGroup(ids.nodeGroupId)
-      expect(expandedFlow?.wrapperHeight ?? 0).toBeGreaterThan(300)
-      expect(expandedNode?.wrapperHeight ?? 0).toBeGreaterThan(300)
+      const expandedShots = await measureGroup(ids.shotGroupId)
+      const expandedNotes = await measureGroup(ids.noteGroupId)
+      expect(expandedShots?.wrapperHeight ?? 0).toBeGreaterThan(300)
+      expect(expandedNotes?.wrapperHeight ?? 0).toBeGreaterThan(300)
 
-      // Compare the same selected flow group before and after its warning clears.
-      await page.click(`[data-group-id="${ids.nodeGroupId}"] [data-action="toggle-collapse"]`)
-      await page.click(`[data-group-id="${ids.flowGroupId}"] [data-action="toggle-collapse"]`)
-      await page.waitForSelector(`[data-group-id="${ids.flowGroupId}"][data-group-collapsed="true"]`, { timeout: 5000 })
-      await page.waitForSelector(`[data-group-id="${ids.nodeGroupId}"][data-group-collapsed="true"]`, { timeout: 5000 })
+      // Compare the same selected group before and after its warning clears.
+      await page.click(`[data-group-id="${ids.noteGroupId}"] [data-action="toggle-collapse"]`)
+      await page.click(`[data-group-id="${ids.shotGroupId}"] [data-action="toggle-collapse"]`)
+      await page.waitForSelector(`[data-group-id="${ids.shotGroupId}"][data-group-collapsed="true"]`, { timeout: 5000 })
+      await page.waitForSelector(`[data-group-id="${ids.noteGroupId}"][data-group-collapsed="true"]`, { timeout: 5000 })
       await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => { resolve() }))))
 
-      const collapsedFlow = await measureGroup(ids.flowGroupId)
-      const collapsedNode = await measureGroup(ids.nodeGroupId)
-      expect(collapsedFlow).not.toBeNull()
-      expect(collapsedNode).not.toBeNull()
-      if (!collapsedFlow || !collapsedNode) return
+      const collapsedShots = await measureGroup(ids.shotGroupId)
+      const collapsedNotes = await measureGroup(ids.noteGroupId)
+      expect(collapsedShots).not.toBeNull()
+      expect(collapsedNotes).not.toBeNull()
+      if (!collapsedShots || !collapsedNotes) return
 
       // Both outer React Flow wrappers and inner cards shrink tightly to actual collapsed content.
-      expect(collapsedFlow.wrapperHeight).toBeLessThan(140)
-      expect(collapsedNode.wrapperHeight).toBeLessThan(140)
-      expect(Math.abs(collapsedFlow.wrapperHeight - collapsedFlow.sectionHeight)).toBeLessThanOrEqual(2)
-      expect(Math.abs(collapsedNode.wrapperHeight - collapsedNode.sectionHeight)).toBeLessThanOrEqual(2)
-      expect(Math.abs(collapsedFlow.wrapperHeight - (collapsedFlow.summaryBottomOffset ?? 0))).toBeLessThanOrEqual(6)
-      expect(Math.abs(collapsedNode.wrapperHeight - (collapsedNode.summaryBottomOffset ?? 0))).toBeLessThanOrEqual(6)
-      expect(collapsedFlow.hitsFormerMemberArea).toBe(false)
-      expect(collapsedNode.hitsFormerMemberArea).toBe(false)
+      expect(collapsedShots.wrapperHeight).toBeLessThan(140)
+      expect(collapsedNotes.wrapperHeight).toBeLessThan(140)
+      expect(Math.abs(collapsedShots.wrapperHeight - collapsedShots.sectionHeight)).toBeLessThanOrEqual(2)
+      expect(Math.abs(collapsedNotes.wrapperHeight - collapsedNotes.sectionHeight)).toBeLessThanOrEqual(2)
+      expect(Math.abs(collapsedShots.wrapperHeight - (collapsedShots.summaryBottomOffset ?? 0))).toBeLessThanOrEqual(6)
+      expect(Math.abs(collapsedNotes.wrapperHeight - (collapsedNotes.summaryBottomOffset ?? 0))).toBeLessThanOrEqual(6)
+      expect(collapsedShots.hitsFormerMemberArea).toBe(false)
+      expect(collapsedNotes.hitsFormerMemberArea).toBe(false)
 
-      // Dragging in the former member area below the collapsed node_group pans the viewport without moving the group.
+      // Dragging in the former member area below the collapsed text group pans the viewport without moving the group.
       const viewportBeforeDrag = await page.evaluate(() => {
         const vp = document.querySelector('.react-flow__viewport') as HTMLElement | null
         return vp?.style.transform ?? ''
       })
-      await page.mouse.move(collapsedNode.probeX, collapsedNode.probeY)
+      await page.mouse.move(collapsedNotes.probeX, collapsedNotes.probeY)
       await page.mouse.down({ button: 'middle' })
-      await page.mouse.move(collapsedNode.probeX + 44, collapsedNode.probeY + 32, { steps: 6 })
+      await page.mouse.move(collapsedNotes.probeX + 44, collapsedNotes.probeY + 32, { steps: 6 })
       await page.mouse.up({ button: 'middle' })
       await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => { resolve() }))))
 
@@ -708,12 +669,12 @@ describe.skipIf(!chromium)('canvas flow_group and node_group browser flow', () =
           wrapperTransform: wrapper?.style.transform ?? '',
           viewportTransform: vp?.style.transform ?? '',
         }
-      }, ids.nodeGroupId)
+      }, ids.noteGroupId)
 
-      expect(afterFormerAreaDrag.wrapperTransform).toBe(collapsedNode.wrapperTransform)
+      expect(afterFormerAreaDrag.wrapperTransform).toBe(collapsedNotes.wrapperTransform)
       expect(afterFormerAreaDrag.viewportTransform).not.toBe(viewportBeforeDrag)
 
-      // While flow_group stays collapsed, push an unknown run update and verify it expands to fit the warning.
+      // While the group stays collapsed, push an unknown run update and verify it expands to fit the warning.
       await page.evaluate((shot1Id: string) => {
         const bridge = Reflect.get(window, '__groupTestBridge') as {
           pushRunUpdate(update: Record<string, unknown>): void
@@ -726,29 +687,29 @@ describe.skipIf(!chromium)('canvas flow_group and node_group browser flow', () =
           updatedAt: 3010,
         })
       }, ids.shot1)
-      await page.waitForSelector(`[data-group-id="${ids.flowGroupId}"] [data-group-unknown-warning="true"]`, { timeout: 5000 })
+      await page.waitForSelector(`[data-group-id="${ids.shotGroupId}"] [data-group-unknown-warning="true"]`, { timeout: 5000 })
       await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => { resolve() }))))
 
-      const collapsedWithWarning = await measureGroup(ids.flowGroupId)
+      const collapsedWithWarning = await measureGroup(ids.shotGroupId)
       expect(collapsedWithWarning).not.toBeNull()
       if (!collapsedWithWarning) return
-      expect(collapsedWithWarning.wrapperHeight).toBeGreaterThan(collapsedFlow.wrapperHeight + 20)
+      expect(collapsedWithWarning.wrapperHeight).toBeGreaterThan(collapsedShots.wrapperHeight + 20)
       expect(Math.abs(collapsedWithWarning.wrapperHeight - collapsedWithWarning.sectionHeight)).toBeLessThanOrEqual(2)
       expect(collapsedWithWarning.hitsFormerMemberArea).toBe(false)
 
       // Confirm the unknown warning while still collapsed and verify height shrinks back to the compact baseline.
-      await page.click(`[data-group-id="${ids.flowGroupId}"] [data-action="confirm-group-unknown"]`)
+      await page.click(`[data-group-id="${ids.shotGroupId}"] [data-action="confirm-group-unknown"]`)
       await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => { resolve() }))))
 
       const warningStillPresent = await page.evaluate((gid: string) => {
         return Boolean(document.querySelector(`[data-group-id="${gid}"] [data-group-unknown-warning="true"]`))
-      }, ids.flowGroupId)
+      }, ids.shotGroupId)
       expect(warningStillPresent).toBe(false)
 
-      const collapsedAfterConfirm = await measureGroup(ids.flowGroupId)
+      const collapsedAfterConfirm = await measureGroup(ids.shotGroupId)
       expect(collapsedAfterConfirm).not.toBeNull()
       if (!collapsedAfterConfirm) return
-      expect(Math.abs(collapsedAfterConfirm.wrapperHeight - collapsedFlow.wrapperHeight)).toBeLessThanOrEqual(2)
+      expect(Math.abs(collapsedAfterConfirm.wrapperHeight - collapsedShots.wrapperHeight)).toBeLessThanOrEqual(2)
       expect(Math.abs(collapsedAfterConfirm.wrapperHeight - collapsedAfterConfirm.sectionHeight)).toBeLessThanOrEqual(2)
 
       // The area just below the shrunk collapsed group (previously occupied by the warning) no longer hits the group.
@@ -759,7 +720,7 @@ describe.skipIf(!chromium)('canvas flow_group and node_group browser flow', () =
         const rect = wrapper.getBoundingClientRect()
         const el = document.elementFromPoint(rect.left + rect.width / 2, rect.bottom + 18)
         return Boolean(el && (wrapper.contains(el) || section.contains(el)))
-      }, ids.flowGroupId)
+      }, ids.shotGroupId)
       expect(hitsClearedWarningArea).toBe(false)
       expect(errors).toEqual([])
     } finally {

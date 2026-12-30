@@ -903,7 +903,7 @@ button.nodeRefChip { cursor: pointer; }
   display: flex;
   flex-direction: column;
   border-radius: var(--dsw-radius-md);
-  border: 1px solid var(--node-border);
+  border: 1px solid var(--node-hover);
   background: transparent;
   color: var(--ink);
   transition: border-color 150ms ease;
@@ -912,7 +912,6 @@ button.nodeRefChip { cursor: pointer; }
   border-color: var(--ink);
   background: var(--node-fill);
 }
-.groupContainer { border-color: var(--node-hover); }
 .groupContainer:focus-within { border-color: var(--node-caption); }
 @media (hover: hover) {
   .groupContainer:hover { border-color: var(--node-caption); }
@@ -965,7 +964,9 @@ button.nodeRefChip { cursor: pointer; }
   color: var(--dsw-alias-label-secondary);
 }
 .groupTitleBlock {
+  /* Long titles shrink to 150px before the actions wrap; short titles take only their own width. */
   flex: 1 1 150px;
+  max-width: max-content;
   display: flex;
   align-items: center;
   gap: 6px;

@@ -855,7 +855,7 @@ describe('connected media slots kept without item ids', () => {
 })
 
 describe('moving groups with canvas_move_nodes', () => {
-  /** node_group 外层包含文本 C 与 flow_group 内层；内层包含文本 A、B。根层另有 other。 */
+  /** 外层组包含文本 C 与内层组；内层包含文本 A、B。根层另有 other。 */
   async function nestedGroups(sessionName: string) {
     const host = await createCanvasToolHost(sessionName)
     const person = { author: 'person', clientId: 'person-1' } as const

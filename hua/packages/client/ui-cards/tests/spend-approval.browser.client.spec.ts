@@ -132,7 +132,7 @@ function App() {
       data: {
         callId: 'call-hist-rejected',
         action: 'run_flow',
-        target: '流程组 · 夜景批量出图',
+        target: '组 · 夜景批量出图',
         model: 'Seedream 3.0',
         estimate: { amount: 3.5, currency: 'CNY' },
         quotaSource: 'byok',
