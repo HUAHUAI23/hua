@@ -1,6 +1,9 @@
 import type { WorkflowCanvasNode } from '@mina/contracts/modules/canvas'
 import type { NodeExecutionOutput, Task } from '@mina/contracts/modules/tasks'
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:test'
+import { sql as statement } from 'drizzle-orm'
+import { DrizzleQuotaRepository } from '../../growth/quota.drizzle-repository'
+import { taskIdForCreateInput } from '../../tasks/task-identity'
 import { drizzle } from 'drizzle-orm/postgres-js'
 import postgres from 'postgres'
 
@@ -37,7 +40,7 @@ const createDb = (schemaName: string): MinaDbClient =>
 const createTestSchema = async (sql: SqlClient): Promise<void> => {
   await createSchemaTables(sql, ['users', 'accounts', 'billing_holds', 'tasks', 'task_resources', 'workflows',
     'workflow_runs', 'workflow_run_nodes', 'workflow_run_edges', 'workflow_run_node_states',
-    'workflow_run_node_dependencies', 'workflow_run_node_tasks'])
+    'workflow_run_node_dependencies', 'workflow_run_node_tasks', 'workflow_yjs_snapshots', 'workflow_yjs_updates', 'account_quota_usage'])
 }
 
 const seedAccount = async (sql: SqlClient): Promise<void> => {
@@ -54,6 +57,7 @@ const seedAccount = async (sql: SqlClient): Promise<void> => {
 const resetRows = async (sql: SqlClient): Promise<void> => {
   await sql.unsafe(`TRUNCATE TABLE
     "workflow_run_node_tasks",
+    "account_quota_usage", "workflow_yjs_updates", "workflow_yjs_snapshots",
     "workflow_run_node_dependencies",
     "workflow_run_node_states",
     "workflow_run_edges",
@@ -218,6 +222,65 @@ if (!databaseUrl) {
         await sql.unsafe(`DROP SCHEMA IF EXISTS ${quoteIdentifier(schemaName)} CASCADE`)
         await sql.end()
       }
+    })
+
+    test('A17: concurrent BYOK creation charges once and failed task refunds once, preserving other units', async () => {
+      const accountId = 'account_drizzle_workflow_test'
+      const started = new Date().toISOString()
+      await sql`insert into account_quota_usage (account_id, window_started_at, window_ends_at, images_used)
+        values (${accountId}, ${started}::timestamptz, now() + interval '1 hour', 2)`
+      const attempts = await Promise.all(Array.from({ length: 6 }, () =>
+        tasks.create(taskInput('task_byok', 'same-request'), [], async tx => {
+          await tx.execute(statement`update account_quota_usage set images_used = images_used + 1 where account_id=${accountId}`)
+          return { bucket: 'window', windowStartedAt: started }
+        })))
+      expect(attempts.filter(r => r.created)).toHaveLength(1)
+      const used = async () => (await sql`select images_used from account_quota_usage where account_id=${accountId}`)[0]?.images_used
+      expect(await used()).toBe(3)
+      const quotas = new DrizzleQuotaRepository(db)
+      await quotas.refundOnce(accountId, 'image', 'task_byok')
+      expect(await used()).toBe(3)
+      await sql`update tasks set status='failed' where id='task_byok'`
+      await Promise.all(Array.from({ length: 5 }, () => quotas.refundOnce(accountId, 'image', 'task_byok')))
+      expect(await used()).toBe(2)
+      await expect(tasks.create(taskInput('task_abort', 'abort'), [], async () => { throw new Error('quota fault') })).rejects.toThrow('quota fault')
+      expect(await tasks.findByIdempotencyKey(accountId, 'abort')).toBeUndefined()
+    })
+
+    test('A08/A15/A17: a prepared run and its receipt are durable, account-scoped and gated by Yjs version', async () => {
+      const workflowId = 'wf_restricted', accountId = 'account_drizzle_workflow_test', runId = 'restricted'
+      const at = new Date().toISOString()
+      await definitions.create({ id: workflowId, accountId, name: 'test', version: 1, timestamp: at })
+      await sql`insert into workflow_yjs_snapshots(workflow_id,state_vector,snapshot_bin,version)
+        values(${workflowId}, ''::bytea, ''::bytea, 1)`
+      const insert = () => db.transaction(tx => runs.insertPrepared({
+        dependencies: [], snapshotNodes: [imageNode('a')], snapshotEdges: [], executableNodeIds: ['a'],
+        run: { id: runId, workflowId, accountId, workflowVersion: 1, runMode: 'isolated_node', selectedNodeId: 'a',
+          idempotencyKey: 'admission_key', status: 'running', createdAt: at, updatedAt: at, startedAt: at,
+          executionConstraints: { version: 1, semanticHash: 'hash', nodes: { a: {
+            billingMode: 'platform_credit', usageHash: 'usage', credits: 10, realPersonMode: false, provider: 'dev', model: 'dev-image', metric: 'image', usage: 1,
+          } } } },
+      }, tx))
+      await sql`insert into workflow_yjs_updates(id,workflow_id,update_bin) values('x',${workflowId},''::bytea)`
+      await expect(insert()).rejects.toMatchObject({ code: 'WORKFLOW_VERSION_CONFLICT' })
+      await sql`delete from workflow_yjs_updates`
+      expect(await insert()).toBe(runId)
+      expect(await insert()).toBe(runId)
+      expect(await runs.costReceipt(accountId, workflowId, runId)).toBeUndefined()
+      const key = `workflow_run:${runId}:node:a`, taskId = taskIdForCreateInput(accountId, key)
+      await sql`insert into billing_holds(id,account_id,operation_key,source_type,source_id,status,original_amount,currency,reason,description)
+        values('hold',${accountId},'op','task',${taskId},'held',10,'credit','task_generation','test')`
+      const task = taskInput(taskId, key)
+      task.cost.billingHoldId = 'hold'
+      task.cost.estimatedCost = 10
+      await tasks.create(task, [])
+      await sql`update workflow_runs set status='succeeded' where id=${runId}`
+      await sql`update tasks set status='succeeded' where id=${taskId}`
+      await sql`update workflow_run_node_states set task_id=${taskId},status='succeeded' where workflow_run_id=${runId}`
+      expect(await runs.costReceipt(accountId, workflowId, runId)).toBeUndefined()
+      await sql`update billing_holds set status='captured', captured_amount=6.125001 where id='hold'`
+      expect(await runs.costReceipt(accountId, workflowId, runId)).toMatchObject({ spent: 6.125001 })
+      expect(await runs.costReceipt('wrong', workflowId, runId)).toBeUndefined()
     })
 
     test('two concurrent claimRunningRuns calls do not claim the same run', async () => {

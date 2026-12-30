@@ -100,6 +100,7 @@ test('a saved dependent prompt can recover after its missing base is supplied wi
   const reference = assetReferenceRequirements(asset, modern)[0]!
   const item = compileAssetImagePlan({ asset, targetVariant: modern, reference, locale: 'zh-Hans',
     inheritedSourceNodeKey: 'missing-base-prompt',
+    selectedPictures: [{ label: 'coat', role: 'reference', source: { type: 'media_object', mediaObjectId: 'attachment' } }],
     capability: { maxImageInputs: 4, imageTaskDraft: ({ prompt }) => ({ kind: 'image_generation', provider: 'dev', model: 'dev-image', prompt, params: {}, media: { inputImages: [], referenceImages: [], referenceAudios: [], referenceVideos: [] } }) },
     variants: [{ key: reference.renderKey, prompt: 'Paid modern prompt' }],
   })
@@ -113,5 +114,7 @@ test('a saved dependent prompt can recover after its missing base is supplied wi
   expect(result.status).toBe('planned')
   expect(result.nodes[0]!.key).toBe(item.nodes[0]!.key)
   expect(result.nodes[0]!.prompt).toBe('Paid modern prompt')
+  expect(result.nodes[0]!.mediaSlots[1]).toMatchObject({ role: 'reference', label: 'coat', order: 1, required: true,
+    source: { type: 'media_object', mediaObjectId: 'attachment' } })
   expect(result.nodes[0]!.mediaSlots[0]!.source).toEqual({ type: 'media_object', mediaObjectId: 'supplied-media' })
 })

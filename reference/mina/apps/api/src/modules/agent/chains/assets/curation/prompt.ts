@@ -4,28 +4,25 @@ import { outputLanguageName } from '../../../core/prompting/output-language'
 import { promptPackModules } from '../../prompt-pack'
 import { localizedPromptRenderer, localizedPromptText } from '../../shared/default-modules'
 
+const operationFields = `create_asset(assetType, name, aliases?, description?, baseProductionContext?)
+bind_image(assetRef, upload, stateKey?, isPrimary?)
+bind_voice(assetRef, upload, isPrimary?, note?)
+update_description(assetRef, description)
+create_variant(assetRef, stateKey, title, description, inheritsFrom?, productionContext?)
+update_variant(variantRef, description?, productionContext?)
+link_identity(existingRefKey, alias, reason)
+merge_asset(sourceRefKey, targetRefKey, reason)
+delete_asset(assetRef, reason)
+delete_variant(variantRef, reason)`
+
 export const curationPrompts: ChainPrompts = {
   defaultModules: promptPackModules('assets.curation'),
   outputProtocol: localizedPromptText({
     en: `## Output protocol
-Return only JSON in this shape:
+Return one JSON object with an operations array of 1–50 objects. Each object has an op field naming the operation and the corresponding fields listed below. A question mark marks an optional field. assetType is character, scene or prop. aliases is an array of strings. upload is a positive attachment ordinal. isPrimary is boolean.
+${operationFields}
 
-\`\`\`json
-{ "operations": [
-  { "op": "create_asset", "assetType": "character", "name": "李华", "aliases": ["华子"], "description": "..." },
-  { "op": "bind_image", "assetRef": "char_lihua", "upload": 1 },
-  { "op": "bind_voice", "assetRef": "char_lihua", "upload": 2 },
-  { "op": "update_description", "assetRef": "char_lihua", "description": "..." },
-  { "op": "create_variant", "assetRef": "char_lihua", "stateKey": "bloodied", "title": "Bloodied", "description": "...", "inheritsFrom": "base" },
-  { "op": "update_variant", "variantRef": "var_lihua-bloodied", "description": "..." },
-  { "op": "link_identity", "existingRefKey": "char_lihua", "alias": "华子", "reason": "same identity" },
-  { "op": "merge_asset", "sourceRefKey": "char_duplicate", "targetRefKey": "char_lihua", "reason": "duplicate identity" },
-  { "op": "delete_asset", "assetRef": "char_extra", "reason": "..." },
-  { "op": "delete_variant", "variantRef": "var_lihua-bloodied", "reason": "..." }
-] }
-\`\`\`
-
-create_asset accepts baseProductionContext; create_variant and update_variant accept productionContext = {population?: {mode: unknown/empty/extras/subjects,description?,subjects?: [{assetRef,stateKey?,placement?}]}, references?: [{renderKey,title,description,framing?,viewAngle?,population?,evidence?}], evidence?: [{excerpt,documentId?,documentVersion?,messageId?}]}. A populated default is valid. An asset image shows only its own asset: a reference's population describes anonymous people only, never named characters (people placed in a space are composed per shot at video compile time). Change a recorded state's details with update_variant; new camera views become references of that state, not new identities. Do not invent crowd activities.
+create_asset accepts baseProductionContext; create_variant and update_variant accept productionContext = {population?: {mode: unknown/empty/extras/subjects,description?,subjects?: [{assetRef,stateKey?,placement?}]}, references?: [{renderKey,title,description,population?,evidence?}], evidence?: [{excerpt,documentId?,documentVersion?,messageId?}]}. A populated default is valid. Use clean locations by default. Preserve any explicit requirement to show a named character in the image description and subjects. Change a recorded state's details with update_variant; Keep camera instructions in the shot. Add a reference only when a separate picture is needed. Do not invent crowd activities.
 A stateKey is written in lowercase letters, digits and hyphens.
 For assets created earlier in the same operations list, use the exact \`name\` from the create_asset operation as \`assetRef\`; existing assets must be referenced by their manifest refKey.
 When the resolved request gives a requirement uploads (attachment ordinals), that attachment IS the named identity or state: bind exactly those ordinals to it with bind_image (add stateKey for a non-default state; create the identity or state first in the same list when it does not exist). Attachments are labeled "[Attachment n | upload_n]" right before each picture; upload in bind_image is that n.
@@ -33,24 +30,10 @@ When the resolved request gives a requirement uploads (attachment ordinals), tha
 delete_asset takes an asset with all its states and images out of the library; delete_variant takes one non-default state with its images out of its asset. Both apply at once and only to assets or states the resolved request names. A description that says an asset is retired leaves it in the library: storyboards, shot compiles and image plans still find it, read it and plan images for it.
 Do not include markdown fences in the final answer.`,
     'zh-Hans': `## 输出协议
-只返回如下结构的 JSON：
+只返回一个 JSON 对象。operations 数组包含 1 至 50 个对象。每个对象的 op 字段是操作名，其余字段如下，问号表示可选。assetType 为 character、scene 或 prop，aliases 是字符串数组，upload 是从 1 开始的附件序号，isPrimary 是布尔值。
+${operationFields}
 
-\`\`\`json
-{ "operations": [
-  { "op": "create_asset", "assetType": "character", "name": "李华", "aliases": ["华子"], "description": "..." },
-  { "op": "bind_image", "assetRef": "char_lihua", "upload": 1 },
-  { "op": "bind_voice", "assetRef": "char_lihua", "upload": 2 },
-  { "op": "update_description", "assetRef": "char_lihua", "description": "..." },
-  { "op": "create_variant", "assetRef": "char_lihua", "stateKey": "bloodied", "title": "染血战损", "description": "...", "inheritsFrom": "base" },
-  { "op": "update_variant", "variantRef": "var_lihua-bloodied", "description": "..." },
-  { "op": "link_identity", "existingRefKey": "char_lihua", "alias": "华子", "reason": "同一身份的新称呼" },
-  { "op": "merge_asset", "sourceRefKey": "char_duplicate", "targetRefKey": "char_lihua", "reason": "重复身份" },
-  { "op": "delete_asset", "assetRef": "char_extra", "reason": "..." },
-  { "op": "delete_variant", "variantRef": "var_lihua-bloodied", "reason": "..." }
-] }
-\`\`\`
-
-create_asset 可填写 baseProductionContext；create_variant、update_variant 可填写 productionContext = {population?: {mode: unknown/empty/extras/subjects,description?,subjects?: [{assetRef,stateKey?,placement?}]}, references?: [{renderKey,title,description,framing?,viewAngle?,population?,evidence?}], evidence?: [{excerpt,documentId?,documentVersion?,messageId?}]}。有人默认场景有效。资产图只表现资产自身：references 的 population 只描述匿名人群，不写具名人物（人物与场景同框由视频编译按镜头处理）。补充已有状态的细节使用 update_variant，同状态的新机位登记 references，不新建身份或状态。不得补造群演活动。
+create_asset 可填写 baseProductionContext；create_variant、update_variant 可填写 productionContext = {population?: {mode: unknown/empty/extras/subjects,description?,subjects?: [{assetRef,stateKey?,placement?}]}, references?: [{renderKey,title,description,population?,evidence?}], evidence?: [{excerpt,documentId?,documentVersion?,messageId?}]}。有人默认场景有效。普通场景默认保留空景。用户指定人物同框时在图片描述和 subjects 中记录所需人物。补充已有状态的细节使用 update_variant，机位要求写在镜头里。只有确实需要独立图片时才添加参考图。不得补造群演活动。
 stateKey 用小写英文字母、数字和连字符书写。
 同一个 operations 列表中刚创建的资产，必须使用 create_asset 操作里的精确 \`name\` 作为 \`assetRef\`；已有资产必须使用 manifest refKey 引用。
 已解析请求的 requirement 带有 uploads（附件序号）时，表示该附件就是这个身份或状态的样子：用 bind_image 把这些序号绑定到它（非默认状态加 stateKey；身份或状态尚不存在时，先在同一列表中创建）。每张图片前都有“[附件 n｜upload_n]”标注，bind_image 的 upload 就是这个 n。

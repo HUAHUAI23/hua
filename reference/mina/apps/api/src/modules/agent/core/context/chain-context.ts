@@ -123,6 +123,7 @@ const loadPriorPlan = async (
     return undefined
   }
   const latest = await deps.agentPlansService.findLatestPlan({
+    ...(chainKey === 'assets.extract' ? { imagePurpose: 'batch' as const } : {}),
     accountId: input.accountId,
     chainKey,
     threadId: input.thread.id,

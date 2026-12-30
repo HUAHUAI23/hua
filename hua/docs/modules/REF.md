@@ -27,7 +27,7 @@
 
 ### 3.1 拆解如何影响五条创作链
 
-mina 的 [11 §3](../../../reference/mina/docs/design/agent-plaza/11-reference-video.md) 与 [工具说明](../../../reference/mina/apps/api/src/modules/agent-capabilities/production/tools/reference.ts)约定只传选中的方面。[30 §11 A2/A3](../../../reference/mina/docs/design/agent-plaza/30-reference-performance-and-realism.md) 后来改变了做法。参考库的 [renderReferenceBrief](../../../reference/mina/packages/contracts/src/modules/reference-video/index.ts) 和 [referenceBriefFor、referenceShotText](../../../reference/mina/apps/api/src/modules/agent/core/context/reference-brief.ts) 会给创作链完整事实，标注用户选了哪些，空选也有内容。**hua 按 #810 严格筛选**，保留逐镜细节的做法，未选内容不进入下游请求。
+mina 的 [11 §3](../../../reference/mina/docs/design/agent-plaza/11-reference-video.md) 与 [工具说明](../../../reference/mina/apps/api/src/modules/agent-capabilities/video-studio/tools/reference.ts)约定只传选中的方面。[30 §11 A2/A3](../../../reference/mina/docs/design/agent-plaza/30-reference-performance-and-realism.md) 后来改变了做法。参考库的 [renderReferenceBrief](../../../reference/mina/packages/contracts/src/modules/reference-video/index.ts) 和 [referenceBriefFor、referenceShotText](../../../reference/mina/apps/api/src/modules/agent/core/context/reference-brief.ts) 会给创作链完整事实，标注用户选了哪些，空选也有内容。**hua 按 #810 严格筛选**，保留逐镜细节的做法，未选内容不进入下游请求。
 
 mina 由 `analyze_ref_video` 产出分层拆解，`set_ref_use` 记录选择和替换，`read_ref` 按层和镜号查询，`set_ref_media_use` 仅供用户授权。文案、风格、资产和分镜读取参考简报，编译再按本片单元标注的 R 镜号取逐镜事实。hua 复用这四项职责，保留 Host、Session、DOC 和画布各自的数据归属。
 

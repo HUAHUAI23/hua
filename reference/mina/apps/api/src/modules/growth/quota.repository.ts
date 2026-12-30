@@ -29,6 +29,9 @@ export interface QuotaUsageSnapshot {
 }
 
 export interface QuotaRepository {
+  /** Use the existing task transaction so the task key also owns its quota unit. */
+  forTransaction?(tx: import('../../db/client').MinaDbTransaction): QuotaRepository
+  refundOnce?(accountId: string, kind: TaskQuotaKind, taskId: string): Promise<void>
   /** Makes sure a default tier exists, so every account always resolves to one. */
   ensureDefaultTier(): Promise<void>
   /** Counts `amount` against the window; undefined when it does not fit. */

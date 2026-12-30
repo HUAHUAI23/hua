@@ -14,7 +14,7 @@ import { MediaComposerShell } from '../../../workflow-canvas/composer/blocks/Med
 import { NodeFormAssistantPanel } from '../../../workflow-canvas/composer/NodeFormAssistantPanel'
 import { ComposerSurfaceProvider } from '../../../workflow-canvas/composer/composer-surface'
 import { MediaTaskFormProvider } from '../../../workflow-canvas/composer/media-task-form'
-import { createWorkflowRun } from '../../../workflow-canvas/api/workflow-queries'
+import { runCanvasNode } from '../../../workflow-canvas/api/workflow-queries'
 import { isMediaGenerationNode } from '../../../workflow-canvas/domain/canvas-node-types'
 import { useCanvasStore } from '../../../workflow-canvas/store/canvas-store'
 import type { ShotRow, ShotRowState } from '../../domain/storyboard-join'
@@ -257,11 +257,7 @@ function ShotDetail({
     state.nodes.find((candidate) => candidate.id === row.boundNodeId))
 
   const run = useMutation({
-    mutationFn: () => createWorkflowRun(workflowId, {
-      // Running the shot's group runs its whole chain (first frame then
-      // video); a lone node falls back to itself.
-      selectedNodeId: row.boundGroupId ?? row.boundNodeId ?? '',
-    }),
+    mutationFn: () => runCanvasNode(workflowId, row.boundGroupId ?? row.boundNodeId ?? ''),
   })
 
   const composable = node && isMediaGenerationNode(node) ? node : undefined

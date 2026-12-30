@@ -1,3 +1,4 @@
+import { upgradeImagePlanPurpose } from '../../../db/upgrade-image-plan-purpose'
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import postgres from 'postgres'
 import { drizzle } from 'drizzle-orm/postgres-js'
@@ -27,6 +28,28 @@ describe.skipIf(!url)('video plan replacement transactions', () => {
   afterAll(async () => {
     await client?.end()
     if (admin) { await admin.unsafe(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`); await admin.end() }
+  })
+  test('the current batch survives later edits and supplementary plans in PostgreSQL', async () => {
+    await client`INSERT INTO agent_plans(id,account_id,workflow_id,chain_key,created_at,updated_at,plan_graph)
+      VALUES ('batch','account_test','studio','assets.extract','2026-01-01',now(),'{"items":[]}'),
+             ('edit','account_test','studio','assets.extract','2026-01-02',now(),
+              '{"items":[{"report":{"adjustments":[{"code":"image_planned","params":{"reason":"explicit_edit"}}]}}]}'),
+             ('supplement','account_test','studio','assets.extract','2026-01-03',now(),'{"items":[{"identity":{"renderKey":"side"}},
+                {"report":{"adjustments":[{"code":"image_planned","params":{"reason":"missing_inheritance_reference"}}]}}]}'),
+             ('explicit','account_test','other','assets.extract','2026-01-04',now(),'{"imagePurpose":"supplement","items":[]}'),
+             ('other','account_test','studio','writing.storyboard','2026-01-05',now(),'{"items":[]}'),
+             ('remake','account_test','other','assets.extract','2026-01-06',now(),
+              '{"items":[{"report":{"adjustments":[{"code":"image_planned","params":{"reason":"explicit_remake"}}]}},
+                {"report":{"adjustments":[{"code":"image_planned","params":{"reason":"missing_inheritance_reference"}}]}}]}')`
+    expect(await upgradeImagePlanPurpose(client)).toBe(4)
+    expect(await upgradeImagePlanPurpose(client)).toBe(0)
+    expect(await client`select plan_graph->>'imagePurpose' as purpose from agent_plans
+      where id in ('explicit','other','remake') order by id`).toMatchObject([{ purpose: 'supplement' }, { purpose: null }, { purpose: 'edit' }])
+    for (const imagePurpose of ['batch', 'edit', 'supplement'] as const) {
+      const latest = await repository.findLatestPlan({ accountId: 'account_test', workflowId: 'studio',
+        chainKey: 'assets.extract', imagePurpose, includeItems: false })
+      expect(latest?.id).toBe(imagePurpose)
+    }
   })
   test('refreshes graph, status and item records together; rejects stale attempts and rolls back failed replacements', async () => {
     const initial = { ...buildCreateAgentPlanInput({ status: 'partial', errorCode: 'OLD', errorDebugMessage: 'old failure',

@@ -16,7 +16,24 @@ export async function viewingModel(deps: ChainRuntimeDeps, input: GenerateAssist
   const factory = preferred ?? deps.modelFactory
   const facts = await deps.languageModelFacts?.(factory.modelId?.() ?? '').catch(() => undefined)
   const audio = await deps.audioModelFactory?.().catch(() => undefined)
+  const listener = audio?.audioInputConfirmed?.() ? audio : deps.modelFactory.audioInputConfirmed?.() ? deps.modelFactory : undefined
   const model: ViewingModel = {
+    ...(listener ? { listen: async (bytes: Uint8Array, startMs: number, signal: AbortSignal) => {
+      let tokens = 0
+      const listening = input.control ? { ...input, control: { ...input.control, signal } } : input
+      const summary = await streamChainText({ ...deps, modelFactory: listener }, listening, {
+        system: 'Report audible changes in energy, instrumental texture, speech presence, transitions and useful cut points at source timestamps. Do not transcribe lyrics or infer unheard material. If audio was not received respond NO_AUDIO.',
+        messages: [{ role: 'user', content: [
+          { type: 'text', text: 'Audio starts at ' + startMs + ' ms.' },
+          { type: 'file', data: bytes, mediaType: 'audio/mpeg', filename: 'clip.mp3' },
+        ] }],
+        purpose: 'generate', stepId: 'watch.audio.' + startMs, maxAttempts: 1,
+        onUsage: usage => { tokens = (usage.inputTokens ?? 0) + (usage.outputTokens ?? 0) },
+      })
+      signal.throwIfAborted()
+      if (!summary.trim() || summary.includes('NO_AUDIO')) throw new Error('Audio unavailable')
+      return { summary: summary.slice(0, 8000), tokens }
+    } } : {}),
     key: `${factory.modelId?.() ?? factory.providerName()}:${createHash('sha256').update(factory.configurationHash?.() ?? '').digest('hex').slice(0, 16)}`,
     vision: facts?.vision !== false, video: Boolean(facts?.video || factory.videoInputConfirmed?.()) && !factory.videoInputRefused?.(),
     rejectVideo: () => { factory.rejectVideoInput?.(); model.video = false },

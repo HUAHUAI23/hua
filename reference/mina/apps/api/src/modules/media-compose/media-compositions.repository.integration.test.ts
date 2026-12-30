@@ -6,6 +6,7 @@ import postgres from 'postgres'
 import type { MinaDbClient } from '../../db/client'
 import { normalizePostgresUrl } from '../../db/database-url'
 import { createSchemaTables } from '../../test/db/create-schema-tables'
+import { MediaCompositionsService } from './media-compositions.service'
 import { DrizzleMediaCompositionsRepository, WORKER_LOST } from './media-compositions.repository'
 
 const databaseUrl = process.env.MINA_POSTGRES_TEST_DATABASE_URL
@@ -35,6 +36,30 @@ describe.skipIf(!databaseUrl)('composition leases against PostgreSQL', () => {
       await admin.unsafe(`DROP SCHEMA IF EXISTS "${schemaName}" CASCADE`)
       await admin.end()
     }
+  })
+
+  test('B17: an interrupted admission rolls back and a lost composition reply is read by its original key', async () => {
+    const db = drizzle({ client }) as MinaDbClient
+    const service = new MediaCompositionsService(repository, { getReadyMediaObject: async () => ({ kind: 'video', byteSize: 1 }) } as never)
+    const input = { ownerRef: 'episode:17', workflowId: 'wf', timeline: { clips: [{ mediaObjectId: 'source', shotId: 'shot' }] } }
+    const insert = await service.prepare('acct', 'user', input)
+    await expect(db.transaction(async tx => {
+      await insert(tx, 'k', async () => true)
+      throw new Error('interrupted admission')
+    })).rejects.toThrow('interrupted admission')
+    expect(await service.findByRequestId('acct', 'k')).toBeUndefined()
+    await expect(db.transaction(tx => insert(tx, 'k', async () => false))).rejects.toMatchObject({ status: 409 })
+    expect(await service.findByRequestId('acct', 'k')).toBeUndefined()
+    const { id } = await db.transaction(tx => insert(tx, 'k', async () => true))
+    const replay = await service.prepare('acct', 'user', input)
+    expect((await db.transaction(tx => replay(tx, 'k', async () => true))).id).toBe(id)
+    expect(await service.findByRequestId('acct', 'k')).toBe(id)
+    expect(await service.findByRequestId('other', 'k')).toBeUndefined()
+    const changed = await service.prepare('acct', 'user', { ...input, timeline: { clips: [{ mediaObjectId: 'different' }] } })
+    await expect(db.transaction(tx => changed(tx, 'k', async () => true))).rejects.toMatchObject({ status: 409 })
+    expect(await service.list('acct', input.ownerRef, 10)).toHaveLength(1)
+    expect((await service.cancel('acct', id)).status).toBe('cancelled')
+    expect(await service.findByRequestId('acct', 'k')).toBe(id)
   })
 
   test('a renewed lease is not taken over; a lapsed one is, and the lost worker is written down', async () => {

@@ -72,10 +72,10 @@ export class DrizzleGenerationProfilesRepository implements GenerationProfilesRe
     return row ? layerFromRow(row, input.scope) : undefined
   }
 
-  async upsertLayer(input: UpsertGenerationProfileLayerRecordInput) {
+  async upsertLayer(input: UpsertGenerationProfileLayerRecordInput, tx?: import('../../../db/client').MinaDbTransaction) {
     const timestamp = toDate(input.timestamp)
     const column = scopeColumn(input.scope)
-    const [row] = await this.db.insert(generationProfiles)
+    const [row] = await (tx ?? this.db).insert(generationProfiles)
       .values({
         accountId: input.accountId,
         createdAt: timestamp,
@@ -90,7 +90,7 @@ export class DrizzleGenerationProfilesRepository implements GenerationProfilesRe
         workflowId: input.scope.type === 'workflow' ? input.scope.id : null,
       })
       .onConflictDoUpdate({
-        set: {
+        set: input.onlyRealPersonMode ? { realPersonMode: input.realPersonMode ?? null, updatedAt: timestamp } : {
           imageDefaults: input.imageDefaults,
           updatedAt: timestamp,
           videoDefaults: input.videoDefaults,

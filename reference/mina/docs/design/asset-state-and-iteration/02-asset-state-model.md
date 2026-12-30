@@ -4,12 +4,45 @@
 
 ---
 
+## 当前实现与验收
+
+资产保存身份，状态保存造型或内容变化，一个状态可以保留多张图片。主图决定默认引用，补充图可独立使用。图片的构图、角度和用途写在描述和标签中。下文的早期表结构和迁移草案仅用于说明设计背景，实际字段以 contracts 和数据库 schema 为准。
+
+- 默认按状态检查人物、场景、道具的主图。已有图会复用，描述或风格过期会标记原因。分镜的新拍摄角度不会自动产生补图任务。有明确补图需求时可单独规划。
+- 上传照片先按状态筛选，再由图片规划模型根据要求选择底图、参考图或忽略。底图排在第一位，换装可继承人物身份图，场景和道具可引用出镜人物。恢复计划时保留已选输入、用途和顺序。
+- `ImageRequest.operation` 区分创建、编辑和重画。`resultPolicy` 决定图片去向。改图默认进入候选，`replace=false` 保留当前主图。选择 `additional` 会新增补充图。明确选择 `primary` 并确认后可以换主图，原图仍然可用。
+- 入库图片各自拥有独立的 `@img`。候选在采用前由任务和输出序号定位。采用、上传或另选主图会改变选择版本，迟到的生成结果不能覆盖之后的选择。
+- `renderKey` 用于命名补充需求、定位计划及校验版本。一个状态可以保存多张使用相同键的图片。状态引用按主图解析，图片引用按文件解析。
+- 计划通过计划 ID 和条目标识查询同步回执。生成中、已入库或等待采用的任务不会重复计费。单独的改图计划必须按计划 ID 确认。计划的完成状态与后来上传的无关图片相互独立。
+
+### 生成与恢复
+
+已有数据库切换版本时，先停止旧版本写入，在配置了目标库的环境中执行 `cd apps/api && bun run db:upgrade:image-plan-purpose`，再启用新版本。脚本只回填缺少用途的资产计划，保留已有标记和时间戳，可重复执行，无需改表。运行时按 `imagePurpose` 查询，未回填的旧计划无法通过用途筛选找到。
+
+手动整组和 Agent 补图都会复用已选图片。整组操作跳过独立改图、重画、待同步和待采用的节点。缺少可用来源时，只暂停依赖它的分支。其余节点使用当前选中的素材文件，替换仅写入运行快照，不改协作画布。没有可执行节点时提示用户，不创建空运行或计费任务。单独指定节点和已经确认的付费请求仍按原输入校验。
+
+- 新计划记录用途。制片工作台默认展示批量计划，独立改图和按需补图通过各自的计划 ID 执行。再次打开计划保留手工调整，付费执行前会检查输入和资产版本。
+- 工作台和画布按工作流与目标合并同时提交的手动请求。当前标签页保留响应未确认的请求 ID，断网或超时后重试沿用原 ID。收到成功响应后，再次点击代表新的生成意图。
+- 重制配方保存明确指定的参考文件。当前主图、继承图等动态底图在提交时重新选择。已删除的图片即使文件还保存在任务历史，也不能再作为指定的编辑底图。
+- 同步暂时失败时使用指数退避。连续失败 8 次后停止自动尝试，原任务保留，资产面板提供重试同步和采用。重试沿用原任务的选择版本，期间手选的主图受保护。一次任务有多个输出时，手动采用其中一张后其余图片可继续采用。
+- 任务成功但缺少回执、部分成功或回写失败时，先检查资产和任务历史。只有明确的生成失败才重新进入待生成范围。镜头固定引用记录图片所属资产和状态，能据此识别删除或移动。缺少归属信息时保留未知状态。
+
+已有数据库在更新 API 和 worker 前，从 `apps/api` 运行 `bun run db:upgrade:story-asset-image-sync`。脚本可重复执行，移除自动图唯一索引，增加回执字段和索引，保留每个状态唯一主图及每个资产媒体去重约束。默认保留旧发布表。只有显式传入 `--drop-legacy-tables` 才清理旧表。
+
+在隔离 PostgreSQL 上设置 `MINA_POSTGRES_TEST_DATABASE_URL` 和 `MINA_DATABASE_URL` 后，可从 `apps/api` 运行以下回归。剪辑联测需要 FFmpeg 和 ffprobe，部署要求见[剪辑室实施说明](../agent-plaza/48-editroom-implementation.md)。
+
+```sh
+bun test --timeout 90000 src/modules/story-assets/story-asset-image-sync.integration.test.ts \
+  src/modules/agent/services/asset-plan-recovery.test.ts src/modules/agent/agent-responder.test.ts \
+  src/app/agent-adapters/production.test.ts src/app/agent-adapters/editroom-runtime.integration.test.ts \
+  src/app/agent-adapters/editroom.integration.test.ts
+```
+
 ## 1. 为什么是三层
 
 ```text
-今天:  Asset ──────────────────► Image[]      图集无语义，靠 isPrimary 选一张
-应该:  Asset ──► Variant[] ──► Image[]        Variant 是状态，Image 是它的渲染
-       身份恒定    状态可变      角度/构图
+Asset ──► Variant[] ──► Image[]
+身份       状态           主图和补充图
 ```
 
 - **Asset** = 身份。脸型轮廓、五官比例、眼距、鼻形、下颌线、身形比例、
@@ -102,13 +135,12 @@ ReferenceTokenRegex = /@(img|voice|upload|char|scene|prop|var)_[a-z0-9][a-z0-9-]
 ```
 
 ```text
-@char_lihua              → 李华的默认状态的主图        编译器选图
-@var_lihua-bloodied      → 李华的染血状态              编译器在该状态里选图
-@img_9f3c                → 具体那一张图                无选择余地
+@char_lihua              → 李华在本镜或本集绑定状态的默认图
+@var_lihua-bloodied      → 李华染血状态的默认图
+@img_9f3c                → 具体图片的原文件
 ```
 
-`@var_` 存在的理由：`@img_` 太具体（锁死一张图，多角度没法选），
-`@char_` 太笼统（永远回落主图）。状态是中间那一层。
+前两类引用随主图变化。需要固定某张特写、侧面或其他构图时使用 `@img`。
 
 **为什么用可读复合 slug 而不是不透明 id**：分镜表是给人读的文档。
 `李华@var_lihua-bloodied` 一眼知道是哪版造型，`李华@var_x7k2` 得去查表。
@@ -222,7 +254,7 @@ ReferenceTokenRegex = /@(img|voice|upload|char|scene|prop|var)_[a-z0-9][a-z0-9-]
 StoryAssetBindingSchema = {
   storyAssetId, refKey, role, isPrimary?,
   variantId,   // 新增，必填
-  profile?,    // 新增，透传 framing / faceVisibility / viewAngle / tags
+  profile?,    // 图片的视觉内容用 description 和 tags 表达
 }
 ```
 
@@ -246,26 +278,18 @@ character char_lihua (李华): 28岁男性，瘦削，左眉骨有旧疤…     
 **这一行渲染是下游一切状态感知的信息来源。** 今天这里是
 `img_a1b2 | img_9f3c | img_77ab`，模型除了回落 primary 别无选择。
 
-## 7. 选图四级阶梯
+## 7. 编译与过期判断
 
-`reference-resolver.ts` 的 `primaryImage(asset)` 是所有状态工作的最后
-一公里，也是今天全部回落到第一集造型的原因。替换为
-`resolveAssetImage(asset, ctx)`：
+编译器、Web 和 Agent 共用 `resolveAssetImage` 的状态解析规则。
 
-| 级 | 依据 | 语义 |
-|---|---|---|
-| 1 | 显式 `@img_` / `@var_` | 导演指定，永远最高 |
-| 2 | 本镜正文命中状态词（variant.title / stateKey） | 「染血的李华」 |
-| 3 | 本集绑定状态（`episode_assets.variantId`） | 一集之内造型统一 |
-| 4 | default variant 的 primary | 今天的唯一行为，退化为兜底 |
+| 引用或上下文 | 解析规则 |
+|---|---|
+| 显式 `@img` | 直接引用具体文件，切换主图不改变该引用 |
+| 显式 `@var` | 使用指定状态的主图 |
+| 资产引用 | 优先本镜唯一绑定的状态，再按本集状态解析，多状态歧义会被标记 |
+| 无集绑定 | 使用资产默认状态 |
 
-阶梯风格与 `select-asset-context.ts` 的
-`EXPLICIT / FOCUS / CARRY_OVER / POOL / SEMANTIC / REMAINDER` 保持一致。
-
-**关键**：`ctx` 无 `episodeId` 时（自由画布）第 3 级自动跳过，落第 4 级
-= 今天的行为。零回归，且自由画布仍享受第 1、2 级。
-第 3 级为何不给自由画布补一个画布级默认值，见
-[`05-hosts-and-scopes.md`](./05-hosts-and-scopes.md) §4（立场 S7）。
+没有指定主图时优先选用状态下版本匹配的图片。已经选定的主图即使过期也保留，提醒用户检查。镜头正文里的角度词不会隐式换图。
 
 ## 8. 资产池按集收窄
 

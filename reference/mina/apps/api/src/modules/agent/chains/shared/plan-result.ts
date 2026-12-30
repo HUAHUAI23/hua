@@ -20,6 +20,7 @@ export interface GeneratedPlanItem {
 
 const savePlan = async (deps: ChainRuntimeDeps, input: {
   chainKey: ChainKey
+  imagePurpose?: PlanGraph['imagePurpose']
   refreshExisting?: boolean
   generated: GeneratedPlanItem[]
   input: GenerateAssistantMessageInput
@@ -31,7 +32,7 @@ const savePlan = async (deps: ChainRuntimeDeps, input: {
     accountId: input.input.accountId,
     chainKey: input.chainKey,
     ...(input.refreshExisting ? { refreshExisting: true, ...(input.input.run?.attempt !== undefined ? { attempt: input.input.run.attempt } : {}) } : {}),
-    graph: { items: input.generated.map((item) => item.item) },
+    graph: { ...(input.imagePurpose ? { imagePurpose: input.imagePurpose } : {}), items: input.generated.map((item) => item.item) },
     items: input.generated,
     ...(input.input.run?.assistantMessageId ? { assistantMessageId: input.input.run.assistantMessageId } : {}),
     ...(input.input.run?.id ? { assistantRunId: input.input.run.id } : {}),
@@ -79,6 +80,7 @@ export const persistPlanResult = async (
   deps: ChainRuntimeDeps,
   input: {
     chainKey: ChainKey
+    imagePurpose?: PlanGraph['imagePurpose']
     refreshExisting?: boolean
     generated: GeneratedPlanItem[]
     input: GenerateAssistantMessageInput

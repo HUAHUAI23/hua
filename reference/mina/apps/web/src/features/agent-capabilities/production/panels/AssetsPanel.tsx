@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { useQueryClient } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { assetStyleRevision, type StoryAsset } from '@mina/contracts/modules/story-assets'
 import { ImageIcon, MessageSquarePlus, Plus, Wand2 } from 'lucide-react'
 import { Badge } from '@mina/ui/components/badge'
@@ -20,10 +20,12 @@ import { MediaImage } from '../../../../components/media/MediaImage'
 import { getErrorMessage } from '../../../../lib/http'
 import type { WorkspacePanelProps } from '../../../agent-session/domain/panel-registry'
 import { useStyleProfile } from '../../../series-studio/hooks/use-style-profile'
+import { getStoryAsset } from '../../../story-assets/api/story-assets.client'
 import { StoryAssetStateEditor } from '../../../story-assets/components/story-asset-state-editor'
 import { storyAssetKeys, useStoryAssetMutations, useStoryAssets } from '../../../story-assets/hooks/use-story-assets'
 import type { ProductionView } from '../production-view'
 import { AskAgent, Section, StatusDot } from './shared'
+import { ImagePlan } from './ImagePlan'
 import { AssetImageEdit } from './AssetImageEdit'
 import { PanelFrame } from './PanelFrame'
 import { defaultState, stateImage } from './asset-images'
@@ -37,11 +39,11 @@ export function AssetsPanel(props: WorkspacePanelProps) {
   return <PanelFrame session={props.session} empty={m.agent_production_assets_empty()}>{view => <AssetsBody {...props} view={view} />}</PanelFrame>
 }
 
-function AssetsBody({ view, onPoint, onAsk, onEstimate, onAct }: WorkspacePanelProps & { view: ProductionView }) {
+function AssetsBody({ session, view, onPoint, onAsk, onEstimate, onAct }: WorkspacePanelProps & { view: ProductionView }) {
   const m = useMessages()
   const client = useQueryClient()
   const scope = useMemo(() => ({ type: 'project' as const, id: view.workspace.projectId }), [view.workspace.projectId])
-  const assets = useStoryAssets(scope)
+  const assets = useStoryAssets(scope, { coversOnly: true })
   const mutations = useStoryAssetMutations(scope)
   // An image the agent rendered changes the counts the facts report: read the library again then.
   const counts = view.overview.assets.map(asset => `${asset.ref}:${asset.states.map(state => state.images).join(',')}`).join('|')
@@ -52,7 +54,14 @@ function AssetsBody({ view, onPoint, onAsk, onEstimate, onAct }: WorkspacePanelP
   }, [client, counts, scope])
   const [openId, setOpenId] = useState<string>()
   const items = assets.data ?? []
-  const open = items.find(asset => asset.id === openId)
+  const card = items.find(asset => asset.id === openId)
+  const partial = !!card && (card.imageCount ?? 0) > card.images.length
+  const detail = useQuery({
+    queryKey: [...storyAssetKeys.scope(scope), 'detail', openId],
+    queryFn: () => getStoryAsset(openId!),
+    enabled: partial,
+  })
+  const open = partial ? detail.data : card
   return <div className="grid gap-4">
     <div className="flex min-h-8 items-center justify-between gap-2">
       <p className="m-0 text-xs text-muted-foreground tabular-nums">{m.agent_production_assets_count({ count: items.length })}</p>
@@ -60,11 +69,14 @@ function AssetsBody({ view, onPoint, onAsk, onEstimate, onAct }: WorkspacePanelP
         try { await mutations.create.mutateAsync({ ...input, aliases: [], attributes: {} }) } catch (error) { toast.error(getErrorMessage(error, m.agent_action_failed())); throw error }
       }} />
     </div>
+    {view.overview.imagePlan ? <ImagePlan plan={view.overview.imagePlan} session={session} onEstimate={onEstimate} onAct={onAct} /> : null}
     {assets.isPending ? <Spinner className="size-4 text-muted-foreground" />
       : !items.length ? <p className="m-0 text-sm text-muted-foreground">{m.agent_production_assets_empty()}</p>
         : <ul className="m-0 grid list-none grid-cols-[repeat(auto-fill,minmax(10rem,1fr))] gap-x-3 gap-y-5 p-0">
           {items.map(asset => <li key={asset.id}><AssetCard asset={asset} onOpen={() => setOpenId(asset.id)} onPoint={() => onPoint({ kind: 'asset', id: asset.refKey, label: asset.name })} /></li>)}
         </ul>}
+    {partial && detail.isPending && <Spinner className="size-4" />}
+    {partial && detail.isError && <Button variant="outline" onClick={() => void detail.refetch()}>{m.agent_action_failed()}</Button>}
     {open ? <AssetDialog asset={open} view={view} onClose={() => setOpenId(undefined)} onAsk={onAsk} onEstimate={onEstimate} onAct={onAct} /> : null}
   </div>
 }
@@ -116,7 +128,7 @@ function AssetDialog({ asset, view, onClose, onAsk, onEstimate, onAct }: { asset
   const variant = asset.variants.find(entry => entry.id === variantId) ?? defaultState(asset)
   const [name, setName] = useState(asset.name)
   const [description, setDescription] = useState(asset.description ?? '')
-  const refs = new Set([asset.refKey, ...asset.variants.map(entry => entry.refKey)])
+  const refs = new Set([asset.refKey, ...asset.variants.map(entry => entry.refKey), ...asset.images.map(image => image.refKey)])
   const usedBy = view.overview.shots.filter(shot => shot.refs?.some(ref => refs.has(ref)))
   const selection = variant && !variant.isDefault
     ? [{ kind: 'asset_state', id: variant.refKey, label: `${asset.name} · ${variant.title}` }]
@@ -139,8 +151,8 @@ function AssetDialog({ asset, view, onClose, onAsk, onEstimate, onAct }: { asset
         <div className="min-w-0 lg:overflow-y-auto lg:pr-1">
           <StoryAssetStateEditor asset={asset} selectedVariantId={variant?.id} onSelectVariant={setVariantId} pasteEnabled pasteAreaRef={rootRef}
             referenceStyleRevision={assetStyleRevision(style.profile?.image)}
-            imageActions={variant ? <>
-              <AssetImageEdit asset={asset} variant={variant} scope={asset.scope} onEstimate={onEstimate} onAct={onAct} />
+            imageActions={selected => variant ? <>
+              <AssetImageEdit key={selected?.refKey ?? variant.id} current={selected} variant={variant} scope={asset.scope} onEstimate={onEstimate} onAct={onAct} />
               <RedrawRequest asset={asset} stateTitle={variant.title} selection={selection} onAsk={onAsk} />
             </> : undefined} />
         </div>

@@ -142,6 +142,6 @@ export interface BillingRepository {
   listSpendByModel(input: ListBillingTrendInput): Promise<BillingModelSpendRow[]>
   listTransactions(input: ListBillingTransactionsInput): Promise<ListBillingTransactionsResult>
   mutateBalance(input: BillingBalanceMutationInput): Promise<BillingTransaction>
-  reserveHold(input: ReserveBillingHoldInput): Promise<BillingHold>
+  reserveHold(input: ReserveBillingHoldInput, tx?: import('../../db/client').MinaDbTransaction): Promise<BillingHold>
   settleHold(input: SettleBillingHoldInput): Promise<SettleBillingHoldResult>
 }

@@ -115,9 +115,9 @@ export class DrizzleStoryAssetsRepository implements StoryAssetsRepository {
     )
   }
 
-  async createImage(input: CreateStoryAssetImageRecordInput) {
+  async createImage(input: CreateStoryAssetImageRecordInput, tx?: MinaDbTransaction) {
     const timestamp = toDate(input.timestamp)
-    const [row] = await this.db.insert(storyAssetImages).values({
+    const [row] = await (tx ?? this.db).insert(storyAssetImages).values({
       accountId: input.accountId,
       createdAt: timestamp,
       deletedAt: null,
@@ -406,8 +406,11 @@ export class DrizzleStoryAssetsRepository implements StoryAssetsRepository {
         .where(and(...conditions))
         .orderBy(desc(storyAssets.updatedAt), asc(storyAssets.id))
         .limit(input.limit)
-    const relations = await this.loadRelations(rows.map((row) => row.id))
-    return rows.map((row) => storyAssetFromRow(row, relations.images.get(row.id) ?? [], relations.voices.get(row.id) ?? [], relations.variants.get(row.id) ?? []))
+    const relations = await this.loadRelations(rows.map(row => row.id), input.coversOnly)
+    return rows.map(row => ({
+      ...storyAssetFromRow(row, relations.images.get(row.id) ?? [], relations.voices.get(row.id) ?? [], relations.variants.get(row.id) ?? []),
+      ...(input.coversOnly ? { imageCount: relations.counts.get(row.id) ?? 0 } : {}),
+    }))
   }
 
   async mergeAssetInto(input: MergeStoryAssetsRecordInput) {
@@ -661,14 +664,34 @@ export class DrizzleStoryAssetsRepository implements StoryAssetsRepository {
 
   async setPrimaryImage(input: SetPrimaryStoryAssetImageInput) {
     const timestamp = toDate(input.timestamp)
-    return this.db.transaction(async (tx) => {
-      const [asset] = await tx.select({ id: storyAssets.id }).from(storyAssets)
+    const write = async (tx: MinaDbTransaction) => {
+      const [asset] = await tx.select({ id: storyAssets.id, updated: storyAssets.updatedAt }).from(storyAssets)
         .where(and(eq(storyAssets.id, input.storyAssetId), eq(storyAssets.accountId, input.accountId), isNull(storyAssets.deletedAt))).for('update')
       if (!asset) return undefined
-      const [variant] = await tx.select({ id: storyAssetVariants.id }).from(storyAssetVariants)
+      const [variant] = await tx.select({ id: storyAssetVariants.id, updated: storyAssetVariants.updatedAt }).from(storyAssetVariants)
         .where(and(eq(storyAssetVariants.id, input.variantId), eq(storyAssetVariants.storyAssetId, input.storyAssetId),
-          eq(storyAssetVariants.accountId, input.accountId))).for('update')
+          eq(storyAssetVariants.accountId, input.accountId), isNull(storyAssetVariants.deletedAt))).for('update')
       if (!variant) return undefined
+      if (input.guarded) {
+        const { assetVersion, variantVersion, previous, create } = input.guarded
+        const [primary] = await tx.select({ id: storyAssetImages.id, updated: storyAssetImages.updatedAt }).from(storyAssetImages)
+          .where(and(eq(storyAssetImages.variantId, input.variantId), eq(storyAssetImages.accountId, input.accountId),
+            eq(storyAssetImages.isPrimary, true), isNull(storyAssetImages.deletedAt))).limit(1).for('update')
+        if (create && primary && !input.guarded.commit) {
+          const [same] = await tx.select().from(storyAssetImages).where(and(eq(storyAssetImages.id, primary.id),
+            eq(storyAssetImages.mediaObjectId, create.mediaObjectId), eq(storyAssetImages.isAutoManaged, false)))
+          if (same) return storyAssetImageFromRow(same)
+        }
+        if (asset.updated.toISOString() !== assetVersion || variant.updated.toISOString() !== variantVersion
+          || primary?.id !== previous?.id || primary?.updated.toISOString() !== previous?.updatedAt) return undefined
+        if (create) {
+          const [duplicate] = await tx.select({ id: storyAssetImages.id }).from(storyAssetImages).where(and(
+            eq(storyAssetImages.storyAssetId, input.storyAssetId), eq(storyAssetImages.mediaObjectId, create.mediaObjectId),
+            isNull(storyAssetImages.deletedAt)))
+          if (duplicate) return undefined
+          await this.createImage(create, tx)
+        }
+      }
       const [selected] = await tx.select({ id: storyAssetImages.id }).from(storyAssetImages)
         .where(and(eq(storyAssetImages.id, input.imageId), eq(storyAssetImages.variantId, input.variantId),
           eq(storyAssetImages.storyAssetId, input.storyAssetId), eq(storyAssetImages.accountId, input.accountId), isNull(storyAssetImages.deletedAt)))
@@ -696,7 +719,8 @@ export class DrizzleStoryAssetsRepository implements StoryAssetsRepository {
         ))
         .returning()
       return row ? storyAssetImageFromRow(row) : undefined
-    })
+    }
+    return input.guarded?.commit ? input.guarded.commit(write) : this.db.transaction(write)
   }
 
   async setPrimaryVoice(input: SetPrimaryStoryAssetVoiceInput) {
@@ -744,6 +768,15 @@ export class DrizzleStoryAssetsRepository implements StoryAssetsRepository {
     })
   }
 
+  /** Called only while holding the asset and variant locks, after the old main image left. */
+  private async chooseReplacement(tx: MinaDbTransaction, variantId: string, timestamp: Date) {
+    const [replacement] = await tx.select({ id: storyAssetImages.id }).from(storyAssetImages).where(and(
+      eq(storyAssetImages.variantId, variantId), isNull(storyAssetImages.deletedAt)))
+      .orderBy(asc(storyAssetImages.sortOrder), asc(storyAssetImages.id)).limit(1)
+    if (replacement) await tx.update(storyAssetImages).set({ isPrimary: true, isAutoManaged: false, updatedAt: timestamp })
+      .where(eq(storyAssetImages.id, replacement.id))
+  }
+
   async softDeleteImage(input: { accountId: string; imageId: string; storyAssetId: string; timestamp: string }) {
     return this.db.transaction(async tx => {
       const [asset] = await tx.select({ id: storyAssets.id }).from(storyAssets).where(and(eq(storyAssets.id, input.storyAssetId),
@@ -752,10 +785,11 @@ export class DrizzleStoryAssetsRepository implements StoryAssetsRepository {
       const [image] = await tx.select().from(storyAssetImages).where(and(eq(storyAssetImages.id, input.imageId),
         eq(storyAssetImages.storyAssetId, input.storyAssetId), eq(storyAssetImages.accountId, input.accountId), isNull(storyAssetImages.deletedAt)))
       if (!image) return false
-      await tx.update(storyAssetVariants).set({ ...(image.isPrimary ? { primarySelectionMode: 'manual' } : {}),
+      if (image.isPrimary) await tx.update(storyAssetVariants).set({ primarySelectionMode: 'manual',
         primarySelectionVersion: sql`${storyAssetVariants.primarySelectionVersion} + 1` }).where(and(
         eq(storyAssetVariants.id, image.variantId), eq(storyAssetVariants.accountId, input.accountId)))
       await tx.update(storyAssetImages).set({ deletedAt: toDate(input.timestamp), updatedAt: toDate(input.timestamp) }).where(eq(storyAssetImages.id, image.id))
+      if (image.isPrimary) await this.chooseReplacement(tx, image.variantId, toDate(input.timestamp))
       return true
     })
   }
@@ -803,19 +837,36 @@ export class DrizzleStoryAssetsRepository implements StoryAssetsRepository {
       const [image] = await tx.select().from(storyAssetImages).where(and(eq(storyAssetImages.id, input.imageId),
         eq(storyAssetImages.accountId, input.accountId), eq(storyAssetImages.storyAssetId, input.storyAssetId), isNull(storyAssetImages.deletedAt)))
       if (!image) return undefined
-      if (input.isPrimary !== undefined || input.variantId !== undefined || input.profile !== undefined) {
-        await tx.update(storyAssetVariants).set({ ...(image.isPrimary || input.isPrimary === true ? { primarySelectionMode: 'manual' } : {}),
-          primarySelectionVersion: sql`${storyAssetVariants.primarySelectionVersion} + 1` }).where(and(
-          eq(storyAssetVariants.accountId, input.accountId), eq(storyAssetVariants.storyAssetId, input.storyAssetId),
-          inArray(storyAssetVariants.id, [...new Set([image.variantId, input.variantId ?? image.variantId])])))
+      if (input.expectedVariantId && input.expectedVariantId !== image.variantId) return undefined
+      const targetId = input.variantId ?? image.variantId
+      const moving = targetId !== image.variantId
+      if (moving) {
+        const [target] = await tx.select({ id: storyAssetVariants.id }).from(storyAssetVariants).where(and(
+          eq(storyAssetVariants.id, targetId), eq(storyAssetVariants.storyAssetId, input.storyAssetId),
+          isNull(storyAssetVariants.deletedAt))).for('update')
+        if (!target) return undefined
       }
+      let primary = input.isPrimary ?? image.isPrimary
+      if (moving && image.isPrimary && input.isPrimary === undefined) {
+        const [other] = await tx.select({ id: storyAssetImages.id }).from(storyAssetImages).where(and(
+          eq(storyAssetImages.variantId, targetId), eq(storyAssetImages.isPrimary, true), isNull(storyAssetImages.deletedAt)))
+        primary = !other
+      }
+      const changed = new Set<string>()
+      if (image.isPrimary && (moving || !primary || input.profile !== undefined)) changed.add(image.variantId)
+      if (primary && (moving || input.isPrimary === true)) changed.add(targetId)
+      if (changed.size) await tx.update(storyAssetVariants).set({ primarySelectionMode: 'manual',
+        primarySelectionVersion: sql`${storyAssetVariants.primarySelectionVersion} + 1` })
+        .where(inArray(storyAssetVariants.id, [...changed]))
+      if (primary && (moving || !image.isPrimary)) await tx.update(storyAssetImages).set({ isPrimary: false, updatedAt: timestamp })
+        .where(and(eq(storyAssetImages.variantId, targetId), eq(storyAssetImages.isPrimary, true), isNull(storyAssetImages.deletedAt)))
       const [row] = await tx.update(storyAssetImages).set({
-        isAutoManaged: false,
-        ...(input.isPrimary !== undefined ? { isPrimary: input.isPrimary } : {}),
+        isAutoManaged: false, isPrimary: primary,
         ...(input.profile !== undefined ? { profile: input.profile } : {}),
         ...(input.sortOrder !== undefined ? { sortOrder: input.sortOrder } : {}),
         ...(input.variantId ? { variantId: input.variantId } : {}), updatedAt: timestamp,
       }).where(eq(storyAssetImages.id, image.id)).returning()
+      if (moving && image.isPrimary) await this.chooseReplacement(tx, image.variantId, timestamp)
       return row ? storyAssetImageFromRow(row) : undefined
     })
   }
@@ -930,20 +981,27 @@ export class DrizzleStoryAssetsRepository implements StoryAssetsRepository {
     })
   }
 
-  private async loadRelations(assetIds: string[]): Promise<{
+  private async loadRelations(assetIds: string[], coversOnly = false): Promise<{
+    counts: Map<string, number>
     images: Map<string, ReturnType<typeof storyAssetImageFromRow>[]>
     variants: Map<string, ReturnType<typeof storyAssetVariantFromRow>[]>
     voices: Map<string, ReturnType<typeof storyAssetVoiceFromRow>[]>
   }> {
     if (assetIds.length === 0) {
-      return { images: new Map(), variants: new Map(), voices: new Map() }
+      return { counts: new Map(), images: new Map(), variants: new Map(), voices: new Map() }
     }
-    const [imageRows, variantRows, voiceRows] = await Promise.all([
+    // Match the cards' fallback (primary, then first by sort order). Keep full
+    // libraries for editing, explicit image references and shot compilation.
+    const i = storyAssetImages
+    const active = and(inArray(i.storyAssetId, assetIds), isNull(i.deletedAt))
+    const covers = this.db.selectDistinctOn([i.storyAssetId, i.variantId], { id: i.id }).from(i)
+      .where(active).orderBy(i.storyAssetId, i.variantId, desc(i.isPrimary), i.sortOrder, i.id)
+    const [imageRows, variantRows, voiceRows, counts] = await Promise.all([
       // The file's origin says whether a picture is the person's own upload (see StoryAssetImage.supplied).
       this.db.select({ image: storyAssetImages, origin: mediaObjects.origin })
         .from(storyAssetImages)
         .leftJoin(mediaObjects, eq(mediaObjects.id, storyAssetImages.mediaObjectId))
-        .where(and(inArray(storyAssetImages.storyAssetId, assetIds), isNull(storyAssetImages.deletedAt)))
+        .where(coversOnly ? inArray(i.id, covers) : active)
         .orderBy(asc(storyAssetImages.storyAssetId), asc(storyAssetImages.sortOrder), asc(storyAssetImages.id)),
       this.db.select()
         .from(storyAssetVariants)
@@ -953,8 +1011,11 @@ export class DrizzleStoryAssetsRepository implements StoryAssetsRepository {
         .from(storyAssetVoices)
         .where(and(inArray(storyAssetVoices.storyAssetId, assetIds), isNull(storyAssetVoices.deletedAt)))
         .orderBy(asc(storyAssetVoices.storyAssetId), asc(storyAssetVoices.id)),
+      coversOnly ? this.db.select({ id: i.storyAssetId, count: sql<number>`count(*)::int` }).from(i)
+        .where(active).groupBy(i.storyAssetId) : [],
     ])
     return {
+      counts: new Map(counts.map(row => [row.id, row.count])),
       images: this.groupImages(imageRows),
       variants: this.groupVariants(variantRows),
       voices: this.groupVoices(voiceRows),

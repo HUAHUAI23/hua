@@ -68,3 +68,12 @@ describe('a prompt edited by hand', () => {
     expect(shotPromptEdited(recorded, undefined)).toBe(false)
   })
 })
+
+test('fixed picture removal or movement is stale only with the original owner loaded', () => {
+  const owner = { ...asset, id: 'hero' }
+  const inputs = recorded({ refs: [{ ref: 'img_side', media: 'media_side', assetId: 'hero', variantId: 'v1' }] })
+  expect(shotCompileStaleness(inputs, { assets: [] })).toEqual([])
+  expect(shotCompileStaleness(inputs, { assets: [owner] })).toEqual([])
+  expect(shotCompileStaleness(inputs, { assets: [{ ...owner, images: owner.images.filter(i => i.refKey !== 'img_side') }] })).toEqual(['reference_changed'])
+  expect(shotCompileStaleness(inputs, { assets: [{ ...owner, images: owner.images.map(i => ({ ...i, variantId: 'v2' })) }] })).toEqual(['reference_changed'])
+})

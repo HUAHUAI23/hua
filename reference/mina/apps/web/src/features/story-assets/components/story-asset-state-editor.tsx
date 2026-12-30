@@ -5,7 +5,7 @@
  * state keys and ref codes are internal and never shown here.
  */
 import { useId, useRef, useState, type ReactNode, type RefObject } from 'react'
-import { assetAnchorRenderKey, assetImageIsCurrent, assetReferenceRequirements, assetReferenceRevision, assetStateSuggestedReferences,
+import { assetStateDefaultImage, assetAnchorRenderKey, assetImageIsCurrent, assetReferenceRequirements, assetReferenceRevision, assetStateSuggestedReferences,
   assetReferencePopulation, type StoryAsset } from '@mina/contracts/modules/story-assets'
 import { Check, ImagePlus, Loader2, MoreHorizontal, Plus, Sparkles, Star, Trash2, Upload } from 'lucide-react'
 import { Badge } from '@mina/ui/components/badge'
@@ -42,7 +42,7 @@ export interface StoryAssetStateEditorProps {
   /** States marked with a check: the ones the current episode uses. */
   usedStateIds?: readonly string[] | undefined
   /** Extra controls beside "add image", such as AI generation. */
-  imageActions?: ReactNode
+  imageActions?: ReactNode | ((selected: StoryAsset['images'][number] | undefined) => ReactNode)
   /** What the main generation uses, shown under its button; nothing when it uses nothing. */
   imageNote?: ReactNode
   /** Content under the image header, such as a generation form. */
@@ -71,7 +71,7 @@ export function StoryAssetStateEditor({
     ?? asset.variants.find(variant => variant.isDefault)
     ?? asset.variants[0]
   const variantImages = selectedVariant ? asset.images.filter(image => image.variantId === selectedVariant.id) : []
-  const primaryImage = variantImages.find(image => image.isPrimary) ?? variantImages[0]
+  const primaryImage = selectedVariant && assetStateDefaultImage(asset, selectedVariant, { styleRevision: referenceStyleRevision })
   const selectedImage = variantImages.find(image => image.id === selectedImageId) ?? primaryImage
   const selectedImageIndex = variantImages.findIndex(image => image.id === selectedImage?.id)
   const suggestedReferences = selectedVariant ? assetStateSuggestedReferences(asset, selectedVariant, referenceStyleRevision) : []
@@ -110,8 +110,7 @@ export function StoryAssetStateEditor({
     const population = assetReferencePopulation(asset, selectedVariant, reference)
     mutations.uploadAndBindImage.mutate({ assetId: asset.id, file, variantId: selectedVariant.id,
       profile: { renderKey, sourceRevision: assetReferenceRevision(asset, selectedVariant, renderKey),
-        ...(population ? { population } : {}), ...(reference?.viewAngle ? { viewAngle: reference.viewAngle } : {}),
-        ...(reference?.framing ? { framing: reference.framing } : {}), tags: [renderKey] } }, {
+        ...(population ? { population } : {}), tags: [] } }, {
       // Open the new image so its description can be written right away.
       onSuccess: ({ item }) => setSelectedImageId(item.images.find(image => !knownImageIds.has(image.id))?.id),
     })
@@ -205,7 +204,7 @@ export function StoryAssetStateEditor({
                   ref={imageInputRef}
                   type="file"
                 />
-                {imageActions}
+                {typeof imageActions === 'function' ? imageActions(selectedImage) : imageActions}
               </div>
             </div>
             {imageNote}

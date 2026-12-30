@@ -4,12 +4,12 @@
  * wanted, so nothing here classifies the request: the prompt writer sees every picture, writes the
  * edit, and the plan carries the pictures as the image model's inputs, base first.
  */
-import { assetAnchorRenderKey, assetReferenceRequirements, type StoryAsset } from '@mina/contracts/modules/story-assets'
+import { assetStateDefaultImage, assetAnchorRenderKey, assetReferenceRequirements, type StoryAsset } from '@mina/contracts/modules/story-assets'
 
 import type { GenerateAssistantMessageInput, GenerateAssistantMessageResult } from '../../../../chat/assistant-responder'
 import { applicationFailure } from '../../../../chat/chat-error-classifier'
 import { createVideoCapabilityProbe } from '../../../compiler/capability'
-import { compileAssetImagePlan, currentReferenceImage } from '../../../compiler/compile-asset-image-plan'
+import { compileAssetImagePlan } from '../../../compiler/compile-asset-image-plan'
 import { compileTexts } from '../../../compiler/compile-text'
 import { characterSheetLayout } from '../../../compiler/image-frame'
 import type { ChainRuntimeDeps } from '../../../core/chain-module'
@@ -21,7 +21,7 @@ import { protocolOutputFailure, runProtocolCompletion } from '../../../core/runt
 import { chainRunId } from '../../../core/runtime/step-events'
 import { persistPlanResult } from '../../shared/plan-result'
 import { assetDescriptor } from '../extract/chain'
-import { normalizeImagePlan } from '../extract/image-prompt-rules'
+import { imageVariant } from '../extract/image-prompt-rules'
 import { imagePromptPrompts } from '../extract/prompt'
 import { parseAssetImagePlan } from '../extract/schema'
 
@@ -47,7 +47,7 @@ const libraryImage = (assets: readonly StoryAsset[], ref: string): { mediaObject
     if (image) return { mediaObjectId: image.mediaObjectId, name: asset.name }
     const variant = asset.variants.find(item => item.refKey === ref) ?? (asset.refKey === ref ? asset.variants.find(item => item.isDefault) : undefined)
     if (variant) {
-      const main = asset.images.find(item => item.variantId === variant.id && item.isPrimary) ?? asset.images.find(item => item.variantId === variant.id)
+      const main = assetStateDefaultImage(asset, variant)
       if (main) return { mediaObjectId: main.mediaObjectId, name: `${asset.name} · ${variant.title}` }
     }
   }
@@ -66,19 +66,20 @@ export const executeAssetImageEdit = async (deps: ChainRuntimeDeps, input: Gener
   const found = findTarget(assets, intent.target)
   if (!found) throw fail(`No asset or state ${intent.target} in this library.`)
   const { asset, variant } = found
-  const renderKey = intent.renderKey ?? assetAnchorRenderKey(asset.assetType)
-  const reference = assetReferenceRequirements(asset, variant).find(item => item.renderKey === renderKey)
-  if (!reference) throw fail(`${asset.name} (${variant.refKey}) has no reference image ${renderKey}.`)
+  const targetImage = asset.images.find(image => image.refKey === intent.target)
+  const policy = intent.resultPolicy ?? (intent.replace ? 'primary' : 'candidate')
+  const renderKey = assetAnchorRenderKey(asset.assetType)
+  const reference = assetReferenceRequirements(asset, variant)[0]!
 
   // The pictures, base first, each with the label the prompt and the model read it by.
   const ordered = [...intent.sources.filter(source => source.role === 'base'), ...intent.sources.filter(source => source.role === 'reference')]
   const inputs: Array<{ mediaObjectId: string; label: string; role: 'base' | 'reference'; note?: string | undefined }> = []
   for (const source of ordered) {
-    const picture = source.kind === 'current' ? currentReferenceImage(asset, variant, renderKey)
+    const picture = source.kind === 'current' ? targetImage ?? assetStateDefaultImage(asset, variant)
       : source.kind === 'asset_image' && source.ref ? libraryImage(assets, source.ref)
         : source.kind === 'media' && source.ref ? { mediaObjectId: source.ref } : undefined
     if (!picture) throw fail(source.kind === 'current' ? `${asset.name} has no current image to edit.` : `The picture ${source.ref ?? ''} could not be found.`)
-    if (inputs.some(item => item.mediaObjectId === picture.mediaObjectId)) continue
+    if (inputs.some(item => item.mediaObjectId === picture.mediaObjectId)) throw fail('Use each picture once and combine its instructions into one note.')
     const index = inputs.length + 1
     const what = source.role === 'base' ? (zh ? '底图，在它上面修改' : 'the base, edited') : (zh ? '参考' : 'a reference')
     inputs.push({ mediaObjectId: picture.mediaObjectId, role: source.role, ...(source.note ? { note: source.note } : {}),
@@ -88,12 +89,14 @@ export const executeAssetImageEdit = async (deps: ChainRuntimeDeps, input: Gener
   const generationProfile = requireGenerationProfile(context)
   const capability = createVideoCapabilityProbe(deps.modelRegistry, generationProfile)
   if (capability.maxImageInputs <= 0) throw fail(`The image model ${generationProfile.imageDefaults.model} does not take input images; choose an image model that edits pictures.`)
-  const used = inputs.slice(0, Math.min(MAX_EDIT_INPUTS, capability.maxImageInputs))
+  const limit = Math.min(MAX_EDIT_INPUTS, capability.maxImageInputs)
+  if (inputs.length > limit) throw fail(`This model accepts ${limit} pictures. Select the required base and identity references explicitly.`)
+  const used = inputs
 
   const modules = await deps.promptModulesService.listActiveModules(input.accountId, chainKey, locale)
   const system = assemblePrompt({ locale, modules: modules.items, prompts: imagePromptPrompts })
   const texts = compileTexts(locale)
-  const layout = asset.assetType === 'character' && renderKey === assetAnchorRenderKey(asset.assetType) ? characterSheetLayout(capability.imageFrameRatio) : undefined
+  const layout = policy === 'primary' && asset.assetType === 'character' ? characterSheetLayout(capability.imageFrameRatio) : undefined
   const layoutLine = layout ? texts.characterSheetLayout(layout) : undefined
   const request = latestUserText(input.history)
   const hasBase = used.some(item => item.role === 'base')
@@ -108,7 +111,8 @@ export const executeAssetImageEdit = async (deps: ChainRuntimeDeps, input: Gener
     request ? `${zh ? '用户的要求' : 'What the person asked'}:\n${request}` : '',
   ].filter(Boolean).join('\n')
   // Everything the person said and the brief, with their sources, beside this edit's words (docs/design/agent-plaza/34 §5.7).
-  const promptContext = [styleContextText(context.styleProfile, locale, 'image'), assetDescriptor(asset, variant, undefined, reference, layoutLine), callerContextText(input), editLines].filter(Boolean).join('\n\n')
+  const promptContext = [styleContextText(context.styleProfile, locale, 'image'), assetDescriptor(asset, variant, undefined, policy === 'primary' ? reference : undefined, layoutLine),
+    targetImage?.profile?.description, callerContextText(input), editLines].filter(Boolean).join('\n\n')
   const pictures = await deps.attachmentReader.labeledImagesToUserContent(input.accountId, used.map(item => ({ label: item.label, mediaObjectId: item.mediaObjectId })), locale)
   const completion = await runProtocolCompletion(deps, { data: { chainKey, mode: 'edit_asset_image', inputs: used.length }, input, stepId: 'asset.edit.prompt' }, {
     buildRepairPrompt: (raw, errors) => [promptContext, `Invalid output:\n${raw}`, `Parser errors:\n${errors.map(error => `- ${error}`).join('\n')}`,
@@ -118,20 +122,21 @@ export const executeAssetImageEdit = async (deps: ChainRuntimeDeps, input: Gener
     system,
   })
   if (!completion.value) throw protocolOutputFailure(completion, 'The model did not return a valid image plan for the edit.', { chainKey })
-  const variants = normalizeImagePlan(asset.assetType, completion.value, { renderKey })
-    .map(item => layout ? { ...item, framing: layout, tags: [...new Set([...item.tags, layout])] } : item)
+  const variants = [imageVariant(renderKey, completion.value, layout)]
+  const baseMedia = used.find(entry => entry.role === 'base')?.mediaObjectId
+  const sourceImage = assets.flatMap(entry => entry.images).find(image => image.mediaObjectId === baseMedia)
   const item = compileAssetImagePlan({
     asset, capability, reference, revision: chainRunId(input), force: true, locale, targetVariant: variant, variants,
-    inputs: used.map(entry => ({ mediaObjectId: entry.mediaObjectId, label: entry.label })),
-    replacePrimary: intent.replace,
+    inputs: used.map(entry => ({ mediaObjectId: entry.mediaObjectId, label: entry.label, role: entry.role })),
+    request: { operation: 'edit', resultPolicy: policy, previousImage: assetStateDefaultImage(asset, variant)?.refKey ?? null,
+      ...(sourceImage ? { sourceImage: sourceImage.refKey } : {}) },
     ...(layoutLine ? { layoutLine } : {}),
     ...(context.styleProfile?.image ? { imageStyle: context.styleProfile.image } : {}),
   })
-  if (inputs.length > used.length) item.report.issues.push({ code: 'image_inputs_truncated', severity: 'warning', params: { kept: used.length, given: inputs.length },
-    message: `${inputs.length - used.length} pictures were left out: an edit takes at most ${used.length}.` })
-  const planResult = await persistPlanResult(deps, { chainKey, generated: [{ generatedText: completion.raw, item, sourceText: promptContext }], input, sourceText: promptContext })
+  item.report.adjustments.push({ code: 'image_planned', params: { reason: 'explicit_edit', state: variant.refKey } })
+  const planResult = await persistPlanResult(deps, { chainKey, imagePurpose: 'edit', generated: [{ generatedText: completion.raw, item, sourceText: promptContext }], input, sourceText: promptContext })
   const summary = zh
-    ? `已规划「${asset.name} · ${variant.title}」的改图：${used.length} 张图片作为输入${hasBase ? '，以图1为底图' : ''}；${intent.replace ? '生成后替换当前主图（原图保留，可切回）' : '生成后作为候选，由你决定是否采用'}。`
-    : `Planned an edit of "${asset.name} · ${variant.title}" from ${used.length} pictures${hasBase ? ', image 1 as the base' : ''}; ${intent.replace ? 'the result replaces the main image (the old one is kept)' : 'the result waits as a candidate for you to adopt'}.`
+    ? `已规划「${asset.name} · ${variant.title}」的改图：${used.length} 张图片作为输入${hasBase ? '，以图1为底图' : ''}；${policy === 'additional' ? '生成后新增为补充图' : policy === 'primary' ? '生成后替换当前主图（原图保留，可切回）' : '生成后作为候选，由你决定是否采用'}。`
+    : `Planned an edit of "${asset.name} · ${variant.title}" from ${used.length} pictures${hasBase ? ', image 1 as the base' : ''}; ${policy === 'additional' ? 'the result becomes another picture' : policy === 'primary' ? 'the result replaces the main image (the old one is kept)' : 'the result waits as a candidate for you to adopt'}.`
   return { ...planResult, parts: [...planResult.parts, { type: 'text', text: summary }] }
 }

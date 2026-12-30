@@ -14,18 +14,18 @@ export const singleShotPrompts: ChainPrompts = {
 Return only the shot production protocol below. The body after \`---\` is the final creative payload; it is sent to the video model verbatim and may contain stable @refs.
 Honor the user's duration and the current model's limits. Otherwise use the configured default.
 
-${videoBodyProtocol('en', 'duration: 10s\nplan: t2v | i2v')}
+${videoBodyProtocol('en', 'duration: <n>s\nplan: t2v | i2v')}
 
-When the shot meets the opening-keyframe standard in the modules, and only then, add \`keyframe: <the person–space relationship>\` to the header, name the still as @keyframe in [References], and append a \`--- keyframe ---\` line followed by the opening still prompt (the frame at second 0, with @upload refs).
+Optional opening still syntax applies only when an opening still is part of this shot and supported. The header contains "keyframe: <purpose>", the body refers to @keyframe, and a separate line "--- keyframe ---" precedes the still prompt. The still describes the initial visible frame.
 
 Do not include \`aspect\`; the video aspect ratio comes from Agent settings, so the body never states one either. \`plan\` is required for this chain.`,
     'zh-Hans': `## 输出协议
 只返回下面的镜头制作协议。\`---\` 后的正文是最终创意内容，会原样送入视频模型，可以包含稳定 @refs。
 按用户要求与当前模型范围设置 duration；未指定时采用配置默认值。
 
-${videoBodyProtocol('zh-Hans', 'duration: 10s\nplan: t2v | i2v')}
+${videoBodyProtocol('zh-Hans', 'duration: <n>s\nplan: t2v | i2v')}
 
-本镜符合模块中的起幅关键帧标准时（仅在此时），在头部加 \`keyframe: <人物与空间关系>\`，在【参考分工】里用 @keyframe 指代起幅图，并在正文之后另起一行 \`--- keyframe ---\`，写起幅静帧提示词（第 0 秒那一帧，用 @upload 引用）。
+起幅静帧是可选输入。本镜使用且模型支持起幅静帧时，头部包含 "keyframe: <用途>"，正文通过 @keyframe 引用。单独一行 "--- keyframe ---" 分隔正文与描述起始画面的静帧提示词。
 
 不要包含 \`aspect\`；视频比例来自 Agent 设置，正文也不写画幅。\`plan\` 在此链路中必填。`,
   }),

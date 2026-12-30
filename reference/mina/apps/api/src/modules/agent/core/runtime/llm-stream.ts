@@ -28,7 +28,8 @@ import { modelFailureDiagnostics, modelResponseDiagnostics, promptCacheDiagnosti
 import { isStructuredOutputRejection, portableOutputSchema, supportsNativeShape } from '../../../../lib/ai/structured-output'
 import { modelProviderQueue, type ModelProviderLease } from '../../../../lib/ai/provider-queue'
 import { lastRouteOf, routeDiagnostics, RoutedLanguageModel } from '../../../../lib/ai/routed-language-model'
-import { modelRequestBudget } from '../../../../lib/ai/request-budget'
+import { prepareModelRequest } from '../../../../lib/ai/prepared-model-request'
+export { requestComposition } from '../../../../lib/ai/prepared-model-request'
 import { retryModelResultSave } from '../../../../lib/ai/persist-retry'
 import { observeModelCall } from '../../../../lib/ai/model-call-observer'
 
@@ -113,6 +114,10 @@ export interface ChainTextRequest {
   onToolCalls?: (calls: readonly { id: string; name: string; args: unknown }[]) => void
   /** `required`: the model must call one of the tools (a step asking for the call a reply left out). */
   toolChoice?: 'auto' | 'required'
+  logicalStepId?: string
+  /** Shared across compression, protocol switches, transport retries and completion for one offer. */
+  nextStepAttempt?: () => number
+  toolProtocol?: 'native' | 'envelope' | 'none'
   /** The pool route that served a completed call; not called for a reply replayed from the resume cache. */
   onRoute?: (routeId: string) => void
   /**
@@ -136,22 +141,6 @@ const userConnectionFailure = (classified: ClassifiedChatAssistantError, error: 
     debugMessage: describeUpstreamFailure(CREDENTIAL_PROVIDER_FAILURE_MESSAGE.replace(/\.$/, ''), detail),
     ...(Object.keys(params).length ? { params: { ...classified.classification.params, ...params } } : {}),
   })
-}
-
-/** Where a request's size comes from, in characters; media parts are counted. */
-export const requestComposition = (system: string, messages: readonly ModelMessage[], tools?: readonly unknown[]) => {
-  const total = { system: system.length, messages: 0, toolCalls: 0, toolResults: 0, tools: tools?.length ? JSON.stringify(tools).length : 0, media: 0 }
-  for (const message of messages) {
-    if (typeof message.content === 'string') { total.messages += message.content.length; continue }
-    for (const part of message.content as ReadonlyArray<Record<string, unknown>>) {
-      if (part.type === 'text') total.messages += String(part.text ?? '').length
-      else if (part.type === 'tool-call') total.toolCalls += JSON.stringify(part.input ?? part.args ?? null).length
-      else if (part.type === 'tool-result') total.toolResults += JSON.stringify(part.output ?? null).length
-      else if (part.type === 'image' || part.type === 'file') total.media += 1
-      else if (part.type === 'reasoning') total.messages += String(part.text ?? '').length
-    }
-  }
-  return total
 }
 
 type StreamDeps = Pick<ChainRuntimeDeps, 'credentialBinding' | 'llmTrace' | 'modelFactory' | 'knowledgeContext' | 'knowledgeRuntime' | 'knowledgeBinding' | 'reasoningEffort'>
@@ -193,20 +182,33 @@ export const streamChainText = async (
   const requestedSystem = request.system + (wireSchema
     ? `\nReturn exactly one JSON object matching this shape. Do not include prose or Markdown fences.\n${JSON.stringify(wireSchema.jsonSchema)}` : '')
   const system = request.outputLanguage === 'free' ? requestedSystem : withMandatoryOutputLanguage(requestedSystem, input.locale ?? 'en')
-  type NativeToolSet = NonNullable<Parameters<typeof streamText>[0]['tools']>
-  const nativeTools: NativeToolSet | undefined = request.tools?.length && deps.modelFactory.toolCallingSupported?.() !== false
-    ? Object.fromEntries(request.tools.map(spec => [spec.name, tool({ description: spec.description, inputSchema: jsonSchema(spec.inputSchema) })])) as unknown as NativeToolSet
-    : undefined
+  const specs = request.tools?.length && (request.toolProtocol === 'native' || deps.modelFactory.toolCallingSupported?.() !== false)
+    ? request.tools : undefined
   const model = requireChainModel(deps.modelFactory)
   const providerName = deps.modelFactory.providerName()
   const configuredModelId = typeof model === 'string' ? model : model.modelId
-  const requestHash = createHash('sha256').update(JSON.stringify([system, serializeModelMessages(request.messages),
-    deps.modelFactory.configurationHash?.(), configuredModelId, providerName, request.stepId,
-    ...(request.tools ?? []).map(spec => [spec.name, spec.inputSchema]),
-    deps.credentialBinding?.source, deps.credentialBinding?.versionId, request.maxOutputTokens, request.temperature, ...(knowledge?.text ? [knowledge.id, knowledge.hash] : [])])).digest('hex')
+  const limits = deps.modelFactory.requestLimits?.() ?? {}
+  const window = deps.modelFactory.contextWindowTokens?.()
+  const effectiveLimits = { ...limits, ...(window && Number.isFinite(window)
+    ? { contextWindowTokens: Math.min(window, limits.contextWindowTokens ?? Infinity) } : {}) }
+  const prepared = prepareModelRequest({
+    system, messages: request.messages, provider: providerName, model: configuredModelId, limits: effectiveLimits,
+    ...(specs ? { tools: specs, toolChoice: request.toolChoice ?? 'auto' } : {}),
+    ...(request.maxOutputTokens !== undefined ? { maxOutputTokens: request.maxOutputTokens } : {}),
+  })
+  type NativeToolSet = NonNullable<Parameters<typeof streamText>[0]['tools']>
+  const nativeTools: NativeToolSet | undefined = prepared.tools
+    ? Object.fromEntries(prepared.tools.map(spec => [spec.name, tool({ description: spec.description, inputSchema: jsonSchema(spec.inputSchema) })])) as unknown as NativeToolSet
+    : undefined
+  const traceMessages = serializeModelMessages(prepared.messages)
+  const limitKey = Object.keys(effectiveLimits).length
+    ? [[effectiveLimits.contextWindowTokens, effectiveLimits.maxInputCharacters, effectiveLimits.maxOutputTokens]] : []
+  const requestHash = createHash('sha256').update(JSON.stringify([prepared.fingerprint,
+    deps.modelFactory.configurationHash?.(), prepared.model, prepared.provider, request.stepId,
+    deps.credentialBinding?.source, deps.credentialBinding?.versionId, request.maxOutputTokens, request.temperature, ...limitKey, ...(knowledge?.text ? [knowledge.id, knowledge.hash] : [])])).digest('hex')
   const resumeHash = request.resumeKey ? createHash('sha256').update(JSON.stringify([system, request.resumeKey,
     deps.modelFactory.configurationHash?.(), configuredModelId, providerName,
-    deps.credentialBinding?.source, deps.credentialBinding?.versionId, request.maxOutputTokens, request.temperature, ...(knowledge?.text ? [knowledge.id, knowledge.hash] : [])])).digest('hex') : requestHash
+    deps.credentialBinding?.source, deps.credentialBinding?.versionId, request.maxOutputTokens, request.temperature, ...limitKey, ...(knowledge?.text ? [knowledge.id, knowledge.hash] : [])])).digest('hex') : requestHash
   if (request.reuseCompleted && input.run && deps.llmTrace.findCompleted && request.messages.every(message =>
     typeof message.content === 'string' || message.content.every(part => part.type === 'text'))) {
     await input.control?.assertActive()
@@ -235,7 +237,6 @@ export const streamChainText = async (
     ...(deps.reasoningEffort ? { openaiCompatible: { reasoningEffort: deps.reasoningEffort } } : {}),
     ...(Object.keys(hints).length ? { [providerName]: hints } : {}),
   } : undefined
-  const composition = requestComposition(system, request.messages, request.tools)
   const maxAttempts = Math.max(1, request.maxAttempts ?? DEFAULT_STREAM_MAX_ATTEMPTS)
   const modes = wireSchema ? (deps.modelFactory.structuredOutputModes?.() ?? ['text' as const])
     .filter(mode => mode !== 'schema' || supportsNativeShape(wireSchema.jsonSchema)) : ['text' as const]
@@ -257,7 +258,7 @@ export const streamChainText = async (
     modelState: 'queued', modelCallStartedAt: startedAt.getTime(), modelObservedAt: startedAt.getTime(),
     ...queueCapacityData(deps.modelFactory),
     modelTextCharacters: 0, modelReasoningEvents: 0, modelProgressEvents: 0,
-    requestCharacters: system.length + JSON.stringify(serializeModelMessages(request.messages)).length,
+    requestCharacters: prepared.requestCharacters,
     model: configuredModelId, attempt: input.run?.attempt ?? 1,
     ...(input.control ? { deadlineAt: new Date(input.control.deadlineAt).toISOString() } : {}),
   } })
@@ -265,13 +266,15 @@ export const streamChainText = async (
   let finishReason: string | undefined
   let generationCompleted = false
   let knownUsage: { inputTokens?: number | undefined; outputTokens?: number | undefined; totalTokens?: number | undefined; reasoningTokens?: number | undefined } | undefined
-  let diagnostics: ModelCallDiagnostics = { protocolMode: mode, callAttempt: ++callAttempt,
+  let diagnostics: ModelCallDiagnostics = { protocolMode: mode, callAttempt: request.nextStepAttempt?.() ?? ++callAttempt,
     providerRequestStarted: false,
     requestHash,
     ...(request.resumeKey ? { resumeHash } : {}),
     callKind: request.kind ?? (request.purpose === 'compact' ? 'auxiliary' : 'creative'),
-    requestCharacters: system.length + JSON.stringify(serializeModelMessages(request.messages)).length,
-    requestComposition: composition,
+    requestCharacters: prepared.requestCharacters,
+    requestComposition: prepared.composition, estimatedInputTokens: prepared.estimatedInputTokens,
+    ...(request.logicalStepId ? { logicalStepId: request.logicalStepId } : {}),
+    toolProtocol: nativeTools ? 'native' : request.toolProtocol === 'envelope' ? 'envelope' : 'none',
     ...(hintOptions && 'prompt_cache_key' in hints ? { promptCacheKeySent: true } : {}),
     ...(hintOptions && deps.reasoningEffort ? { reasoningEffort: deps.reasoningEffort } : {}) }
   let phase: NonNullable<ModelCallDiagnostics['failurePhase']> = 'transport'
@@ -315,6 +318,10 @@ export const streamChainText = async (
     const credentialVersionId = route?.credentialVersionId ?? deps.credentialBinding?.versionId
     await record?.({
       callId,
+      ...(input.run.budgetDelegation
+        ? { origin: { kind: 'delegated' as const, delegation: input.run.budgetDelegation } }
+        : input.run.chainKey === 'agent.turn' ? { origin: { kind: 'session' as const } }
+        : input.run.callerContext ? { origin: { kind: 'unresolved' as const } } : {}),
       promptSource: input.run.promptSource ?? 'system',
       ...(restricted ? { visibility: 'platform_restricted' as const, ...(knowledge?.id ? { knowledgeContextSnapshotId: knowledge.id } : {}) } : {}),
       accountId: input.accountId,
@@ -338,8 +345,8 @@ export const streamChainText = async (
       ...(usage.outputTokens !== undefined ? { outputTokens: usage.outputTokens } : {}),
       providerName,
       purpose: request.purpose,
-      requestMessages: serializeModelMessages(request.messages),
-      requestSystem: system,
+      requestMessages: traceMessages,
+      requestSystem: prepared.system,
       responseText: text,
       runId: chainRunId(input),
       startedAt,
@@ -349,7 +356,7 @@ export const streamChainText = async (
     })
   }
   try {
-    const requestBudget = modelRequestBudget(system + JSON.stringify(serializeModelMessages(request.messages)), deps.modelFactory.requestLimits?.(), request.maxOutputTokens)
+    const requestBudget = prepared.budget()
     diagnostics = { ...diagnostics, ...requestBudget }
     phase = 'persist'
     await retryModelResultSave(() => recordCall({ pending: true, finishReason: 'pending' }), input.control?.signal)
@@ -363,6 +370,8 @@ export const streamChainText = async (
       ...(deps.modelFactory.concurrencySlots ? { slots: deps.modelFactory.concurrencySlots() } : {}),
     })
     diagnostics.queueWaitMs = capacity.waitMs
+    if (capacity.activeAtAdmission) diagnostics.activeAtAdmission = capacity.activeAtAdmission
+    if (capacity.admissionCapacity) diagnostics.admissionCapacity = capacity.admissionCapacity
     const admissionSignal = AbortSignal.any([...(input.control ? [input.control.signal] : []), ...(capacity.signal ? [capacity.signal] : [])])
     if (input.control) await withAbort(input.control.assertActive(), admissionSignal)
     phase = 'transport'
@@ -394,7 +403,7 @@ export const streamChainText = async (
       ...(wireSchema ? { output: { ...Output.text(), responseFormat: mode === 'schema'
         ? Output.object({ schema: wireSchema }).responseFormat
         : Promise.resolve(mode === 'json' ? { type: 'json' as const } : { type: 'text' as const }) } } : {}),
-      ...(nativeTools ? { tools: nativeTools, toolChoice: request.toolChoice ?? 'auto' } : {}),
+      ...(nativeTools ? { tools: nativeTools, toolChoice: prepared.toolChoice! } : {}),
       onChunk: ({ chunk }) => {
         callControl?.activity(chunk)
         if (callControl) request.onProgress?.(callControl.progress())
@@ -404,11 +413,11 @@ export const streamChainText = async (
         finishReason = event.finishReason
         diagnostics = { ...diagnostics, ...modelResponseDiagnostics(event.response, event.rawFinishReason), ...promptCacheDiagnostics(event.usage) }
       },
-      messages: request.messages,
+      messages: prepared.messages,
       onError: ({ error }) => {
         streamError = error
       },
-      system,
+      system: prepared.system,
       timeout: callControl.totalMs,
     })
     const [usage, completedReason, response, nativeToolCalls] = await withAbort((async () => {

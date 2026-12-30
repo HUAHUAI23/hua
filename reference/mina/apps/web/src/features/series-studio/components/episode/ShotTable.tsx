@@ -9,7 +9,7 @@ import { cn } from '@mina/ui/lib/utils'
 import { useMessages } from '../../../../app/i18n-provider'
 import { unreadContinuationText } from '../../domain/continuation-text'
 import type { ShotRow, ShotRowState } from '../../domain/storyboard-join'
-import { createWorkflowRun } from '../../../workflow-canvas/api/workflow-queries'
+import { runCanvasNode } from '../../../workflow-canvas/api/workflow-queries'
 import { useCanvasStore } from '../../../workflow-canvas/store/canvas-store'
 
 interface ShotTableProps {
@@ -79,7 +79,7 @@ export function ShotTable({
 }: ShotTableProps) {
   const m = useMessages()
   const workflowId = useCanvasStore((state) => state.workflowId)
-  const rerun = useMutation({ mutationFn: (selectedNodeId: string) => createWorkflowRun(workflowId, { selectedNodeId }) })
+  const rerun = useMutation({ mutationFn: (selectedNodeId: string) => runCanvasNode(workflowId, selectedNodeId) })
   const [checkedIds, setCheckedIds] = useState<string[]>([])
   const editable = Boolean(onDelete && onInsertAfter)
   // A row is addressable only through its stable id, and the document changes

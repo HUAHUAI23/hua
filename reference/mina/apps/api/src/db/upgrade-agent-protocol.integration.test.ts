@@ -64,9 +64,12 @@ describe.skipIf(!databaseUrl)('agent protocol upgrade', () => {
     expect(await store.loadProtocol(['u:c'], '2026-11-20')).toEqual([
       { routeId: 'u:c', model: 'm', protocol: 'envelope', steps: 3, asked: 1, completed: 1, declined: 0, repaired: 1, problems: 0 },
     ])
-    const loaded = new ModelCapabilityRegistry(store)
+    const loaded = new ModelCapabilityRegistry(store, { now: () => Date.parse('2026-11-26T12:00:00Z') })
     await loaded.preload(['u:c'])
-    expect(loaded.list('u:c')[0]?.protocol?.envelope?.steps).toBeGreaterThanOrEqual(0)
+    expect(loaded.list('u:c')[0]?.protocol?.envelope?.steps).toBe(3)
+    const expired = new ModelCapabilityRegistry(store, { now: () => Date.parse('2026-12-03T12:00:00Z') })
+    await expired.preload(['u:c'])
+    expect(expired.list('u:c')[0]?.protocol?.envelope).toBeUndefined()
 
     // Learning again from scratch clears the counters too.
     await registry.forget('u:c')

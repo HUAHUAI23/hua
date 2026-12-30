@@ -115,7 +115,7 @@ export class TakesRepository {
    * replaced on its own. The agent and the person decide what stays.
    */
   async draft(scope: EditingScope, nodes: TakeNode[]): Promise<Edit> {
-    const { items } = await this.list(scope, nodes, { limit: 120, currentOnly: true })
+    const { items } = await this.list(scope, nodes, { limit: 1024, currentOnly: true })
     const order = new Map(nodes.map(node => [node.shotId, node.order]))
     const observed = await this.observations(scope, items.map(take => take.mediaObjectId)).catch(() => new Map<string, MediaObservation>())
     const used = new Set<string>()

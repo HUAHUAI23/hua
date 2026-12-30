@@ -59,3 +59,18 @@ test('asset recovery persists the same plan and stored model responses and check
   expect(recovered.items[0]!.generatedText).toBe('saved-model-response')
   expect(repository.plansForTest).toHaveLength(1)
 })
+
+test('a standalone edit or supplementary plan never displaces an unfinished batch', async () => {
+  const service = new AgentPlansService(new FakeAgentPlansRepository())
+  const scope = { accountId: 'account_test', workflowId: 'workflow_test', chainKey: 'assets.extract' as const }
+  for (const purpose of ['batch', 'edit', 'supplement'] as const) {
+    const item = { key: purpose, title: purpose, status: 'failed' as const, nodes: [], edges: [],
+      identity: { kind: 'asset_variant' as const, variantId: 'v1', ...(purpose === 'supplement' ? { renderKey: 'profile' } : {}) },
+      report: { adjustments: purpose === 'edit' ? [{ code: 'image_planned' as const, params: { reason: 'explicit_edit' } }] : [], blockedRefs: [], issues: [] } }
+    await service.createCompiledPlan({ ...scope, assistantRunId: purpose, sourceText: purpose, status: 'failed',
+      graph: { imagePurpose: purpose, items: [item] }, items: [{ item, sourceText: purpose }] })
+  }
+  for (const imagePurpose of ['batch', 'edit', 'supplement'] as const) {
+    expect((await service.findLatestPlan({ ...scope, imagePurpose }))?.assistantRunId).toBe(imagePurpose)
+  }
+})

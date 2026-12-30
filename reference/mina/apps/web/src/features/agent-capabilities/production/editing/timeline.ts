@@ -88,6 +88,9 @@ export function resolveField(edit: Edit, conflict: EditConflict, incoming: boole
       next.clips.sort((a, b) => (order.get(a.id) ?? Infinity) - (order.get(b.id) ?? Infinity))
     } else if (conflict.field === 'mode' && (value === 'free' || value === 'storyboard')) next.mode = value
     else if (conflict.field === 'notes') { if (typeof value === 'string') next.notes = value; else delete next.notes }
+  } else if (conflict.field === 'audioRegions') {
+    const regions = (next.audioRegions ?? []).filter(region => region.id !== conflict.clipId)
+    next.audioRegions = value ? [...regions,value as NonNullable<Edit['audioRegions']>[number]] : regions
   } else if (conflict.field === 'clip') {
     const index = next.clips.findIndex(clip => clip.id === conflict.clipId)
     if (index >= 0) next.clips.splice(index, 1)

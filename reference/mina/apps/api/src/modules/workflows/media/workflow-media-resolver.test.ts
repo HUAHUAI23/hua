@@ -24,6 +24,27 @@ describe('current media of a source in the same run', () => {
       source: { type: 'workflow_run_output', workflowRunId: 'run_1', nodeId: 'base', taskId: 'task_base' } })
   })
 
+  test('A08/A09: only the last-frame slot follows a new version of the same input', async () => {
+    const seen: string[] = []
+    const resolver = new WorkflowMediaResolver({} as MediaObjectService, {
+      getTaskOutputForAccount: async (_account: string, id: string) => { seen.push(id); return output },
+    } as unknown as TasksService)
+    const source = { ...base, data: { ...base.data, mediaView: { taskId: 'approved' } } } as WorkflowCanvasNode
+    const node = structuredClone(derived)
+    if (node.data.nodeType !== 'image_generation') throw new Error()
+    node.data.mediaSlots!.inputImages!.push({ slot: 'inputImages', id: 'second', order: 1, required: true,
+      source: { type: 'node_output', resolve: 'current_media', nodeId: base.id,
+        selector: { resourceKind: 'image', role: 'last_frame', index: 0 } } })
+    const read = (deferredSources: string[]) => resolver.resolveNodeMedia({ edges: [], node, getSourceNode: async () => source,
+      getLatestSucceededTaskId: async () => 'latest', getSourceNodeState: async () => undefined,
+      run: { accountId: 'acct', id: 'r', runMode: 'flow_group', workflowId: 'w', deferredSources } })
+    await read([base.id])
+    expect(seen).toEqual(['approved', 'latest'])
+    seen.length = 0
+    await read([])
+    expect(seen).toEqual(['approved', 'approved'])
+  })
+
   test('without output in this run the pinned current media is still required', async () => {
     await expect(resolve(undefined)).rejects.toThrow('Source node has no current MediaView output.')
     await expect(resolve({ status: 'running' })).rejects.toThrow('Source node has no current MediaView output.')

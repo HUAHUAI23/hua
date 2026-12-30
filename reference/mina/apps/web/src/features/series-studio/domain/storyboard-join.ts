@@ -125,7 +125,7 @@ export interface StoryboardJoinInput {
   /** The current style digest, when loaded (undefined digest = no style). */
   style?: string | undefined
   /** The compiler's binding rule over the full assets, when loaded. */
-  bindingChanged?: ReferenceBindingJudge | undefined
+  bindingChanged?: (ref: string, media: string, shotId: string) => ReturnType<ReferenceBindingJudge>
   /** Whether shot continuity is on for this canvas, when loaded (docs/design/agent-plaza/36). */
   continuity?: boolean | undefined
 }
@@ -213,7 +213,7 @@ export const joinStoryboardShots = (input: StoryboardJoinInput): StoryboardJoinR
     const candidateNodeIds = shot.shotId ? candidatesByShotId.get(shot.shotId) : undefined
     const outdated = boundNode?.data.nodeType === 'video_generation'
       ? shotCompileStaleness(boundNode.data.config.planItemRef?.compileInputs, { shot,
-          ...(input.assets ? { assets: input.assets } : {}), ...(input.bindingChanged ? { bindingChanged: input.bindingChanged } : {}),
+          ...(input.assets ? { assets: input.assets } : {}), ...(input.bindingChanged ? { bindingChanged: (ref, media) => input.bindingChanged!(ref, media, shot.shotId ?? '') } : {}),
           ...('style' in input ? { style: input.style } : {}),
           ...(input.continuity !== undefined ? { continuity: input.continuity } : {}),
           ...(boundNode.data.config.planItemRef?.compileInputs?.continues ? { continuationLinked: readsLastFrameOf(boundNode, bindings.get(boundNode.data.config.planItemRef.compileInputs.continues)?.video) } : {}) }) : []

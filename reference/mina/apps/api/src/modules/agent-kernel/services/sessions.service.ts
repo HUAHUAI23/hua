@@ -1,6 +1,6 @@
 import {
-  AGENT_SESSION_RECENT_SETTLED,
-  type AgentArtifactSummary, type AgentCard, type AgentGatePage, type AgentJob, type AgentJobPage, type AgentSession, type AgentSessionRecordsQuery,
+  AGENT_SESSION_RECENT_SETTLED, AgentDeliverySchema,
+  type AgentControlVersion, type AgentArtifactSummary, type AgentCard, type AgentGatePage, type AgentJob, type AgentJobPage, type AgentSession, type AgentSessionRecordsQuery,
   type AgentSessionSummary, type CreateAgentSession, type ListAgentSessionsQuery, type ResolveAgentUnknown, type SendAgentMessage, type UpdateAgentSession,
 } from '@mina/contracts/modules/agent-kernel'
 import type { MinaLocale } from '@mina/i18n'
@@ -12,15 +12,18 @@ import type { Dispatcher } from './dispatcher'
 import { gateFromRecord } from './gates.service'
 import { clampText } from '../domain/tokens'
 import type { JobsService } from './jobs.service'
-import { addressOf, newId, nowIso, recordObjectiveMetrics, refOf, type KernelDeps } from './kernel-deps'
+import { controlVersion, openObjective, sameControl, sessionCommand } from '../domain/authority'
+import { addressOf, newId, nowIso, refOf, type KernelDeps } from './kernel-deps'
 import type { WakeService } from './wake.service'
 
+const changed = () => new HttpError(409, 'AGENT_CONTROL_CHANGED', { fallbackMessage: 'This task or its permissions changed. Refresh the session.' })
 const notFound = () => new HttpError(404, 'AGENT_SESSION_NOT_FOUND', { fallbackMessage: 'This session does not exist.', messageKey: 'api_error_agent_session_not_found' })
 const unknownAgent = (key: string) => new HttpError(404, 'AGENT_NOT_FOUND', { fallbackMessage: `Agent is not available: ${key}.`, messageKey: 'api_error_agent_not_found', params: { agentKey: key } })
 const unknownCallNotFound = () => new HttpError(404, 'AGENT_UNKNOWN_OUTCOME_NOT_FOUND', { fallbackMessage: 'This unknown tool result no longer exists.' })
 const unknownCallSettled = () => new HttpError(409, 'AGENT_UNKNOWN_OUTCOME_SETTLED', { fallbackMessage: 'This unknown tool result was already reconciled.' })
 const jobFromRecord = (job: JobRecord): AgentJob => ({
-  id: job.id, sessionId: job.sessionId, tool: job.tool, title: job.title, status: job.status,
+  id: job.id, sessionId: job.sessionId, callId: job.callId, tool: job.tool, title: job.title, status: job.status,
+  ...(job.result?.suggestion ? { suggestion: job.result.suggestion } : {}),
   progress: { done: job.settledTargets - job.failedTargets, failed: job.failedTargets, total: job.totalTargets },
   // The page shows the opening of the result (the contract's 2,000 characters); the agent reads all of it.
   ...(job.result?.summary ? { summary: clampText(job.result.summary, 1_960) } : {}), ...(job.result?.artifacts?.length ? { artifacts: job.result.artifacts } : {}),
@@ -99,7 +102,7 @@ export class SessionsService {
 
   async create(actor: { accountId: string; userId: string }, input: CreateAgentSession, locale: MinaLocale): Promise<{ session: AgentSession; messageId?: string }> {
     const agent = this.deps.catalog.get(input.agentKey)
-    if (!agent) throw unknownAgent(input.agentKey)
+    if (!agent || !this.deps.catalog.list().some(item => item.manifest.key === input.agentKey)) throw unknownAgent(input.agentKey)
     const model = input.model ?? agent.manifest.defaults.model
     const { threadId } = await this.deps.runner.createConversation({ ...actor, ...(model ? { model } : {}) })
     const record = await this.deps.repository.createSession({
@@ -134,19 +137,28 @@ export class SessionsService {
     return { items, ...(page.nextCursor ? { nextCursor: page.nextCursor } : {}) }
   }
 
+  /** Workspace endpoints need authorization and open reviews, not a dashboard refresh. */
+  async workspaceScope(accountId: string, sessionId: string, includeReviews: boolean) {
+    const session = await this.require(accountId, sessionId)
+    const gates = includeReviews ? await this.deps.repository.listOpenGates(session.id) : []
+    return { settings: session.settings ?? {}, autonomy: session.autonomy, workspaces: session.workspaces,
+      gates: gates.filter(gate => gate.kind === 'review').map(gateFromRecord) }
+  }
+
   async get(accountId: string, sessionId: string): Promise<AgentSession> {
     const session = await this.require(accountId, sessionId)
     const repository = this.deps.repository
     const agent = this.deps.catalog.get(session.agentKey)
     // Open gates and running jobs in full, settled ones only recently: a long session's history is
     // read by id or page (`gatePage`, `jobPage` below), not resent on every refresh.
-    const [openGates, settledGates, runningJobs, endedJobs, records, artifacts, objective, unknownOutcomes, modelUsage] = await Promise.all([
+    const [openGates, settledGates, runningJobs, endedJobs, records, artifacts, objective, unknownOutcomes, modelUsage, executionPlans] = await Promise.all([
       repository.listOpenGates(session.id), repository.pageGates(session.id, { settled: true, limit: AGENT_SESSION_RECENT_SETTLED }),
       repository.listRunningJobs(session.id), repository.pageJobs(session.id, { settled: true, limit: AGENT_SESSION_RECENT_SETTLED }),
       repository.countRecords(session.id), agent ? this.artifacts(session, agent) : Promise.resolve([]),
       session.activeObjectiveId ? repository.findObjective(session.activeObjectiveId) : repository.findOpenObjective(session.id),
       repository.listUnknownToolCalls(session.id),
       this.deps.modelBudget?.unknownUsage?.(session.id) ?? Promise.resolve({ count: 0, reservedCredits: 0, unpricedCount: 0 }),
+      repository.execution?.recent(session.id, session.userId) ?? [],
     ])
     const usage = objective ? await this.deps.modelBudget?.objectiveUsage?.(objective.id).catch(() => undefined) : undefined
     const gates = [...openGates.slice(-LIVE_RECORD_LIMIT), ...settledGates].sort(byGateTime)
@@ -167,11 +179,16 @@ export class SessionsService {
       })),
       modelUsage: { unknownCalls: modelUsage.count, reservedCredits: modelUsage.reservedCredits, unpricedCalls: modelUsage.unpricedCount },
     } : undefined
+    const delivery = AgentDeliverySchema.safeParse(objective?.stopDetail?.delivery)
+    const needs = objective?.stopDetail?.needs
     return {
       ...summaryOf(projected, { openGates: openGates.length, activeJobs: runningJobs.length }),
-      settings: session.settings ?? {},
+      revision: session.revision, control: controlVersion(session, objective), executionPlans, settings: session.settings ?? {},
+      ...(agent ? { toolPolicy: this.dispatcher.policy(agent, session) } : {}),
       ...(objective ? { objective: {
         ...objectivePayload(objective, waitingFor)!,
+        ...(objective.status === 'completed' && delivery.success ? { delivery: delivery.data } : {}),
+        ...(objective.status === 'blocked' && Array.isArray(needs) ? { needs: needs.filter(value => typeof value === 'string').slice(0, 20) } : {}),
         ...(typeof objective.stopDetail?.code === 'string' ? { stopDetail: { code: objective.stopDetail.code.slice(0, 120) } } : {}),
         // The one retry after a passing provider fault happens when the session is next checked.
         ...(objective.stopReason === 'provider_retry' && objective.status === 'active' && session.checkAt ? { retryAt: session.checkAt } : {}),
@@ -216,73 +233,148 @@ export class SessionsService {
   async update(accountId: string, sessionId: string, input: UpdateAgentSession): Promise<AgentSession> {
     const session = await this.require(accountId, sessionId)
     const repository = this.deps.repository
+    if (input.resume && (input.workGoal === null || input.mode === 'conversation' || input.paused)) {
+      throw new HttpError(422, 'AGENT_CONTROL_INVALID', { fallbackMessage: 'Cannot resume a cleared or paused task.' })
+    }
+    if (input.expected && (input.title || input.model !== undefined || input.setup)) {
+      const target = session.activeObjectiveId ? await repository.findObjective(session.activeObjectiveId) : undefined
+      if (!sameControl(input.expected, controlVersion(session, target))) throw changed()
+    }
     if (input.setup) await this.applySetup(session, Object.fromEntries(Object.entries(input.setup).filter(([pack]) => session.workspaces[pack]?.ref === undefined)))
-    const mode = input.mode ?? session.workMode
-    const enteringTask = mode === 'task' && session.workMode !== 'task'
-    const goalChanged = input.workGoal !== undefined
-    const resumed = input.resume === true || enteringTask || goalChanged
-    const paused = input.paused ?? (input.resume ? false : session.paused)
-    const shouldWake = mode === 'task' && !paused && (resumed || (input.paused === false && session.paused))
-    const budgetCredits = input.budgetCredits === undefined ? session.budgetCredits : input.budgetCredits ?? undefined
     if (input.title) await this.deps.runner.rename(addressOf(session), input.title)
     // Checked and stored with the conversation first: a model the person cannot use changes nothing here.
     if (input.model !== undefined && (input.model ?? undefined) !== session.model) await this.deps.runner.chooseModel(addressOf(session), input.model)
-    const notes: string[] = []
-    if (input.settings) notes.push(`The person changed session settings to ${JSON.stringify({ ...session.settings, ...input.settings })}. Refresh the tools and use the selected editing mode. Existing edits and media are preserved.`)
-    if (input.autonomy && input.autonomy !== session.autonomy) notes.push(`The person changed autonomy to "${input.autonomy}".`)
-    if (input.budgetCredits !== undefined && (input.budgetCredits ?? undefined) !== session.budgetCredits) {
-      notes.push(input.budgetCredits === null ? 'The person removed the task credit ceiling; the selected autonomy and standing approvals still apply.' : `The person set the budget to ${input.budgetCredits} credits.`)
-    }
-    if (input.brief) notes.push('The person edited the brief; the brief in the state is the one they want.')
-    if (enteringTask) notes.push('The person started task mode. Continue the stated goal until it is complete, blocked, or waiting for the person.')
-    if (input.mode === 'conversation' && session.workMode === 'task') notes.push('The person switched this session back to conversation mode.')
-    if (goalChanged) notes.push(input.workGoal ? 'The person corrected the task goal. Re-evaluate the next useful action.' : 'The person cleared the task goal.')
-    if (input.resume === true) notes.push('The person explicitly resumed the task. Continue from the durable state.')
-    if (input.paused === true && !session.paused) notes.push('The person paused the session.')
-    const revoked = input.revokeGrants?.filter(tool => session.granted.includes(tool)) ?? []
-    if (revoked.length) notes.push(`The person withdrew the standing approval for ${revoked.join(', ')}; each spend by ${revoked.length === 1 ? 'it' : 'them'} asks first again.`)
-    const workPatch: SessionPatch = mode === 'task'
-      ? {
-          ...(resumed || input.paused !== undefined ? { workStatus: paused ? 'paused' as const : 'working' as const, workStopReason: null, noProgressCount: 0 } : {}),
-          ...(input.workGoal !== undefined ? { workGoal: input.workGoal } : {}),
+    const result = await repository.lockSession(sessionId, async (current, tx) => {
+      if (current.accountId !== accountId) throw notFound()
+      const target = current.activeObjectiveId ? await repository.findObjective(current.activeObjectiveId, tx) : undefined
+      if (input.expected && !sameControl(input.expected, controlVersion(current, target))) throw changed()
+      const command = sessionCommand(current, target, input)
+      const { active, clear, mode, paused, goal, resume, wake, budget, revoked, revoke, permissionChange } = command
+      if (resume && mode === 'task' && !goal && !active) {
+        if (target?.status === 'completed') throw new HttpError(409, 'AGENT_OBJECTIVE_COMPLETED', { fallbackMessage: 'This task is complete. Set a new goal to start another task.' })
+        if (target?.status === 'cancelled') throw new HttpError(409, 'AGENT_OBJECTIVE_CANCELLED', { fallbackMessage: 'This task was cancelled. Set a new goal to start another task.' })
+        throw new HttpError(409, 'AGENT_CONTROL_INVALID', { fallbackMessage: 'There is no task to resume. Set a goal first.' })
+      }
+      const patch: SessionPatch = {}
+      const notes: string[] = []
+      if (mode !== current.workMode) patch.workMode = mode
+      if (command.entering) notes.push('The person started task mode. Continue the stated goal until it is complete, blocked, or waiting for the person.')
+      if (command.leaving) notes.push('The person switched this session back to conversation mode.')
+      if (command.autonomy !== current.autonomy) {
+        patch.autonomy = command.autonomy
+        notes.push(`The person changed autonomy to "${command.autonomy}".`)
+      }
+      if (command.settingsChanged) {
+        patch.settings = command.settings
+        notes.push(`The person changed session settings to ${JSON.stringify(command.settings)}. Refresh the tools and use the selected editing mode. Existing edits and media are preserved.`)
+      }
+      if (budget !== current.budgetCredits) {
+        patch.budgetCredits = budget ?? null
+        notes.push(budget === undefined ? 'The person removed the task credit ceiling; the selected autonomy and standing approvals still apply.' : `The person set the budget to ${budget} credits.`)
+      }
+      if (input.model !== undefined && (input.model ?? undefined) !== current.model) patch.model = input.model
+      if (input.brief || input.confirmBrief?.length) {
+        const brief = input.brief ?? current.brief
+        if (input.confirmBrief?.some(confirm => !current.brief.items.some(item => item.label === confirm.label && item.value === confirm.value))) throw changed()
+        const at = nowIso(this.deps)
+        patch.brief = { assumptions: brief.assumptions, items: brief.items.map(({ label, value }) => {
+          const original = current.brief.items.find(item => item.label === label && item.value === value)
+          // Saving another row is not a decision on every unchanged inference.
+          if (original && (original.confirmedBy || !input.confirmBrief?.some(item => item.label === label && item.value === value))) return original
+          return { label, value, from: 'person' as const, author: original?.author ?? 'person' as const,
+            ...(original?.quoteSource ? { quoteSource: original.quoteSource, quote: original.quote } : {}),
+            confirmedBy: { userId: current.userId, at } }
+        }) }
+        notes.push('The person edited the brief; the brief in the state is the one they want.')
+      }
+      if (revoked.length) {
+        patch.granted = current.granted.filter(tool => !revoked.includes(tool))
+        notes.push(`The person withdrew the standing approval for ${revoked.join(', ')}. Each spend asks first again.`)
+      }
+      if (command.bumpPermission) patch.permissionRevision = current.permissionRevision + 1
+      if (paused !== current.paused) patch.paused = paused
+      if (revoke || permissionChange) {
+        await this.revoke(current, tx, !permissionChange || Boolean(clear || goal || command.leaving))
+        if (revoke) {
+          // Record the wake in the same transaction. The scheduler can recover it
+          // if this process stops between commit and queueing the new turn.
+          patch.wakePending = wake
+          patch.pendingUserTurn = null
+          if (current.activeRun && (!active || clear || paused || current.activeRun.runId.startsWith('pending:'))) {
+            patch.activeRun = current.activeRun.runId.startsWith('pending:') ? null : { ...current.activeRun, interruptedBy: newId('control') }
+          }
         }
-      : { workStatus: 'idle', workStopReason: null, noProgressCount: 0, ...(input.workGoal !== undefined ? { workGoal: input.workGoal } : {}) }
-    await repository.updateSession(session.id, {
-      ...(input.mode ? { workMode: input.mode } : {}),
-      ...(input.autonomy ? { autonomy: input.autonomy } : {}),
-      ...(input.settings ? { settings: { ...session.settings, ...input.settings } } : {}),
-      ...(input.budgetCredits !== undefined ? { budgetCredits: input.budgetCredits } : {}),
-      ...(input.model !== undefined ? { model: input.model } : {}),
-      ...(input.brief ? { brief: { ...input.brief, items: input.brief.items.map(item => ({ ...item, from: 'person' as const })) } } : {}),
-      ...(revoked.length ? { granted: session.granted.filter(tool => !revoked.includes(tool)) } : {}),
-      ...(input.paused !== undefined || input.resume ? { paused } : {}),
-      ...(shouldWake ? { turnSteps: 0 } : {}),
-      ...workPatch,
+      }
+      if (clear) {
+        if (active) await repository.updateObjective(active.id, { status: 'cancelled', nextWakeAt: null,
+          stopReason: command.leaving ? 'conversation_mode' : 'goal_cleared', controlRevision: active.controlRevision + 1 }, tx)
+        Object.assign(patch, { activeObjectiveId: null, workGoal: null, workStatus: 'idle', workStopReason: null, noProgressCount: 0 })
+        if (input.workGoal === null) notes.push('The person cleared the task goal. Do not continue it.')
+      } else {
+        if (mode === 'conversation' && input.workGoal) patch.workGoal = input.workGoal
+        const objective = goal ? await repository.ensureObjective({ sessionId, accountId, goal,
+          ...(budget !== undefined ? { budgetCredits: budget } : {}) }, tx) : active
+        if (goal && objective) {
+          patch.workGoal = goal
+          patch.activeObjectiveId = objective.id
+          await repository.appendItems(current,[{kind:'notice',refId:'goal:'+objective.id+':'+objective.revision,
+            payload:{text:'Current goal v'+objective.revision+': '+goal,objectiveId:objective.id,
+              revision:objective.revision,goal,previousGoal:active?.goal,by:'person'}}],tx)
+          notes.push('The person set the task goal. Re-evaluate the next useful action.')
+        }
+        if (objective && (goal || resume || command.pause || budget !== current.budgetCredits)) {
+          await repository.updateObjective(objective.id, {
+            ...(budget !== current.budgetCredits ? { budgetCredits: budget ?? null } : {}),
+            ...(goal || resume || command.pause ? {
+              status: paused ? 'paused' as const : 'active' as const, stopReason: paused ? 'user_paused' : null,
+              stopDetail: null, nextWakeAt: null, noProgressCount: 0,
+              // ensureObjective already changes both revisions for a correction.
+              ...(!goal ? { controlRevision: objective.controlRevision + 1 } : {}),
+            } : {}),
+          }, tx)
+          if (resume || goal) await repository.incrementObjectiveMetrics(objective.id, {
+            ...(resume ? { resumeCount: 1 } : {}), ...(goal && active ? { userCorrectionCount: 1 } : {}),
+          }, tx)
+        } else if (target?.status === 'failed' && budget !== current.budgetCredits) {
+          // The person can change the ceiling before retrying. Keep both limits
+          // in sync without reopening the goal or changing its accounting.
+          await repository.updateObjective(target.id, { budgetCredits: budget ?? null }, tx)
+        }
+        if (goal || resume || command.pause) Object.assign(patch, {
+          workStatus: paused ? 'paused' : mode === 'task' ? 'working' : 'idle', workStopReason: paused ? 'user_paused' : null, noProgressCount: 0,
+        })
+        if (command.pause) notes.push('The person paused the session.')
+        if (wake) {
+          patch.turnSteps = 0
+          patch.lastRunFailed = false
+          if (current.status === 'failed') patch.status = 'idle'
+        }
+      }
+      if (notes.length) await repository.appendItems(current, [{ kind: 'notice', payload: { text: notes.join(' ') } }], tx)
+      if (wake) {
+        const code = active?.status === 'failed' ? active.stopDetail?.code ?? active.stopReason : undefined
+        const previous = typeof code === 'string' && /^[A-Z][A-Z0-9_]{0,119}$/.test(code) ? `The previous run failed (${code}). ` : ''
+        await repository.appendItems(current, [{ kind: 'notice', payload: {
+          text: previous + 'The person asked you to continue from the current durable state.', reason: 'person_resumed',
+        } }], tx)
+      }
+      return { value: { wake, refresh: revoke || permissionChange }, patch }
     })
-    const objective = mode === 'task' && (input.workGoal ?? session.workGoal)
-      ? await repository.ensureObjective({ sessionId: session.id, accountId: session.accountId, goal: input.workGoal ?? session.workGoal!, ...(budgetCredits !== undefined ? { budgetCredits } : {}) })
-      : session.activeObjectiveId ? await repository.findObjective(session.activeObjectiveId) : undefined
-    if (objective) {
-      if (input.budgetCredits !== undefined) await repository.updateObjective(objective.id, { budgetCredits: input.budgetCredits })
-      if (mode !== 'task') await repository.updateObjective(objective.id, { status: 'cancelled', stopReason: 'conversation_mode', nextWakeAt: null, controlRevision: objective.controlRevision + 1 })
-      else if (paused) await repository.updateObjective(objective.id, { status: 'paused', ...(input.paused ? { stopReason: 'user_paused' } : objective.stopReason ? { stopReason: objective.stopReason } : {}), nextWakeAt: null, controlRevision: objective.controlRevision + 1 })
-      else if (resumed || shouldWake || input.paused === false) await repository.updateObjective(objective.id, { status: 'active', stopReason: null, nextWakeAt: null, controlRevision: objective.controlRevision + 1, noProgressCount: 0 })
-    }
-    // ensureObjective may create or revise the active row and updates the session projection in
-    // the repository. Use the returned objective explicitly so a correction is attributed to the
-    // new objective even when this method started with a stale session snapshot.
-    const metricsSession = objective ? { ...session, activeObjectiveId: objective.id } : session
-    if (objective && input.resume === true) await recordObjectiveMetrics(this.deps, metricsSession, { resumeCount: 1 })
-    if (objective && goalChanged) await recordObjectiveMetrics(this.deps, metricsSession, { userCorrectionCount: 1 })
-    if (notes.length) await repository.appendItems(session, [{ kind: 'notice', payload: { text: notes.join(' ') } }])
-    if (shouldWake) {
-      await repository.appendItems(session, [{ kind: 'notice', payload: { text: 'The person asked you to continue the task from the current durable state.', reason: 'person_resumed' } }])
-      await this.wake.wake(session.id, [], `task-resume:${Date.now()}`)
-    } else if (input.paused === false && session.paused) {
-      await repository.appendItems(session, [{ kind: 'notice', payload: { text: 'The person resumed the session. Continue from the current state.', reason: 'person_resumed' } }])
-      await this.wake.wake(session.id, [], `resume:${Date.now()}`)
-    } else await this.wake.release(session.id)
+    if (!result) throw notFound()
+    if (result.value.wake) await this.wake.wake(sessionId, [], `resume:${result.session.revision}`, { onlyIfPending: true })
+    else if (result.value.refresh) await this.wake.release(sessionId)
+    else this.deps.transcript.signal(addressOf(result.session), 'session')
     return this.get(accountId, sessionId)
+  }
+
+  private async revoke(session: SessionRecord, tx: import('../../../db/client').MinaDbTransaction, all: boolean) {
+    const repository = this.deps.repository
+    await repository.execution?.revoke(session.id, new Date(nowIso(this.deps)), tx)
+    for (const gate of await repository.listOpenGates(session.id, tx)) {
+      if (all || gate.kind === 'approval') await repository.resolveGate(gate.id, {
+        status: 'superseded', userId: session.userId, timestamp: nowIso(this.deps), resolution: {},
+      }, tx)
+    }
   }
 
   /** A pack's view of its workspace in this session, for that pack's panels. */
@@ -295,25 +387,33 @@ export class SessionsService {
   }
 
   /** Stops the reasoning segment running now and, when asked, the background work with it. */
-  async stop(accountId: string, sessionId: string, input: { cancelJobs: boolean }): Promise<AgentSession> {
-    const session = await this.require(accountId, sessionId)
-    // Fence automatic continuation before cancelling: a late settle or job event must not
-    // start the task again after the person stopped it.
-    if (session.workMode === 'task') await this.deps.repository.updateSession(session.id, {
-      paused: true, workStatus: 'paused', workStopReason: 'user_stopped', wakePending: false,
+  async stop(accountId: string, sessionId: string, input: { cancelJobs: boolean; expected?: AgentControlVersion | undefined }): Promise<AgentSession> {
+    const repository = this.deps.repository
+    const locked = await repository.lockSession(sessionId, async (session, tx) => {
+      if (session.accountId !== accountId) throw notFound()
+      const current = session.activeObjectiveId ? await repository.findObjective(session.activeObjectiveId, tx) : undefined
+      if (input.expected && !sameControl(input.expected, controlVersion(session, current))) throw changed()
+      const objective = openObjective(current)
+      if (objective) await repository.updateObjective(objective.id, { status: 'paused', stopReason: 'user_stopped',
+        nextWakeAt: null, controlRevision: objective.controlRevision + 1 }, tx)
+      await this.revoke(session, tx, true)
+      if (input.cancelJobs) await repository.execution?.requestCancellation(session.id, tx)
+      return { value: session, patch: {
+        paused: true, wakePending: false, pendingUserTurn: null, activeRun: null, checkAt: null,
+        ...(objective ? { workStatus: 'paused' as const, workStopReason: 'user_stopped' }
+          : { permissionRevision: session.permissionRevision + 1 }),
+      } }
     })
-    if (session.activeObjectiveId) {
-      const objective = await this.deps.repository.findObjective(session.activeObjectiveId)
-      if (objective && !['completed', 'cancelled'].includes(objective.status)) await this.deps.repository.updateObjective(objective.id, { status: 'paused', stopReason: 'user_stopped', nextWakeAt: null, controlRevision: objective.controlRevision + 1 })
-    }
+    if (!locked) throw notFound()
+    const session = locked.value
     if (session.activeRun?.messageId) await this.deps.runner.cancel(addressOf(session), session.activeRun.messageId)
       .catch(error => this.deps.logger?.warn({ error, sessionId }, 'Agent segment cancel failed.'))
     if (input.cancelJobs) {
       const cancelled = await this.jobs.cancelRunning(session)
       if (cancelled) await this.deps.repository.appendItems(session, [{ kind: 'notice', payload: {
-        text: `The person stopped the session and cancelled ${cancelled} background job${cancelled === 1 ? '' : 's'}. Do not restart them unless asked.` } }])
+        text: `The person stopped the session and requested cancellation of ${cancelled} background job${cancelled === 1 ? '' : 's'}. Do not restart them unless asked.` } }])
     }
-    await this.wake.release(session.id, false)
+    await this.wake.release(session.id)
     return this.get(accountId, sessionId)
   }
 
@@ -322,7 +422,8 @@ export class SessionsService {
     const session = await this.require(accountId, sessionId)
     const call = await this.deps.repository.findToolCall(session.id, callId)
     if (!call) throw unknownCallNotFound()
-    if (call.status !== 'unknown_outcome') throw unknownCallSettled()
+    if (session.userId !== userId) throw notFound()
+    if (call.status !== 'unknown_outcome' || call.planId) throw unknownCallSettled()
     const succeeded = input.outcome === 'succeeded'
     const note = input.note?.trim()
     const payload = {
@@ -342,10 +443,24 @@ export class SessionsService {
   }
 
   async remove(accountId: string, sessionId: string): Promise<void> {
-    const session = await this.require(accountId, sessionId)
+    const repository = this.deps.repository
+    const locked = await repository.lockSession(sessionId, async (current, tx) => {
+      if (current.accountId !== accountId) throw notFound()
+      const goal = current.activeObjectiveId ? await repository.findObjective(current.activeObjectiveId, tx) : undefined
+      if (goal && openObjective(goal)) await repository.updateObjective(goal.id, {
+        status: 'cancelled', stopReason: 'session_deleted', controlRevision: goal.controlRevision + 1, nextWakeAt: null,
+      }, tx)
+      await this.revoke(current, tx, true)
+      await repository.execution?.requestCancellation(current.id, tx)
+      await repository.updateSession(current.id, { paused: true, wakePending: false, permissionRevision: current.permissionRevision + 1,
+        activeRun: null, pendingUserTurn: null, checkAt: null }, tx)
+      await repository.softDeleteSession(accountId, sessionId, nowIso(this.deps), tx)
+      return { value: current }
+    })
+    if (!locked) throw notFound()
+    const session = locked.value
     if (session.activeRun?.messageId) await this.deps.runner.cancel(addressOf(session), session.activeRun.messageId).catch(() => undefined)
     await this.jobs.cancelRunning(session)
-    await this.deps.repository.softDeleteSession(accountId, sessionId, nowIso(this.deps))
   }
 
   private async artifacts(session: SessionRecord, agent: ResolvedAgent): Promise<AgentArtifactSummary[]> {

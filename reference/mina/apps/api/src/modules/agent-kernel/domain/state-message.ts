@@ -1,6 +1,6 @@
 import { estimateTokens } from './tokens'
 import type { ActionHistory } from './progress'
-import type { AgentAutonomy, AgentBrief, AgentFocus, AgentPlanItem, AgentWorkMode, AgentWorkStatus } from '@mina/contracts/modules/agent-kernel'
+import type { AgentToolPolicy, AgentAutonomy, AgentBrief, AgentFocus, AgentPlanItem, AgentWorkMode, AgentWorkStatus } from '@mina/contracts/modules/agent-kernel'
 
 /**
  * The last message of every step (docs/design/agent-plaza/02 §7): everything that changes from
@@ -13,6 +13,7 @@ export interface StateInput {
   workGoal?: string | undefined
   noProgressCount: number
   autonomy: AgentAutonomy
+  toolPolicy?: readonly AgentToolPolicy[]
   paused: boolean
   budget: { limit?: number | undefined; spent: number; reserved: number }
   granted: readonly string[]
@@ -32,22 +33,37 @@ export interface StateInput {
 
 const autonomyLine: Record<AgentAutonomy, string> = {
   auto: 'auto — the person reviews only the final result; authorized spending runs without asking; an optional platform-credit ceiling still applies',
-  checkpoint: 'checkpoint — spending asks the person first; drafts do not',
-  step: 'step — the person reviews every draft artifact and approves every spend',
+  checkpoint: 'checkpoint — the person reviews key outputs and approves spending unless explicitly granted',
+  step: 'step — the person reviews every declared checkpoint and approves spending unless explicitly granted',
 }
 
 const number = (value: number): string => Number.isInteger(value) ? String(value) : value.toFixed(2)
 
 const clip = (text: string, length: number): string => text.length > length ? `${text.slice(0, length - 1)}…` : text
 
+interface DecisionSubject {
+  title: string
+  reviewKey?: string | undefined
+  artifact?: { version?: number | undefined; hash?: string | undefined } | undefined
+}
+
+/** This abbreviation is for the transcript only. Authorization compares the entire artifact. */
+export const decisionTitle = ({ title, reviewKey, artifact }: DecisionSubject): string => {
+  const revision = artifact?.version !== undefined ? `v${artifact.version}` : artifact?.hash?.slice(0, 12)
+  const details = [reviewKey, revision].filter(Boolean)
+  return clip(title, 120) + (details.length ? ` [${details.join(' ')}]` : '')
+}
+
 /**
  * The person's settled answers and reviews as state lines, newest last: a question with the option
  * and words they gave, a review they passed (and whether they edited it first) or did not, with why.
  */
-export const decisionLines = (gates: ReadonlyArray<{ kind: string; status: string; payload: { title: string; options?: ReadonlyArray<{ id: string; label: string }> | undefined };
-  resolution?: { optionId?: string | undefined; text?: string | undefined; note?: string | undefined; edited?: boolean | undefined } | undefined }>, limit = 12): string[] => gates
+export const decisionLines = (gates: ReadonlyArray<{ kind: string; status: string; payload: DecisionSubject & { options?: ReadonlyArray<{ id: string; label: string }> | undefined };
+  resolution?: { optionId?: string | undefined; text?: string | undefined; note?: string | undefined; edited?: boolean | undefined; byMessage?: boolean | undefined } | undefined }>, limit = 12): string[] => gates
   .flatMap(gate => {
-    const title = clip(gate.payload.title, 120)
+    // Legacy sessions inferred a rejection or an answer from ordinary messages.
+    if (gate.resolution?.byMessage) return []
+    const title = decisionTitle(gate.payload)
     if (gate.kind === 'question' && gate.status === 'answered') {
       const option = gate.resolution?.optionId ? gate.payload.options?.find(entry => entry.id === gate.resolution!.optionId)?.label ?? gate.resolution.optionId : undefined
       const answer = [option, gate.resolution?.text].filter(Boolean).join(' — ')
@@ -62,6 +78,16 @@ export const decisionLines = (gates: ReadonlyArray<{ kind: string; status: strin
 export const renderState = (input: StateInput, budget = Infinity): string => {
   const lines: string[] = ['<state>', `work: ${input.workMode} — ${input.workStatus}${input.noProgressCount ? ` (no progress ${input.noProgressCount})` : ''}`]
   lines.push(`autonomy: ${autonomyLine[input.autonomy]}`)
+  const policy = input.toolPolicy ?? []
+  const review = policy.filter(p => p.review && (!p.mode || p.mode === 'active') && input.autonomy !== 'auto' && (input.autonomy === 'step' || p.review === 'key'))
+  const approve = policy.filter(p => p.asksBeforeSpend && (!p.mode || p.mode === 'active'))
+  if (review.length) lines.push(`review after production: ${review.map(p => p.tool).join(', ')}`)
+  if (approve.length) lines.push(`the person confirms each batch before submission: ${approve.map(p => p.tool).join(', ')}`)
+  for (const p of policy) {
+    if (!p.mode || p.mode === 'active') continue
+    const why = p.mode === 'suspended' ? 'paused by the operator' : p.mode === 'compare' ? 'read-only comparison' : 'not enabled for this account'
+    lines.push(`${p.tool}: unavailable (${why}); neither the assistant nor a workspace panel can submit new work here.`)
+  }
   if (input.paused) lines.push('paused: the person paused the session; start no new work')
   lines.push(input.budget.limit === undefined
     ? `budget: no task-specific ceiling on platform credits (personal BYOK is excluded); spent ${number(input.budget.spent)}, reserved by running work ${number(input.budget.reserved)}`
@@ -86,7 +112,7 @@ export const renderState = (input: StateInput, budget = Infinity): string => {
   }
   if (input.brief.items.length || input.brief.assumptions.length) {
     lines.push('brief:')
-    for (const item of input.brief.items) lines.push(`  ${item.label}: ${item.value}${item.from === 'person' ? item.quote ? ` — the person: "${item.quote}"` : ' — the person' : item.from === 'reference' ? ' — seen in the reference' : item.from === 'agent' ? ' — your reading' : ''}`)
+    for (const item of input.brief.items) lines.push(`  ${item.label}: ${item.value}${item.from === 'person' ? item.quote ? ` — the person: "${item.quote}"` : ' — the person' : item.from === 'reference' ? ' — seen in the reference' : item.from === 'agent' ? item.quoteSource ? ` — your reading of "${item.quote}"` : ' — your reading' : ''}`)
     for (const assumption of input.brief.assumptions) lines.push(`  assumed: ${assumption}`)
   } else lines.push('brief: not written yet')
   if (input.plan.length) {

@@ -1,14 +1,12 @@
-import { useEffect, useState, type MutableRefObject, type ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import { ArrowUp, Loader2 } from 'lucide-react'
 import { Button } from '@mina/ui/components/button'
-import { Popover, PopoverContent, PopoverTrigger } from '@mina/ui/components/popover'
 import { Textarea } from '@mina/ui/components/textarea'
 import { cn } from '@mina/ui/lib/utils'
 import { toast } from 'sonner'
 
 import { useI18n } from '../../../../app/i18n-provider'
-import { credits } from '../../../agent-plaza/domain/agent-copy'
-import type { WorkspaceAction, WorkspacePanelProps } from '../../../agent-session/domain/panel-registry'
+import type { WorkspacePanelProps } from '../../../agent-session/domain/panel-registry'
 
 export type Tone = 'done' | 'working' | 'attention' | 'failed' | 'idle'
 
@@ -72,66 +70,4 @@ export function AskAgent({ placeholder, selection, onAsk, compose, autoFocus, on
   </div>
 }
 
-/**
- * A tool the person runs themselves. What costs credits first shows the estimate and waits for a
- * confirming click; what costs nothing runs at once. The agent hears of it either way.
- */
-export function DirectAction({ action, label, icon, onEstimate, onAct, variant = 'outline', disabled, confirm, triggerRef }: {
-  action: WorkspaceAction
-  label: string
-  icon?: ReactNode
-  onEstimate: WorkspacePanelProps['onEstimate']
-  onAct: WorkspacePanelProps['onAct']
-  variant?: 'default' | 'outline' | 'ghost' | 'secondary'
-  disabled?: boolean
-  /** A warning the person confirms before anything runs, such as replacing their own edit. */
-  confirm?: string | undefined
-  /** Lets another control (a form's own run button) start this action as if it was clicked. */
-  triggerRef?: MutableRefObject<(() => void) | undefined>
-}) {
-  const { messages: m, locale } = useI18n()
-  const [open, setOpen] = useState(false)
-  const [estimate, setEstimate] = useState<{ credits?: number | undefined; refusal?: string | undefined }>()
-  const [busy, setBusy] = useState(false)
-  const run = async () => {
-    setBusy(true)
-    const result = await onAct(action)
-    setBusy(false)
-    setOpen(false)
-    if (!result) return
-    if (result.status === 'error') toast.error(result.summary)
-    else toast.success(m.agent_production_action_started({ label }))
-  }
-  const begin = async () => {
-    setBusy(true)
-    const priced = await onEstimate(action)
-    setBusy(false)
-    const next = { credits: priced.estimate?.credits, refusal: priced.refusal }
-    // Free and unremarkable: nothing to confirm.
-    if (!next.refusal && !next.credits && !confirm) { void run(); return }
-    setEstimate(next)
-    setOpen(true)
-  }
-  useEffect(() => {
-    if (!triggerRef) return
-    triggerRef.current = () => { if (!disabled && !busy && !open) void begin() }
-    return () => { triggerRef.current = undefined }
-  })
-  return <Popover open={open} onOpenChange={setOpen}>
-    <PopoverTrigger asChild>
-      <Button size="sm" variant={variant} disabled={disabled || busy} onClick={event => { event.preventDefault(); if (!open) void begin() }}>
-        {busy ? <Loader2 className="animate-spin" /> : icon}{label}
-      </Button>
-    </PopoverTrigger>
-    <PopoverContent align="end" className="grid w-72 gap-3 p-3">
-      {estimate?.refusal ? <p className="m-0 text-sm break-words text-foreground-secondary">{estimate.refusal}</p> : <>
-        {confirm ? <p className="m-0 text-sm text-foreground-secondary">{confirm}</p> : null}
-        {estimate?.credits ? <p className="m-0 text-sm text-foreground">{m.agent_gate_estimate({ amount: credits(estimate.credits, locale) })}</p> : null}
-      </>}
-      <div className="flex justify-end gap-1.5">
-        <Button size="sm" variant="ghost" onClick={() => setOpen(false)}>{m.common_cancel()}</Button>
-        {estimate?.refusal ? null : <Button size="sm" disabled={busy} onClick={() => void run()}>{busy ? <Loader2 className="animate-spin" /> : null}{m.agent_production_action_confirm()}</Button>}
-      </div>
-    </PopoverContent>
-  </Popover>
-}
+export { DirectAction } from '../../../agent-session/components/DirectAction'

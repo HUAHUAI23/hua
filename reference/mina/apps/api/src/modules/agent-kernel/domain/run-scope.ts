@@ -6,5 +6,5 @@ export const runScopeMatches = (claim: SessionRecord['activeRun'], objective: Ob
     && objective.revision === claim.objectiveRevision && objective.controlRevision === claim.controlRevision)
 
 export const automaticRunAllowed = (session: SessionRecord, objective?: ObjectiveRecord): boolean =>
-  !session.paused && (session.workMode !== 'task' || Boolean(objective && ['active', 'waiting'].includes(objective.status)
+  !session.paused && session.workStopReason !== 'generation_deferred' && (session.workMode !== 'task' || Boolean(objective && ['active', 'waiting'].includes(objective.status)
     && !['completed', 'blocked', 'stalled', 'failed', 'paused', 'reconciling'].includes(session.workStatus)))

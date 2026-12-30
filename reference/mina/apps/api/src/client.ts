@@ -1215,6 +1215,12 @@ type ClientSchema = {
   '/api/story-assets/:id/candidates': {
     $get: JsonEndpoint<{ param: { id: string } }, { items: StoryAssetImageCandidate[] }>
   }
+  '/api/story-assets/:id/candidates/:candidateId/dismiss': {
+    $post: JsonEndpoint<{ param: { id: string; candidateId: string } }, { accepted: true }>
+  }
+  '/api/story-assets/:id/candidates/:candidateId/retry': {
+    $post: JsonEndpoint<{ param: { id: string; candidateId: string } }, { accepted: true }, 202>
+  }
   '/api/story-assets/:id/candidates/:candidateId/adopt': {
     $post: JsonEndpoint<{ param: { id: string; candidateId: string } }, StoryAssetResponse>
   }

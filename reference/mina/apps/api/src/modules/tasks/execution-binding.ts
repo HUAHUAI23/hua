@@ -23,6 +23,8 @@ export interface TaskExecutionBinding {
    * connection that later carries the task must see that space (docs/design/media-review).
    */
   reviewSpace?: string
+  /** No keys or prompts. The media digest pins inputs once any deferred frame has been selected. */
+  authorization?: { workflowId: string; realPersonMode: boolean; mediaHash: string; usageHash: string; credits: number }
   /** Private fencing identity; deliberately absent from the public task JSON. */
   lease?: { token: string; status: TaskStatus }
 }

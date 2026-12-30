@@ -1,3 +1,5 @@
+import { digest } from '../../lib/content-digest'
+import { assertGenerationAuthorized, type GenerationAuthorization } from '../../lib/generation-authorization'
 import { taskIdForCreateInput } from './task-identity'
 import type {
   EstimateTaskCostInput,
@@ -38,6 +40,8 @@ import { getTaskExecutionBinding, TaskExecutionLostError, withTaskExecutionBindi
 import type { TaskMediaReview } from './task-media-review.port'
 
 interface CreateTaskInput {
+  authorization?: GenerationAuthorization
+  guardStart?(tx: import('../../db/client').MinaDbTransaction): Promise<boolean>
   accountId: string
   config: TaskConfig
   idempotencyKey?: string
@@ -79,8 +83,8 @@ const EXECUTION_MARGIN_MS = 120_000
 export interface TaskQuotaPort {
   /** Checked first; while false task creation runs exactly as it did without quotas. */
   enabled(): boolean
-  consumeTask(accountId: string, kind: 'image' | 'video'): Promise<Task['cost']['quota']>
-  refundTask(accountId: string, kind: 'image' | 'video', charge: Task['cost']['quota']): Promise<void>
+  consumeTask(accountId: string, kind: 'image' | 'video', tx?: import('../../db/client').MinaDbTransaction): Promise<Task['cost']['quota']>
+  refundTask(accountId: string, kind: 'image' | 'video', charge: Task['cost']['quota'], taskId?: string): Promise<void>
 }
 
 export const taskQuotaKind = (kind: Task['kind']): 'image' | 'video' => kind === 'video_generation' ? 'video' : 'image'
@@ -176,6 +180,9 @@ const zeroCostPricing = (
 
 export class TasksService {
   private readonly lifecycle: TaskLifecycle
+  private readonly changedRegistrations = new Set<string>()
+  private checkingRegistrations?: Promise<Task[]>
+  private preparationScanPending = false
   private readonly activeExecutions = { start: 0, poll: 0, expire: 0, prepare: 0 }
   private readonly execution: Required<Omit<TaskExecutionOptions, 'startOnCreate' | 'tuning' | 'quota' | 'providerRequestTimeoutMs' | 'mediaReview'>>
   private readonly providerRequestTimeoutMs: TaskExecutionOptions['providerRequestTimeoutMs']
@@ -288,10 +295,20 @@ export class TasksService {
   }
 
   async createTask(input: CreateTaskInput): Promise<Task> {
+    const { authorization } = input
+    const replay = (existing: Task) => {
+      const saved = getTaskExecutionBinding(existing).authorization
+      if ((authorization || saved) && (!authorization || !saved || saved.workflowId !== input.workflowId
+        || saved.usageHash !== authorization.usageHash || saved.realPersonMode !== authorization.realPersonMode
+        || existing.cost.estimatedCost > authorization.credits || digest(existing.config) !== digest(input.config))) {
+        throw new HttpError(409, 'GENERATION_AUTHORIZATION_CHANGED', 'This task key has different execution inputs.')
+      }
+      return existing
+    }
     if (input.idempotencyKey) {
       const existing = await this.taskRepository.findByIdempotencyKey(input.accountId, input.idempotencyKey)
       if (existing) {
-        return existing
+        return replay(existing)
       }
     }
 
@@ -317,9 +334,6 @@ export class TasksService {
       billableAccountId: input.accountId,
       billingModes: [credential.billingMode],
     })
-    const quota = credential.billingMode === 'byok' && this.quota?.enabled()
-      ? await this.quota.consumeTask(input.accountId, taskQuotaKind(config.kind))
-      : undefined
     const pricingInput = spec.getPricingInput(config)
     const priced = credential.billingMode === 'byok'
       ? {
@@ -338,6 +352,13 @@ export class TasksService {
           pricing: zeroCostPricing(pricingInput),
         }
       : await this.estimateParsedConfigCost(config, pricingInput)
+    if (authorization) {
+      if (!input.workflowId || !input.idempotencyKey || !input.guardStart || !this.taskRepository.chargesQuotaAtomically
+        || priced.pricing.estimatedCost > 0 && !this.billingService || authorization.realPersonMode && config.kind === 'video_generation' && !this.mediaReview) {
+        throw new HttpError(409, 'GENERATION_AUTHORIZATION_CHANGED', 'The authorized workflow context is unavailable.')
+      }
+      assertGenerationAuthorized(authorization, priced.estimate)
+    }
     const pricing = priced.pricing
     const id = taskIdForCreateInput(input.accountId, input.idempotencyKey)
     const createdAt = nowIso()
@@ -353,7 +374,6 @@ export class TasksService {
       config,
       cost: {
         billingMode: credential.billingMode,
-        ...(quota ? { quota } : {}),
         estimatedCost: pricing.estimatedCost,
         usage: {
           metric: pricing.billingMetric,
@@ -363,21 +383,23 @@ export class TasksService {
       retryCount: 0,
       createdAt,
       updatedAt: createdAt,
-    }, { source: credential.source })
+    }, { source: credential.source, ...(authorization && input.workflowId ? { authorization: {
+      workflowId: input.workflowId, usageHash: authorization.usageHash, credits: authorization.credits,
+      realPersonMode: authorization.realPersonMode, mediaHash: digest(config.media),
+    } } : {}) })
     // A real-person task first registers its media and only then waits for a start slot. Planning
     // fails before any credit is held when real-person mode is on but cannot run.
-    let reviewSpace: string | undefined
-    try {
-      reviewSpace = await this.mediaReview?.plan(task, spec.parseTask(task), input.workflowId ? { workflowId: input.workflowId } : {})
-    } catch (error) {
-      if (quota) await this.quota?.refundTask(input.accountId, taskQuotaKind(config.kind), quota)
-      throw error
-    }
+    const reviewSpace = await this.mediaReview?.plan(task, spec.parseTask(task), input.workflowId ? { workflowId: input.workflowId } : {})
+    const metered = credential.billingMode === 'byok' && this.quota?.enabled()
+    const charge = metered && this.taskRepository.chargesQuotaAtomically
+      ? (tx: import('../../db/client').MinaDbTransaction) => this.quota!.consumeTask(input.accountId, taskQuotaKind(config.kind), tx) : undefined
+    const quota = metered && !charge ? await this.quota!.consumeTask(input.accountId, taskQuotaKind(config.kind)) : undefined
+    if (quota) task.cost.quota = quota
     const plannedTask = reviewSpace
       ? withTaskExecutionBinding({ ...task, status: 'preparing' }, { ...getTaskExecutionBinding(task), reviewSpace })
       : task
 
-    const billingHold = pricing.estimatedCost > 0 && this.billingService
+    const reserve = async (tx?: import('../../db/client').MinaDbTransaction) => pricing.estimatedCost > 0 && this.billingService
       ? await this.billingService.reserveCredits({
         accountId: input.accountId,
         amount: pricing.estimatedCost,
@@ -398,8 +420,18 @@ export class TasksService {
         sourceId: id,
         sourceType: 'task',
         taskKind: config.kind,
-      })
+      }, tx)
       : undefined
+    // No gap between the last run check, the account hold and task creation.
+    const admit = authorization ? async (tx: import('../../db/client').MinaDbTransaction) => {
+      if (!await input.guardStart!(tx)) throw new HttpError(409, 'GENERATION_AUTHORIZATION_CHANGED', 'The authorized node is no longer pending.')
+      const hold = await reserve(tx)
+      if (hold && (hold.status !== 'held' || hold.originalAmount > authorization.credits || hold.sourceId !== id)) {
+        throw new HttpError(409, 'GENERATION_AUTHORIZATION_CHANGED', 'The existing reservation does not match the task.')
+      }
+      return hold?.id
+    } : undefined
+    const billingHold = admit ? undefined : await reserve()
     const taskWithBilling: Task = billingHold
       ? withTaskExecutionBinding({
         ...plannedTask,
@@ -415,7 +447,7 @@ export class TasksService {
     )
     let result
     try {
-      result = await this.taskRepository.create(taskWithBilling, resources)
+      result = await this.taskRepository.create(taskWithBilling, resources, charge, admit)
     } catch (error) {
       if (quota) await this.quota?.refundTask(input.accountId, taskQuotaKind(config.kind), quota)
       if (billingHold) {
@@ -439,19 +471,24 @@ export class TasksService {
     if (!result.created) {
       // A concurrent request with the same idempotency key created the task and paid for it.
       if (quota) await this.quota?.refundTask(input.accountId, taskQuotaKind(config.kind), quota)
-      return result.task
+      return replay(result.task)
     }
 
     await this.recordTaskEvent(result.task, 'task.created', 'Task was created.', {
       estimatedCost: pricing.estimatedCost,
-      billingHoldId: billingHold?.id,
+      billingHoldId: result.task.cost.billingHoldId,
       inputResourceCount: resources.length,
       usageAmount: pricing.usageAmount,
       usageMetric: pricing.billingMetric,
     })
     if (reviewSpace) {
       // Best effort: a preparing task without its registrations gets them on its next check.
-      await this.mediaReview?.attach(result.task).catch((error) => {
+      await this.mediaReview?.attach(result.task).then(() => {
+        // A registration already in use can be ready before this task was attached.
+        if (this.tuning().startOnCreate) void this.advancePreparingTasks([result.task.id]).catch(error => {
+          appLogger.warn({ error, taskId: result.task.id }, 'Initial media check failed. Scheduled checks will resume the task.')
+        })
+      }).catch((error) => {
         appLogger.warn({ error, taskId: result.task.id }, 'Registering real-person media failed; it is retried while preparing.')
       })
     } else if (this.tuning().startOnCreate) {
@@ -565,11 +602,47 @@ export class TasksService {
    * Moves real-person tasks on once their media are registered, or fails them when registering
    * cannot finish. Nothing has been sent to a provider yet, so a failure returns the hold in full.
    */
-  async advancePreparingTasks(): Promise<Task[]> {
+  async advancePreparingTasks(changed?: readonly string[]): Promise<Task[]> {
+    if (!this.mediaReview || this.stopping) return []
+    // Coalesce notifications, including those that arrive while the scheduled
+    // scan holds a lease and is about to defer a task on a previous observation.
+    if (changed) {
+      if (!changed.length) return []
+      for (const id of changed) this.changedRegistrations.add(id)
+    } else this.preparationScanPending = true
+    return this.checkingRegistrations ??= this.checkRegistrations()
+  }
+
+  private async checkRegistrations(): Promise<Task[]> {
+    const results: Task[] = []
+    try {
+      while (!this.stopping && (this.preparationScanPending || this.changedRegistrations.size)) {
+        // Scheduled recovery must still run under a steady stream of targeted updates.
+        if (this.preparationScanPending) {
+          this.preparationScanPending = false
+          results.push(...await this.checkPreparingBatch())
+        }
+        if (!this.changedRegistrations.size || this.stopping) continue
+        const ids: string[] = []
+        const tuning = this.tuning()
+        for (const id of this.changedRegistrations) {
+          this.changedRegistrations.delete(id)
+          ids.push(id)
+          if (ids.length >= Math.min(tuning.pollConcurrency, tuning.claimBatchSize)) break
+        }
+        results.push(...await this.checkPreparingBatch(ids))
+      }
+      return results
+    } finally {
+      delete this.checkingRegistrations
+    }
+  }
+
+  private async checkPreparingBatch(changed?: readonly string[]): Promise<Task[]> {
     const review = this.mediaReview
     if (!review) return []
     return this.settleClaimedBatch('prepare', this.tuning().pollConcurrency,
-      limit => this.taskRepository.claimPreparingTasks(limit, this.execution.leaseSeconds),
+      limit => this.taskRepository.claimPreparingTasks(limit, this.execution.leaseSeconds, changed),
       async (task) => {
         const check = await review.check(task)
         if (check.state === 'pending') return this.lifecycle.deferPreparation(task, PREPARATION_RECHECK_SECONDS)
@@ -594,6 +667,17 @@ export class TasksService {
       limit => this.taskRepository.claimExpiredRunningTasks(limit, this.execution.leaseSeconds),
       (task, signal) => this.lifecycle.expireTask(task, { signal }),
     )
+  }
+
+  /** The exact create key excludes reused tasks from previous runs, even before node linking. */
+  async cancelByCreationKey(accountId: string, key: string): Promise<void> {
+    const task = await this.taskRepository.findByIdempotencyKey(accountId, key)
+    if (!task || !['preparing', 'queued', 'running'].includes(task.status)) return
+    try {
+      await this.cancelTask(accountId, task.id)
+    } catch (error) {
+      if (!(error instanceof HttpError && error.code === 'TASK_NOT_CANCELLABLE')) throw error
+    }
   }
 
   async cancelTask(accountId: string, id: string): Promise<void> {

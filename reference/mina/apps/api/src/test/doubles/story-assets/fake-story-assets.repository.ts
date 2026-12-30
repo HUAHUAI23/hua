@@ -433,6 +433,7 @@ export class FakeStoryAssetsRepository implements StoryAssetsRepository {
   }
 
   async setPrimaryImage(input: SetPrimaryStoryAssetImageInput): Promise<StoryAssetImage | undefined> {
+    if (input.guarded?.create) await this.createImage(input.guarded.create)
     const image = this.#images.get(input.imageId)
     if (
       !image ||
@@ -520,6 +521,10 @@ export class FakeStoryAssetsRepository implements StoryAssetsRepository {
       return false
     }
     this.#deletedImageIds.add(image.id)
+    if (image.isPrimary) {
+      const next = [...this.#images.values()].find(i => i.variantId === image.variantId && !this.#deletedImageIds.has(i.id))
+      if (next) await this.setPrimaryImage({ ...input, imageId: next.id, variantId: next.variantId })
+    }
     this.#images.set(image.id, {
       ...image,
       updatedAt: input.timestamp,
@@ -620,18 +625,16 @@ export class FakeStoryAssetsRepository implements StoryAssetsRepository {
     ) {
       return undefined
     }
-    if (input.isPrimary === true && [...this.#images.values()].some((item) =>
-      item.id !== image.id &&
-      item.storyAssetId === image.storyAssetId &&
-      item.variantId === targetVariantId &&
-      item.isPrimary &&
-      !this.#deletedImageIds.has(item.id)
-    )) {
-      throw new Error('story_asset_images_primary_uidx')
+    const other = [...this.#images.values()].find(item =>
+      item.id !== image.id && item.variantId === targetVariantId && item.isPrimary && !this.#deletedImageIds.has(item.id))
+    if (input.isPrimary && other) this.#images.set(other.id, { ...other, isPrimary: false })
+    if (targetVariantId !== image.variantId && image.isPrimary) {
+      const replacement = [...this.#images.values()].find(i => i.id !== image.id && i.variantId === image.variantId && !this.#deletedImageIds.has(i.id))
+      if (replacement) this.#images.set(replacement.id, { ...replacement, isPrimary: true })
     }
     const updated: StoryAssetImage = {
       ...image,
-      ...(input.isPrimary !== undefined ? { isPrimary: input.isPrimary } : {}),
+      isPrimary: input.isPrimary ?? (image.isPrimary && !other),
       ...(input.profile !== undefined && input.profile !== null ? { profile: clone(input.profile) } : {}),
       ...(input.sortOrder !== undefined ? { sortOrder: input.sortOrder } : {}),
       ...(input.variantId ? { variantId: input.variantId } : {}),

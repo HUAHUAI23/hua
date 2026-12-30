@@ -6,7 +6,7 @@ import { timelineFromChatMessage, useAgentRunTimelineStore } from '../../workflo
 import { isGenerating } from '../domain/transcript'
 
 /** Calls that show as something of their own in the conversation: background work has its row, a pending approval its card. */
-const SHOWN_ELSEWHERE = new Set(['started', 'awaiting_approval', 'awaiting_review', 'awaiting_answer'])
+const SHOWN_ELSEWHERE = new Set(['started', 'awaiting_approval', 'awaiting_review', 'awaiting_answer', 'waiting_dependency', 'needs_assessment'])
 /** The agent's own bookkeeping: the plan strip and the brief show it, so a line saying it was updated is noise. */
 const BOOKKEEPING = new Set(['update_plan', 'set_brief'])
 

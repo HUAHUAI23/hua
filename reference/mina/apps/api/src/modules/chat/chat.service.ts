@@ -48,6 +48,7 @@ import type { AssetScope } from '@mina/contracts/modules/story-assets'
 import type { MinaLocale } from '@mina/i18n'
 
 import { HttpError } from '../../lib/http/http-error'
+import { appLogger } from '../../lib/logger/logger'
 import type { MediaObjectService } from '../media/media-object.service'
 import { createChatEventId, type ChatEventPublisher } from './chat-event-bus'
 import type { CanvasNodeFactsResolver, NodeFormContextResolver } from './node-form-context'
@@ -449,6 +450,7 @@ export class ChatService {
     input: CreateChatMessageInput,
     options: { locale?: MinaLocale; sourceClientId?: string; studioOperation?: StudioOperationGate; placement?: ConversationTurnPlacement
       /** Set by the agent adapter only, never from a request body. */
+      budgetDelegation?: import('../../lib/ai/model-call-budget').ModelDelegation
       callerContext?: ChainCallerContext } = {},
   ): Promise<ChatMessage> {
     const thread = await this.getThread(accountId, threadId)
@@ -515,6 +517,7 @@ export class ChatService {
         ...(documentTarget ? { documentTarget } : {}),
         ...(formTarget ? { formTarget } : {}),
         ...(options.callerContext ? { callerContext: options.callerContext } : {}),
+        ...(options.budgetDelegation ? { budgetDelegation: options.budgetDelegation } : {}),
         ...(input.clientMessageId ? { clientMessageId: input.clientMessageId } : {}),
         ...(options.locale ? { locale: options.locale } : {}),
         maxAttempts: this.#assistantRunMaxAttempts,
@@ -956,6 +959,7 @@ export class ChatService {
         ownershipConfirmedAt = checkedAt
       },
     }
+    const executionStart = Date.now()
     this.#activeExecutions.set(run.threadId, { run, controller })
     const domain = this.domainOfChain(run.chainKey)
     domain?.threadActivity?.({ accountId: run.accountId, threadId: run.threadId, running: true })
@@ -986,6 +990,14 @@ export class ChatService {
     } finally {
       clearTimeout(deadline)
       clearInterval(heartbeat)
+      // Queue and execution overlap with other chains. On retry createdAt includes
+      // earlier attempts, so only the original attempt has an exact queue interval.
+      if (run.chainKey && run.startedAt) {
+        const started = Date.parse(run.startedAt)
+        appLogger.info({ event: 'chain.attempt', chain: run.chainKey, runId: run.id, attempt: run.attemptCount,
+          startedAt: run.startedAt, ...(run.attemptCount === 1 ? { queueMs: Math.max(0, started - Date.parse(run.createdAt)) } : {}),
+          executionMs: Math.max(0, Date.now() - executionStart) }, 'Chain attempt ended.')
+      }
       if (this.#activeExecutions.get(run.threadId)?.controller === controller) this.#activeExecutions.delete(run.threadId)
       if (domain) {
         domain.threadActivity?.({ accountId: run.accountId, threadId: run.threadId, running: false })
@@ -1107,6 +1119,7 @@ export class ChatService {
             ...(run.documentTarget ? { documentTarget: run.documentTarget } : {}),
             ...(run.formTarget ? { formTarget: run.formTarget } : {}),
             ...(run.callerContext ? { callerContext: run.callerContext } : {}),
+            ...(run.budgetDelegation ? { budgetDelegation: run.budgetDelegation } : {}),
             id: run.id,
           },
           ...(thread ? { thread } : {}),

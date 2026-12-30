@@ -136,7 +136,7 @@ export class StoryAssetsService {
     private readonly eventPublisher: StoryAssetWorkflowEventPublisher = new NoopStoryAssetWorkflowEventPublisher(),
   ) {}
 
-  async bindImage(accountId: string, assetId: string, input: BindStoryAssetImageRequest): Promise<StoryAsset> {
+  async bindImage(accountId: string, assetId: string, input: BindStoryAssetImageRequest, commit?: import('../../db/client').CommitWrite): Promise<StoryAsset> {
     const asset = await this.requireAsset(accountId, assetId)
     const variant = asset.variants.find((item) => item.id === input.variantId)
     if (!variant) {
@@ -147,15 +147,20 @@ export class StoryAssetsService {
     if (existing && existing.variantId !== variant.id) return asset
     await this.requireMediaKind(accountId, input.mediaObjectId, 'image')
     const timestamp = nowIso()
-    const image = existing ?? await this.createImageIdempotently(accountId, asset.id, input, timestamp)
-    if (existing) await this.storyAssets.updateImage({ accountId, storyAssetId: asset.id, imageId: existing.id, timestamp })
-    if (input.isPrimary === true || !asset.images.some((item) => item.variantId === variant.id)) {
-      await this.storyAssets.setPrimaryImage({
-        accountId,
-        imageId: image.id,
-        storyAssetId: asset.id,
-        timestamp: nowIso(),
-        variantId: variant.id,
+    const select = input.isPrimary === true || !asset.images.some(item => item.variantId === variant.id)
+    const create = select && !existing ? this.newImage(accountId, asset.id, input, timestamp) : undefined
+    const image = existing ?? create ?? await this.createImageIdempotently(accountId, asset.id, input, timestamp)
+    if (existing && !select) await this.storyAssets.updateImage({ accountId, storyAssetId: asset.id, imageId: existing.id, timestamp })
+    if (select) {
+      const previous = asset.images.find(item => item.variantId === variant.id && item.isPrimary)
+      const selected = await this.storyAssets.setPrimaryImage({
+        guarded: { ...(commit ? { commit } : {}), assetVersion: asset.updatedAt, variantVersion: variant.updatedAt,
+          ...(previous ? { previous: { id: previous.id, updatedAt: previous.updatedAt } } : {}),
+          ...(create ? { create } : {}) },
+        accountId, imageId: image.id, storyAssetId: asset.id, timestamp, variantId: variant.id,
+      })
+      if (!selected) throw new HttpError(409, 'STORY_ASSET_VARIANT_STATE_CONFLICT', {
+        fallbackMessage: 'The asset or primary image changed. Check the current selection before updating it.',
       })
     }
     const updated = await this.requireAsset(accountId, asset.id)
@@ -376,19 +381,6 @@ export class StoryAssetsService {
     if (!deleted) {
       throw this.imageNotFound()
     }
-    if (image.isPrimary) {
-      const replacement = asset.images.find((item) =>
-        item.id !== imageId && item.variantId === image.variantId)
-      if (replacement) {
-        await this.storyAssets.setPrimaryImage({
-          accountId,
-          imageId: replacement.id,
-          storyAssetId: asset.id,
-          timestamp: nowIso(),
-          variantId: image.variantId,
-        })
-      }
-    }
     await this.publishChanged({
       accountId,
       assetId: asset.id,
@@ -442,6 +434,7 @@ export class StoryAssetsService {
         accountId,
         scope,
         ...(query.type ? { type: query.type } : {}),
+        ...(query.images === 'covers' ? { coversOnly: true } : {}),
       }),
     }
   }
@@ -1002,41 +995,16 @@ export class StoryAssetsService {
         ...(input.confirmCurrentReference ? { population: assetReferencePopulation(asset, targetVariant, reference) ?? previous?.population ?? { mode: 'unknown' as const } } : {}),
       }
     }
-    const targetHasOtherPrimary = asset.images.some((image) =>
-      image.id !== currentImage.id && image.variantId === targetVariantId && image.isPrimary)
-    const demoteBeforeMove = movingVariant && currentImage.isPrimary && targetHasOtherPrimary
-    if (
-      profile !== undefined ||
-      input.sortOrder !== undefined ||
-      input.isPrimary === false ||
-      input.variantId !== undefined ||
-      demoteBeforeMove
-    ) {
+    if (profile !== undefined || input.sortOrder !== undefined || input.isPrimary !== undefined || input.variantId) {
       const updated = await this.storyAssets.updateImage({
-        accountId,
-        imageId,
-        ...(input.isPrimary === false || demoteBeforeMove ? { isPrimary: false } : {}),
+        accountId, imageId, expectedVariantId: currentImage.variantId,
+        ...(input.isPrimary !== undefined ? { isPrimary: input.isPrimary } : {}),
         ...(profile !== undefined ? { profile } : {}),
         ...(input.sortOrder !== undefined ? { sortOrder: input.sortOrder } : {}),
-        storyAssetId: asset.id,
-        timestamp: nowIso(),
+        storyAssetId: asset.id, timestamp: nowIso(),
         ...(input.variantId ? { variantId: input.variantId } : {}),
       })
-      if (!updated) {
-        throw this.imageNotFound()
-      }
-    }
-    if (input.isPrimary === true) {
-      const updated = await this.storyAssets.setPrimaryImage({
-        accountId,
-        imageId,
-        storyAssetId: asset.id,
-        timestamp: nowIso(),
-        variantId: targetVariantId,
-      })
-      if (!updated) {
-        throw this.imageNotFound()
-      }
+      if (!updated) throw this.imageNotFound()
     }
     const updated = await this.requireAsset(accountId, asset.id)
     const image = updated.images.find((item) => item.id === imageId)
@@ -1058,6 +1026,14 @@ export class StoryAssetsService {
     await this.eventPublisher.publishChanged(input)
   }
 
+  private newImage(accountId: string, assetId: string, input: BindStoryAssetImageRequest, timestamp: string) {
+    return {
+      accountId, id: createId('story_asset_image'), isPrimary: false, mediaObjectId: input.mediaObjectId,
+      ...(input.profile ? { profile: input.profile } : {}), refKey: uniqueMediaRefKey('img'),
+      sortOrder: currentSortOrder(), storyAssetId: assetId, timestamp, variantId: input.variantId,
+    }
+  }
+
   private async createImageIdempotently(
     accountId: string,
     assetId: string,
@@ -1065,18 +1041,7 @@ export class StoryAssetsService {
     timestamp: string,
   ) {
     try {
-      return await this.storyAssets.createImage({
-        accountId,
-        id: createId('story_asset_image'),
-        isPrimary: false,
-        mediaObjectId: input.mediaObjectId,
-        ...(input.profile ? { profile: input.profile } : {}),
-        refKey: uniqueMediaRefKey('img'),
-        sortOrder: currentSortOrder(),
-        storyAssetId: assetId,
-        timestamp,
-        variantId: input.variantId,
-      })
+      return await this.storyAssets.createImage(this.newImage(accountId, assetId, input, timestamp))
     } catch (error) {
       if (!isConstraintError(error, 'story_asset_images_asset_media_uidx')) {
         throw error

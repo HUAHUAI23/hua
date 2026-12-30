@@ -1,4 +1,5 @@
 import type { LocalizedErrorDetails } from '@mina/contracts/schemas/api-error'
+import type { TaskStatus } from '@mina/contracts/modules/tasks'
 import type { WorkflowRun } from '@mina/contracts/modules/workflows'
 
 import type {
@@ -9,9 +10,11 @@ import type {
 } from './workflow-types'
 
 export interface CreateRunWithSnapshotInput {
+  /** A manual whole-section run can drop fulfilled nodes. Explicit targets and approved quotes stay fixed. */
+  assetSectionRuntime?: ReadonlyMap<string, TaskStatus>
   dependencies: WorkflowRunNodeDependency[]
   executableNodeIds: string[]
-  /** By node id: the digest of each media node's inputs as authored, before execution repairs. */
+  /** By node id: authored inputs, updated when a section substitutes an actual library image. */
   inputDigests?: Record<string, string>
   run: WorkflowRunRecord
   snapshotEdges: WorkflowRun['snapshotEdges']
@@ -67,6 +70,10 @@ export interface WorkflowRunRepository {
   claimRunById(input: ClaimWorkflowRunByIdInput): Promise<ClaimedWorkflowRun | undefined>
   claimRunningRuns(input: ClaimWorkflowRunsInput): Promise<ClaimedWorkflowRun[]>
   createRunWithSnapshot(input: CreateRunWithSnapshotInput): Promise<WorkflowRun>
+  /** Restricted callers atomically insert the snapshot and their receipt. */
+  insertPrepared?(input: CreateRunWithSnapshotInput, tx: import('../../../db/client').MinaDbTransaction,
+    verifyRuntime?: () => Promise<void>): Promise<string>
+  costReceipt?(accountId: string, workflowId: string, runId: string): Promise<{ spent: number; evidence: unknown } | undefined>
   findRunById(id: string): Promise<WorkflowRun | undefined>
   findRunByIdempotencyKey(accountId: string, idempotencyKey: string): Promise<WorkflowRun | undefined>
   findRunsByIdempotencyPrefix(accountId: string, workflowId: string, prefix: string): Promise<WorkflowRun[]>

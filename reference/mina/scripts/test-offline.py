@@ -5,6 +5,7 @@ Requires Linux, bubblewrap and PostgreSQL with pgvector. Fails closed if isolati
 unavailable. No production database, provider or credential is used.
 Usage: python3 scripts/test-offline.py apps/api/src/modules/tasks
        python3 scripts/test-offline.py --script scripts/performance/websocket-microbench.ts
+       python3 scripts/test-offline.py --agent-ui light -g 'A20|A21|A22'
 """
 import os
 from pathlib import Path
@@ -43,7 +44,13 @@ def run_inside(args):
                    'MINA_PERF_DATABASE_URL': url, 'BUN_RUNTIME_TRANSPILER_CACHE_PATH': str(base / 'bun-cache')}
             # Bun's loader and the application's explicit dotenv loader are both disabled.
             command = ['bun', '--no-env-file', 'test', *args]
-            if args[:1] == ['--script']:
+            if args[:1] == ['--agent-ui']:
+                if args[1:2] not in (['light'], ['dark']):
+                    raise SystemExit('Specify light or dark for the Agent Plaza fixture suite.')
+                env.update(MINA_UI_THEME=args[1], AGENT_PLAZA_WEB_PORT='3075', NODE_ENV='development', HOME=temporary)
+                command = ['node', 'node_modules/@playwright/test/cli.js', 'test', '-c',
+                           'scripts/offline-agent-execution.config.ts', '--workers=1', '--reporter=list', *args[2:]]
+            elif args[:1] == ['--script']:
                 if len(args) < 2:
                     raise SystemExit('Specify the local test script.')
                 command = ['bun', '--no-env-file', *args[1:]]
@@ -78,6 +85,13 @@ def main():
                '--setenv', 'MINA_STORAGE_DRIVER', 's3', '--setenv', 'MINA_SCHEDULER_ENABLED', 'false',
                '--setenv', 'MINA_TEST_PARENT_NET', os.readlink('/proc/self/ns/net'),
                '--setenv', 'MINA_TEST_PG_BIN', str(pg_bin), '--chdir', str(ROOT)]
+    if args[:1] == ['--agent-ui']:
+        node = shutil.which('node')
+        if not node:
+            raise SystemExit('Install Node.js and Playwright Chromium for the Agent Plaza fixture suite.')
+        browsers = os.environ.get('PLAYWRIGHT_BROWSERS_PATH') or str(Path.home() / '.cache' / 'ms-playwright')
+        command.extend(['--setenv', 'PATH', f'{Path(node).parent}:{Path(bun).parent}:/usr/bin:/bin',
+                        '--setenv', 'PLAYWRIGHT_BROWSERS_PATH', browsers])
     # Also hide environment files from explicit readers, including child processes.
     for directory in [ROOT, *ROOT.glob('apps/*'), *ROOT.glob('packages/*')]:
         if directory.is_dir():

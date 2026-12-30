@@ -16,6 +16,14 @@ export interface ChatEventBus extends ChatEventPublisher, ChatEventSubscriber {}
 export class InMemoryChatEventBus implements ChatEventBus {
   readonly #listeners = new Map<string, Set<ChatEventListener>>()
 
+  // The relay missed an interval. Refresh each local subscriber once, without
+  // sending the recovery signal back through Redis.
+  resynchronize(namespace:string):void {
+    for(const threadId of this.#listeners.keys()){
+      this.publish({type:'chat.signal',id:createChatEventId(),threadId,createdAt:new Date().toISOString(),namespace,kind:'session'})
+    }
+  }
+
   publish(event: ChatEvent): void {
     const listeners = this.#listeners.get(event.threadId)
     if (!listeners) {

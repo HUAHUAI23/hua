@@ -4,12 +4,11 @@ import { Button } from '@mina/ui/components/button'
 import { HoverTooltip } from '@mina/ui/components/hover-tooltip'
 import { useMessages } from '../../../../app/i18n-provider'
 
-/** A section run resumes missing work and reuses unchanged outputs. Individual remakes
+/** A section run resumes missing work and reuses selected pictures. Individual remakes
  * remain explicit actions on the selected asset/image. */
-export function AssetReferenceRunButton({ count, disabled, hasRun, onRun, primary, running, ready = false }: {
+export function AssetReferenceRunButton({ count, disabled, onRun, primary, running, ready = false }: {
   count: number
   disabled: boolean
-  hasRun: boolean
   onRun(): void | Promise<void>
   primary: boolean
   running: boolean
@@ -28,12 +27,12 @@ export function AssetReferenceRunButton({ count, disabled, hasRun, onRun, primar
     try { await onRun() }
     finally { submittingRef.current = false; setSubmitting(false) }
   }
-  return <HoverTooltip disabled={!hasRun && !ready} label={ready ? m.series_studio_assets_references_ready_hint() : m.series_studio_assets_regenerate_hint()} side="bottom">
+  return <HoverTooltip label={ready ? m.series_studio_assets_references_ready_hint() : m.series_studio_assets_regenerate_hint()} side="bottom">
     <Button aria-busy={working} disabled={blocked} onClick={() => void run()} size="sm" variant={primary ? 'default' : 'outline'}>
       {working ? <Loader2 aria-hidden className="animate-spin" /> : ready ? <Check aria-hidden /> : <Play aria-hidden />}
       {working ? m.series_studio_assets_generating_images()
         : ready ? m.series_studio_assets_references_ready()
-        : hasRun ? m.series_studio_assets_regenerate_images() : m.series_studio_assets_run_images({ count })}
+        : m.series_studio_assets_regenerate_images()}
     </Button>
   </HoverTooltip>
 }

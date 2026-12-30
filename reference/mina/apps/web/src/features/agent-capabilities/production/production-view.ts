@@ -9,14 +9,20 @@ import { agentsClient } from '../../agent-plaza/api/agents-client'
  * is this pack's own; the session shell passes it through unread.
  */
 const ShotSchema = z.object({
+  visualGaps: z.array(z.string()).optional(),
+  waitingImages: z.array(z.string()).optional(),
+  videoGaps: z.array(z.string()).optional(),
+  waitingVideoImages: z.array(z.string()).optional(),
   id: z.string(), index: z.number(), title: z.string(), seconds: z.number().optional(), target: z.string().optional(), node: z.string().optional(),
   status: z.enum(['not_compiled', 'ready', 'running', 'succeeded', 'failed']), error: z.string().optional(), videoMediaObjectId: z.string().optional(),
-  refs: z.array(z.string()).optional(), unreferenced: z.boolean().optional(), promptEdited: z.boolean().optional(),
+  bound: z.array(z.object({ ref: z.string(), missing: z.boolean().optional() })).optional(),
+  refs: z.array(z.string()).optional(), unreferenced: z.boolean().optional(), promptEdited: z.boolean().optional(), inputDigest: z.string().optional(),
   stale: z.boolean().optional(), staleReasons: z.array(z.enum(['shot_changed', 'reference_changed', 'style_changed', 'reference_video_changed', 'continuity_changed', 'continuation_unlinked'])).optional(),
   rejection: z.enum(['real_person', 'continued_tail']).optional(),
   continues: z.object({ shot: z.string(), basis: z.string().optional(), between: z.number().optional() }).optional(),
   continuationUnread: z.object({ written: z.string(), reason: z.enum(['no_shot_id', 'itself', 'missing', 'later']) }).optional(), continuedFromEarlierVersion: z.boolean().optional(),
-  renderedWithoutContinuation: z.boolean().optional(), waitingFor: z.string().optional(),
+  renderedWithoutContinuation: z.boolean().optional(), waitingFor: z.string().optional(), waitingForIndex: z.number().int().positive().optional(),
+  phase: z.enum(['preparing', 'queued', 'submitting', 'submitted', 'receiving', 'reconciling']).optional(),
 })
 const ReferenceFactSchema = z.object({
   id: z.string(), name: z.string(), status: z.enum(['analyzing', 'ready', 'failed']), version: z.number(),
@@ -38,6 +44,12 @@ const ViewSchema = z.object({
     reference: ReferenceFactSchema.optional(),
     realPerson: z.object({ on: z.boolean(), available: z.boolean() }).optional(),
     continuity: z.boolean().optional(),
+    imagePlan: z.object({
+      remaining: z.number().int().nonnegative().optional(),
+      planId: z.string(), total: z.number(), ready: z.number(), failed: z.number(), blocked: z.number(), canRetry: z.boolean(),
+      issues: z.array(z.object({ title: z.string(), status: z.enum(['failed', 'blocked']), code: z.string(), errorCode: z.string().optional(),
+        state: z.string().optional(), view: z.string().optional() })),
+    }).optional(),
     assets: z.array(z.object({ ref: z.string(), name: z.string(), type: z.string(), states: z.array(z.object({ ref: z.string(), title: z.string(), images: z.number(), supplied: z.boolean().optional() })) })),
     shots: z.array(ShotSchema),
     editing: z.enum(['simple', 'advanced']).optional(),
@@ -69,6 +81,15 @@ const ViewSchema = z.object({
 export type ProductionView = z.infer<typeof ViewSchema>
 export type ProductionShot = z.infer<typeof ShotSchema>
 export type ProductionReference = z.infer<typeof ReferenceFactSchema>
+
+/** The generation approval itself lists the missing inputs. An outstanding
+ * request for specific images still takes precedence over this panel action. */
+export function videoSelection(view: ProductionView, shots: string[]) {
+  const selected = view.overview.shots.filter(shot => shots.includes(shot.id))
+  const waiting = [...new Set(selected.flatMap(shot => shot.waitingVideoImages ?? []))]
+  const missing = selected.some(shot => shot.videoGaps?.length)
+  return { waiting, args: { shots, ...(missing && !waiting.length ? { visualImpact: 'independent' } : {}) } }
+}
 
 export const PRODUCTION_PACK = 'production'
 const FINAL_CUT_POLL_MS = 5_000

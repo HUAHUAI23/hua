@@ -1,5 +1,4 @@
 # Watching material
 
 ## Observation
-
-Observe directly visible content, actions, expressions, movement, words and physical defects with source timestamps in seconds. Do not judge purpose or infer unseen content. Sound is measured separately. Never guess speech. Report uncertainty explicitly. Where each person is in the frame (left or right, near or far), which way they face and look, and what is behind them are part of what is visible.
+Subjects, actions, expressions, movement, visible words and physical changes correspond to source timestamps in seconds. Sound is measured separately. Stills cannot establish speech. Position, orientation, gaze and background provide spatial evidence. Occlusion, frame intervals and resolution limit certainty.

@@ -14,7 +14,7 @@ import { VolcengineSeedance25Spec } from '../../tasks/models/volcengine/seedance
 import type { ModelSpec } from '../../tasks/models/model-spec'
 import { createVideoCapabilityProbe } from './capability'
 import { compileAssetImagePlan, currentReferenceImage } from './compile-asset-image-plan'
-import { compileShot } from './compile-shot'
+import { compileShot, shotCompilationProfile } from './compile-shot'
 import type { CompilerModelRegistry, ParsedShotProduction } from './compiler-types'
 import { parseShotProductionProtocol, parseStoryboardProtocol } from './envelope-parser'
 import { resolveAssetImage, resolveReferences } from './reference-resolver'
@@ -476,14 +476,14 @@ describe('asset variant image resolution', () => {
     expect(resolveAssetImage(hero, { episodeUsagesByAssetId: new Map([[hero.id, []]]) }).variant?.id).toBe(base.id)
   })
 
-  test('a state stands for its primary image, whatever view it was made as, until the primary is outdated', () => {
+  test('a state stands for its primary image, including when its brief has changed', () => {
     const side: StoryAsset['images'][number] = { ...image('asset_hero', 'img_side', 'media_side'), variantId: base.id, isPrimary: true, profile: { renderKey: 'side', tags: [] } }
     const front = { ...image('asset_hero', 'img_front', 'media_front'), variantId: base.id, isPrimary: false }
     const withViews = { ...hero, variants: [{ ...base, productionContext: { references: [{ renderKey: 'side', title: 'Side', description: 'Left profile' }] } }, wet, formal],
       images: [front, side] }
     expect(resolveAssetImage(withViews, {}).image?.id).toBe(side.id)
     side.profile = { renderKey: 'side', sourceRevision: 'asset-v1-outdated', tags: [] }
-    expect(resolveAssetImage(withViews, {}).image?.id).toBe(front.id)
+    expect(resolveAssetImage(withViews, {})).toMatchObject({ image: { id: side.id }, outdated: ['description'] })
   })
 
   test('the person\'s own picture stays the state\'s image when the description or the style changes', () => {
@@ -705,13 +705,10 @@ describe('asset image plan compiler', () => {
       locale: 'zh-Hans',
       targetVariant: modernVariant,
       variants: [{
-        faceVisibility: 'clear',
-        framing: 'full body',
         key: 'modern_state',
         prompt: '在同一身份基础上改为现代都市日常便装',
         tags: ['daily'],
         title: '现代便装',
-        viewAngle: 'three-quarter',
       }],
     })
 
@@ -725,10 +722,7 @@ describe('asset image plan compiler', () => {
     if (node?.nodeType !== 'image_generation') throw new Error('expected image generation node')
     expect(node.mediaSlots[0]?.source).toEqual({ nodeKey: inheritedSourceNodeKey, type: 'plan_node_output' })
     expect(node.assetBinding?.profile).toMatchObject({
-      faceVisibility: 'clear',
-      framing: 'full body',
-      tags: ['modern_state', 'daily'],
-      viewAngle: 'three-quarter',
+      tags: ['daily'],
     })
   })
 })
@@ -1077,7 +1071,12 @@ Missing Image @char_missing enters the room.
       throw new Error('fixture should parse')
     }
 
-    const result = compile({ envelope: parsed.value, locale: 'en', storyAssets: [character], sourceShot: { body: 'Missing Image enters the room.' } })
+    const profile = devProfile({ characterImageFallback: true })
+    const input = { envelope: parsed.value, locale: 'en' as const, storyAssets: [character], sourceShot: { body: 'Missing Image enters the room.' } }
+    const result = compile({ ...input, profile: shotCompilationProfile(profile, true) })
+    expect(result.item.nodes.map(node => node.nodeType)).toEqual(['video_generation'])
+    expect(shotCompilationProfile(profile, false)).toBe(profile)
+    expect(compile({ ...input, profile }).item.nodes.some(node => node.nodeType === 'image_generation')).toBe(true)
     const video = result.item.nodes[0]
 
     expect(result.item.status).toBe('planned')
@@ -1620,6 +1619,30 @@ describe('classroom production references', () => {
 })
 
 describe('character self depiction', () => {
+  test('the selected portrait and then the generated character are required inputs, including on a scene', () => {
+    const hero = asset({ id: 'lead', refKey: 'char_lead', name: '阿林', assetType: 'character' })
+    const scene = asset({ id: 'school', refKey: 'scene_school', name: '校园', assetType: 'scene' })
+    const capability = createVideoCapabilityProbe(new TestModelRegistry(), devProfile())
+    const conflict = compileAssetImagePlan({ asset: hero,
+      capability: { maxImageInputs: 2, imageTaskDraft: capability.imageTaskDraft.bind(capability) },
+      locale: 'zh-Hans', targetVariant: hero.variants[0]!,
+      selectedPictures: ['a', 'b'].map(mediaObjectId => ({ role: 'base', label: mediaObjectId, source: { type: 'media_object', mediaObjectId } })),
+      variants: [{ key: 'identity_anchor', prompt: '阿林正面' }] })
+    expect(conflict).toMatchObject({ status: 'failed', report: { issues: [{ code: 'image_base_conflict' }] } })
+    const portrait = compileAssetImagePlan({ asset: hero, capability, locale: 'zh-Hans', targetVariant: hero.variants[0]!,
+      selectedPictures: [{ role: 'base', label: '肖像', source: { type: 'media_object', mediaObjectId: 'upload' } }],
+      variants: [{ key: 'identity_anchor', prompt: '阿林正面' }] })
+    expect(portrait.nodes[0]?.mediaSlots[0]).toMatchObject({ required: true, role: 'base',
+      source: { type: 'media_object', mediaObjectId: 'upload' } })
+    const source = { type: 'plan_node_output' as const, nodeKey: portrait.nodes[0]!.key }
+    const makeScene = (maxImageInputs: number) => compileAssetImagePlan({ asset: scene,
+      capability: { maxImageInputs, imageTaskDraft: capability.imageTaskDraft.bind(capability) }, locale: 'zh-Hans',
+      targetVariant: scene.variants[0]!, selectedPictures: [{ role: 'reference', label: hero.name, source }],
+      variants: [{ key: 'space_anchor', prompt: '阿林在校园门口' }] })
+    expect(makeScene(1).nodes[0]?.mediaSlots[0]).toMatchObject({ required: true, role: 'reference', source })
+    expect(makeScene(0)).toMatchObject({ status: 'failed', report: { issues: [{ code: 'image_input_capacity' }] } })
+  })
+
   test('a character reference is drawn from its own lineage only, never from another character', () => {
     const hero = asset({ id: 'hero', refKey: 'char_hero', name: '陈尘', assetType: 'character' })
     const teacher = asset({ id: 'teacher', refKey: 'char_teacher', name: '老师', assetType: 'character' })

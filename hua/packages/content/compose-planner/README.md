@@ -13,7 +13,7 @@
 ## 移植说明
 
 - `src/timeline.ts` 的帧对齐裁剪、拆分与时间线映射纯逻辑移植自 `reference/mina/apps/web/src/features/agent-capabilities/production/editing/timeline.ts` 与 `reference/mina/packages/contracts/src/modules/production/edit-protocol.ts`，测试对应 `timeline.test.ts`，并按 hua EDL v1 的向后叠化语义适配。
-- `src/seams.ts` 的 `computeJunctionTrims` 移植自 `reference/mina/apps/api/src/modules/agent-capabilities/production/tools/generation.ts` 与 `junction-trims.test.ts`。
+- `src/seams.ts` 的 `computeJunctionTrims` 移植自 `reference/mina/apps/api/src/modules/agent-capabilities/video-studio/tools/generation.ts` 与 `junction-trims.test.ts`。
 - 未移植 mina 的客户端状态 store、HTTP 路由、服务端仓储或多租户逻辑。
 
 `planCut` 供桌面和助手共用。项目默认按分镜规划，指定直接选片或在独立画布上未指定镜号和接缝要求时，先按接续边拓扑顺序、无接续或分叉时按画布坐标从左到右、从上到下及节点 ID 稳定排列节点，列出上传视频与生视频节点的有效输出，并为同名镜头追加递增序号。每个 EDL 片段携带选中的节点 ID 和编号后的标题，同一原件的多个节点可分别选用。跳过不可读、未就绪和无时长的视频。

@@ -30,7 +30,8 @@ const acceptedUploads = `image/*,video/*,${DOCUMENT_ACCEPT},text/*,application/j
  * Documents are read in the context of a conversation. Before one exists (the agent's start
  * page), `ensureThread` opens it on the first attached file.
  */
-export function SessionComposer({ threadId, ensureThread, running, blocked, placeholder, leading, notice, selection = [], onRemoveSelection, onSubmit, onStop, autoFocus = false, roomy = false, text, onTextChange }: {
+export function SessionComposer({ imageInput, threadId, ensureThread, running, blocked, placeholder, leading, notice, selection = [], onRemoveSelection, onSubmit, onStop, autoFocus = false, roomy = false, text, onTextChange }: {
+  imageInput?: React.RefObject<HTMLInputElement | null>
   threadId: string | undefined
   ensureThread?: () => Promise<void>
   running: boolean
@@ -77,19 +78,26 @@ export function SessionComposer({ threadId, ensureThread, running, blocked, plac
     void ensureThread().catch(error => { setWaitingFiles(undefined); toast.error(getErrorMessage(error, m.agent_action_failed())) })
   }
 
-  const canSend = !running && !sending && !blocked && !attachments.blocked && !waitingFiles && (text.trim().length > 0 || attachments.parts.length > 0)
+  const submitting = useRef(false)
+  const latestText = useRef(text)
+  latestText.current = text
+  // Keep an oversized paste editable. Native maxLength silently drops the rest of the clipboard.
+  const tooLong = text.length > CHAT_MESSAGE_TEXT_MAX_CHARS
+  const canSend = !tooLong && !running && !sending && !blocked && !attachments.blocked && !waitingFiles && (text.trim().length > 0 || attachments.parts.length > 0)
   const submit = async () => {
-    if (!canSend) return
+    if (!canSend || submitting.current) return
+    submitting.current = true
     setSending(true)
     const submitted = new Set(attachments.attachments.map(item => item.id))
     try {
       if (await onSubmit({ text: text.trim(), attachments: attachments.parts }) === false) return
-      onTextChange('')
+      if (latestText.current === text) onTextChange('')
       attachments.removeSubmitted(submitted)
-    } catch (error) { toast.error(getErrorMessage(error, m.agent_send_failed())) } finally { setSending(false) }
+    } catch (error) { toast.error(getErrorMessage(error, m.agent_send_failed())) } finally { submitting.current = false; setSending(false) }
   }
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (event.nativeEvent.isComposing) return
+    if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return
+    if (event.key === 'Enter' && event.repeat) { event.preventDefault(); return }
     if (event.key === 'Escape' && running && onStop) { event.preventDefault(); onStop(); return }
     if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); void submit() }
   }
@@ -105,7 +113,7 @@ export function SessionComposer({ threadId, ensureThread, running, blocked, plac
         </span>)}
         {attachments.attachments.map(item => <AgentAttachmentChip key={item.id} attachment={item} onRemove={() => attachments.remove(item.id)} onRetry={() => attachments.retry(item)} />)}
       </div> : null}
-      <Textarea ref={textarea} value={text} rows={1} maxLength={CHAT_MESSAGE_TEXT_MAX_CHARS} aria-label={m.agent_composer_label()} placeholder={placeholder}
+      <Textarea ref={textarea} value={text} rows={1} aria-invalid={tooLong} aria-label={m.agent_composer_label()} placeholder={placeholder}
         className={cn('max-h-60 resize-none rounded-none border-0 bg-transparent px-3.5 py-3 text-sm leading-6 shadow-none hover:bg-transparent focus-visible:bg-transparent focus-visible:ring-0', roomy ? 'min-h-28' : 'min-h-12')}
         onChange={event => onTextChange(event.target.value)} onKeyDown={onKeyDown}
         onPaste={event => { if (event.clipboardData.files.length) attach(event.clipboardData.files) }} />
@@ -113,13 +121,19 @@ export function SessionComposer({ threadId, ensureThread, running, blocked, plac
         <div className="flex min-w-0 flex-1 items-center gap-0.5">
           <input ref={fileInput} type="file" multiple accept={acceptedUploads} className="hidden"
             onChange={event => { if (event.target.files) attach(event.target.files); event.target.value = '' }} />
+          {imageInput ? <input ref={imageInput} type="file" multiple accept="image/*" className="hidden"
+            onChange={event => { if (event.target.files) attach(event.target.files); event.target.value = '' }} /> : null}
           <HoverTooltip label={m.agent_composer_attach()}><Button aria-label={m.agent_composer_attach()} size="icon-sm" variant="ghost" className="text-muted-foreground" onClick={() => fileInput.current?.click()}><Paperclip /></Button></HoverTooltip>
           {leading}
         </div>
+        {text.length > 0 && <span className={cn('shrink-0 text-xs tabular-nums', tooLong ? 'text-destructive' : 'text-muted-foreground')}>
+          {text.length.toLocaleString()} / {CHAT_MESSAGE_TEXT_MAX_CHARS.toLocaleString()}
+        </span>}
         {running && onStop
           ? <HoverTooltip label={m.agent_composer_stop()}><Button aria-label={m.agent_composer_stop()} size="icon-sm" onClick={onStop}><Square className="size-3 fill-current" /></Button></HoverTooltip>
           : <HoverTooltip label={blocked ?? m.agent_composer_send()}><span><Button aria-label={m.agent_composer_send()} size="icon-sm" disabled={!canSend} onClick={() => void submit()}><ArrowUp /></Button></span></HoverTooltip>}
       </div>
     </div>
+    {tooLong && <p role="alert" className="text-xs text-destructive">{m.free_chat_message_too_long({ limit: CHAT_MESSAGE_TEXT_MAX_CHARS.toLocaleString() })}</p>}
   </div>
 }

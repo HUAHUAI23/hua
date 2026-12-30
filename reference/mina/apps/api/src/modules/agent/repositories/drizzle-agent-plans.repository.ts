@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray } from 'drizzle-orm'
+import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm'
 
 import { SupersededAssistantRunError } from '../../chat/superseded-assistant-run'
 import type { MinaDbClient } from '../../../db/client'
@@ -7,6 +7,7 @@ import type {
   AgentPlanItemRecord,
   AgentPlanRecord,
   AgentPlansRepository,
+  LatestPlanQuery,
   CreateAgentPlanRecordInput,
   AssetVariantContextRepair,
 } from './agent-plans.repository'
@@ -224,17 +225,13 @@ export class DrizzleAgentPlansRepository implements AgentPlansRepository {
     return planFromRows(plan, items)
   }
 
-  async findLatestPlan(input: {
-    accountId: string
-    chainKey: AgentPlanRecord['chainKey']
-    threadId?: string
-    workflowId?: string
-  }) {
+  async findLatestPlan(input: LatestPlanQuery) {
     const [plan] = await this.db.select()
       .from(agentPlans)
       .where(and(
         eq(agentPlans.accountId, input.accountId),
         eq(agentPlans.chainKey, input.chainKey),
+        input.imagePurpose ? sql`${agentPlans.planGraph}->>'imagePurpose' = ${input.imagePurpose}` : undefined,
         ...(input.workflowId
           ? [eq(agentPlans.workflowId, input.workflowId)]
           : input.threadId ? [eq(agentPlans.threadId, input.threadId)] : []),
@@ -244,6 +241,7 @@ export class DrizzleAgentPlansRepository implements AgentPlansRepository {
     if (!plan) {
       return undefined
     }
+    if (input.includeItems === false) return planFromRows(plan, [])
     const items = await this.db.select()
       .from(agentPlanItems)
       .where(eq(agentPlanItems.planId, plan.id))

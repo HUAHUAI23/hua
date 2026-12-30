@@ -64,7 +64,7 @@ export interface WorkflowNodeTaskRepository {
   findTaskRuntimeLink(taskId: string): Promise<WorkflowNodeTaskRuntimeLink | undefined>
   recordReusedTask(link: WorkflowNodeTaskLink): Promise<boolean>
   linkNodeTask(link: WorkflowNodeTaskLink): Promise<void>
-  listLatestNodeTasks(workflowId: string): Promise<WorkflowNodeRuntimeRow[]>
+  listLatestNodeTasks(workflowId: string, tx?: import('../../../db/client').MinaDbTransaction): Promise<WorkflowNodeRuntimeRow[]>
   listLatestNodeTaskOutputs(workflowId: string): Promise<WorkflowNodeLatestTaskOutput[]>
   listNodeTaskCounts(workflowId: string): Promise<WorkflowNodeTaskCount[]>
   listNodeTaskLinks(input: ListWorkflowNodeTaskLinksInput): Promise<ListWorkflowNodeTaskLinksResult>

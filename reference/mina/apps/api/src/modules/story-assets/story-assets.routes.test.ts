@@ -179,10 +179,8 @@ describe('story asset routes', () => {
         isPrimary: true,
         mediaObjectId: secondImage.id,
         profile: {
-          faceVisibility: 'clear',
-          framing: 'half body',
+          description: 'Half-body profile with a clear face',
           tags: ['side'],
-          viewAngle: 'side',
         },
         variantId: character.variants[0]?.id,
       }),
@@ -201,10 +199,8 @@ describe('story asset routes', () => {
     expect(newPrimary?.refKey).toMatch(/^img_[a-z0-9-]+$/)
     expect(newPrimary?.variantId).toBe(character.variants[0]?.id)
     expect(newPrimary?.profile).toEqual({
-      faceVisibility: 'clear',
-      framing: 'half body',
+      description: 'Half-body profile with a clear face',
       tags: ['side'],
-      viewAngle: 'side',
     })
 
     const oldPrimaryAgainResponse = await app.request(`/api/story-assets/${character.id}/images/${withFirstImage.images[0]?.id}`, {

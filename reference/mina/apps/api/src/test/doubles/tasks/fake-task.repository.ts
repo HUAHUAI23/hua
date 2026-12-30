@@ -79,8 +79,8 @@ export class FakeTaskRepository implements TaskRepository {
     return this.claim(1, leaseSeconds, task => task.id === id && task.status === 'queued' && this.isDue(task))[0]
   }
 
-  async claimPreparingTasks(limit: number, leaseSeconds: number): Promise<Task[]> {
-    return this.claim(limit, leaseSeconds, task => task.status === 'preparing' && this.isDue(task))
+  async claimPreparingTasks(limit: number, leaseSeconds: number, changed?: readonly string[]): Promise<Task[]> {
+    return this.claim(limit, leaseSeconds, task => task.status === 'preparing' && (changed ? changed.includes(task.id) : this.isDue(task)))
   }
 
   async claimExpiredRunningTasks(limit: number, leaseSeconds: number): Promise<Task[]> {

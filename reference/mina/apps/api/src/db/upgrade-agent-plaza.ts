@@ -5,6 +5,7 @@
  * Generated from `schema.ts` so every constraint and index name matches it.
  */
 import type { Sql } from 'postgres'
+import { upgradeAgentExecution } from './upgrade-agent-execution'
 
 const newTables = [
   `CREATE TABLE IF NOT EXISTS "agent_objectives" (
@@ -336,4 +337,5 @@ export const upgradeAgentPlaza = async (client: Sql): Promise<void> => {
     const [existing] = await client`select 1 from pg_constraint where conname = ${constraintName(statement)} and connamespace = current_schema()::regnamespace`
     if (!existing) await client.unsafe(statement)
   }
+  await upgradeAgentExecution(client)
 }

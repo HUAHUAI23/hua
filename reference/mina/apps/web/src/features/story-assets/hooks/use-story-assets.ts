@@ -40,11 +40,11 @@ export { storyAssetKeys } from '../api/story-assets-keys'
  * every mount and on window focus gives the panel the same floor: opening it, or coming back to
  * the tab, is always a fresh read. Live events remain the fast path.
  */
-export const useStoryAssets = (scope: AssetScope, options: { enabled?: boolean } = {}) =>
+export const useStoryAssets = (scope: AssetScope, options: { enabled?: boolean; coversOnly?: boolean } = {}) =>
   useQuery({
     enabled: options.enabled ?? true,
-    queryFn: async () => (await listStoryAssets(scope)).items,
-    queryKey: storyAssetKeys.scope(scope),
+    queryFn: async () => (await listStoryAssets(scope, options.coversOnly)).items,
+    queryKey: options.coversOnly ? [...storyAssetKeys.scope(scope), 'covers'] : storyAssetKeys.scope(scope),
     refetchOnMount: 'always',
     refetchOnWindowFocus: true,
   })

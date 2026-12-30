@@ -19,7 +19,7 @@ export const editingClient = {
     if (response.status === 409) return SaveEditResponseSchema.parse(await response.json())
     return readJson(response, SaveEditResponseSchema)
   },
-  finalize: async (id: string, version: number, expectedHash?: string) => readJson(await api.edit.finalize.$post({ ...route(id), json: { version, ...(expectedHash ? { expectedHash } : {}) } }), EditResponseSchema),
+  finalize: async (id: string, version: number, expectedHash?: string, gateId?: string) => readJson(await api.edit.finalize.$post({ ...route(id), json: { version, ...(gateId ? { gateId } : {}), ...(expectedHash ? { expectedHash } : {}) } }), EditResponseSchema),
   takes: async (id: string, input: { shotId?: string; cursor?: string }, signal?: AbortSignal) =>
     readJson(await api.takes.$get({ ...route(id), query: { limit: '40', ...input } }, signal ? { init: { signal } } : {}), TakePageSchema),
   history: async (id: string, before?: number) => readJson(await api.edit.history.$get({ ...route(id), query: { limit: '20', ...(before ? { before: String(before) } : {}) } }), EditHistorySchema),

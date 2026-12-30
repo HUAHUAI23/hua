@@ -165,7 +165,8 @@ export class WorkflowRunExecutor {
   private async awaitsContinuationSource(run: WorkflowRunRecord, node: WorkflowCanvasNode, nodeMap: ReadonlyMap<string, WorkflowCanvasNode>): Promise<boolean> {
     for (const item of continuationItemsOf(node)) {
       const source = nodeMap.get(item.source.nodeId)
-      if (!source || !isMediaWorkflowNode(source) || source.data.mediaView?.taskId) continue
+      if (!source || !isMediaWorkflowNode(source)) continue
+      if (source.data.mediaView?.taskId && !run.executionConstraints?.deferredSources?.includes(source.id)) continue
       const here = await this.repositories.nodeStates.getNodeState(run.id, source.id)
       if (here?.status === 'pending' || here?.status === 'running') return true
       if (await this.repositories.nodeStates.hasActiveNodeState({ workflowId: run.workflowId, nodeId: source.id, exceptWorkflowRunId: run.id })) return true

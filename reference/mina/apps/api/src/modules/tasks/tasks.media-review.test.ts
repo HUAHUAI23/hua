@@ -31,7 +31,7 @@ const videoConfig: TaskConfig = {
   params: { durationSeconds: 2, outputLastFrame: false, resolution: '720p' },
 }
 
-const setup = (plan: string | undefined) => {
+const setup = (plan: string | undefined, credits = 100) => {
   const review = {
     check: { state: 'pending', total: 2, ready: 1 } as TaskReviewCheck,
     attached: [] as string[],
@@ -45,7 +45,7 @@ const setup = (plan: string | undefined) => {
     resolve: async task => task,
     accept: async () => undefined,
   }
-  const billingRepository = new FakeBillingRepository({ account: 100 })
+  const billingRepository = new FakeBillingRepository({ account: credits })
   const billingService = new BillingService(billingRepository, { getStorageOverview: async () => ({ planName: 'Test', quotaBytes: 0, usedBytes: 0 }) })
   const taskRepository = new FakeTaskRepository()
   const modelRegistry = registerTaskModels(new ModelRegistry())
@@ -89,6 +89,40 @@ describe('real-person tasks wait for their media to be registered', () => {
     expect(getTaskExecutionBinding(queued!).reviewSpace).toBe('volcengine:space-1')
     const [started] = await subject.tasksService.startQueuedTasks()
     expect(started?.status).not.toBe('preparing')
+  })
+
+  test('a settled registration wakes only its own tasks during the backoff and honors cancellation', async () => {
+    const subject = setup('volcengine:space-1', 1_000)
+    const create = () => subject.tasksService.createTask({ accountId: 'account', config: videoConfig, workflowId: 'canvas_1' })
+    const [a, b, c] = await Promise.all([create(), create(), create()] as const)
+    await subject.tasksService.advancePreparingTasks()
+    await subject.tasksService.cancelTask('account', c.id)
+    subject.review.check = { state: 'ready' }
+    await Promise.all([
+      subject.tasksService.advancePreparingTasks([a.id, a.id]),
+      subject.tasksService.advancePreparingTasks([a.id, c.id]),
+    ])
+    expect((await subject.tasksService.getTask(a.id)).status).toBe('queued')
+    expect((await subject.tasksService.getTask(b.id)).status).toBe('preparing')
+    expect((await subject.tasksService.getTask(c.id)).status).toBe('cancelled')
+    expect(await subject.tasksService.advancePreparingTasks([a.id, c.id])).toEqual([])
+    subject.review.check = { state: 'failed', code: 'MEDIA_REVIEW_REJECTED', message: 'rejected' }
+    await subject.tasksService.advancePreparingTasks([b.id])
+    expect((await subject.tasksService.getTask(b.id)).status).toBe('failed')
+    expect((await subject.billingRepository.findHoldById(b.cost.billingHoldId!))?.status).toBe('released')
+  })
+
+  test('a scheduled recovery scan still finds a missed registration during a targeted update', async () => {
+    const subject = setup('volcengine:space-1', 1_000)
+    const create = () => subject.tasksService.createTask({ accountId: 'account', config: videoConfig, workflowId: 'canvas_1' })
+    const [a, b] = await Promise.all([create(), create()] as const)
+    subject.review.check = { state: 'ready' }
+    const [advanced] = await Promise.all([
+      subject.tasksService.advancePreparingTasks([a.id]),
+      subject.tasksService.advancePreparingTasks(),
+    ])
+    expect(advanced.map(task => task.id).sort()).toEqual([a.id, b.id].sort())
+    expect((await subject.tasksService.getTask(b.id)).status).toBe('queued')
   })
 
   test('a task whose media were refused fails with the reason and returns its hold', async () => {

@@ -203,6 +203,10 @@ export class LlmTraceService implements LlmCallTraceRecorder {
     try {
       result = await this.objectiveBudget.reserve({
         callId: record.callId, runId: record.runId, accountId: record.accountId, threadId: record.threadId,
+        runAttempt: record.attempt,
+        ...(record.origin ? { origin: record.origin } : {}),
+        ...(record.diagnostics?.logicalStepId ? { logicalStepId: record.diagnostics.logicalStepId } : {}),
+        ...(record.diagnostics?.callAttempt ? { callAttempt: record.diagnostics.callAttempt } : {}),
         provider: record.providerName, model: record.modelId ?? 'default',
         platformBilled: record.credentialSource !== 'user',
         ...(quote ? { estimatedCredits: quote.amount, inputUnitPrice: quote.inputUnitPrice, outputUnitPrice: quote.outputUnitPrice } : {}),
@@ -216,6 +220,7 @@ export class LlmTraceService implements LlmCallTraceRecorder {
     }
     if (result === 'exceeded') throw applicationFailure('AGENT_BUDGET_EXCEEDED', 'The objective model credit budget is exhausted.', { reason: 'credit_budget' })
     if (result === 'unpriced') throw applicationFailure('AGENT_BUDGET_UNAVAILABLE', 'The model request has no active credit price or token ceiling.')
+    if (result === 'unresolved') throw applicationFailure('AGENT_BUDGET_UNAVAILABLE', 'The delegated model request has no verifiable owner.', { reason: 'model_delegation_unresolved' })
     if (result === 'not_reusable') throw new ClassifiedChatAssistantError(toClassification('AI_BILLING_FAILED', 'The task model budget reservation belongs to a different execution.', { reason: 'objective_budget_identity_mismatch' }))
     if (result === 'not_active') throw new ClassifiedChatAssistantError(toClassification('CHAT_RUN_CANCELLED', 'The delegated task was paused before the model request could start.'))
   }

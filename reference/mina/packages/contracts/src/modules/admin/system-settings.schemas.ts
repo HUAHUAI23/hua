@@ -48,7 +48,8 @@ export const SystemProviderConfigSchema = z.object({
   accountModelDefaults: LanguageModelPreferencesSchema.optional(),
   providerName: z.string().trim().min(1).max(80).default('platform'),
   structuredOutputMode: z.enum(['schema', 'json', 'text']).default('schema'),
-  timeoutMs: z.number().int().min(1000).max(600000).default(120000),
+  /** Up to 30 minutes: a relay that queues image work can take over ten minutes to answer. */
+  timeoutMs: z.number().int().min(1000).max(1_800_000).default(120000),
   llmExecutionLimits: ModelExecutionLimitsSchema.optional(),
   llmRequestLimits: ModelRequestLimitsSchema.optional(),
   /** Language service only: the advisory review before the task finishes; defaults when unset. */

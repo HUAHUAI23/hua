@@ -9,7 +9,7 @@ import type { ChainKey } from '@mina/contracts/modules/agent/chain'
 
 import type { MinaLocale } from '@mina/i18n'
 import { HttpError } from '../../../lib/http/http-error'
-import type { AgentPlanRecord, AgentPlansRepository } from '../repositories/agent-plans.repository'
+import type { AgentPlanRecord, AgentPlansRepository, LatestPlanQuery } from '../repositories/agent-plans.repository'
 import type { AssetPlanRecovery } from './asset-plan-recovery'
 import { aggregatePlanStatus } from '../chains/shared/plan-result'
 
@@ -74,6 +74,7 @@ export class AgentPlansService {
 
   async createCompiledPlan(input: CreateCompiledPlanInput): Promise<AgentPlanRecord> {
     const graph = PlanGraphSchema.parse(input.graph)
+    if (input.chainKey === 'assets.extract') graph.imagePurpose ??= 'batch'
     if (input.assistantRunId) {
       const existing = await this.plans.findPlanByAssistantRunId({
         accountId: input.accountId,
@@ -150,12 +151,7 @@ export class AgentPlansService {
     return plan
   }
 
-  async findLatestPlan(input: {
-    accountId: string
-    chainKey: ChainKey
-    threadId?: string
-    workflowId?: string
-  }): Promise<AgentPlanRecord | undefined> {
+  async findLatestPlan(input: LatestPlanQuery): Promise<AgentPlanRecord | undefined> {
     return this.plans.findLatestPlan(input)
   }
 

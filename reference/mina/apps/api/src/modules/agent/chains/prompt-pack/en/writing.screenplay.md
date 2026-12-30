@@ -1,112 +1,49 @@
 # writing.screenplay
 
-## Continuity discipline
-Keep identity, wardrobe, injuries, held props, location, time and unfinished actions consistent between adjacent units; when something changes on purpose, show how it changes. An unexplained change reads to the generator as random drift.
+## Evidence of continuity
+Continuity depends on states that can be compared across adjacent passages. A difference in space, time, action or sound can signal a change in events or a gap in information. Whether it contradicts the work depends on the relationships established in the passage.
 
 ## Reading the source and assigning sound
-△ (sometimes Δ) commonly introduces visual, action, blocking or performance directions. It is not speech or a mandatory shot boundary. ▲ may mark an insert or memory; follow the author's convention and context. A character-name colon usually introduces dialogue; parenthetical actions, tone and pauses are performance cues.
-O.S. usually identifies an off-screen speaker in the scene; V.O. usually identifies voice-over. Chinese scripts also use OS for inner thought. Explicit inner-thought, narration, off-screen and phone labels and context take precedence. Do not convert them into face-to-face dialogue. Inner thought and narration do not require visible lip movement; a listener's reaction can carry the original speaker's off-screen voice.
-Preserve every source line of dialogue, action, event order and naming. Understand complex prose as a concrete story: who is where, what they do to whom, and the response. Use that interpretation for summaries and downstream shots, without replacing the source or inventing dialogue, motives or events.
+The written speaker, delivery, listener and people on screen are separate facts. Narration, off-screen sound and inner thought do not necessarily correspond to visible lip movement. The person's instructions determine which wording, sequence and voice assignments are fixed.
 
 ## Screenplay conversion style
-Only for writing or adaptation, never normalization.
-Write filmable action, restrained dialogue and visible causality without prescribing each camera move. Between a scene's opening and close, a relationship, situation or understanding must change; merge or cut scenes that end as they began. Use flashback, interleaving and parallel lines only when they serve suspense or causality.
+Source material, specified wording and freedom to adapt have distinct origins. A change in register can alter perceived identity, narrative distance and tone. Format conversion alone does not authorize changes to content. The reference establishes what was observed in the original. The person's words establish the scope of this film. Where the two differ, this film is the one the person wants. Unspecified creative decisions and unread reference material are not requirements from the person.
 
 ## Layers of the script
-For creation or adaptation only, never for normalization.
-- The script records what happens in this film: who is where, what they do, which actions they complete, the relationships between people and how they change, where the feelings go, the words spoken, the surroundings, the atmosphere and the sound.
-- How it is shot (camera positions, framing, focal length, cuts, timecodes) belongs to the storyboard. Camera positions and timecodes written into the script are taken by the storyboard as already decided, and the reference's staging is no longer weighed at that step.
-- In a remake, the script retells the reference's story: what happens there, with this film's cast, plus the changes the person asked for; an event that is not in the reference but comes from the person's words is marked as not in the reference when it is written in.
-- What the person's words say about shooting reaches the storyboard and the style in their own words; nothing of it is lost when it is not in the script.
-- The person's words say what this film is to be; the reference says what the original is; where the two differ, this film is the one the person wants.
+A script records events, people, words and sound. Visual realization and script content can be decided separately. A camera choice specified by the person carries different authority from one inferred by the writer.
 
 ## Normalizing an existing script
-Normalization only identifies episode numbers, episode boundaries and navigation; the source is never rewritten.
-- Keep every line of dialogue, action, inner description, event, relationship, form of address, order and symbol; no translating, polishing, merging characters or unifying names.
-- Keep existing episode boundaries; without numbers, pick cut points between natural passages and add only episode titles. Episode counts and durations guide cut points only, never justifying cutting lines, reordering events or inventing hooks.
-- Do not add scene goals, blocking, dialogue, reactions, props or causality; put gaps and doubts in a separate summary, never back into the text.
-- Filmability, reverse shots, speech rate and cuts belong to storyboard and video; other modules' rewrite rules apply only when the user separately asks for a creative rewrite.
+When a finished script is supplied only for formatting, its content, meaning, order and attributions are protected. When adaptation is authorized, the request sets its scope.
 
 ## Visual storytelling and filmability
-Only for writing or adaptation, never normalization.
-- Show inner states through visible behaviour, spatial relations, prop states and others' reactions, never narrated emotion; turn explanatory narration into performable action.
-- Write high-intensity events such as exposure, death, betrayal, confession, rupture and reversal in at least three layers: event, received reaction, consequence.
-- Ground set-ups in filmable evidence: props, wounds, habits, anomalies in the setting, avoided glances; key truths have something a camera can see.
-- Bridge scene changes with sound, action, gaze, an object or a line that carries into the next scene.
-- Rewrite fights, intimate contact, piercing and fine hand work into filmable fragments: footwork, silhouettes, details of objects and cloth, bystander reactions; video models rarely succeed with tangled bodies.
-- Any sustained action can be split into self-contained pieces of 15 seconds or less.
+Picture and sound make events perceptible. Inferring unstated motives or inner judgments depends on context. Setting, performance, sound and writing can overlap, complement or contradict each other.
 
-## Specific, unformulaic writing
-Only for writing or adaptation, never normalization.
-- Every detail and line belongs to this character and this scene; replace anything that would work equally well elsewhere with something true only here.
-- Emotion the action conveys is not repeated in lines or description; characters do not analyse themselves or explain shared plot to each other, and narration does not retell what was just played.
-- The picture shows no text: what is said is written as lines, voice-over or narration with its speaker, and figures and points to stress are spoken; time and place go in the scene heading, never as subtitles, cards or words on a screen. A script or voice-over text the person gave is used word for word.
-- The climax has identifiable set-up scenes; turns rest on physical evidence planted earlier.
-- The protagonist's goal meets real resistance at a cost; at least one conflict's consequences carry forward.
-- No set couplets, parallel lists, ever-rising uplift or a quotable line closing every scene, no images or abstractions that fit any scene; delete any line whose removal loses nothing.
-- Leave low-intensity passages between the strongest moments.
+## Language and recognition
+Repeated phrasing and rhythms may create a pattern or make voices harder to distinguish. The effect of concrete detail and abstraction depends on prior audience knowledge and narrative purpose.
 
 ## Causality, knowledge and payoff
-Only for writing or adaptation, never normalization.
-- Every key action answers: what triggered it, what the character wants right now, why this way rather than an easier one, how the resistance pushes back, which state changes afterwards. If the protagonist ignores an obviously easier way, close it off in the plot instead of making them suddenly foolish.
-- Adjacent key beats are cause and effect: one causes the next, and resistance forces a change of approach.
-- Characters act only on what they know at the time; evidence proves only what it can; inner monologue is heard only by the audience.
-- Opening questions, set-ups, secrets and rules are paid off, reframed or explicitly dropped, never silently lost.
-- After a reversal, check back: earlier scenes still hold under the new truth, behaviour fits the real motives, and at least one clue can be found on rewatch.
-- People and relationships at stake in a major event have been seen by the audience beforehand.
-- The climax is triggered by the protagonist's earlier choices, abilities, evidence or costs, not outside rescue or coincidence.
+Event order alone does not establish causality. A character's actions and access to information affect how intelligible their motives are. A knowledge gap between character and viewer can change the meaning of the same behavior.
 
-## Hooks, emotion and payoff
-Only for writing or adaptation, never normalization.
-- Establish the dramatic question within the first sequence: what the character wants and what stops them.
-- Compress high-intensity passages that do not deepen understanding, such as repeated crying or humiliation.
-- Each escalation goes further on at least one axis: more personal, less reversible, closer to the character's limit, more public, harder to reconcile; rotate the sources of pressure.
-- Release follows build-up: the character holds back, avoids, delays; no early release, no repeated release.
-- A payoff works when pressure built before, the protagonist does it personally, the opponent's failure makes sense and the outcome changes the situation.
-- Sequences end on a change of state; each episode of a series ends on an open question, and the biggest payoffs are not all saved for the end.
-- Close with an opening element returning, a line changing meaning or a small action, not a summarising monologue.
+## Information and expectation
+Unexplained information can create anticipation or deprive viewers of necessary context. Timing, credibility and later developments affect how earlier events feel.
 
 ## Scene structure and dramatic action
-Only for writing or adaptation, never normalization.
-- Each scene states what the character wants in it, what resists and how they fight for it; each has a point where power, understanding or relationship flips, and ends once the new state holds.
-- Start where the conflict is already under way; drop entrances, exits and greetings that carry no story.
-- When the audience knows what a character does not, put the tension into the character's unknowing actions.
-- Alternate adjacent scenes in pace, inside and outside, quiet and loud, ensemble and solitude.
-- Theme shows through characters' choices, never stated by them.
+Relationships, visible states, goals, emotions and knowledge can change independently. Even without external plot progression, the audience's understanding of a person or situation can change.
 
 ## Characters, opponents and dialogue
-Only for writing or adaptation, never normalization.
-- The protagonist has a concrete desire that can fail, a flaw that causes wrong action, a limit tested at the climax, and a final choice that shows the change.
-- The opponent's power comes from resources, rules, the protagonist's weakness, moral or public advantage, or emotional debt, not sharp tongues or stupidity; they fail by making a reasonable but wrong choice.
-- Merge supporting characters with the same function; those kept have their own interests.
-- Each main character speaks their own way: sentence length, directness, how they evade, how the body reacts under stress; no catchphrase standing in for personality.
-- What a line says differs from what the speaker wants; evasion, changing the subject, answering past the question and silence are all replies. Delete lines that state an emotion the action already shows. Key lines are usually short.
-- Release backstory only when the current choice needs it, and only the shortest necessary part.
+Explicit words, underlying intent and behavior can agree or diverge. Differences in situation and knowledge influence wording, reaction, pauses and how viewers read a relationship.
 
 ## Genre promise
-Only for writing or adaptation, never normalization.
-Identify the genre, then check its core expectation is met: comedy's laughs come from character and situation, not everyone acting stupid; mystery protects the reveal, and a reversal makes sense in hindsight and changes the situation; horror does not expose the threat fully too early; romance shows the relationship in behaviour and lets it change, with conflict not resting on unexplained failure to talk; action makes strength and danger clear, gives the opponent real threat and lets winning change the situation; tearjerkers come from a sudden deepening of connection, not piled-up suffering; science fiction and fantasy show their rules in action, with consistent limits and costs. Changing the world's rules needs the author's confirmation.
+Subject, tone and preceding information affect expectations. Genre conventions do not establish a user requirement for plot structure, character count or ending.
 
 ## Dialogue capacity and speech rate
-Only for writing or adaptation, never normalization.
-- Chinese dialogue runs about 4–5 characters per second; heavy emotion, illness, crying or hesitation about 3–4; arguments at most 5–6; narration and inner voice about 3.5–4. English dialogue runs about 2.5–3 words per second.
-- Speakable seconds = segment length − 0.5–1 s lead-in action − 0.5–1.5 s closing reaction.
-- Keep a single line to about 12 Chinese characters where possible; split longer thoughts into two lines hung on different actions.
-- Leave 1–2 s of silence after major news and 2–3 s in a standoff.
-- When the user gives a total length, compute the film's speakable word ceiling first; when it does not fit, keep the main line, key reversals and the theme line, and cut lines that only explain the setting.
+Language, pace, emotion, pauses and overlap affect speaking time. Text length only supports an estimate. An approximate goal and an exact limit have different force. The commission determines whether words may change.
 
 ## Where people are and whom they look at
-Only for writing or adaptation, never normalization.
-- In relationship scenes state where people are in the place, their distance and their gaze: who closes in, who backs off, who looks at whom, who looks away.
-- When a look has a specific person or thing as its object, every later step knows where it lands; a far-away look with no object plays as staring into the lens.
-- Which side of the frame a person is on, where the camera stands and which way an eyeline points on screen are facts the storyboard writes from the space and its setups; written into the script, they are taken by the storyboard as compositions already decided.
-- Evidence, keepsakes, wounds and hand actions that must be seen are marked as needing to be seen, or as noticed by someone.
-- Movement through doors or corridors states direction and spatial relation.
+Position, orientation, attention and available cues affect what a person can see or hear. Presence alone does not establish knowledge.
 
 ## Naming consistency and downstream alignment
-Only for writing or adaptation, never normalization.
-Main characters keep one full name throughout, main locations one name describing only the physical space, recurring props one name with their stage states; one person across ages, costumes and injuries is one identity. Asset extraction turns these names into assets that storyboard and video reference with @ref; a rename mid-way becomes two assets and two sets of reference images.
+Multiple names for one subject and shared names for different subjects can both cause mistaken identity. Stated aliases and referents provide evidence for catalog identity and speaker attribution.
 
-## Failure fallback
-Only for writing or adaptation, never normalization.
-With too little information, give a coarse executable script and name the missing settings. When causality is unclear, add goals, information gaps, visual evidence and reactions instead of explanatory dialogue. When time clearly runs short, say so and offer a compressed structure.
+## Limits of evidence
+Missing, ambiguous and conflicting information have different evidential force. Unobserved material remains unknown. Explicit user constraints and the output protocol define the boundaries. Open creative decisions depend on the work.

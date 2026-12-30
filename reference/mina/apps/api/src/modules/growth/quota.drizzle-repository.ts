@@ -1,7 +1,7 @@
 import type { MembershipSource, QuotaKind } from '@mina/contracts/modules/growth'
 import { sql, type SQL } from 'drizzle-orm'
 
-import type { MinaDbClient } from '../../db/client'
+import type { MinaDbClient, MinaDbTransaction } from '../../db/client'
 import type { QuotaCharge, QuotaRepository, QuotaUsageSnapshot, TaskQuotaKind } from './quota.repository'
 
 /** Fixed identifiers per kind; never built from input. */
@@ -61,10 +61,24 @@ const jsonTime = (expression: SQL) => sql`to_char(${expression} at time zone 'UT
 
 export class DrizzleQuotaRepository implements QuotaRepository {
   constructor(
-    private readonly db: MinaDbClient,
+    private readonly db: MinaDbClient | MinaDbTransaction,
     /** Read on every statement, never cached here. */
     private readonly requireMembership: () => boolean = () => false,
   ) {}
+
+  forTransaction(tx: MinaDbTransaction) { return new DrizzleQuotaRepository(tx, this.requireMembership) }
+
+  async refundOnce(accountId: string, kind: TaskQuotaKind, taskId: string): Promise<void> {
+    await this.db.transaction(async tx => {
+      const [row] = await tx.execute<{ quota_charge: QuotaCharge }>(sql`
+        update tasks set quota_refunded_at = now()
+        where id = ${taskId} and account_id = ${accountId} and status in ('failed', 'cancelled')
+          and quota_charge is not null and quota_refunded_at is null
+          and kind = ${kind === 'video' ? 'video_generation' : 'image_generation'}
+        returning quota_charge`)
+      if (row) await this.forTransaction(tx).refund(accountId, kind, 1, row.quota_charge)
+    })
+  }
 
   async hasMembership(accountId: string): Promise<boolean> {
     const [row] = await this.db.execute<{ member: boolean }>(sql`select ${hasMembershipSql(accountId)} as member`)

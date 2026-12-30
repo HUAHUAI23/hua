@@ -10,7 +10,7 @@ export function assetRefsInIntent(intent: AssetIntent | undefined, assets: Story
 }
 
 export function scopeAssetOperations(operations: AssetCurationOperation[], intent: AssetIntent | undefined,
-  assets: StoryAssetSummary[]): { allowed: AssetCurationOperation[]; rejected: AssetCurationOperation[] } {
+  assets: StoryAssetSummary[], editRefs?: readonly string[]): { allowed: AssetCurationOperation[]; rejected: AssetCurationOperation[] } {
   const owners = new Map(assets.flatMap(asset => [asset.refKey, asset.name, ...asset.aliases, ...asset.variantRefKeys]
     .map(ref => [ref, asset.refKey] as const)))
   // A deletion takes away only what the request itself named, whatever the scope: a model-written
@@ -19,6 +19,14 @@ export function scopeAssetOperations(operations: AssetCurationOperation[], inten
   const deletable = (op: AssetCurationOperation) => op.op === 'delete_variant'
     ? named.has(op.variantRef) || named.has(owners.get(op.variantRef) ?? op.variantRef)
     : op.op === 'delete_asset' ? named.has(owners.get(op.assetRef) ?? op.assetRef) : true
+  // A structured correction authorizes just the named asset or state. Never
+  // interpret a single state ref as permission to change the whole character.
+  if (editRefs?.length) {
+    const refs = new Set(editRefs)
+    const accepts = (op: AssetCurationOperation) => op.op === 'update_description' ? refs.has(op.assetRef)
+      : op.op === 'update_variant' && (refs.has(op.variantRef) || refs.has(owners.get(op.variantRef) ?? ''))
+    return { allowed: operations.filter(accepts), rejected: operations.filter(op => !accepts(op)) }
+  }
   const allowedRefs = assetRefsInIntent(intent, assets)
   if (!allowedRefs || !intent) return { allowed: operations.filter(deletable), rejected: operations.filter(op => !deletable(op)) }
   const createdNames = new Set(operations.flatMap(op => op.op === 'create_asset' && intent.requirements.some(item =>

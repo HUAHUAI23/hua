@@ -14,36 +14,18 @@ export const storyboardToVideoPrompts: ChainPrompts = {
 Return only the shot production protocol below for the current shot. The body after \`---\` is the final creative payload; it is sent to the video model verbatim and may contain stable @refs.
 The labelled current shot is the only generation target. Preserve its supplied duration exactly. If unspecified, use the configured video default within this model's limits.
 
-${videoBodyProtocol('en', 'duration: 10s')}
+${videoBodyProtocol('en', 'duration: <n>s')}
 
-When this shot meets the opening-keyframe standard in the modules, and only then, add the keyframe header and section:
-
-\`\`\`text
-duration: 10s
-keyframe: <the person–space relationship that needs a fixed opening frame>
----
-<the body above; [References] names the still as @keyframe>
---- keyframe ---
-<opening still prompt: the frame at second 0, with @refs to the scene and each person>
-\`\`\`
+Optional opening still syntax applies only when an opening still is part of this shot and supported. The header contains "keyframe: <purpose>", the body refers to @keyframe, and a separate line "--- keyframe ---" precedes the still prompt. The still describes the initial visible frame.
 
 Do not include \`aspect\`; the video aspect ratio comes from Agent settings, so the body never states one either. Do not include JSON.`,
     'zh-Hans': `## 输出协议
 只返回当前镜头的镜头制作协议。\`---\` 后的正文是最终创意内容，会原样送入视频模型，可以包含稳定 @refs。
 标记为当前镜头的正文是唯一生成目标。原样保持源分镜提供的 duration；未指定时采用当前模型范围内的配置默认值。
 
-${videoBodyProtocol('zh-Hans', 'duration: 10s')}
+${videoBodyProtocol('zh-Hans', 'duration: <n>s')}
 
-本镜符合模块中的起幅关键帧标准时（仅在此时），加上关键帧头部和段落：
-
-\`\`\`text
-duration: 10s
-keyframe: <需要固定开场画面的人物与空间关系>
----
-<上面的正文；在【参考分工】里用 @keyframe 指代起幅图>
---- keyframe ---
-<起幅静帧提示词：第 0 秒那一帧，用 @ref 引用场景和每个人物>
-\`\`\`
+起幅静帧是可选输入。本镜使用且模型支持起幅静帧时，头部包含 "keyframe: <用途>"，正文通过 @keyframe 引用。单独一行 "--- keyframe ---" 分隔正文与描述起始画面的静帧提示词。
 
 不要包含 \`aspect\`；视频比例来自 Agent 设置，正文也不写画幅。不要包含 JSON。`,
   }),

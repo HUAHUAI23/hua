@@ -1182,7 +1182,11 @@ describe('WorkflowsService execution semantics', () => {
       ],
       edges: [mediaEdge('a-b', 'a', 'b', 'firstFrame', 'slot-a-firstFrame')],
     }, DEFAULT_ACCOUNT_ID)
-    const nodeRun = await workflowsService.createRun(workflow.id, { selectedNodeId: 'a' }, DEFAULT_ACCOUNT_ID)
+    const request = { selectedNodeId: 'a', idempotencyKey: 'studio:retry' }
+    const nodeRun = await workflowsService.createRun(workflow.id, request, DEFAULT_ACCOUNT_ID)
+    expect((await workflowsService.createRun(workflow.id, request, DEFAULT_ACCOUNT_ID)).id).toBe(nodeRun.id)
+    await expect(workflowsService.createRun(workflow.id, { ...request, selectedNodeId: 'group' }, DEFAULT_ACCOUNT_ID))
+      .rejects.toMatchObject({ code: 'WORKFLOW_RUN_IDEMPOTENCY_CONFLICT' })
     expect(Object.keys(nodeRun.nodeStates)).toEqual(['a'])
     await runBackgroundCycle({ tasksService, workflowsService })
     expect((await workflowsService.getNodeTasks(workflow.id, 'b', DEFAULT_ACCOUNT_ID)).items).toHaveLength(0)

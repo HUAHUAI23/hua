@@ -22,10 +22,10 @@ describe('a state binds the image it has; what is older about it is a fact (desi
     expect(bound?.outdated).toEqual(['style'])
   })
 
-  test('a current image is preferred to an outdated primary, and a state without images binds nothing', () => {
+  test('an outdated primary stays selected, and a state without images binds nothing', () => {
     const old = picture('old', 'media_old', { renderKey: 'identity_anchor', styleRevision: v1, tags: [] })
     const fresh = picture('fresh', 'media_fresh', { renderKey: 'identity_anchor', styleRevision: v2, tags: [] }, false)
-    expect(assetStateBinding(heroine([old, fresh]), night, { styleRevision: v2 })).toEqual({ image: fresh, outdated: [] })
+    expect(assetStateBinding(heroine([old, fresh]), night, { styleRevision: v2 })).toEqual({ image: old, outdated: ['style'] })
     expect(assetStateBinding(heroine([]), night, { styleRevision: v2 })).toBeUndefined()
   })
 
@@ -39,10 +39,21 @@ describe('a state binds the image it has; what is older about it is a fact (desi
     // A shot compiled when the state truly had no image is out of date once it has one.
     const wordsOnly = { shot: shotTextDigest(shot), refs: [{ ref: 'var_char-2-night-walk', media: NO_IMAGE_MEDIA }] }
     expect(shotCompileStaleness(wordsOnly, { shot, assets: [asset], bindingChanged: judge })).toEqual(['reference_changed'])
-    // A primary that is outdated while a current image exists: the current image is what binds.
-    const withFresh = heroine([...asset.images, picture('fresh', 'media_fresh', { renderKey: 'identity_anchor', styleRevision: v2, tags: [] }, false)])
+    // Switching the primary affects the state but never redirects a fixed image.
+    const withFresh = heroine([{ ...asset.images[0]!, isPrimary: false }, picture('fresh', 'media_fresh', { renderKey: 'identity_anchor', styleRevision: v2, tags: [] })])
     const judgeFresh = (ref: string, media: string) => assetStateBindingChanged([withFresh], ref, media, { styleRevision: v2, noImageMedia: NO_IMAGE_MEDIA })
     expect(shotCompileStaleness({ ...compiled, refs: [{ ref: 'var_char-2-night-walk', media: 'media_fresh' }] }, { shot, assets: [withFresh], bindingChanged: judgeFresh })).toEqual([])
     expect(shotCompileStaleness(compiled, { shot, assets: [withFresh], bindingChanged: judgeFresh })).toEqual(['reference_changed'])
   })
+})
+
+test('switching a primary from a supplementary picture invalidates @var while @img stays fixed', () => {
+  const old = picture('detail', 'media_detail', { renderKey: 'detail', tags: [] }, false)
+  const asset = heroine([old, picture('front', 'media_front', { tags: [] })])
+  asset.variants = [{ ...night, productionContext: { references: [{ renderKey: 'detail', title: 'Detail', description: '' }] } }]
+  const judge = (ref: string, media: string) => assetStateBindingChanged([asset], ref, media, { noImageMedia: NO_IMAGE_MEDIA })
+  expect(judge(night.refKey, old.mediaObjectId)).toBe('changed')
+  const shot = { body: '@img_detail' }
+  expect(shotCompileStaleness({ shot: shotTextDigest(shot), refs: [{ ref: old.refKey, media: old.mediaObjectId }] },
+    { shot, assets: [asset], bindingChanged: judge })).toEqual([])
 })

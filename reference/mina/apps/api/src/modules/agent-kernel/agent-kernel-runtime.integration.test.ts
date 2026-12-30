@@ -47,9 +47,19 @@ describe.skipIf(!url)('agent kernel on the chat runtime', () => {
   let contextTokenBudget = 60_000
 
   const tools: AgentTool[] = [
+    { name: 'choose_material', kind: 'instant', sideEffect: 'draft', local: true, requires: ['doc'], produces: [],
+      description: () => 'Ask about missing inputs.', parameters: z.object({ reply: z.boolean().optional() }),
+      onAnswer: async (_session, answer) => ({ answered: answer.gateId, choice: answer.optionId, subject: answer.subject }),
+      execute: async (context, args) => {
+        if (!args.reply) return { status: 'ask', question: 'Missing input?', subject: 'visual-v1',
+          options: [{ id: 'upload', label: 'Choose an image', action: 'attach_image' }, { id: 'ignore', label: 'Continue without this' }] }
+        const person = await context.latestInput?.()
+        await context.updatePackState!(stored => ({ ...stored, message: person?.id, response: person?.text, original: person?.question }))
+        return { status: 'ok', summary: 'Stored the evidence.' }
+      } },
     { name: 'draft', kind: 'instant', sideEffect: 'draft', requires: [], produces: ['doc'], description: () => 'Writes the doc.', parameters: z.object({}),
       execute: async context => { await context.workspace(); executed.push(`draft:${context.callId}`); return { status: 'ok', summary: 'Doc written.', artifacts: [{ pack: 'demo', kind: 'doc', version: 1 }] } } },
-    { name: 'render', kind: 'job', sideEffect: 'spend', requires: ['doc'], produces: ['clip'], description: () => 'Renders.', parameters: z.object({}),
+    { name: 'render', kind: 'job', execution: { kind: 'external', version: 1, plan: 'none', query: 'none', cancellable: false, targets: [] }, sideEffect: 'spend', requires: ['doc'], produces: ['clip'], description: () => 'Renders.', parameters: z.object({}),
       estimate: async () => ({ credits: 12.5 }), describe: () => ({ title: 'Render the clip' }),
       execute: async context => { executed.push(`render:${context.callId}`); return { status: 'started', summary: 'Rendering.', job: { title: 'Clip', targets: [{ kind: 'clip', refId: `clip:${context.callId}` }] } } },
       complete: async () => ({ status: 'succeeded', summary: 'Clip ready.', costCredits: 10 }) },
@@ -240,6 +250,38 @@ describe.skipIf(!url)('agent kernel on the chat runtime', () => {
     }
   })
 
+  test('a million-character task survives the chat inbox and the agent can page through its middle', async () => {
+    const first = '原文'.padEnd(499_999, '字')
+    const text = first + '🎥中间段'.padEnd(500_001 - 6, '文') + '请总结全文。'
+    expect(text.length).toBe(1_000_000)
+    script.push([
+      { calls: [{ name: 'read_session_history', args: { messageSeq: 1, offset: 492_000 } }] },
+      { calls: [{ name: 'read_session_history', args: { messageSeq: 1, offset: 499_999 } }] },
+      { calls: [{ name: 'finish_work', args: { summary: 'Done', artifactRefs: [] } }] },
+    ])
+    const created = await kernel.sessions.create({ accountId: 'acct', userId: 'user' }, {
+      agentKey: 'demo', mode: 'task', message: { parts: [{ type: 'text', text }] },
+    }, 'zh-Hans')
+    try {
+      await settled()
+      const { id, threadId } = created.session
+      const original = await chat.getMessage('acct', threadId, created.messageId!)
+      expect(original.parts[0]?.type === 'text' && original.parts[0].text === text).toBe(true)
+      const items = await agentRepository.listItems(id, 0)
+      expect(items.find(item => item.kind === 'user')?.payload.text === text).toBe(true)
+      const goal = (await agentRepository.findSessionById(id))?.workGoal
+      expect(goal).toContain('请总结全文。')
+      expect(goal!.length).toBeLessThanOrEqual(4_000)
+      const pages = items.filter(item => item.kind === 'tool_result' && item.payload.name === 'read_session_history')
+        .map(item => item.payload.data as { text: string; nextOffset: number })
+      expect(pages[0]?.nextOffset).toBe(499_999)
+      expect(pages[1]?.text.startsWith('🎥中间段')).toBe(true)
+    } finally {
+      await kernel.sessions.remove('acct', created.session.id)
+      await settled()
+    }
+  }, 20_000)
+
   test('a pause after inbox commit fences the queued user run and keeps the task paused', async () => {
     const requested = Promise.withResolvers<void>()
     const release = Promise.withResolvers<void>()
@@ -304,12 +346,18 @@ describe.skipIf(!url)('agent kernel on the chat runtime', () => {
     }
   }, 30_000)
 
-  test('the actual streaming chain preserves tool ids and consumes results, then delivers without a third model call', async () => {
+  const streamDelivery = async (failAfterDraft: boolean) => {
     const requests: Record<string, unknown>[] = []
+    let unavailable = failAfterDraft
+    let failures = 0
     let sessionId: string | undefined
     const summary = 'Verified delivery 已交付。'
     const server = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(request) {
       const body = await request.json() as Record<string, unknown>
+      if (unavailable && requests.length) {
+        failures++
+        return Response.json({ error: { message: 'Bad gateway' } }, { status: 502 })
+      }
       requests.push(body)
       const index = requests.length
       const name = index === 1 ? 'draft' : 'finish_work'
@@ -341,16 +389,39 @@ describe.skipIf(!url)('agent kernel on the chat runtime', () => {
       }, 'en')
       sessionId = created.session.id
       await settled()
+      if (failAfterDraft) {
+        const retrying = await kernel.sessions.get('acct', sessionId)
+        expect(retrying.objective?.retryAt).toBeDefined()
+        const firstFailures = failures
+        expect(firstFailures).toBeGreaterThan(0)
+        // Make the scheduled retry due without waiting a minute.
+        const due = new Date(Date.now() - 120_000).toISOString()
+        await agentRepository.updateSession(sessionId, { lastActivityAt: due, checkAt: due })
+        await kernel.maintenance.advance()
+        await settled()
+        const failed = await kernel.sessions.get('acct', sessionId)
+        expect(failures).toBeGreaterThan(firstFailures)
+        expect(failed).toMatchObject({ workStatus: 'failed', workStopReason: 'AI_PROVIDER_UNAVAILABLE', objective: { status: 'failed' } })
+        unavailable = false
+        await kernel.sessions.update('acct', sessionId, { resume: true, expected: failed.control! })
+        await settled()
+        const recovered = await kernel.sessions.get('acct', sessionId)
+        expect(recovered.objective).toMatchObject({ id: failed.objective!.id, revision: failed.objective!.revision, metrics: { resumeCount: 1 } })
+        expect(JSON.stringify(requests[1]?.messages)).toContain('AI_PROVIDER_UNAVAILABLE')
+      }
       const session = await kernel.sessions.get('acct', created.session.id)
       expect(session.workStatus).toBe('completed')
       expect(requests).toHaveLength(2)
       expect(requests[0]?.stream).toBe(true)
       const messages = requests[1]!.messages as Array<{ role: string; tool_call_id?: string; tool_calls?: Array<{ id: string }> }>
-      expect(messages.some(message => message.role === 'assistant' && message.tool_calls?.some(call => call.id === 'native-call-1'))).toBe(true)
-      expect(messages.some(message => message.role === 'tool' && message.tool_call_id === 'native-call-1')).toBe(true)
-      expect((await agentRepository.findToolCall(session.id, 'native-call-1'))?.status).toBe('succeeded')
-      expect((await agentRepository.findToolCall(session.id, 'native-call-2'))?.status).toBe('succeeded')
-      const assistant = (await chat.listMessages('acct', session.threadId, { limit: 50 })).items.find(message => message.role === 'assistant')!
+      const recorded = (await agentRepository.listItems(session.id, 0)).filter(item => item.kind === 'assistant')
+        .flatMap(item => item.payload.calls as Array<{ id: string; providerCallId?: string }>)
+      expect(recorded.map(call => call.providerCallId)).toEqual(['native-call-1', 'native-call-2'])
+      expect(messages.some(message => message.role === 'assistant' && message.tool_calls?.some(call => call.id === recorded[0]!.id))).toBe(true)
+      expect(messages.some(message => message.role === 'tool' && message.tool_call_id === recorded[0]!.id)).toBe(true)
+      expect((await agentRepository.findToolCall(session.id, recorded[0]!.id))?.status).toBe('succeeded')
+      expect((await agentRepository.findToolCall(session.id, recorded[1]!.id))?.status).toBe('succeeded')
+      const assistant = (await chat.listMessages('acct', session.threadId, { limit: 50 })).items.findLast(message => message.role === 'assistant')!
       expect(assistant.status).toBe('sent')
       expect(assistant.parts).toContainEqual({ type: 'text', text: summary })
     } finally {
@@ -358,12 +429,14 @@ describe.skipIf(!url)('agent kernel on the chat runtime', () => {
       if (sessionId) await kernel.sessions.remove('acct', sessionId)
       await server.stop(true)
     }
-  }, 30_000)
+  }
 
-  test('the streaming chain persists a rolling handoff before delivery and a rebuilt kernel reads it', async () => {
-    const requests: Record<string, unknown>[] = []
-    let sessionId: string | undefined
-    const summary = 'User requires preserving the original source and forbids resetting the database. The earlier reads are diagnostic evidence, not completion. Check current facts before delivery.'
+  test('the actual streaming chain preserves tool ids and consumes results, then delivers without a third model call',
+    () => streamDelivery(false), 30_000)
+  test('after repeated HTTP 502s an explicit resume delivers from the saved draft without replaying the tool',
+    () => streamDelivery(true), 30_000)
+
+  const summaryServer = (requests: Record<string, unknown>[], summary: string) => {
     const server = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(request) {
       const body = await request.json() as Record<string, unknown>
       requests.push(body)
@@ -381,6 +454,43 @@ describe.skipIf(!url)('agent kernel on the chat runtime', () => {
       modelFactory: new OpenAiCompatibleChatModelFactory({ apiKey: 'local-test', baseUrl: `${server.url}v1`, model: 'local-stream', providerName: 'local-fixture', supportsToolCalling: true }),
       llmTrace: { record: async () => {} }, attachmentReader: new ChatAttachmentReader({ readBody: async () => { throw new Error('Unused') } }),
     })
+    return server
+  }
+
+  test('the first long request gets an AI goal before action and keeps the original message after recovery', async () => {
+    const requests: Record<string, unknown>[] = []
+    const goal = 'Adapt the source into a 60-episode drama without changing the ending.'
+    const text = '原文'.repeat(3_000) + '改成60集短剧，保留结局。' + '原文'.repeat(3_000)
+    const server = summaryServer(requests, goal)
+    let sessionId: string | undefined
+    try {
+      const created = await kernel.sessions.create({ accountId: 'acct', userId: 'user' }, {
+        agentKey: 'demo', mode: 'task', message: { parts: [{ type: 'text', text }] },
+      }, 'en')
+      sessionId = created.session.id
+      await settled()
+      expect(requests).toHaveLength(2)
+      expect(requests[0]?.tools).toBeUndefined()
+      expect(JSON.stringify(requests[0]?.messages)).toContain('改成60集短剧，保留结局。')
+      expect(JSON.stringify(requests[1]?.messages)).toContain('goal: ' + goal)
+      const restarted = new DrizzleAgentKernelRepository(drizzle({ client }) as MinaDbClient)
+      const stored = (await restarted.findSessionById(sessionId))!
+      expect(stored).toMatchObject({ workGoal: goal, workStatus: 'completed' })
+      expect(await restarted.findObjective(stored.activeObjectiveId!)).toMatchObject({ goal, revision: 1 })
+      expect((await restarted.findItemByRef(sessionId, 'user', created.messageId!))?.payload.text).toBe(text)
+    } finally {
+      await settled()
+      nativeExecutor = undefined
+      if (sessionId) await kernel.sessions.remove('acct', sessionId)
+      await server.stop(true)
+    }
+  }, 30_000)
+
+  test('the streaming chain persists a rolling handoff before delivery and a rebuilt kernel reads it', async () => {
+    const requests: Record<string, unknown>[] = []
+    let sessionId: string | undefined
+    const summary = 'User requires preserving the original source and forbids resetting the database. The earlier reads are diagnostic evidence, not completion. Check current facts before delivery.'
+    const server = summaryServer(requests, summary)
     contextTokenBudget = 3_000
     try {
       const created = await kernel.sessions.create({ accountId: 'acct', userId: 'user' }, {
@@ -716,5 +826,40 @@ describe.skipIf(!url)('agent kernel on the chat runtime', () => {
     expect(session).toMatchObject({ status: 'idle', workMode: 'task', workStatus: 'stalled', workGoal: 'Finish the clip', noProgressCount: 2 })
     expect(session.workStopReason).toContain('without making progress')
     expect((await kernel.sessions.list('acct', { limit: 10 })).items.find(item => item.id === session.id)?.workStatus).toBe('stalled')
+  }, 30_000)
+
+  test('a scoped answer survives a fresh read; picking a file cannot settle it and a message closes it without an automatic choice', async () => {
+    script.push([{ text: 'A draft.', calls: [{ name: 'draft' }] }, { text: 'Missing.', calls: [{ name: 'choose_material' }] }])
+    const created = await kernel.sessions.create({ accountId: 'acct', userId: 'user' }, {
+      agentKey: 'demo', message: { parts: [{ type: 'text', text: 'New draft' }] },
+    }, 'en')
+    await settled()
+    const id = created.session.id
+    const open = async () => (await kernel.sessions.get('acct', id)).gates.find(gate => gate.status === 'open')!
+    const first = await open()
+    expect(first.payload.options?.[0]?.action).toBe('attach_image')
+    await expect(kernel.gates.resolve('acct', 'user', id, first.id, { decision: 'answer', optionId: 'upload' }))
+      .rejects.toMatchObject({ code: 'AGENT_GATE_DECISION_INVALID' })
+    expect((await open()).id).toBe(first.id)
+    script.push([{ text: 'Understood.' }])
+    await kernel.gates.resolve('acct', 'user', id, first.id, { decision: 'answer', optionId: 'ignore' })
+    await settled()
+    const state = async () => (await agentRepository.findSessionById(id))?.workspaces.demo?.state
+    expect(await state()).toEqual({ answered: first.id, choice: 'ignore', subject: 'visual-v1' })
+    script.push([{ text: 'Another gap.', calls: [{ name: 'choose_material' }] }])
+    await kernel.sessions.send('acct', id, { parts: [{ type: 'text', text: 'Another subject' }] }, 'en')
+    await settled()
+    const second = await open()
+    script.push([{ text: 'Read.', calls: [{ name: 'choose_material', args: { reply: true } }] }, { text: 'Done.' }])
+    await kernel.sessions.send('acct', id, { parts: [{ type: 'text', text: 'Only ignore that item' }] }, 'en')
+    await settled()
+    const source = await agentRepository.findLatestUserItem(id)
+    expect(await state()).toMatchObject({ answered: first.id, message: source?.refId, response: 'Only ignore that item',
+      original: { id: second.id, tool: 'choose_material', subject: 'visual-v1' } })
+    expect((await agentRepository.findGate(id, second.id))?.status).toBe('superseded')
+    expect(await open()).toBeUndefined()
+    expect((await kernel.sessions.get('acct', id)).workspaces.demo).toEqual({ id })
+    await expect(kernel.gates.resolve('acct', 'user', id, second.id, { decision: 'answer', optionId: 'ignore' }))
+      .rejects.toMatchObject({ code: 'AGENT_GATE_SETTLED' })
   }, 30_000)
 })

@@ -19,6 +19,7 @@ export interface AssetRemakeNodeInput {
   profile?: StoryAssetImageProfile
   /** The person asked for this remake: its result becomes the main image even over their own (the old one stays). */
   replacePrimary?: boolean
+  previousImage?: string | null
 }
 
 /**
@@ -53,6 +54,8 @@ export const assetRemakeNode = (input: AssetRemakeNodeInput): WorkflowCanvasNode
           storyAssetId: input.asset.id,
           variantId: input.variantId,
           ...(input.profile ? { profile: input.profile } : {}),
+          request: { operation: input.replacePrimary ? 'regenerate' : 'create', resultPolicy: 'primary',
+            ...(input.previousImage !== undefined ? { previousImage: input.previousImage } : {}) },
           ...(input.replacePrimary ? { replacePrimary: true } : {}),
         },
         task: input.recipe.taskDraft as TaskDraftConfig,
@@ -80,4 +83,10 @@ export const nextRemakePosition = (
   const siblings = nodes.filter((node) => node.parentId === parentId)
   return findFreeNodePosition(mediaNodeAspectFromTask(task), placementObstacles(siblings),
     parentId ? { x: SECTION_PADDING_X, y: SECTION_HEADER_Y } : { x: 120, y: 120 })
+}
+
+/** Only the first list is persisted. An inherited or current base is resolved afresh for each run. */
+export function remakeInputs(fixed: readonly string[], base?: string) {
+  const references = [...new Set(fixed)]
+  return { references, inputs: base ? [base, ...references.filter(id => id !== base)] : references }
 }

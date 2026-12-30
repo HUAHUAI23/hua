@@ -5,7 +5,6 @@ import { Button } from '@mina/ui/components/button'
 import { HoverTooltip } from '@mina/ui/components/hover-tooltip'
 import { Input } from '@mina/ui/components/input'
 import { Popover, PopoverContent, PopoverTrigger } from '@mina/ui/components/popover'
-import { Switch } from '@mina/ui/components/switch'
 import { Textarea } from '@mina/ui/components/textarea'
 import { ToggleGroup, ToggleGroupItem } from '@mina/ui/components/toggle-group'
 import { toast } from 'sonner'
@@ -28,22 +27,18 @@ interface Picture { key: string; mediaObjectId?: string | undefined; current?: b
  * uploaded ones, each the base (edited) or a reference (lends what its note says), an instruction,
  * and whether the result replaces the main image. Runs the agent's edit_asset_image directly.
  */
-export function AssetImageEdit({ asset, variant, scope, onEstimate, onAct }: {
-  asset: StoryAsset; variant: StoryAssetVariant; scope: AssetScope
+export function AssetImageEdit({ current, variant, scope, onEstimate, onAct }: {
+  current: StoryAsset['images'][number] | undefined; variant: StoryAssetVariant; scope: AssetScope
   onEstimate: WorkspacePanelProps['onEstimate']; onAct: WorkspacePanelProps['onAct']
 }) {
   const m = useMessages()
-  const current = asset.images.find(image => image.variantId === variant.id && image.isPrimary) ?? asset.images.find(image => image.variantId === variant.id)
-  const fresh = (): Picture[] => current ? [{ key: 'current', current: true, mediaObjectId: current.mediaObjectId, role: 'base', note: '' }] : []
+  const fresh = (): Picture[] => current ? [{ key: current.refKey, current: true, mediaObjectId: current.mediaObjectId, role: 'base', note: '' }] : []
   const [open, setOpen] = useState(false)
   const [pictures, setPictures] = useState<Picture[]>(fresh)
   const [instruction, setInstruction] = useState('')
-  const [replace, setReplace] = useState<boolean>()
+  const [resultPolicy, setPolicy] = useState<'primary' | 'additional' | 'candidate'>('candidate')
   const [uploading, setUploading] = useState(false)
   const fileRef = useRef<HTMLInputElement | null>(null)
-  const hasBase = pictures.some(picture => picture.role === 'base')
-  const replaceOn = replace ?? hasBase
-
   const upload = async (files: File[]) => {
     const images = files.filter(file => file.type.startsWith('image/')).slice(0, MAX_PICTURES - pictures.length)
     if (!images.length) return
@@ -62,20 +57,20 @@ export function AssetImageEdit({ asset, variant, scope, onEstimate, onAct }: {
     tool: 'edit_asset_image',
     args: {
       target: variant.refKey,
-      pictures: pictures.map(picture => ({ from: picture.current ? 'current' : 'media', ...(picture.current ? {} : { ref: picture.mediaObjectId }), role: picture.role, ...(picture.note.trim() ? { note: picture.note.trim() } : {}) })),
-      replace: replaceOn,
+      pictures: pictures.map(picture => ({ from: picture.current ? 'asset_image' : 'media', ref: picture.current ? picture.key : picture.mediaObjectId, role: picture.role, ...(picture.note.trim() ? { note: picture.note.trim() } : {}) })),
+      resultPolicy,
       request: instruction.trim(),
     },
   }
   const act: WorkspacePanelProps['onAct'] = async next => {
     const result = await onAct(next)
-    if (result && result.status !== 'error') { setOpen(false); setPictures(fresh()); setInstruction(''); setReplace(undefined) }
+    if (result && result.status !== 'error') { setOpen(false); setPictures(fresh()); setInstruction(''); setPolicy('candidate') }
     return result
   }
 
   return <Popover open={open} onOpenChange={next => { setOpen(next); if (next) setPictures(fresh()) }}>
     <PopoverTrigger asChild><Button size="xs" variant="ghost"><ImageUp aria-hidden="true" />{m.agent_asset_edit()}</Button></PopoverTrigger>
-    <PopoverContent align="end" className="grid w-96 gap-3 p-3"
+    <PopoverContent align="end" className="grid max-h-[80dvh] w-96 max-w-[95vw] gap-3 overflow-y-auto p-3"
       onDragOver={event => { if (event.dataTransfer.types.includes('Files')) event.preventDefault() }}
       onDrop={event => { if (event.dataTransfer.files.length) { event.preventDefault(); void upload(Array.from(event.dataTransfer.files)) } }}>
       <div className="grid gap-2" aria-label={m.agent_asset_edit_pictures()} role="list">
@@ -112,10 +107,13 @@ export function AssetImageEdit({ asset, variant, scope, onEstimate, onAct }: {
       </div>
       <Textarea value={instruction} maxLength={4000} aria-label={m.agent_asset_edit_instruction()} placeholder={m.agent_asset_edit_instruction()}
         className="min-h-16 resize-none text-sm" onChange={event => setInstruction(event.target.value)} />
-      <label className="flex items-center justify-between gap-2 text-sm">
-        <HoverTooltip label={m.agent_asset_edit_replace_hint()}><span>{m.agent_asset_edit_replace()}</span></HoverTooltip>
-        <Switch checked={replaceOn} onCheckedChange={setReplace} aria-label={m.agent_asset_edit_replace()} />
-      </label>
+      <ToggleGroup type="single" size="sm" value={resultPolicy} aria-label={m.agent_asset_edit_output()}
+        onValueChange={value => { if (value === 'primary' || value === 'additional' || value === 'candidate') setPolicy(value) }}>
+        <ToggleGroupItem value="candidate">{m.agent_asset_edit_candidate()}</ToggleGroupItem>
+        <ToggleGroupItem value="additional">{m.agent_asset_edit_additional()}</ToggleGroupItem>
+        <ToggleGroupItem value="primary">{m.agent_asset_edit_replace()}</ToggleGroupItem>
+      </ToggleGroup>
+      <p className="m-0 text-xs text-muted-foreground">{m.agent_asset_edit_replace_hint()}</p>
       <div className="flex justify-end gap-1.5">
         <Button size="sm" variant="ghost" onClick={() => setOpen(false)}>{m.common_cancel()}</Button>
         <DirectAction action={action} label={m.agent_asset_edit_run()} variant="default" onEstimate={onEstimate} onAct={act}

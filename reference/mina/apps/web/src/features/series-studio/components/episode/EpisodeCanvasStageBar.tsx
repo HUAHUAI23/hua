@@ -89,7 +89,6 @@ export function EpisodeCanvasStageBar({
   const sectionRunning = sectionNodes.some(node => runningNodeIds.includes(node.id)
     || isActiveTaskStatus(runtimeByNodeId[node.id]?.status))
   const generationNodes = sectionNodes.filter(isMediaGenerationNode)
-  const hasGeneratedReferences = generationNodes.some(node => runtimeByNodeId[node.id]?.latestTaskId || node.data.mediaView?.taskId)
 
   const assetFacts = useEpisodeAssetReadiness(episodeId)
   const assetsStep = assetsStageStep(assetFacts)
@@ -180,7 +179,6 @@ export function EpisodeCanvasStageBar({
                 </Button> : <AssetReferenceRunButton
                   count={generationNodes.length}
                   disabled={runTargets.length === 0 || busy || assetFacts.isLoading || Boolean(assetFacts.error)}
-                  hasRun={hasGeneratedReferences}
                   key={episodeId}
                   onRun={() => runtimeActions.onRunSelection(runTargets)}
                   primary={assetsStep === 'images'}

@@ -18,13 +18,16 @@ export function estimateTokens(text: string): number {
  * A configured context window shrinks the output reservation before it rejects the input.
  */
 export function modelRequestBudget(text: string, limits: ModelRequestLimits = {}, requestedOutputTokens?: number) {
+  return limitModelRequest({ requestCharacters: text.length, estimatedInputTokens: estimateTokens(text) + 512 }, limits, requestedOutputTokens)
+}
+
+export function limitModelRequest({ requestCharacters, estimatedInputTokens }: { requestCharacters: number; estimatedInputTokens: number }, limits: ModelRequestLimits = {}, requestedOutputTokens?: number) {
   const ceiling = limits.maxOutputTokens ?? Infinity
   let maxOutputTokens = Math.min(requestedOutputTokens ?? limits.maxOutputTokens ?? DEFAULT_MAX_OUTPUT_TOKENS, ceiling)
-  const estimatedInputTokens = estimateTokens(text) + 512
-  const tooLarge = () => new ModelCallError('AI_CONTEXT_TOO_LARGE', { requestCharacters: text.length, estimatedInputTokens,
+  const tooLarge = () => new ModelCallError('AI_CONTEXT_TOO_LARGE', { requestCharacters, estimatedInputTokens,
     ...(limits.maxInputCharacters !== undefined ? { maxInputCharacters: limits.maxInputCharacters } : {}),
     ...(limits.contextWindowTokens !== undefined ? { contextWindowTokens: limits.contextWindowTokens } : {}) })
-  if (limits.maxInputCharacters !== undefined && text.length > limits.maxInputCharacters) throw tooLarge()
+  if (limits.maxInputCharacters !== undefined && requestCharacters > limits.maxInputCharacters) throw tooLarge()
   if (limits.contextWindowTokens !== undefined) {
     const room = limits.contextWindowTokens - estimatedInputTokens
     if (room < MIN_OUTPUT_ROOM) throw tooLarge()

@@ -1,5 +1,9 @@
 # Development Standards
 
+## Agent architecture
+
+Follow [Creative autonomy](design/agent-plaza/46-creative-autonomy.md) for all agent work. Give AI the greatest possible creative freedom and decision-making authority. Software provides tools, facts, context and reliable execution.
+
 ## Language
 
 All repository-facing project text should remain in English:

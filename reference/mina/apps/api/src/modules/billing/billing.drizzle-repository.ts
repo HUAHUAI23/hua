@@ -249,8 +249,8 @@ export class DrizzleBillingRepository implements BillingRepository {
     return this.db.transaction(tx => mutateBalanceInTransaction(tx, input))
   }
 
-  async reserveHold(input: ReserveBillingHoldInput): Promise<BillingHold> {
-    return this.db.transaction(async (tx) => {
+  async reserveHold(input: ReserveBillingHoldInput, transaction?: MinaDbTransaction): Promise<BillingHold> {
+    const reserve = async (tx: MinaDbTransaction) => {
       const [existingHold] = await tx
         .select()
         .from(billingHolds)
@@ -359,7 +359,8 @@ export class DrizzleBillingRepository implements BillingRepository {
       }
 
       return billingHoldFromRow(holdRow)
-    })
+    }
+    return transaction ? reserve(transaction) : this.db.transaction(reserve)
   }
 
   async settleHold(input: SettleBillingHoldInput): Promise<SettleBillingHoldResult> {

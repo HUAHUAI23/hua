@@ -15,7 +15,7 @@ export const createJobTestRuntime = (repository: DrizzleAgentKernelRepository, c
     facts: { read: async () => ({ text: '', fingerprint: '', artifacts: [], describeChange: () => undefined }) },
     probes: { clip: async () => 'succeeded' },
     tools: [{
-      name: 'render', kind: 'job', sideEffect: 'spend', requires: [], produces: [],
+      name: 'render', kind: 'job', execution: { kind: 'external', version: 1, plan: 'none', query: 'none', cancellable: false, targets: [] }, sideEffect: 'spend', requires: [], produces: [],
       description: () => 'Render a local fixture.', parameters: z.object({}),
       execute: async () => { throw new Error('Recovery must not submit another tool request.') },
       complete: async () => ({ status: 'succeeded', summary: 'Local clip ready.', costCredits: 7 }),

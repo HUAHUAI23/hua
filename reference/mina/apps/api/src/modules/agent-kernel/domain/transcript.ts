@@ -1,4 +1,5 @@
 import type { TurnEntry } from '../public/ports'
+import { messageExcerpt, messageMarker } from './user-message'
 import { cutAtBoundary, estimateTokens, projectData, readResultNote } from './tokens'
 
 /**
@@ -18,7 +19,8 @@ export interface SessionItem {
 
 export interface AssistantPayload {
   text: string
-  calls: Array<{ id: string; name: string; args: unknown }>
+  calls: Array<{ id: string; providerCallId?: string; name: string; args: unknown }>
+  offer?: import('../public/runtime-state').StepOffer
   /** How a step that asked for tools wrote them; absent on a step that asked for none. */
   protocol?: 'native' | 'envelope'
   repaired?: boolean
@@ -29,8 +31,7 @@ export interface AssistantPayload {
   completion?: 'completed' | 'declined'
 }
 /** Why a call ended in an error, for people: the summary is written for the model, the code is translated for the person. */
-export type ToolFailureCode = 'session_missing' | 'control_changed' | 'objective_changed' | 'already_running' | 'unknown_tool' | 'invalid_arguments'
-  | 'paused' | 'prerequisite_missing' | 'busy' | 'estimate_failed' | 'budget_exceeded' | 'tool_rejected' | 'tool_failed' | 'nothing_to_do'
+export type ToolFailureCode = import('@mina/contracts/modules/agent-kernel').AgentActionFailureCode
 export interface ToolResultPayload { callId: string; name: string; status: string; summary: string; code?: ToolFailureCode; data?: unknown; gateId?: string; jobId?: string
   /** The log holds a shortened result; read_result with this call id reads the whole one. */
   full?: { callId: string; characters: number } }
@@ -43,6 +44,7 @@ export interface NoticePayload {
   needs?: string[]
   summary?: string
   unmet?: string[]
+  evidence?: string[]
   /** A background job's end: the call whose whole result read_result reads. */
   callId?: string
   /**
@@ -62,6 +64,7 @@ export const noticeText = (payload: NoticePayload): string => {
   if (payload.type === 'objective_blocked') return [`You reported the task blocked${typeof payload.reason === 'string' && payload.reason ? `: ${payload.reason}` : '.'}`,
     ...(payload.needs?.length ? [`It needs: ${payload.needs.join('; ')}`] : [])].join('\n')
   if (payload.type === 'objective_completed') return [`You delivered the task${payload.summary ? `: ${payload.summary}` : '.'}`,
+    ...(payload.evidence ?? []),
     ...(payload.unmet?.length ? [`Not met: ${payload.unmet.join('; ')}`] : [])].join('\n')
   return payload.type ? `Recorded: ${payload.type}.` : ''
 }
@@ -71,10 +74,33 @@ export const CONTEXT_TOKEN_BUDGET = 60_000
 const RESULT_SHARE = 0.25
 const KEEP_RECENT_TOOL_DATA = 10
 
-const userText = (payload: UserPayload): string => {
+const userText = (payload: UserPayload, text = payload.text): string => {
   const files = (payload.attachments ?? []).map(file =>
     `[attached ${file.kind} "${file.name}" handle=${file.handle}${file.byteSize ? ` bytes=${file.byteSize}` : ''}]`)
-  return [payload.text, ...files].filter(Boolean).join('\n')
+  return [text, ...files].filter(Boolean).join('\n')
+}
+
+// Bound the model view only. The source and attachment handles stay available across retries.
+const fitRequest = (item: SessionItem, tokens: number): TurnEntry => {
+  const payload = item.payload as unknown as UserPayload
+  const marker = messageMarker(item.seq, payload.text.length)
+  const view = (keep: number): TurnEntry => ({
+    role: 'user', text: userText(payload, messageExcerpt(payload.text, keep, marker)),
+  })
+  const full = view(payload.text.length)
+  if (estimateTokens(full) <= tokens) return full
+  if (estimateTokens(view(0)) > tokens) {
+    // Very small windows or many attachments. The original history also lists all handles.
+    return fitText(userText(payload), tokens, text => ({ role: 'user', text }),
+      `\n[read_session_history afterSeq=${item.seq - 1} throughSeq=${item.seq}]`)
+  }
+  let low = 0, high = Math.min(payload.text.length - 1, Math.ceil(tokens * 3.5))
+  while (low < high) {
+    const mid = Math.ceil((low + high) / 2)
+    if (estimateTokens(view(mid)) <= tokens) low = mid
+    else high = mid - 1
+  }
+  return view(low)
 }
 
 const clearedData = (callId: string) => `[cleared from this window: read_result callId=${callId} reads it]`
@@ -107,7 +133,7 @@ const renderItem = (item: SessionItem, withData: boolean, resultTokens?: number)
   if (item.kind === 'user') return { role: 'user', text: userText(item.payload as unknown as UserPayload) }
   if (item.kind === 'assistant') {
     const payload = item.payload as unknown as AssistantPayload
-    return { role: 'assistant', text: payload.text, calls: payload.calls }
+    return { role: 'assistant', text: payload.text, calls: payload.calls.map(({ id, name, args }) => ({ id, name, args })) }
   }
   if (item.kind === 'tool_result') {
     const payload = item.payload as unknown as ToolResultPayload
@@ -165,22 +191,41 @@ const fitText = (text: string, tokens: number, wrap: (text: string) => TurnEntry
 
 export const renderTranscript = (items: readonly SessionItem[], options: {
   summary?: string | null; budget?: number; reserveTokens?: number; omittedRange?: { from: number; through: number }
+  /** Unassessed background results remain visible even outside the recent suffix. */
+  priorityNotices?: ReadonlySet<number>
   /** The most one tool result or notice may take of the window; a quarter of the budget by default. */
   resultTokens?: number
-} = {}): { entries: TurnEntry[]; omitted: number; cleared: number } => {
+} = {}): { entries: TurnEntry[]; omitted: number; cleared: number; shownNotices: number[] } => {
   const historyBudget = Math.max(256, (options.budget ?? CONTEXT_TOKEN_BUDGET) - Math.max(0, options.reserveTokens ?? 0))
   const units = transcriptUnits(items)
   const latestUser = [...items].reverse().find(item => item.kind === 'user')
   // Reserve the read-back notice before picking history, and protect the newest request first.
-  const noticeReserve = 160
+  const noticeReserve = options.priorityNotices?.size ? 96 : 160
   const selected = new Map<number, TurnEntry>()
   const clearedSeqs = new Set<number>()
   let remaining = historyBudget - noticeReserve
   if (latestUser) {
-    const user = fitText(userText(latestUser.payload as unknown as UserPayload), remaining * 0.5,
-      text => ({ role: 'user', text }), `\n[Request shortened in this window; read_session_history afterSeq=${latestUser.seq - 1} throughSeq=${latestUser.seq} contains the full request.]`)
+    const user = fitRequest(latestUser, remaining * 0.5)
     selected.set(latestUser.seq, user)
     remaining -= estimateTokens(user)
+  }
+  const resultTokens = Math.max(512, Math.floor(options.resultTokens ?? (options.budget ?? CONTEXT_TOKEN_BUDGET) * RESULT_SHARE))
+  if (options.priorityNotices?.size) {
+    const priority = options.priorityNotices
+    const notices = items.filter(item => item.kind === 'notice' && priority.has(item.seq))
+    // Keep the same representation as a normal result whenever it fits.
+    // Leave room for the summary and the latest exchanges under pressure.
+    let allowance = Math.floor(remaining * 0.65)
+    for (const [i, notice] of notices.entries()) {
+      const share = Math.min(remaining, resultTokens, Math.max(160, Math.floor(allowance / (notices.length - i))))
+      if (share < 64) break
+      const entry = renderItem(notice, true, share)
+      const cost = estimateTokens(entry)
+      if (cost > remaining) break
+      selected.set(notice.seq, entry)
+      remaining -= cost
+      allowance -= cost
+    }
   }
   const summary = options.summary?.trim()
   const summaryEntry = summary && remaining > 128 ? fitText(summary, Math.min(remaining * 0.5, historyBudget * 0.25),
@@ -190,13 +235,10 @@ export const renderTranscript = (items: readonly SessionItem[], options: {
   const toolResults = items.filter(item => item.kind === 'tool_result')
   const clearBefore = pressure && toolResults.length > KEEP_RECENT_TOOL_DATA ? toolResults[toolResults.length - KEEP_RECENT_TOOL_DATA]!.seq : -1
   const cost = (entries: Array<{ item: SessionItem; entry: TurnEntry }>) => entries.reduce((sum, { item, entry }) => sum + (selected.has(item.seq) ? 0 : estimateTokens(entry)), 0)
-  // From the whole budget, which stays the same from step to step; the state's share varies, and a
-  // result shortened differently each step would break the cached prefix.
-  const resultTokens = Math.max(512, Math.floor(options.resultTokens ?? (options.budget ?? CONTEXT_TOKEN_BUDGET) * RESULT_SHARE))
   // Keep a contiguous recent suffix, rather than filling gaps with unrelated small old entries.
   for (const unit of [...units].reverse()) {
-    let rendered = unit.map(item => ({ item, entry: renderItem(item, item.seq >= clearBefore, resultTokens) }))
-    if (cost(rendered) > remaining) rendered = unit.map(item => ({ item, entry: renderItem(item, false, resultTokens) }))
+    let rendered = unit.map(item => ({ item, entry: selected.get(item.seq) ?? renderItem(item, item.seq >= clearBefore, resultTokens) }))
+    if (cost(rendered) > remaining) rendered = unit.map(item => ({ item, entry: selected.get(item.seq) ?? renderItem(item, false, resultTokens) }))
     const needed = cost(rendered)
     if (needed > remaining) break
     remaining -= needed
@@ -219,7 +261,8 @@ export const renderTranscript = (items: readonly SessionItem[], options: {
     if (entry.role === 'tool' && entries.at(-1)?.role === 'tool') (entries.at(-1) as Extract<TurnEntry, { role: 'tool' }>).results.push(...entry.results)
     else entries.push(entry)
   }
-  return { entries, omitted: omittedItems.length, cleared: clearedSeqs.size }
+  const shownNotices = options.priorityNotices ? [...options.priorityNotices].filter(seq => selected.has(seq)) : []
+  return { entries, omitted: omittedItems.length, cleared: clearedSeqs.size, shownNotices }
 }
 
 /** Calls of the newest assistant item that have no result yet: a segment died between the two writes. */

@@ -80,7 +80,7 @@ export function ServiceSettingsForm({ item }: { item: SystemProviderView }) {
         {served.includes('video') ? <ConnectionField label={m.ai_credentials_capability_video()} hint={m.system_models_hint()}><SystemModelPicker label={m.ai_credentials_capability_video()} provider={item.provider} capability="video" multiple value={config.videoModels} onChange={values => set('videoModels', values)} /></ConnectionField> : null}
         {/* Presets in minutes for the usual choice; the stepper keeps any exact value in seconds. */}
         <ConnectionField label={m.system_timeout()} hint={m.system_media_timeout_hint()}>
-          <NumberStepper ariaLabel={m.system_timeout()} min={10} max={600} step={10} largeStep={60} suffix={m.admin_runtime_unit_seconds()} value={Math.round(config.timeoutMs / 1000)} onChange={value => set('timeoutMs', (value ?? 180) * 1000)} />
+          <NumberStepper ariaLabel={m.system_timeout()} min={10} max={1800} step={10} largeStep={60} suffix={m.admin_runtime_unit_seconds()} value={Math.round(config.timeoutMs / 1000)} onChange={value => set('timeoutMs', (value ?? 180) * 1000)} />
           <ToggleGroup type="single" size="sm" aria-label={m.system_timeout_presets()} className="w-full gap-0.5 rounded-md bg-muted p-0.5"
             value={TIMEOUT_PRESET_MINUTES.some(minutes => minutes * 60_000 === config.timeoutMs) ? String(config.timeoutMs / 60_000) : ''}
             onValueChange={value => { if (value) set('timeoutMs', Number(value) * 60_000) }}>

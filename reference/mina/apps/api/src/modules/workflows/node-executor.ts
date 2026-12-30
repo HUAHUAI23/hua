@@ -134,12 +134,21 @@ export class WorkflowNodeExecutor {
         return { progressed: false }
       }
 
+      const constraints = input.run.executionConstraints
+      const authorization = constraints?.nodes?.[input.node.id]
+      if (constraints && (constraints.version !== 1 || !authorization)) {
+        throw new HttpError(409, 'GENERATION_AUTHORIZATION_CHANGED', 'This node is outside the authorized workflow.')
+      }
       const taskConfig = await this.buildTaskConfigForNode(input)
       const reused = await this.reuseAssetOutput(input, taskConfig)
       if (reused) return reused
       const task = await this.dependencies.tasksService.createTask({
         accountId: input.run.accountId,
         config: taskConfig,
+        ...(authorization ? { authorization,
+          guardStart: (tx: import('../../db/client').MinaDbTransaction) => this.dependencies.nodeStates.tryMarkNodeStarting({
+            workflowRunId: input.run.id, nodeId: input.node.id,
+          }, tx) } : {}),
         idempotencyKey: `workflow_run:${input.run.id}:node:${input.node.id}`,
         // Whether this canvas is in real-person mode is the task's to find out (media review).
         workflowId: input.run.workflowId,
@@ -276,6 +285,7 @@ export class WorkflowNodeExecutor {
         workflowId: run.workflowId,
         accountId: run.accountId,
         runMode: run.runMode,
+        ...(run.executionConstraints ? { deferredSources: run.executionConstraints.deferredSources ?? [] } : {}),
       },
     })
     const inputsBySlot = inputs.reduce<Partial<Record<MediaSlotName, MediaInput[]>>>(

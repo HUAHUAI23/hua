@@ -11,7 +11,7 @@ import type {
 
 import { useMessages } from '../../../app/i18n-provider'
 import { taskKeys, workflowKeys } from '../api/workflow-keys'
-import { createWorkflowRun, getWorkflow, listWorkflowRuns } from '../api/workflow-queries'
+import { runCanvasNode, getWorkflow, listWorkflowRuns } from '../api/workflow-queries'
 import { continuationRunOrder } from '../domain/continuation'
 import { useFlowRenderStore } from '../render/flow-render-store'
 import { useCanvasStore } from '../store/canvas-store'
@@ -180,12 +180,12 @@ export function CanvasHost({
     // finds that render under way and holds the continuation for it (docs/design/agent-plaza/38).
     mutationFn: async (nodeIds: string[]) => {
       const after = continuationRunOrder(useCanvasStore.getState().nodes, nodeIds)
-      const created = new Map<string, ReturnType<typeof createWorkflowRun>>()
-      const create = (nodeId: string): ReturnType<typeof createWorkflowRun> => {
+      const created = new Map<string, ReturnType<typeof runCanvasNode>>()
+      const create = (nodeId: string): ReturnType<typeof runCanvasNode> => {
         const existing = created.get(nodeId)
         if (existing) return existing
         const before = after.get(nodeId)
-        const run = (before ? create(before).catch(() => undefined) : Promise.resolve()).then(() => createWorkflowRun(workflowId, { selectedNodeId: nodeId }))
+        const run = (before ? create(before).catch(() => undefined) : Promise.resolve()).then(() => runCanvasNode(workflowId, nodeId))
         created.set(nodeId, run)
         return run
       }

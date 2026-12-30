@@ -34,8 +34,13 @@ export async function routeAssetRequest(deps: ChainRuntimeDeps, input: GenerateA
     return [variantRefById.get(ref!) ?? ref, ...renderKey].join('#')
   }) : undefined
   const extractEpisode = originalChain === 'assets.extract' && input.run?.runIntent?.mode === 'extract_episode_assets'
-  // Structured row actions already authorize their exact targets. Generic generate/revise modes do not.
-  const decision: AssetIntent = explicitTargets ? {
+  // Only explicit, bounded description/state edits can skip the semantic route.
+  const editRefs = originalChain === 'assets.curation' && input.run?.runIntent?.mode === 'revise' ? input.run.runIntent.assetEdits : undefined
+  const unknown = editRefs?.some(ref => !assets.some(asset => asset.refKey === ref || asset.variants.some(variant => variant.refKey === ref)))
+  const decision: AssetIntent = editRefs?.length && !unknown ? {
+    operation: 'revise', scope: 'selected', targetRefs: [...new Set(editRefs)], source: 'none', planImages: false,
+    certainty: 'clear', question: '', requirements: [],
+  } : explicitTargets ? {
     operation: 'plan_images', scope: 'selected', targetRefs: explicitTargets.map(ref => ref.split('#')[0]!), source: 'none', planImages: true,
     certainty: 'clear', question: '', requirements: explicitTargets.flatMap(target => {
       const [ref, renderKey] = target.split('#')
@@ -77,7 +82,7 @@ export async function routeAssetRequest(deps: ChainRuntimeDeps, input: GenerateA
       assets,
       referenceCoverage: assets.map(asset => ({ assetRef: asset.refKey, states: asset.variants.map(variant => ({
         stateKey: variant.stateKey, references: assetReferenceCoverage(asset, variant, undefined, assetStyleRevision(context.styleProfile?.image)).map(row => ({
-          requirement: row.requirement, matchingImageRefs: row.images.map(image => image.refKey),
+          requirement: row.requirement, outdated: row.outdated, matchingImageRefs: row.images.map(image => image.refKey),
           candidateImageRefs: asset.images.filter(image => image.variantId === variant.id).map(image => ({ refKey: image.refKey, metadata: image.profile ?? null })),
         })),
       })) })),
@@ -96,7 +101,7 @@ export async function routeAssetRequest(deps: ChainRuntimeDeps, input: GenerateA
       data: { chainKey: originalChain }, maxCharacters: 40_000,
       system: `Answer the user's asset question using ONLY the supplied authoritative inventory and source evidence. This is READ-ONLY: no assets, states, episode links, recipes, plans or rendering tasks were changed. Never claim to have applied a fix.
 For inventory requests report EVERY requested item, distinguishing identity registered, state registered, required reference view, historical plan, current canvas node, actual image and version suitability. A missing item in the latest plan does not prove absence. null means unavailable/unknown, not empty. A canvas node is not a generated image; a historical plan may be superseded or deleted from the canvas. Missing population metadata is unknown, not empty.
-Compare requested details against descriptions, not names alone. Identify missing details, contradictory age/clothing, unrecorded reference views and unresolved evidence. A single image does not satisfy every view. Same-place views are references; reusable seated classmates may be a scene state; waking/laughing are shot actions. Do not invent group activities or ages. Never infer visual image contents from metadata alone. Keep unknown or unverified facts explicit. For discussion give practical explanations and recommendations grounded in this inventory. Answer in the requested locale.`,
+Compare requested details against descriptions, not names alone. Identify missing details, contradictory age/clothing, unrecorded reference views and unresolved evidence. Only a missing default image is a gap. Additional views are optional unless specifically requested. Same-place views are references; reusable seated classmates may be a scene state; waking/laughing are shot actions. Do not invent group activities or ages. Never infer visual image contents from metadata alone. Keep unknown or unverified facts explicit. For discussion give practical explanations and recommendations grounded in this inventory. Answer in the requested locale.`,
       messages: [...history, { role: 'user', content: JSON.stringify({ userRequest: userText, inventory: facts }) }],
       onText: (delta, text) => onDelta({ delta, text }),
     })
@@ -105,7 +110,9 @@ Compare requested details against descriptions, not names alone. Identify missin
   if (decision.operation === 'clarify' || decision.certainty !== 'clear') return result(decision.question || (zh
     ? '请明确本次要盘点、修改资产，还是补参考图，以及对应的资产范围。'
     : 'Specify whether to review assets, edit them, or plan references, and which assets to target.'))
-  if (decision.targetRefs.some(ref => !catalogRefs.has(ref)) || (decision.scope === 'selected'
+  // Classification can clarify or answer a question, but a missing structured target
+  // cannot silently become a write against another, better-matching asset.
+  if (unknown || decision.targetRefs.some(ref => !catalogRefs.has(ref)) || (decision.scope === 'selected'
     && !decision.targetRefs.length && !decision.requirements.some(item => !item.assetRef && item.kind !== 'unclear'))) {
     return result(zh ? '指定的资产或状态无法在当前资产库中匹配，请明确目标。本次没有修改。'
       : 'The requested asset or state could not be matched in this scope. Specify the target. Nothing was changed.')
@@ -135,7 +142,9 @@ Compare requested details against descriptions, not names alone. Identify missin
     if (!variants.length) return result(zh ? '没有匹配到可补图的资产状态。请先登记缺少的资产或明确目标状态。'
       : 'No reference target matched. Register missing assets or specify the target state first.')
     return { kind: 'execute', chainKey: 'assets.extract', input: { ...input, assetIntent: decision,
-      ...(input.run ? { run: { ...input.run, chainKey: 'assets.extract', runIntent: { mode: 'fill_gaps', targetIds: variants.map(variant => variant.refKey) } } } : {}) } }
+      ...(input.run ? { run: { ...input.run, chainKey: 'assets.extract', runIntent: { mode: 'fill_gaps', targetIds: variants.map(variant => variant.refKey),
+        ...(input.run.runIntent?.mode === 'revise' && input.run.runIntent.priorImagePlanId ? { priorImagePlanId: input.run.runIntent.priorImagePlanId } : {}),
+        ...(input.run.runIntent?.mode === 'fill_gaps' && input.run.runIntent.retryPlanId ? { retryPlanId: input.run.runIntent.retryPlanId } : {}) } } } : {}) } }
   }
   const chainKey = decision.operation === 'revise' ? 'assets.curation' : 'assets.extract'
   return { kind: 'execute', chainKey, input: { ...input, assetIntent: decision,

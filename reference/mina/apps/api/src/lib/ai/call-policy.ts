@@ -113,6 +113,7 @@ export function createModelCallControl(input: {
       ...(timeoutPhase ? { timeoutPhase } : {}),
       ...(firstChunkAt !== undefined ? { firstChunkMs: firstChunkAt - startedAt } : {}),
       ...(lastChunkAt !== undefined ? { lastChunkMs: lastChunkAt - startedAt } : {}),
+      ...(firstChunkAt !== undefined && lastChunkAt !== undefined ? { outputMs: Math.max(0, lastChunkAt - firstChunkAt) } : {}),
       ...(firstTextAt !== undefined ? { firstTextMs: firstTextAt - startedAt } : {}),
       ...(firstReasoningAt !== undefined ? { firstReasoningMs: firstReasoningAt - startedAt } : {}),
       ...(headersAt !== undefined ? { responseHeadersMs: headersAt - startedAt } : {}),

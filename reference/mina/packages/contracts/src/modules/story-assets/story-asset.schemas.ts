@@ -58,23 +58,18 @@ export const AssetReferenceRequirementSchema = z.object({
   description: z.string().trim().max(8_000),
   /** Why this reference is needed for established shots; not a visual constraint or image revision. */
   purpose: z.string().trim().max(2_000).optional(),
-  viewAngle: z.string().trim().max(120).optional(),
-  framing: z.string().trim().max(120).optional(),
   population: ScenePopulationSchema.optional(),
   evidence: AssetRequirementEvidenceSchema.optional(),
 })
 
 export const StoryAssetImageProfileSchema = z.object({
-  /** Image-specific view/pose/composition, distinct from the state's continuity description. */
+  /** Visual details of this image, distinct from the state shared by all its images. */
   description: z.string().trim().max(4_000).optional(),
   renderKey: z.string().trim().min(1).max(120).optional(),
   population: ScenePopulationSchema.optional(),
   /** Content fingerprint of the identity, state, view and style used to produce this image. */
   sourceRevision: z.string().trim().min(1).max(160).optional(),
   styleRevision: z.string().trim().max(160).optional(),
-  framing: z.string().trim().min(1).max(120).optional(),
-  faceVisibility: z.string().trim().min(1).max(120).optional(),
-  viewAngle: z.string().trim().min(1).max(120).optional(),
   tags: z.array(z.string().trim().min(1).max(80)).default([]),
 })
 
@@ -196,6 +191,8 @@ export const StoryAssetSummarySchema = z.object({
 })
 
 export const StoryAssetSchema = z.object({
+  /** Present on cover-only list rows. Open the asset to read all image versions. */
+  imageCount: z.number().int().nonnegative().optional(),
   id,
   accountId: id,
   scope: AssetScopeSchema,
@@ -363,7 +360,17 @@ export const StoryAssetMergeProposalSchema = StoryAssetMergeIntentSchema.extend(
 })
 
 /** Persistent asset destination; each execution freezes its own publication intent. */
+export const ImageRequestSchema = z.object({
+  operation: z.enum(['create', 'edit', 'regenerate']),
+  resultPolicy: z.enum(['primary', 'additional', 'candidate']),
+  /** The primary at approval time. null means there was none. */
+  previousImage: z.string().min(1).optional().nullable(),
+  sourceImage: z.string().min(1).optional(),
+})
+export type ImageRequest = z.infer<typeof ImageRequestSchema>
+
 export const StoryAssetBindingSchema = z.object({
+  request: ImageRequestSchema.optional(),
   storyAssetId: id,
   refKey: StoryAssetRefKeySchema,
   isPrimary: z.boolean().optional(),
@@ -380,7 +387,7 @@ export const StoryAssetBindingSchema = z.object({
 export const StoryAssetImageCandidateSchema = z.object({
   id: z.string(), assetId: z.string(), variantId: z.string(), renderKey: z.string(), mediaObjectId: z.string(), createdAt: z.string(),
   /** Why it was not attached: the person's own choice was kept, or attaching it failed. */
-  reason: z.enum(['manual_selection', 'sync_conflict']).optional(),
+  reason: z.enum(['manual_selection', 'sync_conflict', 'candidate', 'superseded', 'sync_failed']).optional(),
 })
 export type StoryAssetImageCandidate = z.infer<typeof StoryAssetImageCandidateSchema>
 export const StoryAssetImageCandidatesResponseSchema = z.object({ items: z.array(StoryAssetImageCandidateSchema) })
@@ -467,6 +474,7 @@ export const StoryAssetVoiceParamsSchema = StoryAssetParamsSchema.extend({
 })
 
 export const ListStoryAssetsQuerySchema = z.object({
+  images: z.literal('covers').optional(),
   type: StoryAssetTypeSchema.optional(),
 })
 

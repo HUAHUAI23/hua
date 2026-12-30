@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import type { WorkflowCanvasNode } from '@mina/contracts/modules/canvas'
 
 import { isMediaSlotAllowedForNodeType } from '../../workflow-canvas/domain/media-slot-policy'
-import { assetRemakeNode, nextRemakePosition } from './asset-remake'
+import { assetRemakeNode, nextRemakePosition, remakeInputs } from './asset-remake'
 
 let counter = 0
 const createId = (prefix: string): string => `${prefix}_${counter += 1}`
@@ -38,6 +38,7 @@ describe('assetRemakeNode', () => {
     expect(node.data.nodeType === 'image_generation' && node.data.config.assetBinding).toEqual({
       refKey: 'char_xiao-hong',
       storyAssetId: 'asset_1',
+      request: { operation: 'create', resultPolicy: 'primary' },
       variantId: 'variant_base',
     })
     expect(node.data.nodeType === 'image_generation' && node.data.config.task?.prompt)
@@ -142,4 +143,14 @@ describe('nextRemakePosition', () => {
     expect(position.x).toBe(32)
     expect(position.y).toBeGreaterThan(64 + 693)
   })
+})
+
+test('twenty successive remakes keep only the current base and the chosen references', () => {
+  let saved = ['identity', 'coat', 'identity']
+  for (let i = 0; i < 20; i++) {
+    const result = remakeInputs(saved, 'base' + i)
+    expect(result.inputs).toEqual(['base' + i, 'identity', 'coat'])
+    saved = result.references
+  }
+  expect(remakeInputs(saved, 'identity').inputs).toEqual(['identity', 'coat'])
 })

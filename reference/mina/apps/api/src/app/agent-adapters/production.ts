@@ -1,4 +1,8 @@
 import type { EditingService } from '../../modules/production-editing/editing.service'
+import { guardProductionAdmission } from './production-admission'
+import { productionDeliveryGuard, type SelectedTake } from './production-delivery'
+import { imagePlanFacts } from './production-plan-facts'
+import { imageReceipts, legacyAssetDependencies, pictureIdentity, primarySelection, remainingImagePlan, shotVisualResolver, visualOverview } from './production-visuals'
 import { createProductionEditing } from './production-editing'
 import { and, eq, inArray, isNull, sql } from 'drizzle-orm'
 import { appLogger } from '../../lib/logger/logger'
@@ -6,36 +10,38 @@ import type { AgentCostEstimate } from '@mina/contracts/modules/agent-kernel'
 import type { ChainKey } from '@mina/contracts/modules/agent/chain'
 import type { WorkflowCanvasNode } from '@mina/contracts/modules/canvas'
 import { documentShotBindings, readsLastFrameOf } from '@mina/contracts/modules/canvas/shot-bindings'
-import type { ChatMessage, CreateChatMessagePartInput, RunIntent } from '@mina/contracts/modules/chat'
+import type { ChatMessage, RunIntent } from '@mina/contracts/modules/chat'
 import type { DocumentTarget } from '@mina/contracts/modules/series/story-document'
 import { normalizeStoryboardText, parseStoryboardProtocol } from '@mina/contracts/modules/series/storyboard-protocol'
 import { storyboardNodeInputDigest } from '@mina/contracts/modules/series/storyboard-video-sync'
 import { NO_IMAGE_MEDIA, shotCompileStaleness, shotPromptEdited, styleDigest } from '@mina/contracts/modules/series/shot-compile-inputs'
 import { realPersonRejectionCode } from '@mina/i18n'
-import { assetAnchorRenderKey, assetImageOutdatedReasons, assetReferenceRequirements, assetReferenceRevision, assetStateBinding, assetStateBindingChanged, assetStyleRevision, imageMatchesAssetReference } from '@mina/contracts/modules/story-assets'
+import { assetAnchorRenderKey, assetImageOutdatedReasons, assetReferenceRequirements, assetReferenceRevision, assetStateBinding, assetStyleRevision, type StoryAsset } from '@mina/contracts/modules/story-assets'
 import { extractReferences } from '@mina/contracts/modules/agent/reference'
 import type { TaskConfig, TaskDraftConfig } from '@mina/contracts/modules/tasks'
 import type { MinaLocale } from '@mina/i18n'
 
 import type { MinaDbClient } from '../../db/client'
-import { agentToolCalls, mediaObjects, projects, tasks } from '../../db/schema'
-import type { ProductionPorts, ProductionWorkspace, ReferenceFact, ShotFact, ShotTail, WorkspaceOverview } from '../../modules/agent-capabilities/production/ports'
+import { agentSessions, agentToolCalls, mediaObjects, projects, storyAssetImageSyncJobs, taskProviderReceipts, tasks } from '../../db/schema'
+import type { ProductionPorts, ProductionWorkspace, ReferenceFact, ShotFact, ShotTail, WorkspaceOverview } from '../../modules/agent-capabilities/video-studio/ports'
 import { REFERENCE_FOCUS, referenceFilmedSeconds, referenceFollowDigest, referenceShotsOf, referenceSpeechState, renderReferenceBrief } from '@mina/contracts/modules/reference-video'
 import type { ReferenceRecord } from '../../modules/reference-video/reference.repository'
 import type { ReferenceVideoService } from '../../modules/reference-video/reference-video.service'
+import { digest } from '../../lib/content-digest'
+import { ExecutionRefusal, type PreparedTarget } from '../../modules/agent-kernel/public/execution'
 import { ToolRejectedError, type JobTargetStatus, type SessionRef } from '../../modules/agent-kernel/public/capability'
 import { HttpError } from '../../lib/http/http-error'
 import { upstreamDetailFromParams } from '../../lib/ai/upstream-failure'
 import { continuationFirstFrameOnly, createVideoCapabilityProbe } from '../../modules/agent/compiler/capability'
 import type { CompilerModelRegistry } from '../../modules/agent/compiler/compiler-types'
 import type { AgentPlansService } from '../../modules/agent/services/agent-plans.service'
-import type { CompilePreflightService } from '../../modules/agent/services/compile-preflight.service'
 import type { GenerationProfileService } from '../../modules/agent/services/generation-profile.service'
 import type { StyleProfileService } from '../../modules/agent/services/style-profile.service'
 import type { ChatAssistantRun, ChatRepository } from '../../modules/chat/chat.repository'
 import type { ChatService } from '../../modules/chat/chat.service'
 import type { MediaCompositionsService } from '../../modules/media-compose/media-compositions.service'
 import type { ProjectsService } from '../../modules/projects/projects.service'
+import { prepareImageTargets, type ImageProjection } from './production-images'
 import { projectAssetPlanItems } from '../../modules/series/asset-plan-canvas-sync'
 import { restyleAssetPlanItems } from '../../modules/agent/compiler/restyle-asset-plan'
 import { styleFields } from '../../modules/agent/repositories/style-revision'
@@ -69,12 +75,13 @@ export const shotTailOf = (resources: readonly { id: string; kind: string; role?
 }
 
 export interface ProductionAdapterDeps {
+  isolatedWatch?: (accountId: string) => boolean
   db: MinaDbClient
   editing?: EditingService
   publishEdit?: (scope: { accountId: string; episodeId: string }, version: number) => Promise<void>
   ensurePreviews?: (accountId: string, userId: string, workflowId: string, ids: string[]) => Promise<void>
   chat: Pick<ChatService, 'createThread' | 'createMessage' | 'getMessage' | 'cancelAssistantMessage'>
-  chatRepository: Pick<ChatRepository, 'findAssistantRun' | 'findMessageByClientId'>
+  chatRepository: Pick<ChatRepository, 'findAssistantRun' | 'findMessageByClientId' | 'listThreads'>
   projects: Pick<ProjectsService, 'createProject' | 'deleteProject'>
   episodes: Pick<EpisodesService, 'createEpisode' | 'updateEpisode' | 'findEpisodeByWorkflow'>
   generationProfiles: Pick<GenerationProfileService, 'resolve' | 'setVideoFrame' | 'upsertLayer' | 'setRealPersonMode' | 'realPersonMode' | 'realPersonAvailable' | 'shotContinuity' | 'setShotContinuity'>
@@ -82,24 +89,22 @@ export interface ProductionAdapterDeps {
   documents: Pick<StoryDocumentsService, 'findCurrentDocument' | 'getVersion' | 'listHistory'>
   assets: Pick<StoryAssetsService, 'listAssets' | 'createAsset' | 'bindImage'>
   /** Episode membership: what the agent makes in its workspace is used by the workspace's one episode. */
-  episodeAssets?: Pick<EpisodeAssetsService, 'addManualLink'>
+  episodeAssets?: Pick<EpisodeAssetsService, 'addManualLink'> & Partial<Pick<EpisodeAssetsService, 'listLinksForEpisode'>>
   styles: Pick<StyleProfileService, 'find'> & Partial<Pick<StyleProfileService, 'history'>>
   plans: Pick<AgentPlansService, 'getPlan' | 'findLatestPlan'>
-  workflows: Pick<WorkflowsService, 'createRun' | 'getRun' | 'getRunAccessFacts' | 'cancelRun' | 'listNodeRuntime' | 'listPendingRunNodeIds' | 'findRunsByIdempotencyPrefix' | 'findRunByIdempotencyKey'>
+  workflows: Pick<WorkflowsService, 'prepareRestrictedRuns' | 'runCostReceipt' | 'createRun' | 'getRun' | 'getRunAccessFacts' | 'cancelRun' | 'listNodeRuntime' | 'listPendingRunNodeIds' | 'findRunsByIdempotencyPrefix' | 'findRunByIdempotencyKey'>
   workflowDefinitions: Pick<WorkflowDefinitionRepository, 'findById'>
   canvasRooms: Pick<WorkflowYjsRoomService, 'snapshotForWorkflow' | 'ensureEmptyWorkflow'>
   tasks: Pick<TasksService, 'getTask' | 'estimateTaskCost'>
-  compositions: Pick<MediaCompositionsService, 'create' | 'list' | 'status' | 'cancel' | 'findByRequestId'>
-  /** The studio's own compile preflight: which assets the storyboard names that have no image. */
-  preflight?: Pick<CompilePreflightService, 'inspect'>
+  compositions: Pick<MediaCompositionsService, 'create' | 'get' | 'prepare' | 'list' | 'status' | 'cancel' | 'findByRequestId'>
   /** How rendered reference images were attached to their asset states. */
-  imageBindings?: Pick<StoryAssetImageSyncStore, 'outcomesForRuns'> & Partial<Pick<StoryAssetImageSyncStore, 'jobState'>>
+  imageBindings?: Pick<StoryAssetImageSyncStore, 'outcomesForRuns'> & Partial<Pick<StoryAssetImageSyncStore, 'jobState' | 'planReceipts'>>
   /** Whether a connection can run this generation model for the account: undefined when it can, otherwise the refusal code. */
   generationAccess?: (accountId: string, capability: 'image' | 'video', provider: string, model: string) => Promise<string | undefined>
   /** Reference videos of the episode (docs/design/agent-plaza/11). */
   references?: ReferenceVideoService
   /** Rendered images that wait for the person, and adopting one (docs/design/agent-plaza/12). */
-  imageCandidates?: { candidates(accountId: string, variantIds: readonly string[]): Promise<Array<{ id: string; variantId: string; mediaObjectId: string; createdAt: string }>>; adopt(accountId: string, candidateId: string): Promise<boolean>
+  imageCandidates?: { candidates(accountId: string, variantIds: readonly string[]): Promise<Array<{ id: string; variantId: string; mediaObjectId: string; createdAt: string }>>; adopt(accountId: string, candidateId: string, commit?: import('../../db/client').CommitWrite): Promise<boolean>
     keptChoices?(accountId: string, variantIds: readonly string[]): Promise<string[]> }
   /** A media object's measured duration, for a video the person attached. */
   mediaDuration?: (accountId: string, mediaObjectId: string) => Promise<number | undefined>
@@ -200,7 +205,7 @@ const finalCutOwner = (workspace: ProductionWorkspace): string => `episode:${wor
 const scopeOf = (workspace: ProductionWorkspace) => ({ type: 'project' as const, id: workspace.projectId })
 
 /** How each capability chain is started: the same request a studio button sends. */
-const CHAINS: Record<Parameters<ProductionPorts['chains']['invoke']>[2]['chain'], { chainKey: ChainKey; thread: 'episode' | 'style'; docType?: DocumentTarget['docType']; fallback: [string, string] }> = {
+const CHAINS: Record<Parameters<ProductionPorts['chains']['invoke']>[2]['chain'], { chainKey: ChainKey; thread: 'episode' | 'style' | 'production_watch'; docType?: DocumentTarget['docType']; fallback: [string, string] }> = {
   screenplay: { chainKey: 'writing.screenplay', thread: 'episode', docType: 'episode_script', fallback: ['Write the script.', '撰写文案。'] },
   style: { chainKey: 'style.bind', thread: 'style', fallback: ['Set the visual style for this video.', '为这条视频设定画面风格。'] },
   assets_extract: { chainKey: 'assets.extract', thread: 'episode', docType: 'episode_script', fallback: ['Extract the assets of this episode and plan their reference images.', '抽取本集资产并规划参考图。'] },
@@ -208,7 +213,7 @@ const CHAINS: Record<Parameters<ProductionPorts['chains']['invoke']>[2]['chain']
   storyboard: { chainKey: 'writing.storyboard', thread: 'episode', docType: 'storyboard', fallback: ['Write the storyboard from the script.', '依据文案撰写分镜。'] },
   shots_compile: { chainKey: 'production.storyboard_to_video', thread: 'episode', docType: 'storyboard', fallback: ['Compile the storyboard into video nodes.', '把当前分镜表编译成视频节点。'] },
   shot_revise: { chainKey: 'production.storyboard_to_video', thread: 'episode', docType: 'storyboard', fallback: ['Revise the video prompt of these shots.', '修订这些镜头的视频提示词。'] },
-  watch: { chainKey: 'production.watch', thread: 'episode', fallback: ['Watch materials', '查看素材'] },
+  watch: { chainKey: 'production.watch', thread: 'production_watch', fallback: ['Watch materials', '查看素材'] },
   review: { chainKey: 'production.review', thread: 'episode', fallback: ['Look at the rendered shots.', '查看已生成的镜头。'] },
 }
 
@@ -236,17 +241,19 @@ const authorOf = (actor: string | undefined): { by?: 'person' | 'agent' | 'syste
 
 const runIntentOf = (chain: keyof typeof CHAINS, intent: Parameters<ProductionPorts['chains']['invoke']>[2]['intent'], detail?: 'quality' | 'economy'): RunIntent => {
   const skipReview = true
-  if (intent.kind === 'edit_image') return { mode: 'edit_asset_image', target: intent.target, ...(intent.renderKey ? { renderKey: intent.renderKey } : {}),
+  if (intent.kind === 'edit_image') return { mode: 'edit_asset_image', target: intent.target,
     sources: intent.sources.map(source => ({ kind: source.kind, role: source.role, ...(source.ref ? { ref: source.ref } : {}), ...(source.note ? { note: source.note } : {}) })),
-    replace: intent.replace }
+    replace: intent.replace, ...(intent.resultPolicy ? { resultPolicy: intent.resultPolicy } : {}) }
   if (intent.kind === 'extract_episode') return { mode: 'extract_episode_assets', skipReview }
   if (intent.kind === 'compile_episode') return { mode: 'compile_episode_videos', skipReview }
-  if (intent.kind === 'fill_gaps') return { mode: 'fill_gaps', targetIds: intent.targetIds, skipReview }
+  if (intent.kind === 'fill_gaps') return { mode: 'fill_gaps', targetIds: intent.targetIds, ...(intent.retryPlanId ? { retryPlanId: intent.retryPlanId } : {}), skipReview }
   if (intent.kind === 'watch') return { mode: 'watch_media', items: intent.items, ...(detail ? { detail } : {}), skipReview }
   if (intent.kind === 'review') return { mode: 'review_shots', shots: intent.shots, ...(intent.editing ? { editing: intent.editing } : {}), ...(detail ? { detail } : {}), skipReview }
   // The agent compiles shots as its own step once the storyboard is accepted: writing it never rewrites video nodes.
   const documentOnly = chain === 'storyboard' ? { documentOnly: true } : {}
-  if (intent.kind === 'revise') return { mode: 'revise', ...(intent.targetIds?.length ? { targetIds: intent.targetIds } : {}),
+  if (intent.kind === 'revise') return { mode: 'revise',
+    ...(chain === 'assets_revise' && intent.assetEdits ? { assetEdits: intent.assetEdits } : {}),
+    ...(chain === 'assets_revise' && intent.priorImagePlanId ? { priorImagePlanId: intent.priorImagePlanId } : {}), ...(intent.targetIds?.length ? { targetIds: intent.targetIds } : {}),
     ...(intent.baseVersion ? { baseVersion: intent.baseVersion } : {}), skipReview, ...documentOnly }
   return chain === 'storyboard' ? { mode: 'write_episode_storyboard', skipReview, documentOnly: true, ...(intent.kind === 'generate' && intent.redivide ? { redivide: true } : {}),
     ...(intent.kind === 'generate' && intent.baseVersion ? { baseVersion: intent.baseVersion } : {}) } : { mode: 'generate', skipReview }
@@ -265,7 +272,7 @@ const mediaCounts = (node: WorkflowCanvasNode) => {
 const textOf = (message: ChatMessage): string => message.parts.flatMap(part => part.type === 'text' ? [part.text] : []).join('\n').trim()
 
 /**
- * The production pack's ports over the platform's public services (docs/design/agent-plaza/08
+ * The video-studio pack's ports over the platform's public services (docs/design/agent-plaza/08
  * §3). Everything an agent does here is an operation the studio already offers a person: a
  * chain message in the episode's conversation, a run of a canvas node, a composition.
  */
@@ -297,88 +304,130 @@ export const createProductionPorts = (deps: ProductionAdapterDeps): ProductionPo
     }
     return { ...(priced ? { credits: Math.round(credits * 100) / 100 } : {}), units: [{ label: unit, count: nodes.length }] }
   }
-  /**
-   * The plan as the current style would have compiled it. States whose prompts cannot be brought
-   * to the current style are left out: rendering them would spend credits on images that never bind.
-   */
-  /**
-   * An image plan as it can be rendered now. Items written under another style are brought to the
-   * current one (see restyleAssetPlanItems); those whose style could not be proven are left out.
-   * Items written for an earlier description of their state are left out too: rendering them
-   * draws the old look, which never binds. A restyled state is redrawn only when it has no image
-   * for the current style yet.
-   */
-  const currentStylePlan = async (session: SessionRef, workspace: ProductionWorkspace, items: readonly PlanItem[]) => {
-    const style = await deps.styles.find(session.accountId, scopeOf(workspace)).catch(() => undefined)
-    const restyled = restyleAssetPlanItems(items, style?.image)
-    const assets = (await deps.assets.listAssets(session.accountId, scopeOf(workspace), {})).items
+  /** Check each picture independently. A stale supplement cannot invalidate its state's primary. */
+  const currentStylePlan = (items: readonly PlanItem[], assets: readonly StoryAsset[],
+    style: Awaited<ReturnType<StyleProfileService['find']>>) => {
     const owner = new Map(assets.flatMap(asset => asset.variants.map(variant => [variant.id, { asset, variant }] as const)))
     const styleRevision = assetStyleRevision(style?.image)
-    const outdated = new Set<string>()
-    const current = new Set<string>()
-    for (const item of restyled.items) {
-      if (item.identity?.kind !== 'asset_variant') continue
+    const outdated = new Set<string>(), unrestyled = new Set<string>(), restyled = new Set<string>()
+    const restyledKeys = new Set<string>()
+    const current: PlanItem[] = []
+    for (const item of items) {
+      if (item.status !== 'planned' || !item.nodes.length || item.identity?.kind !== 'asset_variant') continue
       const found = owner.get(item.identity.variantId)
-      if (!found) continue
-      for (const node of item.nodes) {
+      if (!found) { outdated.add(item.identity.variantId); continue }
+      const { asset, variant } = found
+      const key = item.identity.renderKey ?? assetAnchorRenderKey(asset.assetType)
+      const ref = key === assetAnchorRenderKey(asset.assetType) ? variant.refKey : `${variant.refKey}#${key}`
+      const result = restyleAssetPlanItems([item], style?.image)
+      if (result.unrestyledVariantIds.length) { unrestyled.add(ref); continue }
+      const updated = result.items[0]!
+      if (updated.nodes.some(node => {
         const profile = node.nodeType === 'image_generation' ? node.assetBinding?.profile : undefined
-        if (!profile) continue
-        const renderKey = profile.renderKey ?? assetAnchorRenderKey(found.asset.assetType)
-        if (profile.sourceRevision && profile.sourceRevision !== assetReferenceRevision(found.asset, found.variant, renderKey)) outdated.add(found.variant.id)
-        const requirement = assetReferenceRequirements(found.asset, found.variant).find(entry => entry.renderKey === renderKey) ?? { renderKey, title: found.variant.title, description: '' }
-        if (found.asset.images.some(image => imageMatchesAssetReference(found.asset, found.variant, requirement, image, styleRevision))) current.add(found.variant.id)
-      }
+        return profile?.sourceRevision && profile.sourceRevision !== assetReferenceRevision(asset, variant, profile.renderKey ?? key)
+      })) { outdated.add(ref); continue }
+      if (result.restyledVariantIds.length) { restyled.add(variant.id); restyledKeys.add(item.key) }
+      current.push(updated)
     }
-    const left = new Set([...restyled.unrestyledVariantIds, ...outdated])
-    const refOf = (variantId: string) => owner.get(variantId)?.variant.refKey ?? variantId
     return {
-      items: restyled.items.filter(item => !(item.identity?.kind === 'asset_variant' && left.has(item.identity.variantId))),
-      restyledVariantIds: restyled.restyledVariantIds.filter(id => !left.has(id)),
-      /** Restyled states that have no image for the current style yet. */
-      redrawVariantIds: restyled.restyledVariantIds.filter(id => !left.has(id) && !current.has(id)),
-      unrestyledRefs: restyled.unrestyledVariantIds.map(refOf),
-      outdatedRefs: [...outdated].map(refOf),
-      outdatedIds: [...outdated],
+      styleVersion: style?.version ?? 0, styleRevision, owner,
+      versions: [...owner.values()].map(({ asset, variant }) => ({
+        assetId: asset.id, assetVersion: asset.updatedAt, id: variant.id, version: variant.updatedAt, ref: variant.refKey, label: variant.isDefault ? asset.name : `${asset.name} · ${variant.title}`,
+        ...(variant.productionContext?.references?.length ? { views: assetReferenceRequirements(asset, variant)
+          .filter(view => view.renderKey !== assetAnchorRenderKey(asset.assetType)).map(({ renderKey, title }) => ({ renderKey, title })) } : {}),
+        images: asset.images.filter(image => image.variantId === variant.id).map(image => [image.id, image.updatedAt] as const).sort(),
+      })),
+      items: current, restyledKeys, restyledVariantIds: [...restyled],
+      unrestyledRefs: [...unrestyled], outdatedRefs: [...outdated],
     }
   }
-  /**
-   * The image plan a call names, or this workspace's latest one when the name is missing or
-   * unknown (a model copying a long id can garble it; the plan meant is the latest one).
-   */
+  /** Only a fresh request with no plan id may resolve the latest plan. */
   const imagePlanOf = async (session: SessionRef, workspace: ProductionWorkspace, planId: string | undefined) => {
-    const named = planId ? await deps.plans.getPlan(session.accountId, planId).catch(() => undefined) : undefined
-    if (named) return { plan: named, substituted: false }
-    const latest = await deps.plans.findLatestPlan({ accountId: session.accountId, chainKey: 'assets.extract', workflowId: workspace.workflowId })
-    if (!latest) throw new Error(planId ? `Image plan ${planId} does not exist, and this workspace has no other image plan; extract or revise the assets to plan their images.` : 'This workspace has no image plan yet; extract or revise the assets to plan their images.')
-    return { plan: latest, substituted: Boolean(planId) }
+    const plan = planId
+      ? await deps.plans.getPlan(session.accountId, planId).catch(() => undefined)
+      : await deps.plans.findLatestPlan({ accountId: session.accountId, chainKey: 'assets.extract', imagePurpose: 'batch', workflowId: workspace.workflowId })
+    if (!plan?.planGraph || plan.status === 'failed' || !plan.planGraph.items.some(item => item.status === 'planned' && item.nodes.length) || (planId && planId !== plan.id) || plan.accountId !== session.accountId || plan.workflowId !== workspace.workflowId
+      || (plan.projectId && plan.projectId !== workspace.projectId) || plan.chainKey !== 'assets.extract') {
+      throw new ExecutionRefusal('plan_changed', 'This image plan is unavailable in the current workspace. Request a new image plan.')
+    }
+    const edit = plan.planGraph.imagePurpose === 'edit'
+    if (edit && !planId) throw new ExecutionRefusal('plan_changed', 'An image edit requires its own explicit image plan id.')
+    return { plan, edit }
   }
-  /** The asset states named by ref, as the ids plans know them by. */
-  const variantIdsOf = async (session: SessionRef, workspace: ProductionWorkspace, refs: readonly string[] | undefined): Promise<{ ids: string[]; unknown: string[] }> => {
-    if (!refs?.length) return { ids: [], unknown: [] }
-    const variants = new Map((await deps.assets.listAssets(session.accountId, scopeOf(workspace), {})).items.flatMap(asset => asset.variants.map(variant => [variant.refKey, variant.id] as const)))
-    return { ids: refs.flatMap(ref => variants.get(ref) ?? []), unknown: refs.filter(ref => !variants.has(ref)) }
+  /** Price, approval and placement use the same choices, sources and receipts. */
+  const selectImageWork = async (session: SessionRef, workspace: ProductionWorkspace,
+    input: { only?: readonly string[] | undefined; regenerate?: readonly string[] | undefined }, planId?: string) => {
+    const { plan, edit } = await imagePlanOf(session, workspace, planId)
+    const [assets, style, saved, canvas, latest, pending] = await Promise.all([
+      deps.assets.listAssets(session.accountId, scopeOf(workspace), {}),
+      deps.styles.find(session.accountId, scopeOf(workspace)),
+      deps.imageBindings?.planReceipts?.(session.accountId, plan.id),
+      canvasOf(session.accountId, workspace.workflowId),
+      deps.workflows.listNodeRuntime(workspace.workflowId, session.accountId),
+      deps.workflows.listPendingRunNodeIds(workspace.workflowId, session.accountId),
+    ])
+    if (!canvas) throw new ExecutionRefusal('plan_changed', 'The canvas is unavailable.')
+    const runtime = [...latest, ...pending.map(nodeId => ({ nodeId, status: 'queued' }))]
+    const receipts = imageReceipts(plan.id, saved, canvas.snapshot.nodes, new Map(latest.map(row => [row.nodeId, row])), new Set(pending))
+    const current = currentStylePlan(plan.planGraph!.items, assets.items, style)
+    const variants = new Map([...current.owner.values()].map(({ variant }) => [variant.refKey, variant.id]))
+    const regenerate = (input.regenerate ?? []).map(ref => {
+      const id = variants.get(ref)
+      if (!id) throw new ExecutionRefusal('plan_changed', 'The state named for regeneration no longer exists.')
+      return id
+    })
+    const work = remainingImagePlan(session, current.items, current.owner, current.styleRevision,
+      { only: input.only, regenerate, edit, receipts })
+    const refresh = new Set(work.refreshItemKeys)
+    const redrawn = new Set(work.items.flatMap(item => refresh.has(item.key) && item.identity?.kind === 'asset_variant' ? [item.identity.variantId] : []))
+    if (regenerate.some(id => !redrawn.has(id))) throw new ExecutionRefusal('plan_changed', 'The selection has no available primary plan for that state.')
+    for (const item of work.items) if (current.restyledKeys.has(item.key)) refresh.add(item.key)
+    return { plan, canvas, runtime, regenerate, styled: { ...current, ...work, refreshItemKeys: [...refresh] } }
   }
-  /**
-   * The retry of a run that failed on a passing provider fault (a dropped connection, an upstream
-   * briefly away): sent once as it was, under an idempotent client id, so one network blip does
-   * not cost the agent a turn. A second failure is the result. Undefined when no retry is due.
-   */
+  const prepareCanvasRuns = async (session: SessionRef, workspace: ProductionWorkspace,
+    inputs: Array<{ selectedNodeId: string; targetNodeIds?: string[] }>, projection?: ImageProjection): Promise<PreparedTarget[]> => {
+    const mode = await deps.generationProfiles.realPersonMode(session.accountId, workspace.workflowId)
+    const prepared = await deps.workflows.prepareRestrictedRuns(session.accountId, workspace.workflowId, inputs, mode,
+      projection?.project).catch((error: unknown) => {
+      if (error instanceof ExecutionRefusal) throw error
+      if (error instanceof HttpError && error.code.startsWith('WORKFLOW_')) throw new ExecutionRefusal('plan_changed', error.fallbackMessage)
+      throw new ExecutionRefusal('price_unavailable', 'One or more required generation prices could not be verified.')
+    })
+    // A legacy shot graph can still include an implicit asset generator. Do not
+    // let a video approval become an image approval, even for a free provider.
+    if (!projection && prepared.some(item => item.rendersAssetImage)) throw new ExecutionRefusal('plan_changed',
+      zh(session.locale) ? '旧镜头节点包含额外的资产生图操作，请重新编译相关镜头。' : 'Recompile legacy shots containing implicit asset image generation.')
+    return prepared.map(item => ({
+      terms: { key: item.key, label: item.key, automatic: false, dependsOn: [], semanticHash: item.constraints.semanticHash,
+        selection: { workflowId: workspace.workflowId, realPersonMode: mode },
+        charges: Object.entries(item.constraints.nodes).map(([node, price]) => ({
+          key: node, pricing: price.billingMode === 'byok' ? 'byok' : price.credits > 0 ? 'platform' : 'free',
+          credits: price.credits, usageHash: price.usageHash,
+          units: [{ label: `${price.model} · ${price.metric}`.slice(0, 120), count: Math.ceil(price.usage) }],
+        })) },
+      accept: async (tx, key) => {
+        try {
+          await guardProductionAdmission(tx, session.accountId, workspace, mode)
+          const run = await item.insert(tx, key)
+          if (projection) await projection.place(tx, item.key)
+          return { kind: 'workflow_run', refId: run.id, publish: async () => {
+            if (projection) await canvasOf(session.accountId, workspace.workflowId)
+            await run.publish()
+          } }
+        } catch (error) {
+          if (error instanceof HttpError && error.status === 409) throw new ExecutionRefusal('plan_changed', error.fallbackMessage)
+          throw error
+        }
+      },
+    }))
+  }
+  /** Historical retries remain readable and cancellable. Probes never publish messages. */
   const retryRunOf = async (session: SessionRef, run: ChatAssistantRun): Promise<ChatAssistantRun | undefined> => {
     if (run.status !== 'failed' || !passingFailure(run)) return undefined
     const original = await deps.chat.getMessage(session.accountId, run.threadId, run.userMessageId).catch(() => undefined)
     const clientId = original?.clientMessageId
-    const text = original ? textOf(original) : ''
-    if (!clientId || clientId.endsWith(RETRY_SUFFIX) || !text) return undefined
-    const retryId = `${clientId}${RETRY_SUFFIX}`
-    const retry = await deps.chatRepository.findMessageByClientId(run.threadId, retryId)
-      ?? await deps.chat.createMessage(session.accountId, session.userId, run.threadId, {
-        clientMessageId: retryId, ...(run.chainKey ? { chainKey: run.chainKey } : {}), ...(run.runIntent ? { runIntent: run.runIntent } : {}),
-        ...(run.documentTarget ? { documentTarget: run.documentTarget } : {}),
-        // The retry carries the original files too: a chain that saw a picture the first time sees it again.
-        parts: [...textParts(text), ...(original?.parts ?? []).flatMap((part): CreateChatMessagePartInput[] => part.type === 'image'
-          ? [{ type: 'image', mediaObjectId: part.mediaObjectId, ...(part.alt ? { alt: part.alt } : {}) }]
-          : part.type === 'file' ? [{ type: 'file', mediaObjectId: part.mediaObjectId, name: part.name }] : [])],
-      }, { locale: session.locale, ...(run.callerContext ? { callerContext: run.callerContext } : {}) }).catch(() => undefined)
+    if (!clientId || clientId.endsWith(RETRY_SUFFIX)) return undefined
+    const retry = await deps.chatRepository.findMessageByClientId(run.threadId, `${clientId}${RETRY_SUFFIX}`)
     return retry ? await deps.chatRepository.findAssistantRun({ accountId: session.accountId, userMessageId: retry.id }) : undefined
   }
   /** Whether a run is itself the retry of another. */
@@ -386,11 +435,7 @@ export const createProductionPorts = (deps: ProductionAdapterDeps): ProductionPo
     const message = await deps.chat.getMessage(session.accountId, run.threadId, run.userMessageId).catch(() => undefined)
     return Boolean(message?.clientMessageId?.endsWith(RETRY_SUFFIX))
   }
-  /**
-   * The run that answers for a chain target: the run itself, or its retry once one is due. The job
-   * normally follows the retry as soon as the first run fails (`retry`); reading through here
-   * covers a target whose failure event was missed.
-   */
+  /** Follow a previously accepted successor, if one exists. */
   const currentChainRun = async (session: SessionRef, runId: string) => {
     const run = await deps.chatRepository.findAssistantRun({ accountId: session.accountId, runId })
     if (!run) return run
@@ -429,19 +474,12 @@ export const createProductionPorts = (deps: ProductionAdapterDeps): ProductionPo
   /** Composition headers in a storyboard shot (【构图N｜…】 / [Comp N | …]); a shot without one is one composition. */
   const compositionCount = (body: string): number => Math.max(1, (body.match(/^\s*(?:【\s*构图\s*\d+|\[\s*Comp\s*\d+)/gim) ?? []).length)
   const storyboardFacts = (
-    preflightImageless: string[] | undefined,
+    imageless: string[],
     storyboard: { id: string; version: number; updatedAt: string; content: string },
     parsed: ReturnType<typeof parseStoryboardProtocol> | undefined,
-    assets: ReadonlyArray<{ refKey: string; name: string; updatedAt: string; variants: ReadonlyArray<{ id: string; refKey: string }>; images: ReadonlyArray<{ variantId?: string | undefined }> }>,
+    assets: ReadonlyArray<{ name: string; updatedAt: string }>,
   ): NonNullable<WorkspaceOverview['storyboard']> => {
     const changedAfter = assets.filter(asset => asset.updatedAt > storyboard.updatedAt).map(asset => asset.name)
-    const named = new Set(extractReferences(storyboard.content).map(reference => reference.refKey))
-    // The studio's preflight resolves refs the way the compiler does (episode states included);
-    // without it, a ref whose state has no image is the plain reading of the same fact.
-    const imageless = preflightImageless ?? assets.flatMap(asset => [
-      ...(named.has(asset.refKey) && asset.images.length === 0 ? [asset.refKey] : []),
-      ...asset.variants.filter(variant => named.has(variant.refKey) && !asset.images.some(image => image.variantId === variant.id)).map(variant => variant.refKey),
-    ])
     // How finely it is divided: a shot is one generation, so many single-composition shots means
     // a cut was turned into a generation (docs/design/agent-plaza/15). A fact, never a gate.
     const single = (parsed?.value ?? []).filter(shot => compositionCount(shot.body) <= 1).length
@@ -451,9 +489,10 @@ export const createProductionPorts = (deps: ProductionAdapterDeps): ProductionPo
       ...(imageless.length ? { imagelessRefs: imageless.slice(0, 20) } : {}),
       ...(parsed?.errors.length ? { problems: parsed.errors.length } : {}) }
   }
+  const observations = new WeakMap<WorkspaceOverview, Parameters<typeof productionDeliveryGuard>[0]>()
   const overview = async (session: SessionRef, workspace: ProductionWorkspace): Promise<WorkspaceOverview> => {
     const scope = scopeOf(workspace)
-    const [script, storyboard, style, assetList, canvas, runtime, compositions, episode, generation, preflight, reference, pendingRunNodes] = await Promise.all([
+    const [script, storyboard, style, assetList, canvas, runtime, compositions, episode, generation, links, reference, pendingRunNodes, latestPlan] = await Promise.all([
       deps.documents.findCurrentDocument(session.accountId, scope, 'episode_script', workspace.episodeId),
       deps.documents.findCurrentDocument(session.accountId, scope, 'storyboard', workspace.episodeId),
       deps.styles.find(session.accountId, scope),
@@ -463,27 +502,49 @@ export const createProductionPorts = (deps: ProductionAdapterDeps): ProductionPo
       deps.compositions.list(session.accountId, finalCutOwner(workspace), 1),
       deps.episodes.findEpisodeByWorkflow(session.accountId, workspace.workflowId).catch(() => undefined),
       generationFacts(session.accountId, workspace.workflowId),
-      deps.preflight?.inspect(session.accountId, { workflowId: workspace.workflowId }).catch(() => undefined),
+      deps.episodeAssets?.listLinksForEpisode?.(session.accountId, workspace.episodeId),
       deps.references?.current(session.accountId, workspace.episodeId).catch(() => undefined),
       deps.workflows.listPendingRunNodeIds(workspace.workflowId, session.accountId).catch(() => [] as string[]),
+      deps.plans.findLatestPlan({ accountId: session.accountId, chainKey: 'assets.extract', imagePurpose: 'batch', workflowId: workspace.workflowId, includeItems: false }),
     ])
+    const imagePlan = latestPlan?.planGraph?.imagePurpose === 'batch' && latestPlan.accountId === session.accountId && latestPlan.chainKey === 'assets.extract'
+      && latestPlan.workflowId === workspace.workflowId && (!latestPlan.projectId || latestPlan.projectId === workspace.projectId)
+      ? imagePlanFacts(latestPlan.id, latestPlan.planGraph.items, assetList.items) : undefined
     const pendingInRun = new Set(pendingRunNodes)
     const variantIds = assetList.items.flatMap(asset => asset.variants.map(variant => variant.id))
     const [pending, kept] = await Promise.all([
       deps.imageCandidates?.candidates(session.accountId, variantIds).catch(() => []) ?? [],
       deps.imageCandidates?.keptChoices?.(session.accountId, variantIds).catch(() => []) ?? [],
     ])
-    const waiting = new Map<string, number>()
-    for (const candidate of pending) waiting.set(candidate.variantId, (waiting.get(candidate.variantId) ?? 0) + 1)
+    const waiting = new Map<string, string[]>()
+    for (const candidate of pending) {
+      const ids = waiting.get(candidate.variantId) ?? []
+      ids.push(candidate.mediaObjectId)
+      waiting.set(candidate.variantId, ids)
+    }
     const chosen = new Set(kept)
     const taskIds = [...new Set([...runtime.flatMap(entry => entry.latestTaskId ? [entry.latestTaskId] : []), ...(canvas?.snapshot.nodes ?? []).flatMap(node => 'mediaView' in node.data && node.data.mediaView?.taskId ? [node.data.mediaView.taskId] : [])])]
-    const taskRows = taskIds.length ? await deps.db.select({ id: tasks.id, output: tasks.output, error: tasks.errorMessage, code: tasks.errorCode, messageKey: tasks.errorMessageKey, media: sql<TaskConfig['media'] | null>`${tasks.config}->'media'` }).from(tasks).where(and(eq(tasks.accountId, session.accountId), inArray(tasks.id, taskIds))) : []
+    const taskRows = taskIds.length ? await deps.db.select({
+      id: tasks.id, status: tasks.status,
+      // In a single-table SELECT the builder strips column qualifiers. Name
+      // the outer table explicitly so id/account_id never bind to the inner row.
+      syncing: sql<boolean>`case when ${tasks.kind} = 'image_generation' and ${tasks.status} = 'succeeded' then
+        exists (select 1 from ${storyAssetImageSyncJobs} where ${storyAssetImageSyncJobs.taskId} = ${tasks}.id
+          and ${storyAssetImageSyncJobs.accountId} = ${tasks}.account_id
+          and ${storyAssetImageSyncJobs.status} in ('pending', 'waiting', 'ready', 'retry')) else false end`,
+      submitted: sql<boolean>`${tasks.externalTaskId} is not null`,
+      // The active receipt need not expose any provider response, id or address to the workspace.
+      receipt: sql<string | null>`case when ${tasks.status} = 'running' then
+        (select coalesce(${taskProviderReceipts.result}->>'status', ${taskProviderReceipts.state}) from ${taskProviderReceipts}
+          where ${taskProviderReceipts.taskId} = ${tasks}.id) end`,
+      output: tasks.output, error: tasks.errorMessage, code: tasks.errorCode, messageKey: tasks.errorMessageKey, media: sql<TaskConfig['media'] | null>`${tasks.config}->'media'` }).from(tasks).where(and(eq(tasks.accountId, session.accountId), inArray(tasks.id, taskIds))) : []
     const taskMap = new Map(taskRows.map(row => [row.id, row]))
     const runtimeByNode = new Map(runtime.map(entry => [entry.nodeId, entry]))
     // What an unpinned node's output reads as: its latest task, or the latest that succeeded when that one did not (design 37 §1).
     const shownOutputTask = (entry: typeof runtime[number] | undefined) => entry?.status === 'succeeded' ? entry.latestTaskId : entry?.latestSucceededTaskId ?? entry?.latestTaskId
     const nodes = new Map((canvas?.snapshot.nodes ?? []).map(node => [node.id, node]))
     const bindings = storyboard && canvas ? documentShotBindings(canvas.snapshot.shotBindings, storyboard.id) : new Map()
+    const selected: SelectedTake[] = []
     const shots: ShotFact[] = []
     // A continuing shot's prompt as its take on show was rendered from, read after the list (40 §1.4).
     const renderedPrompts = new Map<ShotFact, string>()
@@ -492,7 +553,35 @@ export const createProductionPorts = (deps: ProductionAdapterDeps): ProductionPo
     const currentStyle = styleDigest(style)
     // One binding rule for the compiler, the staleness and these facts (docs/design/agent-plaza/35).
     const assetStyle = assetStyleRevision(style?.image)
-    const bindingChanged = (ref: string, media: string) => assetStateBindingChanged(assetList.items, ref, media, { styleRevision: assetStyle, noImageMedia: NO_IMAGE_MEDIA })
+    const receipts = imagePlan && latestPlan ? imageReceipts(latestPlan.id,
+      await deps.imageBindings?.planReceipts?.(session.accountId, latestPlan.id), canvas?.snapshot.nodes ?? [], runtimeByNode, pendingInRun) : undefined
+    const visualViews = visualOverview(imagePlan ? latestPlan?.planGraph?.items ?? [] : [],
+      canvas?.snapshot.nodes ?? [], runtimeByNode, pendingInRun, assetStyle, new Set(taskRows.filter(task => task.syncing).map(task => task.id)), receipts)
+    if (imagePlan && latestPlan?.planGraph) {
+      const current = currentStylePlan(latestPlan.planGraph.items, assetList.items, style)
+      try {
+        const work = remainingImagePlan(session, current.items, current.owner, assetStyle,
+          { regenerate: [], edit: false, receipts })
+        if (work.recovery.length) {
+          imagePlan.issues.push(...work.recovery)
+          imagePlan.canRetry = false
+        }
+        // Only dependencies can exclude otherwise selected work. Keep the usual case read-only and cheap.
+        const hasDependencies = work.items.some(item => item.nodes.some(node => node.mediaSlots.some(slot =>
+          slot.source.type === 'plan_node_output' || slot.source.type === 'canvas_node_output')))
+        const skipped = hasDependencies ? projectAssetPlanItems(
+          structuredClone({ nodes: canvas?.snapshot.nodes ?? [], edges: canvas?.snapshot.edges ?? [] }),
+          { planId: latestPlan.id, items: work.items, episodeId: workspace.episodeId, sectionTitle: 'Assets' }).skippedItemKeys.length : 0
+        imagePlan.remaining = work.items.length - skipped
+      } catch (error) {
+        imagePlan.remaining = 0
+        // A stale plan still has useful diagnostics. Final admission rechecks its entire selection.
+        if (!(error instanceof ExecutionRefusal)) throw error
+      }
+    }
+    const resolveVisual = shotVisualResolver(assetList.items, assetStyle, new Map(links?.map(link => [link.storyAssetId, link.usages ?? []])))
+    const imageless = new Set<string>()
+    const legacy = legacyAssetDependencies(canvas?.snapshot.nodes ?? [])
     const imageOf = new Map(assetList.items.flatMap(asset => asset.images.map(image => [image.mediaObjectId, { asset, image }] as const)))
     // Which style version an image was made under, read from the style history only when some image predates the current one.
     const styleVersionOf = new Map<string, number>()
@@ -515,8 +604,15 @@ export const createProductionPorts = (deps: ProductionAdapterDeps): ProductionPo
     for (const shot of storyboardShots) {
       if (!shot.shotId) continue
       const named = extractReferences(shot.body).filter(reference => reference.kind !== 'voice' && reference.kind !== 'upload')
+      const shotId = shot.shotId
+      const resolve = (ref: string) => resolveVisual(shotId, ref)
+      const namedRefs = named.map(reference => {
+        const selected = resolve(reference.refKey)
+        if (selected?.media === NO_IMAGE_MEDIA) imageless.add(selected.ref)
+        return selected?.ref ?? reference.refKey
+      })
       const base = { id: shot.shotId, index: shot.index, title: shot.title ?? '', ...(shot.duration?.kind === 'seconds' ? { seconds: shot.duration.seconds } : {}),
-        ...(named.length ? { refs: [...new Set(named.map(reference => reference.refKey))] } : { unreferenced: true }),
+        ...(named.length ? { refs: [...new Set(named.map(reference => reference.refKey))], visualRefs: [...new Set(namedRefs)] } : { unreferenced: true }),
         ...(continuityOn && shot.continues ? { continues: { shot: shot.continues.shotId, ...(shot.continues.basis ? { basis: shot.continues.basis } : {}), ...unitsBetween(shot) } } : {}),
         ...(continuityOn && shot.unreadContinuation ? { continuationUnread: shot.unreadContinuation } : {}) }
       const binding = bindings.get(shot.shotId)
@@ -529,9 +625,14 @@ export const createProductionPorts = (deps: ProductionAdapterDeps): ProductionPo
         : state.status === 'succeeded' ? 'succeeded' : state.status === 'failed' || state.status === 'cancelled' ? 'failed' : 'running'
       // A reference being analysed again is not judged until its new breakdown stands.
       const compiledContinues = video.data.config.planItemRef?.compileInputs?.continues
-      const staleReasons = shotCompileStaleness(video.data.config.planItemRef?.compileInputs, { shot, assets: assetList.items, style: currentStyle, bindingChanged, continuity: continuityOn,
+      const staleReasons = shotCompileStaleness(video.data.config.planItemRef?.compileInputs, { shot, assets: assetList.items, style: currentStyle,
+        bindingChanged: (ref, media) => {
+          const selected = resolve(ref)
+          return !selected ? 'unknown' : selected.media === media ? 'same' : 'changed'
+        }, continuity: continuityOn,
         ...(compiledContinues ? { continuationLinked: readsLastFrameOf(video, bindings.get(compiledContinues)?.video) } : {}),
         ...(reference?.status === 'analyzing' ? {} : { referenceVideo: referenceFollowDigest(reference, referenceShotsOf(shot.body)) }) })
+      if (legacy.has(video.id) && !staleReasons.includes('reference_changed')) staleReasons.push('reference_changed')
       const view = video.data.mediaView
       const task = taskMap.get(view?.taskId ?? state?.latestTaskId ?? '')
       // A continuation renders from the continued shot's video as it was then; that video may since have another version on show.
@@ -557,12 +658,22 @@ export const createProductionPorts = (deps: ProductionAdapterDeps): ProductionPo
       const promptEdited = shotPromptEdited(video.data.config.planItemRef?.compileInputs, video.data.config.task?.prompt)
       // The video on show was rendered from other inputs than the node holds now (an earlier prompt or references).
       const shownTask = view?.taskId ?? state?.latestTaskId
+      if (shownTask && facts.videoMediaObjectId) selected.push({ shot: shot.shotId, node: video.id, task: shownTask, pinned: Boolean(view?.taskId), media: facts.videoMediaObjectId })
       const renderedDigest = shownTask ? state?.inputDigests?.[shownTask] : undefined
       const earlierInputs = Boolean(renderedDigest && renderedDigest !== storyboardNodeInputDigest(video))
       const recordedRefs = video.data.config.planItemRef?.compileInputs?.refs ?? []
+      const visualRefs = [...new Set([...namedRefs, ...recordedRefs.map(item => resolve(item.ref)?.ref ?? item.ref)])]
       const tail = resource?.kind === 'video' ? shotTailOf(resources, resource.id) : undefined
-      shots.push({ ...base, target, node: video.id, status,
-        ...(recordedRefs.length ? { bound: recordedRefs.map(boundFact) } : {}),
+      const active = state?.latestTaskId ? taskMap.get(state.latestTaskId) : undefined
+      const phase = status !== 'running' || waitingFor ? undefined
+        : active?.status === 'preparing' ? 'preparing'
+        : active?.status !== 'running' ? 'queued'
+        : active.receipt === 'succeeded' ? 'receiving'
+        : active.receipt === 'unknown' ? 'reconciling'
+        : active.submitted || active.receipt === 'submitted' ? 'submitted' : 'submitting'
+      const waitingForIndex = waitingFor && storyboardShots.find(item => item.shotId === waitingFor)?.index
+      shots.push({ ...base, target, node: video.id, status, ...(phase ? { phase } : {}), ...(waitingForIndex ? { waitingForIndex } : {}), inputDigest: storyboardNodeInputDigest(video),
+        ...(recordedRefs.length ? { bound: recordedRefs.map(boundFact), visualRefs } : {}),
         ...(status === 'succeeded' && earlierInputs ? { renderedFromEarlierInputs: true } : {}),
         ...(staleReasons.length ? { stale: true, staleReasons } : {}),
         ...(promptEdited ? { promptEdited: true } : {}),
@@ -595,13 +706,12 @@ export const createProductionPorts = (deps: ProductionAdapterDeps): ProductionPo
       const finalMedia = final.timeline.clips.map(clip => clip.mediaObjectId)
       const existingMedia = new Set((finalMedia.length ? await deps.db.select({ id: mediaObjects.id }).from(mediaObjects).where(and(eq(mediaObjects.accountId, session.accountId), inArray(mediaObjects.id, finalMedia), isNull(mediaObjects.deletedAt))) : []).map(row => row.id))
       for (const mediaId of finalMedia) if (!existingMedia.has(mediaId)) finalStaleReasons.push(`media_missing:${mediaId}`)
-      if (session.settings?.editing === 'advanced') {
+      if (finalSourceEdit || session.settings?.editing === 'advanced') {
         const edit = editFacts?.edit
         if (finalSourceEdit && (!edit || edit.version !== finalSourceEdit.version || edit.hash !== finalSourceEdit.hash)) finalStaleReasons.push('edit_changed')
         if (!finalSourceEdit && edit) finalStaleReasons.push('edit_source_missing')
       } else {
         const currentShots = shots.filter(shot => shot.status === 'succeeded' && shot.videoMediaObjectId)
-        const shotByMedia = new Map(currentShots.map(shot => [shot.videoMediaObjectId!, shot]))
         const labelled = final.timeline.clips.map(clip => {
           const legacy = typeof clip.label === 'string' ? /\[shot:([^\]]+)\]/.exec(clip.label) : undefined
           return { clip, shotId: clip.shotId ?? legacy?.[1] }
@@ -614,18 +724,10 @@ export const createProductionPorts = (deps: ProductionAdapterDeps): ProductionPo
             if (!shot?.videoMediaObjectId || clip.mediaObjectId !== shot.videoMediaObjectId) finalStaleReasons.push(`shot_media_changed:${shotId}`)
           }
         } else {
-          // Older simple-mode compositions had no stable shot id. Keep a safe positional
-          // fallback for those records, while comparing the complete sequence.
-          const expectedMedia = currentShots.map(shot => shot.videoMediaObjectId!)
-          if (finalMedia.length !== expectedMedia.length || finalMedia.some((mediaId, index) => mediaId !== expectedMedia[index])) {
-            for (const shot of currentShots) if (!finalMedia.includes(shot.videoMediaObjectId!)) finalStaleReasons.push(`shot_media_changed:${shot.id}`)
-            for (const [index, mediaId] of finalMedia.entries()) {
-              const expectedId = expectedMedia[index]
-              if (expectedId && mediaId !== expectedId) {
-                const shot = shotByMedia.get(expectedId)
-                if (shot) finalStaleReasons.push(`shot_media_changed:${shot.id}`)
-              }
-            }
+          // Legacy cuts must still identify each selected take uniquely. Omitted shots are intentional.
+          for (const { clip, shotId } of labelled) {
+            const matches = currentShots.filter(shot => shot.videoMediaObjectId === clip.mediaObjectId && (!shotId || shot.id === shotId))
+            if (matches.length !== 1) finalStaleReasons.push(`shot_media_changed:${shotId ?? clip.mediaObjectId}`)
           }
         }
       }
@@ -636,32 +738,54 @@ export const createProductionPorts = (deps: ProductionAdapterDeps): ProductionPo
       }
     }
 
-    return {
+    const seen: WorkspaceOverview = {
+      ...(imagePlan ? { imagePlan } : {}),
       ...(episode?.durationTargetSeconds ? { targetSeconds: episode.durationTargetSeconds } : {}),
       ...(generation.video ? { video: generation.video } : {}), ...(generation.image ? { image: generation.image } : {}),
       ...(generation.realPerson ? { realPerson: generation.realPerson } : {}),
       ...(generation.continuity !== undefined ? { continuity: generation.continuity } : {}),
       ...(script ? { script: { id: script.id, version: script.version, characters: script.content.length, updatedAt: script.updatedAt, ...authorOf(script.actorType) } } : {}),
-      ...(storyboard ? { storyboard: { ...storyboardFacts(preflight?.imagelessAssets.map(asset => asset.refKey), storyboard, parsedStoryboard, assetList.items), ...authorOf(storyboard.actorType) } } : {}),
+      ...(storyboard ? { storyboard: { ...storyboardFacts([...imageless], storyboard, parsedStoryboard, assetList.items), ...authorOf(storyboard.actorType) } } : {}),
       ...(style ? { style: { version: style.version ?? 1, ...(style.summary ? { summary: style.summary.slice(0, 400) } : {}),
         ...(shots.some(shot => shot.staleReasons?.includes('style_changed')) ? { staleShots: shots.filter(shot => shot.staleReasons?.includes('style_changed')).length } : {}) } } : {}),
       ...(reference ? { reference: referenceFactOf(reference) } : {}),
       assets: assetList.items.map(asset => ({
         ref: asset.refKey, name: asset.name, type: asset.assetType,
+        sourceFields: {
+          description: digest([asset.description]),
+          appearance: digest([asset.attributes]),
+          identity: digest([asset.assetType, asset.aliases?.toSorted()]),
+          voices: digest([asset.voices?.map(voice => [voice.refKey, voice.mediaObjectId, voice.isPrimary, voice.note]).sort()]),
+        },
+        sourceDigest: digest([asset.id, asset.description, asset.attributes, asset.aliases?.toSorted(),
+          asset.voices?.map(voice => [voice.refKey, voice.mediaObjectId, voice.isPrimary, voice.note]).sort(),
+          asset.variants.map(variant =>
+            [variant.id, variant.refKey, variant.stateKey, variant.title, variant.description, variant.inheritsFromVariantId,
+              variant.isDefault, variant.productionContext?.population, variant.productionContext?.references]).sort()]),
+        mediaDigest: digest([
+          asset.images.map(image => [image.variantId, image.refKey, image.mediaObjectId, image.isPrimary, image.profile?.renderKey]).sort(),
+          asset.variants.flatMap(variant => (waiting.get(variant.id) ?? []).map(id => [variant.id, id])).sort(),
+        ]),
         states: asset.variants.map(variant => {
           const images = asset.images.filter(image => image.variantId === variant.id)
           // A picture rendered here carries how it was rendered; one without it is the person's own photo.
           const supplied = images.some(image => image.isPrimary && (image.supplied || (asset.assetType === 'character' && !image.profile?.renderKey && !image.profile?.sourceRevision)))
           const binding = assetStateBinding(asset, variant, { styleRevision: assetStyle })
           const outdated = binding?.outdated ?? []
-          return { ref: variant.refKey, title: variant.title, images: images.length, ...(supplied ? { supplied: true } : chosen.has(variant.id) ? { chosen: true } : {}),
+          return { ref: variant.refKey, title: variant.title, isDefault: variant.isDefault, views: visualViews(asset, variant),
+            ...(binding ? { selection: primarySelection(binding.image) } : {}),
+            pictures: images.map(image => ({ ref: image.refKey, hash: pictureIdentity(image) })),
+            sourceDigest: digest([variant.id, variant.stateKey, variant.title, variant.description, variant.inheritsFromVariantId,
+              variant.isDefault, variant.productionContext?.population, variant.productionContext?.references]),
+            images: images.length, ...(supplied ? { supplied: true } : chosen.has(variant.id) ? { chosen: true } : {}),
             ...(binding ? { bound: binding.image.refKey } : {}),
             ...(outdated.length ? { outdated: {
               reasons: outdated,
               ...(outdated.includes('style') ? { madeUnderStyle: styleVersionOf.get(binding!.image.profile?.styleRevision ?? '') ?? 'earlier' } : {}),
               ...(outdated.includes('description') ? { madeFrom: binding!.image.profile?.description ?? '', now: variant.description ?? asset.description ?? '' } : {}),
             } } : {}),
-            ...(waiting.get(variant.id) ? { candidates: waiting.get(variant.id) } : {}) }
+            ...(waiting.get(variant.id) ? { candidates: waiting.get(variant.id)?.length,
+              candidateRevision: digest([variant.id, [...waiting.get(variant.id)!].sort()]) } : {}) }
         }),
       })),
       shots,
@@ -674,6 +798,8 @@ export const createProductionPorts = (deps: ProductionAdapterDeps): ProductionPo
         ...(finalSourceEdit ? { sourceEdit: finalSourceEdit } : {}), ...(finalViewed !== undefined ? { viewed: finalViewed } : {}),
         ...(finalStaleReasons.length ? { staleReasons: [...new Set(finalStaleReasons)] } : {}) } } : {}),
     }
+    observations.set(seen, { seen, accountId: session.accountId, workspace, version: canvas?.snapshot.version, final, selected })
+    return seen
   }
 
   /** Membership is bookkeeping: a link that cannot be written never fails the work that made the asset. */
@@ -713,7 +839,7 @@ export const createProductionPorts = (deps: ProductionAdapterDeps): ProductionPo
       const message = await deps.chat.createMessage(session.accountId, session.userId, thread.id, {
         clientMessageId: input.idempotencyKey, chainKey: 'reference.analyze', runIntent: { mode: 'analyze_reference', referenceId: record.id, scope: input.scope, ...(input.detail ? { detail: input.detail } : {}) },
         parts: textParts(text),
-      }, { locale: session.locale })
+      }, { locale: session.locale, budgetDelegation: { sessionId: session.sessionId, parentKey: input.idempotencyKey } })
       const run = await deps.chatRepository.findAssistantRun({ accountId: session.accountId, userMessageId: message.id })
       if (!run) throw new Error('The analysis run was not queued.')
       await service.repository.update(session.accountId, record.id, { status: 'analyzing', analysisRunId: run.id, error: null })
@@ -761,6 +887,21 @@ export const createProductionPorts = (deps: ProductionAdapterDeps): ProductionPo
   const productionEditing = deps.editing ? createProductionEditing(deps, canvasOf) : undefined
   return {
     ...(productionEditing ? { editing: productionEditing.port } : {}),
+    pickupOpen: async (session, pickupId, tx) => {
+      if(tx)await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${session.accountId}),hashtext(${'room:'+session.sessionId}))`)
+      const [request] = await (tx ?? deps.db).execute(sql`
+        select i.seq from agent_session_items i join agent_sessions e on e.id=i.session_id
+        where i.ref_id=${pickupId} and i.kind='notice' and i.payload->'event'->>'action'='pickup'
+          and e.parent_session_id=${session.sessionId} and e.account_id=${session.accountId}
+          and e.agent_key='editroom' and e.deleted_at is null
+          and exists(select 1 from agent_session_items c where c.session_id=e.id and c.payload->'event'->>'action'='confirm'
+            and c.payload->'event'->>'by'='person' and c.payload->'event'->'approved' @> jsonb_build_array(jsonb_build_object('id',${pickupId}::text)))
+          and not exists(select 1 from agent_session_items r where r.session_id=e.id
+            and r.payload->'event'->>'requestId'=${pickupId}
+            and r.payload->'event'->>'action' in ('return','cancel'))
+        limit 1`)
+      return !!request
+    },
     log: { warn: (detail, message) => appLogger.warn(detail, message) },
     references,
     workspaces: {
@@ -779,6 +920,10 @@ export const createProductionPorts = (deps: ProductionAdapterDeps): ProductionPo
         return { projectId: project.id, episodeId: episode.id, workflowId: episode.workflowId }
       },
       dispose: async (workspace, session) => {
+        const [shared] = await deps.db.select({ id: agentSessions.id }).from(agentSessions)
+          .where(and(eq(agentSessions.accountId, session.accountId), sql`${agentSessions.id} <> ${session.sessionId}`,
+            sql`${agentSessions.workspaces}->'production'->'ref'->>'projectId' = ${workspace.projectId}`)).limit(1)
+        if (shared) return
         // A workspace the person kept as a studio project is theirs now and outlives the session.
         const [row] = await deps.db.select({ listed: projects.listed }).from(projects)
           .where(and(eq(projects.id, workspace.projectId), eq(projects.accountId, session.accountId), isNull(projects.deletedAt))).limit(1)
@@ -786,7 +931,7 @@ export const createProductionPorts = (deps: ProductionAdapterDeps): ProductionPo
       },
       setTargetLength: async (session, workspace, seconds) => { await deps.episodes.updateEpisode(session.accountId, workspace.episodeId, { durationTargetSeconds: seconds }) },
       setRealPersonMode: async (session, workspace, on) => {
-        try { await deps.generationProfiles.setRealPersonMode(session.accountId, workspace.workflowId, on) } catch (error) {
+        try { await deps.generationProfiles.setRealPersonMode(session.accountId, workspace.workflowId, on, session.commit) } catch (error) {
           if (error instanceof HttpError && error.status < 500) throw new ToolRejectedError(`Real-person mode was not switched ${on ? 'on' : 'off'}: ${error.fallbackMessage ?? error.code} (${error.code}).`)
           throw error
         }
@@ -802,9 +947,10 @@ export const createProductionPorts = (deps: ProductionAdapterDeps): ProductionPo
     chains: {
       invoke: async (session, workspace, input) => {
         const chain = CHAINS[input.chain]
-        const thread = await deps.chat.createThread(session.accountId, chain.thread === 'style'
+        const purpose = chain.thread === 'production_watch' && deps.isolatedWatch?.(session.accountId) === false ? 'episode' : chain.thread
+        const thread = await deps.chat.createThread(session.accountId, purpose === 'style'
           ? { ensure: true, projectId: workspace.projectId, purpose: 'series_style' }
-          : { ensure: true, workflowId: workspace.workflowId, purpose: 'episode' }, session.userId)
+          : { ensure: true, workflowId: workspace.workflowId, purpose }, session.userId)
         const fallback = chain.fallback[zh(session.locale) ? 1 : 0]
         const text = callText(session.locale, input) || fallback
         const message = await deps.chat.createMessage(session.accountId, session.userId, thread.id, {
@@ -814,21 +960,28 @@ export const createProductionPorts = (deps: ProductionAdapterDeps): ProductionPo
           parts: [...textParts(text), ...(input.attachments ?? []).map(file => file.kind === 'image'
             ? { type: 'image' as const, mediaObjectId: file.mediaObjectId, alt: file.name.slice(0, 200) }
             : { type: 'file' as const, mediaObjectId: file.mediaObjectId, name: file.name.slice(0, 500) })],
-        }, { locale: session.locale, ...(input.context ? { callerContext: input.context } : {}) })
+        }, { locale: session.locale, budgetDelegation: { sessionId: session.sessionId, parentKey: input.idempotencyKey },
+          ...(input.context ? { callerContext: input.context } : {}) })
         const run = await deps.chatRepository.findAssistantRun({ accountId: session.accountId, userMessageId: message.id })
         if (!run) throw new Error('The chain run was not queued.')
         return { runId: run.id }
       },
       reconcile: async (session, workspace, input) => {
         const chain = CHAINS[input.chain]
-        const thread = await deps.chat.createThread(session.accountId, chain.thread === 'style'
-          ? { ensure: true, projectId: workspace.projectId, purpose: 'series_style' }
-          : { ensure: true, workflowId: workspace.workflowId, purpose: 'episode' }, session.userId)
-        const message = await deps.chatRepository.findMessageByClientId(thread.id, input.idempotencyKey)
-        if (!message) return undefined
-        const run = await deps.chatRepository.findAssistantRun({ accountId: session.accountId, userMessageId: message.id })
-        if (!run) return undefined
-        return { runId: run.id, status: targetStatus(run.status) }
+        const threads = await deps.chatRepository.listThreads({ accountId: session.accountId, limit: 100, ...(chain.thread === 'style'
+          ? { projectId: workspace.projectId, purpose: 'series_style' as const }
+          : { workflowId: workspace.workflowId, purpose: chain.thread }) })
+        // Watches submitted before the split can still be queued on the episode thread.
+        const legacy = chain.thread === 'production_watch' ? (await deps.chatRepository.listThreads({
+          accountId: session.accountId, workflowId: workspace.workflowId, purpose: 'episode', limit: 100,
+        })).items : []
+        for (const thread of [...threads.items, ...legacy]) {
+          const message = await deps.chatRepository.findMessageByClientId(thread.id, input.idempotencyKey)
+          if (!message) continue
+          const run = await deps.chatRepository.findAssistantRun({ accountId: session.accountId, userMessageId: message.id })
+          if (run && (!run.chainKey || run.chainKey === chain.chainKey)) return { runId: run.id, status: targetStatus(run.status) }
+        }
+        return undefined
       },
       outcome: async (session, runId) => {
         const run = await currentChainRun(session, runId)
@@ -838,7 +991,8 @@ export const createProductionPorts = (deps: ProductionAdapterDeps): ProductionPo
         // (a viewing's observations) cut here could never be read again.
         const text = textOf(message)
         const intent = run.runIntent
-        const media = intent?.mode === 'watch_media' ? intent.items.map(item => ({ id: item.id, mediaObjectId: item.mediaObjectId, ...(item.range ? { range: item.range } : {}) }))
+        const media = intent?.mode === 'watch_media' ? intent.items.map(item => ({ id: item.id, mediaObjectId: item.mediaObjectId,
+          ...(item.range ? { range: item.range } : {}), ...(item.comparison ? { comparisonHash: digest(item.comparison) } : {}) }))
           : intent?.mode === 'review_shots' ? intent.shots.map(shot => ({ id: shot.id, mediaObjectId: shot.mediaObjectId })) : undefined
         if (run.status === 'cancelled') return { status: 'cancelled', text, ...(media ? { media } : {}) }
         // Read before it settled (the job's deadline passed): it is stopped with the job, and says so.
@@ -870,9 +1024,10 @@ export const createProductionPorts = (deps: ProductionAdapterDeps): ProductionPo
           : undefined
         // The warnings themselves, per shot, so the agent can decide which shot (if any) to revise.
         const planItems = document?.type === 'document' && document.videoSync ? document.videoSync.items
-          : plan?.type === 'plan' && (plan.warningCount || assets?.type === 'asset_changes') ? (await deps.plans.getPlan(session.accountId, plan.planId).catch(() => undefined))?.planGraph?.items ?? [] : []
+          : plan?.type === 'plan' && (plan.warningCount || assets?.type === 'asset_changes' || plan.chainKey === 'assets.extract') ? (await deps.plans.getPlan(session.accountId, plan.planId).catch(() => undefined))?.planGraph?.items ?? [] : []
         // Why each reference image was planned, as the asset chain recorded it.
-        const plannedImages = planItems.flatMap(item => (item.report.adjustments ?? []).filter(issue => issue.code === 'image_planned').map(issue => ({
+        const imagePlan = plan?.type === 'plan' && plan.chainKey === 'assets.extract' ? imagePlanFacts(plan.planId, planItems) : undefined
+        const plannedImages = planItems.filter(item => item.status === 'planned').flatMap(item => (item.report.adjustments ?? []).filter(issue => issue.code === 'image_planned').map(issue => ({
           state: String(issue.params.state ?? ''), view: String(issue.params.view ?? ''), reason: String(issue.params.reason ?? '') })))
         const warningDetails = planItems.flatMap(item => item.report.issues.filter(issue => issue.severity === 'warning').map(issue => ({
           shot: item.identity?.kind === 'shot' ? item.identity.shotId : item.title, code: issue.code, ...(issue.message ? { message: issue.message.slice(0, 300) } : {}) })))
@@ -887,7 +1042,8 @@ export const createProductionPorts = (deps: ProductionAdapterDeps): ProductionPo
           ...(document?.type === 'document' && landing?.kind === 'committed' ? { document: {
             id: landing.documentId, version: landing.toVersion, characters: document.text.length,
             kind: run.documentTarget?.docType === 'storyboard' ? 'storyboard' as const : 'script' as const } } : {}),
-          ...(assets?.type === 'asset_changes' ? { assetChanges: { refs: [...new Set(assets.applied.flatMap(item => [item.assetRef, item.variantRef].filter((ref): ref is string => Boolean(ref))))], summary:
+          ...(imagePlan ? { imagePlan } : {}),
+          ...(assets?.type === 'asset_changes' ? { assetChanges: { rejected: assets.rejected.length, unresolved: assets.unresolved?.length ?? 0, refs: [...new Set(assets.applied.flatMap(item => [item.assetRef, item.variantRef].filter((ref): ref is string => Boolean(ref))))], summary:
             `${assets.applied.length} asset changes applied${assets.rejected.length ? `, ${assets.rejected.length} rejected` : ''}${assets.unresolved?.length ? `; unresolved: ${assets.unresolved.join('; ')}` : ''}.` } } : {}),
           ...(plan?.type === 'plan' ? { plan: { planId: plan.planId, items: plan.itemCount, blocked: plan.blockedCount, failed: plan.failedCount,
             ...(plan.warningCount ? { warnings: plan.warningCount } : {}), ...(warningDetails.length ? { warningDetails } : {}),
@@ -915,6 +1071,18 @@ export const createProductionPorts = (deps: ProductionAdapterDeps): ProductionPo
     },
     reader: {
       overview,
+      supplementaryPlan: async (session, workspace, planId) => {
+        const latest = await deps.plans.findLatestPlan({ accountId: session.accountId, workflowId: workspace.workflowId,
+          chainKey: 'assets.extract', imagePurpose: 'supplement', includeItems: false })
+        if (latest?.id !== planId || latest.planGraph?.imagePurpose !== 'supplement' ||
+          (latest.projectId && latest.projectId !== workspace.projectId)) return undefined
+        const assets = await deps.assets.listAssets(session.accountId, scopeOf(workspace), {})
+        return imagePlanFacts(planId, latest.planGraph.items, assets.items)
+      },
+      deliveryGuard: (seen, kind) => {
+        const evidence = observations.get(seen)
+        return evidence && productionDeliveryGuard(evidence, kind)
+      },
       styleChange: async (session, workspace, version) => {
         if (!deps.styles.history) return undefined
         const revision = (await deps.styles.history(session.accountId, scopeOf(workspace))).find(item => item.version === version)
@@ -943,50 +1111,60 @@ export const createProductionPorts = (deps: ProductionAdapterDeps): ProductionPo
       },
     },
     canvas: {
+      preparePickup: async(session,workspace,input)=>{
+        const {template,id,prompt,seconds}=input
+        const project:ImageProjection['project']=canvas=>{
+          const original=canvas.nodes.find(n=>n.id===template)
+          if(!original||original.data.nodeType!=='video_generation'||!original.data.config.task||canvas.nodes.some(n=>n.id===id))
+            throw new ExecutionRefusal('plan_changed','Pickup template unavailable or target already present.')
+          const task=original.data.config.task
+          const node:WorkflowCanvasNode={id,type:'video_generation',position:{x:original.position.x+400,y:original.position.y+360},
+            data:{nodeType:'video_generation',title:prompt.slice(0,60),config:{task:{...task,prompt,params:{...task.params,...(seconds?{durationSeconds:seconds}:{})}}}}}
+          const incoming=canvas.edges.filter(edge=>edge.target===template).map(edge=>({...edge,id:'edge_'+digest([edge.id,id]).slice(0,24),target:id}))
+          return {nodes:[...canvas.nodes,node],edges:[...canvas.edges,...incoming]}
+        }
+        const [item]=await prepareCanvasRuns(session,workspace,[{selectedNodeId:id}],{project,place:async tx=>{
+          await applyServerCanvasChange(tx,{accountId:session.accountId,workflowId:workspace.workflowId},canvas=>({...project(canvas),value:undefined}))
+        }})
+        if(!item||item.terms.charges.some(c=>c.key!==id))throw new ExecutionRefusal('plan_changed','A pickup cannot implicitly generate its template inputs.')
+        return item
+      },
+      prepareRuns: (session, workspace, targets) => prepareCanvasRuns(session, workspace, targets.map(selectedNodeId => ({ selectedNodeId }))),
+      prepareAssetRuns: async (session, workspace, args, fixed) => {
+        const pinned = fixed?.[0]?.selection.planId
+        if (fixed && (typeof pinned !== 'string' || args.planId && args.planId !== pinned)) throw new ExecutionRefusal('plan_changed', 'The requested plan changed.')
+        const { plan, regenerate, styled, canvas, runtime } = await selectImageWork(session, workspace, args, typeof pinned === 'string' ? pinned : args.planId)
+        return prepareImageTargets({ session, workspace, plan, styled, regenerate, runtime, snapshot: canvas.snapshot },
+          (inputs, projection) => prepareCanvasRuns(session, workspace, inputs, projection), fixed)
+      },
+      runReceipt: (session, workspace, runId) => deps.workflows.runCostReceipt(session.accountId, workspace.workflowId, runId),
       placeAssetImages: async (session, workspace, input) => {
-        const { plan, substituted } = await imagePlanOf(session, workspace, input.planId)
-        const canvas = await canvasOf(session.accountId, workspace.workflowId)
-        if (!canvas) throw new Error('The canvas is unavailable.')
-        const states = await variantIdsOf(session, workspace, input.regenerate)
-        const styled = await currentStylePlan(session, workspace, plan.planGraph?.items ?? [])
+        const { plan, styled, canvas } = await selectImageWork(session, workspace, input, input.planId)
         const projection = await applyServerCanvasChange(deps.db, { accountId: session.accountId, workflowId: workspace.workflowId }, snapshot => {
-          const projected = projectAssetPlanItems(snapshot, { planId: plan.id, items: styled.items, episodeId: workspace.episodeId, sectionTitle: zh(session.locale) ? '资产' : 'Assets',
-            refreshVariantIds: [...new Set([...states.ids.filter(id => !styled.outdatedIds.includes(id)), ...styled.redrawVariantIds])] })
+          const projected = projectAssetPlanItems(snapshot, { planId: plan.id, items: styled.items, executePlan: true, episodeId: workspace.episodeId, sectionTitle: zh(session.locale) ? '资产' : 'Assets',
+            refreshItemKeys: styled.refreshItemKeys, reboundSlots: styled.bindings })
           return { nodes: projected.nodes, edges: projected.edges, value: projected }
         })
         // Resyncing the room is what reaches the sockets of every replica.
         if (projection.insertedNodeIds.length || projection.refreshedNodeIds.length) await deps.canvasRooms.snapshotForWorkflow(canvas.workflow)
         return { sectionId: projection.sectionId, nodeIds: projection.nodeIds, inserted: projection.insertedNodeIds.length, skipped: projection.skippedItemKeys.length,
-          refreshedNodeIds: projection.refreshedNodeIds, unknownStates: states.unknown,
+          refreshedNodeIds: projection.refreshedNodeIds, unknownStates: [],
           ...(styled.restyledVariantIds.length ? { restyled: styled.restyledVariantIds.length } : {}),
           ...(styled.unrestyledRefs.length ? { unrestyled: styled.unrestyledRefs } : {}),
           ...(styled.outdatedRefs.length ? { outdated: styled.outdatedRefs } : {}),
-          planId: plan.id, ...(substituted ? { substitutedFor: input.planId } : {}) }
-      },
-      estimateImageEdit: async (session, workspace, input) => {
-        const unit = zh(session.locale) ? '改图' : 'edited image'
-        const profile = await deps.generationProfiles.resolve(session.accountId, { workflowId: workspace.workflowId }).catch(() => undefined)
-        if (!profile) return { units: [{ label: unit, count: 1 }] }
-        const draft = createVideoCapabilityProbe(deps.modelRegistry, profile).imageTaskDraft({ prompt: 'edit' })
-        const estimate = await deps.tasks.estimateTaskCost({ draft: draft as TaskDraftConfig, mediaCounts: { inputImages: input.inputs, firstFrame: 0, lastFrame: 0, referenceAudios: 0, referenceImages: 0, referenceVideos: 0 } }, session.accountId).catch((error: unknown) => {
-          if (accessRefusal(error)) throw new Error(refusalText(error, profile.imageDefaults.model))
-          return undefined
-        })
-        return { ...(estimate ? { credits: Math.round(estimate.estimatedCost * 100) / 100 } : {}), units: [{ label: unit, count: 1 }] }
+          planId: plan.id }
       },
       estimateAssetImages: async (session, workspace, input) => {
-        const { plan } = await imagePlanOf(session, workspace, input.planId)
-        const canvas = await canvasOf(session.accountId, workspace.workflowId)
-        const styled = await currentStylePlan(session, workspace, plan.planGraph?.items ?? [])
+        const { plan, styled, canvas, runtime: latest } = await selectImageWork(session, workspace, input, input.planId)
         const projected = projectAssetPlanItems({ nodes: canvas?.snapshot.nodes ?? [], edges: canvas?.snapshot.edges ?? [] },
-          { planId: plan.id, items: styled.items, episodeId: workspace.episodeId, sectionTitle: 'Assets',
-            refreshVariantIds: [...new Set([...(await variantIdsOf(session, workspace, input.regenerate)).ids.filter(id => !styled.outdatedIds.includes(id)), ...styled.redrawVariantIds])] })
+          { planId: plan.id, items: styled.items, executePlan: true, episodeId: workspace.episodeId, sectionTitle: 'Assets',
+            refreshItemKeys: styled.refreshItemKeys, reboundSlots: styled.bindings })
         // What will render: nodes placed now or refreshed, and nodes placed when the plan was made
         // that have not rendered yet. A node that already holds its image or is rendering is not paid again.
-        const runtime = new Map((await deps.workflows.listNodeRuntime(workspace.workflowId, session.accountId).catch(() => [])).map(entry => [entry.nodeId, entry.status]))
+        const runtime = new Map(latest.map(entry => [entry.nodeId, entry.status]))
         const again = new Set([...projected.insertedNodeIds, ...projected.refreshedNodeIds])
-        const rendering = new Set(projected.nodeIds.filter(nodeId => again.has(nodeId)
-          || !['succeeded', 'queued', 'running', 'preparing'].includes(runtime.get(nodeId) ?? '')))
+        const rendering = new Set(projected.nodeIds.filter(nodeId => !['queued', 'running', 'preparing'].includes(runtime.get(nodeId) ?? '')
+          && (again.has(nodeId) || runtime.get(nodeId) !== 'succeeded')))
         return estimateNodes(session.accountId, projected.nodes.filter(node => rendering.has(node.id)), zh(session.locale) ? '参考图' : 'reference images')
       },
       runAssetImages: async (session, workspace, input) => {
@@ -1049,34 +1227,41 @@ export const createProductionPorts = (deps: ProductionAdapterDeps): ProductionPo
       }))).flat(),
       runStatus: async (session, runId) => await ownsRun(session.accountId, runId)
         ? targetStatus((await deps.workflows.getRun(runId).catch(() => undefined))?.status ?? 'failed') : 'failed',
-      cancelRun: async (session, runId) => { if (await ownsRun(session.accountId, runId)) await deps.workflows.cancelRun(runId).catch(() => undefined) },
+      cancelRun: async (session, runId) => {
+        const access = await deps.workflows.getRunAccessFacts(runId)
+        if (!access || access.accountId !== session.accountId) return
+        await deps.workflows.cancelRun(runId)
+      },
     },
     assets: {
       useImage: async (session, workspace, input) => {
         const scope = scopeOf(workspace)
         const { items } = await deps.assets.listAssets(session.accountId, scope, {})
         const wanted = input.asset?.trim(), name = input.name?.trim()
-        let asset = items.find(item => item.refKey === wanted || item.variants.some(variant => variant.refKey === wanted))
-          ?? items.find(item => item.name === (name ?? wanted))
+        // Never silently redirect an explicit state ref to a like-named asset or
+        // create a new one after the referenced state disappeared.
+        const matches = items.filter(item => wanted
+          ? item.refKey === wanted || item.variants.some(variant => variant.refKey === wanted)
+          : item.name === name)
+        if (matches.length > 1) return { problem: 'The asset name is ambiguous. Identify the intended asset state by its current ref.' }
+        let asset = matches[0]
         let created = false
         if (!asset) {
-          if (!name || !input.type) return { problem: wanted ? `No asset "${wanted}" exists. Asset refs are in the state; to add a new asset give "name" and "type".` : 'Give the ref of an existing asset, or a "name" and "type" to add one.' }
+          if (wanted || !name || !input.type) return { problem: wanted ? `No asset "${wanted}" exists. Check the current asset refs.` : 'Give the ref of an existing asset, or a "name" and "type" to add one.' }
           asset = await deps.assets.createAsset(session.accountId, session.userId, scope, { assetType: input.type, name, aliases: [], attributes: {}, ...(input.description ? { description: input.description } : {}) })
           created = true
         }
-        const variant = asset.variants.find(item => item.refKey === (input.state ?? wanted)) ?? asset.variants[0]
+        const variant = asset.variants.find(item => item.refKey === (input.state ?? wanted))
+          ?? asset.variants.find(item => item.isDefault) ?? asset.variants[0]
         if (!variant) return { problem: `Asset "${asset.name}" has no state to hold an image.` }
         if (input.state && variant.refKey !== input.state) return { problem: `Asset "${asset.name}" has no state "${input.state}". Its states: ${asset.variants.map(item => item.refKey).join(', ')}.` }
         // The person's own image is the reference from now on.
-        await deps.assets.bindImage(session.accountId, asset.id, { mediaObjectId: input.imageRef, variantId: variant.id, isPrimary: true })
+        const updated = await deps.assets.bindImage(session.accountId, asset.id,
+          { mediaObjectId: input.imageRef, variantId: variant.id, isPrimary: true }, session.commit)
+        const primary = updated.images.find(image => image.variantId === variant.id && image.isPrimary && image.mediaObjectId === input.imageRef)
+        if (!primary) return { problem: 'The attached image was not selected for this state. Check whether it already belongs to a different state.' }
         await linkAssets(session, workspace, [asset.id])
-        return { assetRef: asset.refKey, assetName: asset.name, stateRef: variant.refKey, created }
-      },
-      linkToEpisode: async (session, workspace, refs) => {
-        if (!refs.length) return
-        const { items } = await deps.assets.listAssets(session.accountId, scopeOf(workspace), {})
-        const wanted = new Set(refs)
-        await linkAssets(session, workspace, items.filter(asset => wanted.has(asset.refKey) || asset.variants.some(variant => wanted.has(variant.refKey))).map(asset => asset.id))
+        return { assetRef: asset.refKey, assetName: asset.name, stateRef: variant.refKey, created, selection: primarySelection(primary), picture: pictureIdentity(primary) }
       },
       candidates: async (session, workspace, ref) => {
         const { items } = await deps.assets.listAssets(session.accountId, scopeOf(workspace), {})
@@ -1091,11 +1276,49 @@ export const createProductionPorts = (deps: ProductionAdapterDeps): ProductionPo
         const asset = items.find(item => item.refKey === input.asset || item.variants.some(variant => variant.refKey === input.asset))
         if (!asset || !deps.imageCandidates) return { problem: `No asset "${input.asset}" exists.` }
         const candidate = (await deps.imageCandidates.candidates(session.accountId, asset.variants.map(variant => variant.id))).find(item => item.id === input.candidate)
-        if (!candidate || !await deps.imageCandidates.adopt(session.accountId, input.candidate)) return { problem: 'That image is no longer waiting to be adopted.' }
+        if (!candidate || !await deps.imageCandidates.adopt(session.accountId, input.candidate, session.commit)) return { problem: 'That image is no longer waiting to be adopted.' }
         return { assetName: asset.name, stateRef: asset.variants.find(variant => variant.id === candidate.variantId)?.refKey ?? candidate.variantId }
       },
     },
     compose: {
+      prepare: async (session, workspace, seen, clips) => {
+        const evidence = observations.get(seen)
+        const advanced = session.settings?.editing === 'advanced'
+        if (advanced && (!deps.editing || seen.edit?.state !== 'finalized')) {
+          throw new ExecutionRefusal('plan_changed', 'The current edit is not finalized. Accepting the current proposal finalizes it.')
+        }
+        if (!evidence || evidence.workspace.workflowId !== workspace.workflowId) {
+          throw new ExecutionRefusal('plan_changed', 'The final cut requires current, verified footage.')
+        }
+        const timeline = advanced ? await deps.editing!.export({ accountId: session.accountId, ...workspace }) : { clips }
+        const edit = 'sourceEdit' in timeline ? timeline.sourceEdit : undefined
+        if (advanced && (!edit || edit.version !== seen.edit?.version || edit.hash !== seen.edit.hash)) {
+          throw new ExecutionRefusal('plan_changed', 'The finalized edit changed during preparation.')
+        }
+        const ownerRef = finalCutOwner(workspace)
+        const validate = productionDeliveryGuard(evidence, 'final', timeline)!
+        const insert = await deps.compositions.prepare(session.accountId, session.userId, { ownerRef, workflowId: workspace.workflowId, timeline })
+        const selection = { workspace: digest(workspace), timeline: digest(timeline), ...(edit ? { edit } : { storyboard: seen.storyboard?.version }) }
+        const key = 'final_cut'
+        const name = zh(session.locale) ? '成片合成' : 'Final cut'
+        return { terms: { key, label: `${name} ×${timeline.clips.length}${edit ? ` · v${edit.version}` : ''}`, selection,
+          automatic: false, dependsOn: [], semanticHash: digest(selection),
+          charges: [{ key, pricing: 'free', credits: 0, usageHash: digest(['compose', timeline.clips.length]),
+            units: [{ label: zh(session.locale) ? '片段' : 'clips', count: timeline.clips.length }] }] },
+          accept: async (tx, requestId) => {
+            const composition = await insert(tx, requestId, validate).catch((error: unknown) => {
+              if (error instanceof HttpError && error.status === 409) throw new ExecutionRefusal('plan_changed', 'The selected footage changed.')
+              throw error
+            })
+            await productionEditing?.recordIn(tx, session, session.idempotencyKey, { exportCount: 1 })
+            return { kind: 'composition', refId: composition.id }
+          } }
+      },
+      receipt: async (session, workspace, id) => {
+        const cut = await deps.compositions.get(session.accountId, id)
+        if (cut.ownerRef !== finalCutOwner(workspace) || !['failed', 'cancelled', 'succeeded'].includes(cut.status)) return undefined
+        return { spent: 0, evidence: { compositionId: id, status: cut.status, timeline: digest(cut.timeline) } }
+      },
       start: async (session, workspace, input) => {
         const composition = await deps.compositions.create(session.accountId, session.userId, {
           ownerRef: finalCutOwner(workspace), workflowId: workspace.workflowId, clientRequestId: input.requestId,
@@ -1104,7 +1327,7 @@ export const createProductionPorts = (deps: ProductionAdapterDeps): ProductionPo
         return { id: composition.id }
       },
       status: async id => targetStatus(await deps.compositions.status(id) ?? 'failed'),
-      cancel: async (session, id) => { await deps.compositions.cancel(session.accountId, id).catch(() => undefined) },
+      cancel: async (session, id) => { await deps.compositions.cancel(session.accountId, id) },
       findByRequestId: async (session, requestId) => await deps.compositions.findByRequestId(session.accountId, requestId),
     },
   }

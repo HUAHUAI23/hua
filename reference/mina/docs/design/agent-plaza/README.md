@@ -13,6 +13,15 @@
 
 | 文件 | 内容 |
 |---|---|
+| [47 · 长文本制片与独立高级剪辑室](47-editroom.md) | 最终方案、协作协议、代码地图和验收标准 |
+| [48 · 实施记录](48-editroom-implementation.md) | 当前代码落点、验证证据和边界 |
+| [49 · 剪辑室验收](49-editroom-acceptance.md) | 快速检查、真实长片委托、返片和交付 |
+| [46-creative-autonomy](46-creative-autonomy.md) | **Agent 架构设计规范** · AI 永远拥有尽可能大的创作自由和决策权，程序提供工具、事实、上下文和执行能力。 |
+| [45-visual-input-decisions](45-visual-input-decisions.md) | **视觉素材与用户决定** · 按状态和视图核对缺口、原样采用上传图、按剩余项生成、无图继续和灰度验收 |
+| [44-production-review](44-production-review.md) | **制作确认与修订 V4** · 作品审阅、按批生成、修改反馈、剪辑定稿、耗时诊断和开发验收 |
+| [43-production-reviews](43-production-reviews.md) | **制作确认与补缺** · 按账号开放生成、版本审阅、出图与视频授权、部分失败恢复和灰度验收 |
+| [42-execution-rollout](42-execution-rollout.md) | **灰度交接** · 13 项实施记录、离线验收证据、迁移、按账号启用、对账与停提交流程 |
+| [41-agent-execution-and-delivery](41-agent-execution-and-delivery.md) | **已本地实施** · Agent 执行授权与交付核验。首发镜头视频，含产品决策、事务边界、按批实施、验收与回滚 |
 | [01-interaction-model](01-interaction-model.md) | 广场、会话、自主度、闸门、预算、产物与工作区 |
 | [02-kernel-runtime](02-kernel-runtime.md) | 回合、条目日志、工具协议、后台作业与唤醒、上下文工程、可靠性 |
 | [03-capabilities](03-capabilities.md) | 能力注册表、AIGC 工具清单、与现有基建的映射、需要补的基建 |

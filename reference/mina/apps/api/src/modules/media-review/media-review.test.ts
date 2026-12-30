@@ -180,6 +180,23 @@ describe('registering a real-person task’s media', () => {
     expect(await subject.port.check(next)).toEqual({ state: 'ready' })
   })
 
+  test('registration settlement wakes each waiting task once per medium, even with a repeated slot', async () => {
+    const subject = setup()
+    await subject.configure('official')
+    for (const id of ['waiting', 'ended']) {
+      await subject.port.attach(planned(videoTask(id), 'volcengine:default/group-1'))
+    }
+    subject.repository.taskStatuses.set('ended', 'succeeded')
+    const wakes: string[][] = []
+    const notify = async (ids: string[]) => { wakes.push(ids) }
+    await subject.engine.advance(notify)
+    expect(wakes).toHaveLength(0)
+    subject.repository.at += 5
+    await subject.engine.advance(notify)
+    await subject.engine.advance(notify)
+    expect(wakes).toEqual([['waiting'], ['waiting']])
+  })
+
   test('removes the upstream copies once no task uses them and the grace has passed', async () => {
     const subject = setup()
     await subject.configure('official')
