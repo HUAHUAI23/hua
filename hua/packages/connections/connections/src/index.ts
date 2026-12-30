@@ -1,5 +1,6 @@
 /** BYOK/cloud connection records and strict same-source selection. */
 
+import { isDeepStrictEqual } from 'node:util'
 import { CONNECTION_MIGRATIONS } from './migrations.ts'
 import { GenerationError, type GenerationErrorCode } from '@hua/generation'
 import type { ApiFormat } from '@hua/provider-callers'
@@ -43,7 +44,7 @@ import {
   type ResolvedChatModelRoute,
 } from './llm-pricing.ts'
 import { GenerationVendors, type GenerationVendor } from './generation-vendors.ts'
-import { allowedByokUrl } from './byok.ts'
+import { allowedByokUrl, savedKey } from './byok.ts'
 export { byokTransport, savedKey } from './byok.ts'
 export type { GenerationVendor, GenerationProbe } from './generation-vendors.ts'
 import { endpointIssue, endpointOperations, type ProviderEndpoints } from './endpoints.ts'
@@ -613,6 +614,12 @@ function validateEndpoints(record: ConnectionRecord, vendors: GenerationVendors)
   }
 }
 
+function rejectEndpointSecret(paths: ProviderEndpoints, key: string): void {
+  if (Object.values(paths).some(path => path.includes(key) || path.includes(encodeURIComponent(key)))) {
+    throw new GenerationError('中转路径不能包含连接密钥', 'HUA_GEN_INVALID_CONFIG')
+  }
+}
+
 function settingsAddress(record: ConnectionRecord, vendors: GenerationVendors): string {
   if (record.source === 'byok' && endpointOperations(record.format, record.kind).length
     && connectionChannel(record, vendors) === 'relay') return record.baseUrl
@@ -793,6 +800,17 @@ export class ConnectionsRemoteController extends TypertRemoteService {
     }
     validateEndpoints(candidate, vendors)
     LlmRoutes.validate(candidate)
+    if (candidate.endpoints) {
+      if (parsed.secret) rejectEndpointSecret(candidate.endpoints, parsed.secret)
+      if (existing?.secretRef && !isDeepStrictEqual(candidate.endpoints, existing.endpoints)) {
+        const key = savedKey(await this.ctx.credentials.resolve(credentialRef(existing.secretRef)))
+        if (!key && !parsed.secret) throw new GenerationError('请重新填写连接密钥', 'HUA_GEN_INVALID_CONFIG')
+        if (key) rejectEndpointSecret(candidate.endpoints, key)
+        if (!isDeepStrictEqual(existing, this.ctx.connections.list().find(item => item.id === id))) {
+          throw new GenerationError('检查路径期间连接已变更，请重新打开连接设置', 'HUA_GEN_INVALID_CONFIG')
+        }
+      }
+    }
     if (parsed.secret !== undefined && secretRef !== undefined) {
       await this.ctx.credentials.set(credentialRef(secretRef), parsed.secret)
     }

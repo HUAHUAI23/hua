@@ -67,10 +67,8 @@ export interface ConnectionDraftErrors {
 /** What the dialog works on besides the draft. */
 export interface ConnectionDraftContext {
   readonly vendors: readonly ConnectionVendorView[]
-  /** The connection being edited; absent for a new one, also after its first save. */
+  /** Latest successful save, or the connection opened for editing. */
   readonly connection?: ConnectionSettingsView | undefined
-  /** Id given to a new connection by its first save. */
-  readonly savedId?: string | undefined
   /** Name used when the field is blank. */
   readonly defaultName: string
 }
@@ -310,6 +308,18 @@ function addressError(address: string): ModelsSettingsLocaleKey | undefined {
 }
 
 /**
+ * @param draft 当前表单，地址留空时沿用已保存的地址。
+ * @param connection 最近保存的连接，隐藏的地址无法确认同源。
+ * @returns 是否需要在新地址重新填写密钥。
+ */
+export function changesOrigin(draft: ConnectionDraft, connection: ConnectionSettingsView): boolean {
+  const address = draft.baseUrl.trim()
+  if (draft.channel !== 'relay' || !address) return false
+  const saved = URL.parse(connection.baseUrl)
+  return !saved || URL.parse(address)?.origin !== saved.origin
+}
+
+/**
  * Check a draft and build the request that saves it.
  * @param draft - Current draft.
  * @param context - Vendor list, edited connection, and default name.
@@ -329,7 +339,7 @@ export function validateDraft(draft: ConnectionDraft, context: ConnectionDraftCo
   const secretError = ((): ModelsSettingsLocaleKey | undefined => {
     if (secret) return /^[!-~]+$/u.test(secret) ? undefined : 'errorSecretInvalid'
     if (!connection) return 'errorSecretRequired'
-    if (address && (!URL.parse(connection.baseUrl) || URL.parse(address)?.origin !== URL.parse(connection.baseUrl)?.origin)) return 'errorSecretForNewAddress'
+    if (changesOrigin(draft, connection)) return 'errorSecretForNewAddress'
     return connection.credentialConfigured || !connection.enabled ? undefined : 'errorSecretRequired'
   })()
   const operations = draft.channel === 'relay' ? endpointOperations(format, draft.kind) : []
@@ -369,8 +379,8 @@ export function validateDraft(draft: ConnectionDraft, context: ConnectionDraftCo
   if (Object.keys(errors).length > 0) return { ok: false, errors }
 
   // A saved connection keeps its address unless another one is typed.
-  const baseUrl = address === connection?.baseUrl ? undefined : address || (connection ? undefined : offer?.baseUrl)
-  const id = connection?.id ?? context.savedId
+  const baseUrl = !secret && address === connection?.baseUrl ? undefined : address || (connection ? undefined : offer?.baseUrl)
+  const id = connection?.id
   return {
     ok: true,
     payload: {
@@ -380,7 +390,7 @@ export function validateDraft(draft: ConnectionDraft, context: ConnectionDraftCo
       upstream: name,
       format,
       ...(baseUrl === undefined ? {} : { baseUrl }),
-      ...((Object.keys(endpoints).length || connection?.endpoints || context.savedId) && { endpoints }),
+      ...((Object.keys(endpoints).length || connection?.endpoints) && { endpoints }),
       ...(draft.vendor ? { vendor: draft.vendor } : {}),
       models: draft.models,
       ...(draft.includeCatalog && draft.models.length > 0 && { includeCatalog: true }),

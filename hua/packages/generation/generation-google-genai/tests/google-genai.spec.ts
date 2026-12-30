@@ -77,6 +77,28 @@ it('uses relay paths for Imagen and Veo including the operation name and confirm
     ['POST', '/query/' + name + ':cancel'], ['GET', '/query/' + name]])
 })
 
+it.each([false, true])('encodes slashes in Google aliases according to the selected path (custom: %s)', async custom => {
+  const { service, http, route, selector } = await boot('real')
+  for (const { visionModels: _chat, ...record } of selector.list()) {
+    const endpoints = record.kind === 'video'
+      ? { videoCreate: '/movie/{model}', videoQuery: '/query/{id}' } : { imageGeneration: '/draw/{model}' }
+    const model = record.kind === 'video' ? veo : imagen
+    selector.replace({ ...record, models: [...record.models], modelAliases: { [model]: 'team/model' }, ...(custom && { endpoints }) })
+  }
+  http.mockResolvedValueOnce(Response.json({ predictions: [{ bytesBase64Encoded: 'YWJj', mimeType: 'image/png' }] }))
+    .mockResolvedValueOnce(Response.json({ name: 'operations/video-1' }))
+  for (const model of [imagen, veo]) {
+    const task = service.validate({ model, params: { prompt: '海浪' } })
+    await service.submit(task, await route(task))
+  }
+  expect(http.mock.calls.map(([request]) => {
+    expect.assert(request instanceof Request)
+    return new URL(request.url).pathname
+  })).toEqual(custom ? ['/draw/team/model', '/movie/team/model'] : [
+    '/relay/v1beta/models/team%2Fmodel:predict', '/relay/v1beta/models/team%2Fmodel:predictLongRunning',
+  ])
+})
+
 it('unregisters every Google caller on unload and leaves catalog models available', async () => {
   const { service, plugin } = await boot()
   for (const { key } of specs) expect(service.callers.resolve(format, key).key).toBe(key)

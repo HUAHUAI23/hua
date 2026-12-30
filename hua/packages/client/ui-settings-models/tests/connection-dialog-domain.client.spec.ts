@@ -67,15 +67,15 @@ describe('new connections', () => {
     expect(validateDraft({ ...compatible, models: ['qwen3-max'] }, context)).toMatchObject({ payload: { models: ['qwen3-max'] } })
   })
 
+  it.each(['volcengine-ark', 'google-genai'])('rejects nested video query tokens for %s', format => {
+    const endpoints = { videoCreate: '/new', videoQuery: '/foo/{i{model}d}/{id}' }
+    const video = draft({ format, endpoints, channel: 'relay', baseUrl: saved.baseUrl }, 'video')
+    expect(validateDraft(video, context)).toMatchObject({ errors: { endpoints: 'errorEndpointToken' } })
+  })
+
   it('offers only vendors that serve the use', () => {
     expect(vendorsFor(vendors, 'llm').map(vendor => vendor.id)).toEqual(['openai', 'compatible'])
     expect(vendorsFor(vendors, 'video').map(vendor => vendor.id)).toEqual(['volcengine'])
-  })
-
-  it('reuses the id of the first save', () => {
-    expect(validateDraft(draft(), { ...context, savedId: 'saved' })).toMatchObject({
-      payload: { id: 'saved', baseUrl: 'https://ark.cn-beijing.volces.com/api/v3' },
-    })
   })
 })
 

@@ -148,7 +148,8 @@ function createActions(overrides: Partial<ModelsSettingsActions> = {}): ModelsSe
       upstream: input.upstream,
       format: input.format,
       ...(input.vendor === undefined ? {} : { vendor: input.vendor }),
-      baseUrl: 'https://••••',
+      baseUrl: input.kind === 'llm' ? 'https://••••' : input.baseUrl ?? 'https://••••',
+      ...(input.endpoints && { endpoints: input.endpoints }),
       models: [...input.models],
       weight: input.weight,
       enabled: input.enabled,
@@ -560,7 +561,7 @@ describe('ModelsSettingsSection', () => {
     }))
   })
 
-  it('returns from a failed test with the input kept and saves the same connection again', async () => {
+  it('keeps the new connection and its saved key when editing the prefix after a failed test', async () => {
     const testConnection = vi.fn<ModelsSettingsActions['testConnection']>()
       .mockResolvedValueOnce({ ok: false, outcome: 'unreachable', latencyMs: 5, message: '' })
       .mockResolvedValueOnce({ ok: true, outcome: 'unverified', latencyMs: 5, message: '' })
@@ -574,7 +575,9 @@ describe('ModelsSettingsSection', () => {
 
     fireEvent.click(dialog.getByRole('button', { name: en.dialogReturn }))
     expect(dialog.getByLabelText<HTMLInputElement>(en.fieldBaseUrl).value).toBe('https://relay.example.test/v1')
-    expect(dialog.getByLabelText<HTMLInputElement>(en.fieldSecret).value).toBe('sk-relay')
+    expect(dialog.getByLabelText<HTMLInputElement>(en.fieldSecret).value).toBe('')
+    expect(dialog.getByLabelText<HTMLInputElement>(en.fieldSecret).placeholder).toBe('••••newk')
+    expect(dialog.getByText(en.fieldSecretSavedHint)).toBeTruthy()
     type(dialog.getByLabelText(en.fieldBaseUrl), 'https://relay.example.test/v2')
     fireEvent.click(dialog.getByRole('button', { name: en.dialogSave }))
     expect((await dialog.findByTestId('connection-test-result')).textContent).toBe(en.testUnverified)
@@ -595,6 +598,73 @@ describe('ModelsSettingsSection', () => {
     expect(dialog.getByLabelText<HTMLInputElement>(en.fieldSecret).value).toBe('')
     fireEvent.click(dialog.getByRole('button', { name: en.dialogSave }))
     expect(actions.upsertConnection).toHaveBeenCalledOnce()
+    expect(dialog.getByText(en.errorSecretForNewAddress)).toBeTruthy()
+    expect(dialog.queryByText(en.fieldSecretSavedHint)).toBeNull()
+    type(dialog.getByLabelText(en.fieldSecret), 'next-key')
+    fireEvent.click(dialog.getByRole('button', { name: en.dialogSave }))
+    await dialog.findByTestId('connection-test-result')
+    expect(actions.upsertConnection).toHaveBeenLastCalledWith(expect.objectContaining({
+      id: '018f2f4e-7a50-7cc0-8a12-0d8d4ef00099', baseUrl: 'https://other.test/v2', secret: 'next-key',
+    }))
+  })
+
+  it.each([
+    ['openai', 'openai-images', 'image'],
+    ['volcengine', 'volcengine-ark', 'image'],
+    ['volcengine', 'volcengine-ark', 'video'],
+    ['google', 'google-genai', 'image'],
+    ['google', 'google-genai', 'video'],
+  ] as const)('uses the last saved origin and prefix after failed tests for %s %s %s', async (vendor, format, kind) => {
+    const baseUrl = 'https://a.test/first'
+    const model = kind + '/' + vendor + '/example'
+    const saved = {
+      ...sampleConnections[1]!, vendor, format, kind, baseUrl, channel: 'relay' as const, models: [model],
+      modelAliases: { [model]: 'team/model' },
+    }
+    const actions = createActions({
+      listConnections: async () => [saved],
+      testConnection: async () => ({ ok: false, outcome: 'auth', latencyMs: 5, message: '' }),
+    })
+    renderSection('generation', actions)
+    fireEvent.click(within(await row(saved.upstream)).getByRole('button', { name: en.actionManage }))
+    const dialog = within(screen.getByRole('dialog', { name: en.dialogEditTitle }))
+    const address = () => dialog.getByLabelText(en.fieldBaseUrl)
+    const key = () => dialog.getByLabelText<HTMLInputElement>(en.fieldSecret)
+    const save = () => fireEvent.click(dialog.getByRole('button', { name: en.dialogSave }))
+    const retry = async () => {
+      save()
+      fireEvent.click(await dialog.findByRole('button', { name: en.dialogReturn }))
+    }
+
+    if (vendor === 'google') {
+      fireEvent.click(dialog.getByRole('button', { name: en.endpointSettings }))
+      const suffix = kind === 'image' ? '/models/team%2Fmodel:generateContent' : '/v1beta/models/team%2Fmodel:predictLongRunning'
+      expect(dialog.getByText(baseUrl + suffix)).toBeTruthy()
+      const path = dialog.getByLabelText(kind === 'image' ? en.imageGeneration : en.videoCreate)
+      type(path, '/custom/{model}')
+      expect(dialog.getByText('https://a.test/custom/team/model')).toBeTruthy()
+      type(path, '')
+    }
+
+    type(address(), 'https://b.test/next')
+    type(key(), 'key-b')
+    await retry()
+    expect(key().placeholder).toBe('••••newk')
+    type(address(), baseUrl)
+    expect(key().value).toBe('')
+    save()
+    expect(dialog.getByText(en.errorSecretForNewAddress)).toBeTruthy()
+    expect(actions.upsertConnection).toHaveBeenCalledOnce()
+    type(key(), 'key-a')
+    await retry()
+    expect(actions.upsertConnection).toHaveBeenLastCalledWith(expect.objectContaining({ id: saved.id, baseUrl, secret: 'key-a' }))
+
+    for (const prefix of ['https://a.test/second', baseUrl]) {
+      type(address(), prefix)
+      await retry()
+      expect(actions.upsertConnection).toHaveBeenLastCalledWith(expect.objectContaining({ id: saved.id, baseUrl: prefix }))
+      expect(vi.mocked(actions.upsertConnection).mock.lastCall?.[0]).not.toHaveProperty('secret')
+    }
   })
 
   it('reveals a custom name error even after advanced settings have been closed', async () => {
@@ -737,11 +807,14 @@ describe('ModelsSettingsSection', () => {
       click(en.dialogSave)
       expect((await dialog.findByTestId('connection-test-result')).textContent).toBe(en.testUnreachable)
       click(en.dialogReturn)
+      expect(dialog.getByText(en.fieldSecretSavedHint)).toBeTruthy()
+      expect(dialog.getByLabelText<HTMLInputElement>(en.fieldSecret).value).toBe('')
     } else {
       click(en.dialogBack)
       click(en.dialogContinue)
     }
     type(dialog.getByLabelText(en.fieldBaseUrl), 'https://other.example.test/v1')
+    type(dialog.getByLabelText(en.fieldSecret), 'other-key')
     click(en.listChatModels)
     await dialog.findByRole('checkbox', { name: 'new-relay-model', checked: true })
     expect(dialog.queryByRole('checkbox', { name: 'old-relay-model', checked: true })).toBeNull()

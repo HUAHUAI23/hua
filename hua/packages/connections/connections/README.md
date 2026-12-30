@@ -45,7 +45,7 @@ Remote `vendors()` 返回每个厂商各用途的官方地址、API 格式、获
 - `modelAliases` 按模型 key 记录中转站使用的模型名，只用于图片、视频和音频。提交时由 caller 换成该名称，任务和计价仍用模型 key。
 - 早先保存、没有 `vendor` 的连接按官方域名识别，其次按 API 格式识别。视图中的 `channel` 说明地址是官方还是中转站。
 - 更新时省略 `baseUrl` 会沿用已保存的地址。换到另一个来源地址必须同时提交新密钥。
-- 图片、视频中转的设置视图返回可编辑的地址。助手继续隐藏域名。火山方舟、Google 支持 `endpoints.imageGeneration` 或成对的 `videoCreate`、`videoQuery`，OpenAI Images 支持 `imageGeneration`、`imageEdit`。路径从域名根开始，支持 `{model}`，仅查询路径必须包含 `{id}`。省略 endpoints 保留原配置，传空对象恢复默认路径。
+- 图片、视频中转的设置视图返回可编辑的地址。助手继续隐藏域名。火山方舟、Google 支持 `endpoints.imageGeneration` 或成对的 `videoCreate`、`videoQuery`，OpenAI Images 支持 `imageGeneration`、`imageEdit`。路径从域名根开始，支持 `{model}`，仅查询路径必须包含 `{id}`，占位符不能嵌套。保存前检查路径，拒绝包含当前或新密钥及其 URL 编码的路径。省略 endpoints 保留原配置，传空对象恢复默认路径。
 
 ## 只读云端连接
 

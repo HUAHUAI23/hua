@@ -36,7 +36,8 @@ export function endpointIssue(format: string, kind: string, paths: ProviderEndpo
     if (path.length > 2000 || !/^\/(?!\/)[^?#\s\\\p{Cc}]*$/u.test(path)
       || /(?:^|\/)(?:\.|%2e){1,2}(?:\/|$)/iu.test(path)) return 'errorEndpointPath'
     const query = operation === 'videoQuery'
-    if (/[{}]/u.test(path.replaceAll('{model}', '').replaceAll('{id}', query ? '' : '{id}'))) return 'errorEndpointToken'
+    const tokens = query ? /\{(?:model|id)\}/gu : /\{model\}/gu
+    if (/[{}]/u.test(path.replace(tokens, ''))) return 'errorEndpointToken'
     if (query && !path.includes('{id}')) return 'errorEndpointId'
   }
   if (Boolean(paths.videoCreate) !== Boolean(paths.videoQuery)) return 'errorEndpointPair'

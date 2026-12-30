@@ -97,6 +97,7 @@ async function setup(status: GenTaskStatus = 'queued', kind: 'image' | 'video' =
   if (realConnections) {
     ctx.provide('credentials', {
       set: vi.fn(async () => {}), unset,
+      resolve: async () => ({ source: 'keychain', value: 'private-key' }),
       describe: vi.fn(async () => ({ configured: true, writable: true, source: 'keychain', masked: '••••abcd' })),
     } as never)
     await ctx.plugin(connectionPlugin)
@@ -949,6 +950,20 @@ it('uses settings for vendor discovery, creation and partial edits without accep
   expect((await invokeTool('update_connection', { id: view.id, endpoints: {} })).value).not.toHaveProperty('endpoints')
 })
 
+it.each([['volcengine', 'volcengine-ark'], ['google', 'google-genai']])('rejects nested %s query tokens on creation and update', async (vendor, format) => {
+  const { invokeTool, remote } = await settingsHost()
+  const video = { ...config, vendor, format, kind: 'video' }
+  const endpoints = { videoCreate: '/submit', videoQuery: '/foo/{i{model}d}/{id}' }
+  expect((await invokeTool('create_connection', { ...video, endpoints })).isError).toBe(true)
+  expect(await remote.list()).toEqual([])
+  const valid = { ...endpoints, videoQuery: '/foo/{model}/{id}' }
+  expect((await invokeTool('create_connection', { ...video, endpoints: valid })).value).toMatchObject({ endpoints: valid })
+  const [view] = await remote.list()
+  assert(view)
+  expect((await invokeTool('update_connection', { id: view.id, endpoints })).isError).toBe(true)
+  expect(await remote.list()).toMatchObject([{ endpoints: valid }])
+})
+
 it('directs chat credentials to assistant models and rejects insecure generation addresses', async () => {
   const { invokeTool, remote } = await settingsHost()
   const chat = await invokeTool('create_connection', {
@@ -971,7 +986,13 @@ it('keeps keys in settings, rejects origin changes and removes the saved credent
   expect(denied.isError).toBe(true)
   expect(JSON.stringify(denied)).toContain('我的连接')
   expect(ctx.connections.list()[0]?.baseUrl).toBe(config.baseUrl)
-  const updated = await invokeTool('update_connection', { id, weight: 2 })
+  const endpoints = { imageGeneration: '/draw/{model}' }
+  const refused = await invokeTool('update_connection', { id, endpoints: { imageGeneration: '/private-key/draw' } })
+  expect(refused.isError).toBe(true)
+  expect(JSON.stringify(refused)).not.toContain('private-key')
+  expect((await invokeTool('list_connections', {})).value).not.toHaveProperty('0.endpoints')
+  const updated = await invokeTool('update_connection', { id, weight: 2, endpoints })
+  expect(updated.value).toMatchObject({ endpoints })
   expect(updated.value).toMatchObject({ id, weight: 2, credentialConfigured: true })
   const list = await invokeTool('list_connections', {})
   expect(JSON.stringify([updated, list, denied])).not.toMatch(/abcd|private|secretRef|maskedSecret|HUA_CONNECTION_/)
