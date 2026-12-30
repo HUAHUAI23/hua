@@ -6,7 +6,7 @@ import type {} from '@hua/canvas-yjs'
 import type {} from '@hua/connections'
 import { TaskOriginSchema } from '@hua/contracts'
 import { GenTaskError, type GenTask } from '@hua/gen-tasks'
-import { quoteStillValid, taskQuote, validateLocalReferenceVideo, type CostEstimate, type MediaInput } from '@hua/generation'
+import { withCanvasDefaults, quoteStillValid, taskQuote, validateLocalReferenceVideo, type CostEstimate, type MediaInput } from '@hua/generation'
 import type { CanvasId, GenTaskId, NodeId } from '@hua/ids'
 import {
   FlowError,
@@ -255,6 +255,11 @@ function withCloudQuote(ctx: Context, origin: CanvasOrigin, input: PlannedInput,
   return input.request.source === 'cloud' && !input.request.quote ? signal => quoted(input, signal) : input
 }
 
+function runSnapshot(ctx: Context, run: FlowRunView, nodeId: NodeId) {
+  const saved = ctx.canvas.read(run.canvasId)
+  return run.origin.author === 'agent' ? withCanvasDefaults(saved, ctx.generation.models, new Set([nodeId])) : saved
+}
+
 function reservedRequest(
   ctx: Context,
   reserved: ReservedEstimate,
@@ -265,7 +270,7 @@ function reservedRequest(
   const validated = ctx.generation.validate(input.request.draft)
   const expected = reserved.cloud ?? reserved.byok
   if (!expected) return undefined
-  const snapshot = ctx.canvas.read(run.canvasId)
+  const snapshot = runSnapshot(ctx, run, nodeId)
   const data = snapshot.nodes.find(node => node.id === nodeId)?.data
   if (!data || !('mediaSlots' in data) || data.model !== expected.model
     || !isDeepStrictEqual(data.mediaSlots, expected.mediaSlots)
@@ -365,7 +370,7 @@ export function installFlows(ctx: Context, groupConcurrency: number, recoverOnSt
   function submit(run: FlowRunView, nodeId: NodeId, initial?: PlannedInput): void {
     let input: PlannedInput
     try {
-      input = initial ?? withCloudQuote(ctx, run.origin, resolveNodeTaskInput(ctx, ctx.canvas.read(run.canvasId), nodeId), () => store.direct(run.id, nodeId))
+      input = initial ?? withCloudQuote(ctx, run.origin, resolveNodeTaskInput(ctx, runSnapshot(ctx, run, nodeId), nodeId), () => store.direct(run.id, nodeId))
     } catch (error) {
       finish(run, nodeId, 'failed', error instanceof FlowError ? error.code : 'HUA_FLOW_TASK_FAILED')
       return
@@ -531,7 +536,9 @@ export function installFlows(ctx: Context, groupConcurrency: number, recoverOnSt
 
   const flows: Flows = {
     run(canvasId, target, origin, approval) {
-      const snapshot = ctx.canvas.read(canvasId)
+      const saved = ctx.canvas.read(canvasId)
+      const members = 'nodeId' in target ? [target.nodeId] : target.memberIds ?? saved.nodes.map(node => node.id)
+      const snapshot = origin.author === 'agent' ? withCanvasDefaults(saved, ctx.generation.models, new Set(members)) : saved
       if (origin.author === 'plan') throw new FlowError('HUA_FLOW_TARGET_INVALID')
       const flow = approval && typeof approval !== 'function' && 'estimates' in approval ? approval : undefined
       if ('nodeId' in target) {

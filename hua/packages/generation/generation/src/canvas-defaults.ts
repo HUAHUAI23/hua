@@ -1,7 +1,76 @@
 /** Resolve the frame axes declared by a generation model, including combined pixel sizes. */
 import type { CanvasGenerationChoice, CanvasSnapshot } from '@hua/canvas'
 import { ModelKeySchema, type CanvasNode, type ModelKey } from '@hua/contracts'
-import type { ModelParamsUi, ModelRegistry } from './index.ts'
+import { z } from 'zod'
+import type { ModelParamField, ModelParamsUi, ModelRegistry, ModelSpec } from './index.ts'
+
+/** @returns The model's controls, falling back to the declared input fields for schema-only models. */
+export function modelParamsUi(spec: ModelSpec, fieldsSchema?: Record<string, unknown>): ModelParamsUi {
+  if (spec.ui) return spec.ui
+  const properties = fieldsSchema ?? z.toJSONSchema(spec.paramsSchema, { io: 'input' }).properties
+  const defaults: Record<string, string | number | boolean> = {}
+  const fields: ModelParamField[] = []
+  if (!properties) return { defaults, fields }
+  for (const [key, raw] of Object.entries(properties)) {
+    if (key === 'prompt' || !raw || typeof raw !== 'object') continue
+    const prop = raw as {
+      enum?: unknown[]
+      type?: unknown
+      default?: unknown
+      minimum?: unknown
+      maximum?: unknown
+    }
+    const defaultValue = typeof prop.default === 'string' || typeof prop.default === 'number' || typeof prop.default === 'boolean'
+      ? prop.default
+      : undefined
+    if (defaultValue !== undefined) defaults[key] = defaultValue
+    if (Array.isArray(prop.enum)) {
+      const options = prop.enum
+        .filter((item): item is string | number => typeof item === 'string' || typeof item === 'number')
+        .map(value => ({ label: String(value), value: String(value) }))
+      if (options.length) {
+        fields.push({
+          key,
+          label: key,
+          kind: 'select',
+          section: 'basic',
+          ...(defaultValue !== undefined ? { defaultValue } : {}),
+          options,
+        })
+      }
+      continue
+    }
+    const min = typeof prop.minimum === 'number' ? prop.minimum : undefined
+    const max = typeof prop.maximum === 'number' ? prop.maximum : undefined
+    if (prop.type === 'boolean') {
+      fields.push({ key, label: key, kind: 'boolean', section: 'basic', ...(defaultValue !== undefined ? { defaultValue } : {}) })
+    } else if (prop.type === 'integer') {
+      fields.push({
+        key,
+        label: key,
+        kind: 'integer',
+        section: 'basic',
+        ...(defaultValue !== undefined ? { defaultValue } : {}),
+        ...(min !== undefined ? { min } : {}),
+        ...(max !== undefined ? { max } : {}),
+        step: 1,
+      })
+    } else if (prop.type === 'number') {
+      fields.push({
+        key,
+        label: key,
+        kind: 'number',
+        section: 'basic',
+        ...(defaultValue !== undefined ? { defaultValue } : {}),
+        ...(min !== undefined ? { min } : {}),
+        ...(max !== undefined ? { max } : {}),
+      })
+    } else if (prop.type === 'string') {
+      fields.push({ key, label: key, kind: 'text', section: 'basic', ...(defaultValue !== undefined ? { defaultValue } : {}) })
+    }
+  }
+  return { defaults, fields }
+}
 
 type Params = Readonly<Record<string, unknown>>
 
@@ -64,7 +133,7 @@ export function resolveCanvasGeneration(
   const resolved = { ...params }
   if (choice && choice.model !== selected) differences.push(`model: ${choice.model} → ${selected}`)
   else if (choice) {
-    const defaults = { ...ui?.defaults, ...choice.params }
+    const defaults = choice.params
     for (const key of frameKeys(ui)) {
       const value = defaults[key]
       if (value === undefined) continue

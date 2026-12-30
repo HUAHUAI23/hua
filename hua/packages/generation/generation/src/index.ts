@@ -23,7 +23,7 @@ import {
 } from '@hua/provider-callers'
 import { submittedParams, type CloudQuoter, type CloudQuoteTerms } from './quote.ts'
 
-export { frameDetails, resolveCanvasGeneration, supportedDurations, withCanvasDefaults } from './canvas-defaults.ts'
+export { frameDetails, modelParamsUi, resolveCanvasGeneration, supportedDurations, withCanvasDefaults } from './canvas-defaults.ts'
 
 export {
   CloudQuoteError, quoteExpired, quoteStillValid, quoteTerms, submittedParams, taskQuote,

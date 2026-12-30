@@ -5,7 +5,7 @@ import { brandString } from '@deepseek-ai/dsh-brand'
 import { HarnessError } from '@deepseek-ai/dsh-error'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import type { ToolExecution } from '@deepseek-ai/dsh-tools'
-import { resolveCanvasGeneration, supportedDurations } from '@hua/generation'
+import { GenerationError, resolveCanvasGeneration, supportedDurations } from '@hua/generation'
 import { CanvasError } from '@hua/canvas'
 import type { ChainKey, ChainRequest, ChainRunId, ChainScope } from '@hua/chains'
 import {
@@ -198,7 +198,13 @@ export function parseChainRunRequest(args: object, bound: BoundScope, ctx: Conte
       if (choice?.model === model && connections && !connections.selector.candidates({ kind, model, source: connections.sourceFor(kind) }).length) {
         throw new ChainToolInputError('HUA_CHAIN_MODEL_UNAVAILABLE', `默认模型 ${model} 不可用，请用户重新选择。`)
       }
-      const spec = generation?.spec(model)
+      let spec
+      try {
+        spec = generation?.spec(model)
+      } catch (error) {
+        if (!(error instanceof GenerationError)) throw error
+        throw new ChainToolInputError('HUA_CHAIN_MODEL_UNAVAILABLE', `模型 ${model} 不可用，请用户重新选择。`)
+      }
       const { params, differences } = resolveCanvasGeneration(choice, model, input?.params ?? {}, spec?.ui)
       if (differences.length) {
         if (!userOverride) throw new ChainToolInputError('HUA_CHAIN_INVALID_INPUT', '与画布默认值不同，仅当用户明确要求时可传 userOverride。')

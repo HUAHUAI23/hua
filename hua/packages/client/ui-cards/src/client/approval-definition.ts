@@ -13,6 +13,10 @@ const targetsSchema = z.object({
   canvasId: CanvasIdSchema, title: z.string().trim().min(1), ordinal,
   nodes: z.array(z.object({
     nodeId: NodeIdSchema.optional(), name: z.string().trim().min(1), ordinal, video: z.boolean(),
+    settings: z.object({
+      model: z.string().trim().min(1), resolution: z.string().optional(), ratio: z.string().optional(),
+      duration: z.number().positive().optional(), count: z.number().positive(),
+    }).optional(),
     thumbnail: z.object({ mediaId: MediaObjectIdSchema, video: z.boolean() }).optional(),
   })).min(1),
 })

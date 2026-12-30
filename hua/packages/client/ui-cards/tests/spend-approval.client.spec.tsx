@@ -208,7 +208,8 @@ describe('SpendApprovalCard', () => {
     const thumbnail = { mediaId: newMediaObjectId(), video: true }
     const targets = { canvasId, title: 'Episode', ordinal: 2, nodes: [
       { nodeId: first, name: 'Shot', ordinal: 1, video: false },
-      { nodeId: second, name: 'Shot', ordinal: 2, video: true, thumbnail },
+      { nodeId: second, name: 'Shot', ordinal: 2, video: true, thumbnail,
+        settings: { model: 'Seedance 2.0', resolution: '720p', ratio: '16:9', duration: 6, count: 1 } },
     ] }
     const submit = vi.fn(async () => {})
     const locate = vi.fn(async () => false)
@@ -216,6 +217,7 @@ describe('SpendApprovalCard', () => {
       canAnswer={() => true} onAllowOnce={submit} onReject={submit} t={t} targets={targets} locate={locate} />)
     expect(view.getByText('Episode (2)')).toBeTruthy()
     expect(view.getByText('Shot (1)')).toBeTruthy()
+    expect(view.container.textContent).toContain('Seedance 2.0 · 720p · 16:9 · 6 ' + (language === 'zh' ? '秒' : 's'))
     expect(view.container.textContent).not.toContain(first)
     expect(view.container.textContent).not.toContain('flow_run')
     const image = view.container.querySelector('img')!

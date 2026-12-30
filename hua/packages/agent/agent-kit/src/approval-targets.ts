@@ -5,6 +5,7 @@ import type { CanvasNode } from '@hua/contracts'
 import type { GenerationTaskDraft, MediaInput } from '@hua/generation'
 
 interface QuotedNode {
+  readonly settings?: ReturnType<typeof import('./canvas-generation.ts').generationDetails>
   readonly id: CanvasNode['id']
   readonly draft: GenerationTaskDraft
   readonly continuation?: { readonly videoId: MediaInput['mediaObjectId'] }
@@ -64,7 +65,7 @@ export function approvalTargets(
         const label = byId.get(nodeId)
         if (!node || !label) throw new ToolArgsError(['目标节点已删除，请重新选择生成节点。'])
         const thumbnail = preview(item, node)
-        return { nodeId, ...label, video: node.data.nodeType === 'video_generation', ...(thumbnail && { thumbnail }) }
+        return { nodeId, ...label, ...(item.settings && { settings: item.settings }), video: node.data.nodeType === 'video_generation', ...(thumbnail && { thumbnail }) }
       }),
       ...labels.slice(snapshot.nodes.length).map(label => ({ ...label, video: false })),
     ],

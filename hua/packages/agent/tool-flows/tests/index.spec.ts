@@ -26,6 +26,7 @@ async function setup(budget: number | null = 1, video = false) {
     ? { nodeType: 'video_generation', model: volcengineSeedance20Spec.key } as const
     : { nodeType: 'image_generation', model: openAIImageSpec.key } as const
   const { created: { a, b, note } } = ctx.canvas.apply(id, [
+    { op: 'set_generation_default', kind: video ? 'video' : 'image', choice: { model: generator.model, params: {} } },
     { op: 'add_node', tempId: 'a', node: { ...generator, title: 'A', prompt: 'private-a' } },
     { op: 'add_node', tempId: 'b', node: { ...generator, title: 'B', prompt: 'private-b' } },
     { op: 'add_node', tempId: 'note', node: { nodeType: 'text', title: '备注', text: 'private-note' } },
@@ -42,6 +43,24 @@ async function setup(budget: number | null = 1, video = false) {
   })
   return { ...env, id, projectId, agent, a, b, note, groupId, run, invoke }
 }
+
+it('quotes each output without submitting, and requires a choice even in direct mode', async () => {
+  const { ctx, id, agent, groupId, invoke, create, run } = await setup(null)
+  ctx.huaPolicy.setDirect(agent.session, true)
+  const ask = vi.spyOn(ctx.approval, 'request')
+  const result = await invoke({ groupId }, 'estimate_generation')
+  expect(result.isError).toBe(false)
+  assert.isString(result.value)
+  expect(JSON.parse(result.value)).toMatchObject({
+    count: 2, items: [1, 2].map(() => ({ model: openAIImageSpec.displayName, resolution: '1024x1024', ratio: '1:1' })),
+    estimate: { currency: 'USD' },
+  })
+  ctx.canvas.apply(id, [{ op: 'set_generation_default', kind: 'image', choice: null }], person)
+  expect((await invoke({ groupId })).error?.message).toContain('canvas_set_default')
+  expect(ask).not.toHaveBeenCalled()
+  expect(create).not.toHaveBeenCalled()
+  expect(run).not.toHaveBeenCalled()
+})
 
 it('checks all models before pricing any member of a group', async () => {
   const { ctx, id, b, groupId, invoke, create } = await setup()
@@ -102,7 +121,7 @@ it.each([true, false])('records only the quoted media in both group approval eve
   const events = (await agent.session.readEvents()).filter(event => event.type === 'hua/approval')
   expect(events.map(event => event.data.stage)).toEqual(['request', 'result'])
   for (const { data } of events) {
-    expect(data.targets?.nodes).toEqual(rerun ? [
+    expect(data.targets?.nodes).toMatchObject(rerun ? [
       { nodeId: a, name: 'A', video: true, thumbnail: { mediaId: frame, video: false } },
       { nodeId: b, name: 'B', video: true },
     ] : [{ nodeId: b, name: 'B', video: true, thumbnail: { mediaId: previous, video: true } }])
@@ -457,7 +476,7 @@ it.each(['spec', 'price version', 'unchanged'] as const)(
     onTestFinished(() => { clock.mockRestore() })
     const { terms } = useCloudQuotes(ctx)
     vi.spyOn(ctx.approval, 'request').mockResolvedValue('allowed-once')
-    const started = await invoke({ groupId })
+    const started = await invoke({ groupId, userOverride: true })
     expect(started).toMatchObject({ isError: false, meta: { estimate: { amount: 50, currency: 'HUA_CREDIT' } } })
     const runId = ctx.flows.nodeState(id, a)!.runId
     await vi.waitFor(() => { expect(create).toHaveBeenCalledOnce() })

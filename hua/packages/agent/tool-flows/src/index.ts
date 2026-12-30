@@ -68,17 +68,35 @@ export function apply(ctx: Context): void {
       })
     },
   } as const
+  const parameters = {
+    nodeId: { type: 'string' }, groupId: { type: 'string', description: 'flow_group 或 node_group ID。' }, memberIds: { type: 'array', items: { type: 'string' } },
+    userOverride: { type: 'boolean' },
+  } as const
+  ctx.huaTools.register(defineHuaTool({
+    name: 'estimate_generation', description: '提交前核对节点或组的参数、数量和预计费用，不生成。',
+    parameters: { ...parameters, downstream: { type: 'boolean' }, until: { type: 'string' } },
+    hua: { sideEffect: 'read', kind: 'instant', requires: ['canvas'], produces: [] },
+    output: { schema: { type: 'string' }, render: (_args, value) => huaToolText(value) },
+    async execute(args, exec) {
+      const { items, estimate, differences } = await quote(ctx, args, exec)
+      const { amount, currency } = estimate
+      return JSON.stringify({
+        items: items.map(item => item.settings), count: items.reduce((n, item) => n + item.settings.count, 0),
+        estimate: currency === 'UNPRICED' ? '费用未知' : { amount, currency }, differences,
+      })
+    },
+  }))
   const schema = {
     type: 'object', additionalProperties: false,
     properties: {
-      ...summary, jobId: requiredString, canvasId: requiredString, nodeId: { type: 'string' }, groupId: { type: 'string' },
+      ...summary, differences: { type: 'string' }, jobId: requiredString, canvasId: requiredString, nodeId: { type: 'string' }, groupId: { type: 'string' },
       estimate: { type: 'object', required: true, additionalProperties: false,
         properties: { amount: { type: 'number', required: true }, currency: requiredString } },
     },
   } as const
   const output = {
     schema,
-    render: (_: RunArgs, value: InferValue<typeof schema>) => huaToolText(`流程 ${value.runId} [${value.status}]，共 ${value.nodeCount} 个生成节点。用 check_task 查询。`),
+    render: (_: RunArgs, value: InferValue<typeof schema>) => huaToolText(`流程 ${value.runId} [${value.status}]，共 ${value.nodeCount} 个生成节点。用 check_task 查询。${value.differences ?? ''}`),
     presentationMeta: (_: RunArgs, value: InferValue<typeof schema>) => ({ schema: 'hua.flow.run.v1', version: 1, ...value }),
   }
   async function execute(args: RunArgs, exec: ToolRunContext) {
@@ -106,23 +124,20 @@ export function apply(ctx: Context): void {
     const { amount, currency } = dispatch.estimate
     return {
       runId: run.id, jobId, canvasId: run.canvasId, ...run.target, status: run.status,
+      ...(approved.differences.length && { differences: approved.differences.join('，') }),
       nodeCount: approved.items.length, estimate: { amount, currency },
     }
   }
   ctx.huaTools.register(defineHuaTool({
     name: 'flow_run',
-    description: '仅在用户明确要求时运行单个生成节点、流程组或普通组，普通组包含嵌套的图片和视频生成节点。汇总所选节点费用并按审批策略后台运行，返回 runId 供 check_task 查询。每次调用可能收费，勿自动重试。',
-    parameters: {
-      nodeId: { type: 'string', description: '生图或视频节点 ID，与 groupId 二选一。' },
-      groupId: { type: 'string', description: '流程组（flow_group）或普通组（node_group）的 ID，与 nodeId 二选一，无需解组。' },
-      memberIds: { type: 'array', items: { type: 'string' }, description: '仅运行组内这些生成节点，省略则运行整组。' },
-    },
+    description: '按用户要求运行 nodeId 或 groupId（普通组含嵌套生成节点），可用 memberIds 限定。汇总审批后返回 runId，可能收费，勿自动重试。',
+    parameters,
     hua, output, execute,
   }))
   ctx.huaTools.register(defineHuaTool({
     name: 'run_downstream',
-    description: '从指定生成节点开始运行下游，可限定到指定终点（含起点和终点）。整次运行汇总费用并按审批策略后台运行，返回 runId 供 check_task 查询。仅在用户明确要求时调用，可能收费，勿自动重试。',
-    parameters: { nodeId: requiredString, until: { type: 'string', description: '可达终点的节点 ID，省略则运行所有下游。' } },
+    description: '按用户要求运行下游（含起止节点），汇总审批后返回 runId，可能收费，勿自动重试。',
+    parameters: { nodeId: requiredString, userOverride: { type: 'boolean' }, until: { type: 'string', description: '可达终点的节点 ID，省略则运行所有下游。' } },
     hua, output, execute,
   }))
 

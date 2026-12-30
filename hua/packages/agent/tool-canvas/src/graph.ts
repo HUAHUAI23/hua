@@ -24,14 +24,14 @@ const nodeIdsParam = {
   type: 'array',
   required: true,
   items: { type: 'string' },
-  description: '从 canvas_read 取得的非空、不重复节点 ID 列表。',
+  description: '非空、不重复的节点 ID 列表。',
 } as const
 
 const edgeIdsParam = {
   type: 'array',
   required: true,
   items: { type: 'string' },
-  description: '从 canvas_read 或 canvas_connect 取得的非空、不重复连线 ID 列表。',
+  description: '非空、不重复的连线 ID 列表。',
 } as const
 
 const id = { type: 'string', required: true } as const
@@ -57,7 +57,7 @@ const moveItemSpec: DerivedObjectSchemaSpec = {
       ? {
         size: {
           oneOf: [frameFieldsSpec.properties.size, { type: 'null' }],
-          description: '新正数尺寸 { width, height }；省略保留原尺寸，传 null 恢复默认尺寸。空组可改尺寸，有成员的分组由成员决定大小。',
+          description: '正数尺寸，省略保留，null 恢复默认。非空组由成员决定大小。',
         },
       }
       : {}),
@@ -116,7 +116,7 @@ export function graphTools(canvas: CanvasService, logger: CanvasToolLogger): Hua
   return [
     defineHuaTool({
       name: 'canvas_move_nodes',
-      description: '批量修改当前画布任意类型节点的位置与尺寸，或将组内节点移出分组；移动分组时组内节点随之平移。按用户要求调整节点布局或大小时调用。返回已更新布局的节点 ID，不收费。',
+      description: '批量移动、缩放节点或移出分组。移动组时成员随行，返回节点 ID。',
       hua: canvasToolMetadata.canvas_move_nodes,
       parameters: {
         moves: {
@@ -224,7 +224,7 @@ export function graphTools(canvas: CanvasService, logger: CanvasToolLogger): Hua
 
     defineHuaTool({
       name: 'canvas_remove_nodes',
-      description: '仅在用户明确要求删除时批量删除当前画布的普通节点及其关联连线。解散普通组或流程组请改用 canvas_ungroup。返回已删除的节点 ID，不收费。',
+      description: '仅按用户明确要求删除节点及关联连线，返回节点 ID。解组用 canvas_ungroup。',
       hua: canvasToolMetadata.canvas_remove_nodes,
       parameters: { nodeIds: nodeIdsParam },
       output: {
@@ -358,7 +358,7 @@ export function graphTools(canvas: CanvasService, logger: CanvasToolLogger): Hua
 
     defineHuaTool({
       name: 'canvas_disconnect',
-      description: '按连线 ID 批量断开当前画布上的连线，同时清理目标节点对应的媒体槽位条目。用户要求断开连接或改接其他用途前调用。返回已断开的 edgeIds，不删除节点、不收费。',
+      description: '按 ID 断开连线并清理对应媒体槽位，返回 edgeIds，保留节点。',
       hua: canvasToolMetadata.canvas_disconnect,
       parameters: { edgeIds: edgeIdsParam },
       output: {

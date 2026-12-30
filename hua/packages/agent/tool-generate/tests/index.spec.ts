@@ -7,7 +7,7 @@ import { createToolResultMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
 import { SESSION_FORMAT_VERSION, SessionId, SessionLogOffset } from '@deepseek-ai/dsh-session'
 import { executeModelToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import * as kit from '@hua/agent-kit'
-import { CanvasError, type CanvasService } from '@hua/canvas'
+import { CanvasError, type CanvasGenerationDefaults, type CanvasService } from '@hua/canvas'
 import * as connectionPlugin from '@hua/connections'
 import { FakeConnectionsService } from '@hua/connections'
 import { GenTaskIdSchema, ModelKeySchema, type CanvasEdge, type CanvasNode, type GenTaskStatus } from '@hua/contracts'
@@ -63,11 +63,12 @@ async function setup(status: GenTaskStatus = 'queued', kind: 'image' | 'video' =
   const nodes: CanvasNode[] = [{
     id: nodeId, createdBy: 'person', frame: { position: { x: 0, y: 0 } }, data: kind === 'image' ? image : video,
   }]
+  const generationDefaults: CanvasGenerationDefaults = { [kind]: { model: kind === 'image' ? image.model : video.model, params: {} } }
   const edges: CanvasEdge[] = []
   const canvasForSession = vi.fn<CanvasService['canvasForSession']>(() => canvasId)
   const canvases = [{ id: canvasId, title: '画布', projectId: newProjectId(), createdAt: 1, updatedAt: 1 }]
   ctx.provide('canvas', {
-    canvasForSession, read: id => ({ id, seq: 1, nodes, edges }),
+    canvasForSession, read: id => ({ id, seq: 1, nodes, edges, generationDefaults }),
     apply: vi.fn(), get: id => canvases.find(item => item.id === id) ?? { ...canvases[0]!, id }, manage: vi.fn(), create: vi.fn(), list: () => canvases, bindSession: vi.fn(),
     undo: vi.fn(), redo: vi.fn(), canUndoAgentCall: vi.fn(), undoAgentCall: vi.fn(), redoAgentCall: vi.fn(),
     fingerprint: vi.fn(), describeChanges: vi.fn(),
@@ -122,7 +123,7 @@ async function setup(status: GenTaskStatus = 'queued', kind: 'image' | 'video' =
   const invokeTool = (name: string, args: unknown) => executeModelToolFixture(ctx, {
     name, agent, callId, arguments: args, signal: controller.signal,
   })
-  return { ctx, agent, registration, canvases, transact, nodes, edges, derive, canvasForSession, create, attachJob, retry, cancel, approve, removePolicy, controller, invoke, invokeTool, resolveSource, unset }
+  return { ctx, generationDefaults, agent, registration, canvases, transact, nodes, edges, derive, canvasForSession, create, attachJob, retry, cancel, approve, removePolicy, controller, invoke, invokeTool, resolveSource, unset }
 }
 
 it('numbers matching names and snapshots the selected thumbnail without retaining prompt text', async () => {
@@ -143,7 +144,7 @@ it('numbers matching names and snapshots the selected thumbnail without retainin
 
 describe.each(['image', 'video'] as const)('example vendor %s', kind => {
   it.each(['confirm', 'direct'] as const)('uses the selected inputs and %s spend policy even without a price', async mode => {
-    const { ctx, nodes, invokeTool, create, approve, removePolicy } = await setup('queued', kind, true)
+    const { ctx, generationDefaults, nodes, invokeTool, create, approve, removePolicy } = await setup('queued', kind, true)
     const example = await import(new URL('../../skills/model-plugin/template/index.js', import.meta.url).href) as {
       apply: (ctx: Context) => void
     }
@@ -167,6 +168,7 @@ describe.each(['image', 'video'] as const)('example vendor %s', kind => {
     expect((await invokeTool('list_models', { kind })).value).toContainEqual(expect.objectContaining({
       key: model, available: true, displayName: kind === 'image' ? 'Still · River' : 'Motion · River',
     }))
+    generationDefaults[kind] = { model, params: {} }
     const result = await invokeTool(`generate_${kind}`, { nodeId })
     expect(result).toMatchObject({ isError: false, meta: { estimate: { currency: 'UNPRICED' } } })
     expect(approve).toHaveBeenCalledBefore(create)
@@ -184,6 +186,8 @@ it('presents connected options, validates and saves a chosen frame or clears onl
   const apply = vi.spyOn(ctx.canvas, 'apply')
   const options = await invokeTool('canvas_get_defaults', { kind: 'image' })
   expect(options.value).toContain(image.model)
+  expect(options.value).toContain('1536x1024')
+  expect(options.value).toContain('1024x1024')
   const input = { kind: 'image', model: image.model, params: image.params }
   for (const invalid of [{ model: 'offline' }, { params: { size: 'invalid' } }, { params: { prompt: 'x' } }]) {
     expect((await invokeTool('canvas_set_default', { ...input, ...invalid })).isError).toBe(true)
@@ -195,6 +199,23 @@ it('presents connected options, validates and saves a chosen frame or clears onl
   expect(apply).toHaveBeenLastCalledWith(canvasId, [{ op: 'set_generation_default', kind: 'image', choice: null }], expect.anything())
   expect(create).not.toHaveBeenCalled()
   expect(approve).not.toHaveBeenCalled()
+})
+
+it.each(['direct', 'confirm'] as const)('requires a first choice before %s approval and resolves an unconfigured node without editing it', async mode => {
+  const { ctx, nodes, generationDefaults, invoke, approve, create, removePolicy } = await setup()
+  removePolicy()
+  ctx.provide('huaSpendPolicy', { approve, generationMode: () => mode })
+  delete generationDefaults.image
+  const { model, ...draft } = image
+  nodes[0] = { ...nodes[0]!, data: { ...draft, params: { quality: 'high' } } }
+  expect((await invoke()).error?.message).toContain('canvas_set_default')
+  expect(approve).not.toHaveBeenCalled()
+  expect(create).not.toHaveBeenCalled()
+  generationDefaults.image = { model, params: { size: '1536x1024' } }
+  expect((await invoke()).isError).toBe(false)
+  expect(create).toHaveBeenCalledOnce()
+  expect(create.mock.calls[0]?.[0].draft).toMatchObject({ model, params: image.params })
+  expect(nodes[0]?.data).not.toHaveProperty('model')
 })
 
 describe('generate_image', () => {
@@ -817,7 +838,7 @@ it.each([true, false])('uses only the failed video draft for a retry preview wit
   })
   await invokeTool('retry_task', { taskId })
   expect(approve).toHaveBeenCalledOnce()
-  expect(targets?.nodes[0]).toEqual({ nodeId, name: video.title, video: true,
+  expect(targets?.nodes[0]).toMatchObject({ nodeId, name: video.title, video: true, settings: { model: volcengineSeedance20Spec.displayName, resolution: '720p', duration: 5 },
     ...(hasFrame && { thumbnail: { mediaId, video: false } }) })
   expect(retry).not.toHaveBeenCalled()
 })

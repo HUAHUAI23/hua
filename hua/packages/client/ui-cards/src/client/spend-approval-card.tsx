@@ -210,7 +210,14 @@ function TargetList({ targets, locate, t }: TargetProps & { targets: ApprovalTar
     {targets.nodes.map(node => {
       const { nodeId } = node
       const name = displayName(node.name, node.ordinal)
-      const content = <><TargetThumbnail node={node} /><span>{name}</span></>
+      const settings = node.settings
+      const frame = (value?: string) => !value || value === 'auto' || value === 'adaptive' ? t('approvalAutomatic') : value
+      const details = settings && [
+        settings.model, frame(settings.resolution), frame(settings.ratio),
+        node.video && (settings.duration ? t('approvalDuration').replace('{seconds}', String(settings.duration)) : t('approvalAutomatic')),
+        settings.count > 1 && `× ${settings.count}`,
+      ].filter(Boolean).join(' · ')
+      const content = <><TargetThumbnail node={node} /><span><span>{name}</span>{details && <><br />{details}</>}</span></>
       return <dd key={nodeId ?? name}>
         {nodeId && locate
           ? <button type="button" className={css.targetLink} disabled={pending}

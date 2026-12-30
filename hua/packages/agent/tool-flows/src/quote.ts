@@ -2,7 +2,7 @@
 import { isDeepStrictEqual } from 'node:util'
 import type { Context } from '@deepseek-ai/cordis'
 import { ToolArgsError, type ToolExecution } from '@deepseek-ai/dsh-tools'
-import { approvalTargets, budgetedGeneration, generationQuote } from '@hua/agent-kit'
+import { assistantGeneration, generationDetails, approvalTargets, budgetedGeneration, generationQuote } from '@hua/agent-kit'
 import { CanvasError, type CanvasSnapshot } from '@hua/canvas'
 import type {} from '@hua/connections'
 import type { CanvasNode } from '@hua/contracts'
@@ -39,7 +39,7 @@ async function price(ctx: Context, snapshot: CanvasSnapshot, { id, data }: Canva
     throw new InputError('HUA_FLOW_ESTIMATE_INVALID', '无法确认节点费用，请检查模型报价。')
   }
   return {
-    id, model: ctx.generation.spec(data.model).displayName, draft, ...(continuation && { continuation }), params: task.params,
+    id, settings: generationDetails(ctx.generation, task), model: ctx.generation.spec(data.model).displayName, draft, ...(continuation && { continuation }), params: task.params,
     config: task.config, source, estimate, ...(displaySpec && { displaySpec }),
   }
 }
@@ -61,16 +61,19 @@ function cloudTerms(estimates: readonly CostEstimate[]): CloudQuoteTerms | undef
 export async function quote(ctx: Context, args: RunArgs, exec: ToolExecution) {
   try {
     const scope = binding(ctx, exec)
-    const snapshot = ctx.canvas.read(scope.canvasId)
-    const { target, plan } = planRun(snapshot, args, exec.name === 'run_downstream')
+    const saved = ctx.canvas.read(scope.canvasId)
+    const downstream = exec.name === 'run_downstream' || (exec.name === 'estimate_generation' && args.downstream === true)
+    const { target, plan } = planRun(saved, args, downstream)
+    const { snapshot, differences } = assistantGeneration(ctx.generation, saved, new Set(plan.map(item => item.node.id)), args.userOverride)
+    const resolved = new Map(snapshot.nodes.map(node => [node.id, node]))
     const id = 'nodeId' in target ? target.nodeId : target.groupId
     for (const { node: { data } } of plan) {
       if ('mediaView' in data && data.model && !ctx.generation.models.has(data.model)) {
-        throw new InputError('HUA_GEN_MODEL_NOT_FOUND', '流程中的模型不可用。请用 list_models 选择其他模型并更新节点，或请用户重新启用插件。')
+        throw new InputError('HUA_GEN_MODEL_NOT_FOUND', '流程中的模型不可用。请用户选择其他模型并更新节点，或重新启用插件。')
       }
     }
     const items = await Promise.all(plan.map(async ({ node, inputs }) => ({
-      ...await price(ctx, snapshot, node, inputs, exec), inputs,
+      ...await price(ctx, snapshot, resolved.get(node.id) ?? node, inputs, exec), inputs,
     })))
     exec.signal.throwIfAborted()
     const first = items[0]
@@ -92,9 +95,12 @@ export async function quote(ctx: Context, args: RunArgs, exec: ToolExecution) {
         metrics: { nodes: items.length }, ...(cloud && { cloud }),
       }
     const targets = approvalTargets(ctx.canvas, snapshot, items)
-    return { ...scope, seq: snapshot.seq, target, id, targets, source, items, estimate }
+    return { ...scope, seq: snapshot.seq, target, id, targets, source, items, estimate, differences }
   } catch (error) {
     if (error instanceof CloudQuoteError || error instanceof InputMediaError) throw new InputError(error.code, error.message)
+    if (error instanceof GenerationError && error.code === 'HUA_GEN_CONNECTION_MISSING') {
+      throw new InputError(error.code, '模型连接不可用，请用户恢复连接或选择其他模型。')
+    }
     if (error instanceof CanvasError || error instanceof FlowError || error instanceof GenerationError) {
       throw new InputError(error.code, '请用 canvas_read 检查目标、组内生成节点、模型、参数和上游输出。')
     }

@@ -3,7 +3,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import { ToolArgsError } from '@deepseek-ai/dsh-tools'
 import { defineHuaTool, huaToolText } from '@hua/agent-kit'
 import { ModelKeySchema } from '@hua/contracts'
-import { frameDetails, supportedDurations, type ModelSpec } from '@hua/generation'
+import { frameDetails, modelParamsUi, supportedDurations, type ModelSpec } from '@hua/generation'
 import type { CanvasGenerationChoice } from '@hua/canvas'
 
 const media = { type: 'string', enum: ['image', 'video'], required: true } as const
@@ -13,12 +13,14 @@ const output = {
 }
 
 function option(spec: ModelSpec) {
-  const { ui } = spec
+  const ui = modelParamsUi(spec)
+  const values = (keys: string[]) => ui.fields.find(field => keys.includes(field.key))?.options?.map(item => item.value)
   const seconds = supportedDurations(ui)
   return {
-    model: spec.key, name: spec.displayName, recommendedParams: ui?.defaults ?? {},
-    ...frameDetails(ui, {}), resolutions: ui?.frame?.resolutions.map(item => item.value),
-    ratios: ui?.frame?.ratios.map(item => item.value), ...(seconds.length && { seconds }),
+    model: spec.key, name: spec.displayName, recommendedParams: ui.defaults, ...frameDetails(ui, {}),
+    resolutions: ui.frame?.resolutions.map(item => item.value) ?? values(['size', 'resolution', 'imageSize']),
+    ratios: ui.frame?.ratios.map(item => item.value) ?? values(['ratio', 'aspectRatio']),
+    sizes: ui.frame?.sizes, ...(seconds.length && { seconds }),
   }
 }
 
@@ -30,7 +32,8 @@ export function alternatives(ctx: Context, kind: 'image' | 'video') {
 }
 
 function choiceFor(spec: ModelSpec, input: unknown): CanvasGenerationChoice {
-  const params: Record<string, string | number | boolean> = { ...spec.ui?.defaults }
+  const ui = modelParamsUi(spec)
+  const params: Record<string, string | number | boolean> = { ...ui.defaults }
   if (input !== undefined) {
     if (!input || typeof input !== 'object' || Array.isArray(input)) throw new ToolArgsError(['请提供模型参数对象。'])
     for (const [key, value] of Object.entries(input)) {
@@ -41,7 +44,7 @@ function choiceFor(spec: ModelSpec, input: unknown): CanvasGenerationChoice {
       params[key] = value
     }
   }
-  const seconds = supportedDurations(spec.ui)
+  const seconds = supportedDurations(ui)
   const duration = params.durationSeconds
   if (seconds.length && duration !== undefined && !seconds.includes(Number(duration))) {
     throw new ToolArgsError(['参考时长可选（秒）' + seconds.join('、')])

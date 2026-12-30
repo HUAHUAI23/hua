@@ -13,7 +13,7 @@ import {
   type NodeInit,
 } from '@hua/contracts'
 import { assetNames } from '@hua/story-assets/types'
-import { resolveCanvasGeneration, supportedDurations } from '@hua/generation'
+import { GenerationError, modelParamsUi, resolveCanvasGeneration, supportedDurations } from '@hua/generation'
 import type { CanvasGenerationDefaults } from '@hua/canvas'
 import { ModelKeySchema } from '@hua/contracts'
 import type { CanvasId, NodeId } from '@hua/ids'
@@ -85,7 +85,7 @@ const addNodeItemSpec = deriveMergedObjectSpecFromZod(NodeInitSchema, {
     prompt: '生图或生视频提示词。',
     model: '已登记的生图或生视频模型 key。',
     params: '模型参数对象，按已登记模型的规格校验。',
-    mediaSlots: '初始输入素材槽位（生图用 inputImages；生视频用 firstFrame、lastFrame、referenceImages/Videos/Audios）。新建时只能用 media_object，上游节点在新建后用 canvas_connect 接入。',
+    mediaSlots: '生图用 inputImages，视频用 firstFrame、lastFrame、referenceImages/Videos/Audios。仅传 media_object，上游用 canvas_connect。',
     media: '本地上传节点关联的媒体库对象信息。',
     documentId: '文档引用节点关联的文档 ID。',
   },
@@ -141,7 +141,7 @@ export function createCanvasAddNodesTool(
       userOverride: { type: 'boolean', description: '仅用户明确指定不同参数时传 true。' },
       nodes: {
         type: 'array', required: true,
-        description: '要新建的一个或多个节点（默认由 Host 自动分配 ID 与坐标）。',
+        description: '节点列表，自动排版。',
         items: addNodeItemSpec,
       },
     },
@@ -160,9 +160,13 @@ export function createCanvasAddNodesTool(
       for (const { node } of drafts) {
         if (!connections || (node.nodeType !== 'image_generation' && node.nodeType !== 'video_generation')) continue
         const kind = node.nodeType === 'image_generation' ? 'image' : 'video'
-        if (node.model && node.model === defaults?.[kind]?.model
-          && !connections.selector.candidates({ kind, model: node.model, source: connections.sourceFor(kind) }).length) {
-          throw new CanvasToolError('HUA_GEN_CONNECTION_MISSING', '默认模型没有可用连接，请用户恢复连接或重新选择。')
+        if (node.model && node.model === defaults?.[kind]?.model) {
+          try {
+            connections.resolveSource(kind, node.model)
+          } catch (error) {
+            if (!(error instanceof GenerationError) || error.code !== 'HUA_GEN_CONNECTION_MISSING') throw error
+            throw new CanvasToolError(error.code, '默认模型没有可用连接，请用户恢复连接或重新选择。')
+          }
         }
       }
       const origin = {
@@ -261,7 +265,7 @@ function parseAddNodeItem(
       node.params = resolved.params
     }
     if (kind === 'video') {
-      const seconds = supportedDurations(spec?.ui)
+      const seconds = supportedDurations(spec && modelParamsUi(spec))
       if (seconds.length) {
         const hint = '可选时长（秒）' + seconds.join('、')
         const duration = node.params?.durationSeconds

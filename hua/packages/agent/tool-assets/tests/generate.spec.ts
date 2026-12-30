@@ -74,6 +74,7 @@ async function setup() {
   await registration
   const { id } = ctx.canvas.create({ title: '渡口' })
   ctx.canvas.bindSession(id, agent.session.id)
+  ctx.canvas.apply(id, [{ op: 'set_generation_default', kind: 'image', choice: { model: openAIImageSpec.key, params: {} } }], { author: 'person', clientId: 'fixture' })
   const scope = { kind: 'canvas', id } as const
   styleProfiles.save(scope, { summary: '手绘', image: { prompt: '水墨', negativePrompt: '霓虹色' }, video: { prompt: '长镜头' } }, null)
   const approval = vi.spyOn(ctx.approval, 'request').mockResolvedValue('allowed-once')

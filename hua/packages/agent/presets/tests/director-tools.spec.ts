@@ -16,6 +16,7 @@ async function setup(options: Parameters<typeof host>[0] = {}) {
   const { id } = ctx.canvas.create({ title: '分镜' })
   ctx.canvas.bindSession(id, agent.session.id)
   const person = { author: 'person', clientId: 'director-test' } as const
+  ctx.canvas.apply(id, [{ op: 'set_generation_default', kind: 'image', choice: { model: openAIImageSpec.key, params: {} } }], person)
   const { created: { a, b } } = ctx.canvas.apply(id, ['a', 'b'].map(tempId => ({
     op: 'add_node', tempId, node: {
       nodeType: 'image_generation', title: tempId, prompt: '猫', model: openAIImageSpec.key,

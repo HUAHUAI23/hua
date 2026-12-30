@@ -246,6 +246,7 @@ KBL-1 已提供的 Host 方法中，`knowledge.updateLibrary`、`knowledge.delet
 | `read_workspace` | 工作区 | 是 | `read_workspace` | 本工作区已有内容的名称、是否不再询问，其他工作区的 ID 和名称 |
 | `keep_in_workspace` | 工作区 | 是 | `keep_in_workspace` | 记住用户同意在本工作区做多部片子 |
 | `create_workspace` | 工作区 | 是 | `create_workspace` | 新工作区的目录，传入用户消息时返回其中新对话的 ID |
+| `estimate_generation` | 画布 | 是 | `estimate_generation` | 生成前核对节点或组的画幅、数量与预计费用，不派发任务 |
 | `canvas_get_defaults` | 画布 | 是 | `canvas_get_defaults` | 读取当前画布图片或视频默认值、可用项与推荐项 |
 | `canvas_set_default` | 画布 | 是 | `canvas_set_default` | 按用户选择设置或清除单类生成默认值 |
 | `canvas_read` | 画布 | 是 | `read_canvas` | 画布摘要或详情，深度是同一读取的投影 |

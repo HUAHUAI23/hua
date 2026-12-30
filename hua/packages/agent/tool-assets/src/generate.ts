@@ -4,13 +4,13 @@ import { isDeepStrictEqual } from 'node:util'
 import type { Context } from '@deepseek-ai/cordis'
 import { HarnessError } from '@deepseek-ai/dsh-error'
 import { ToolArgsError, type ToolExecution } from '@deepseek-ai/dsh-tools'
-import { approvalTargets, defineHuaTool, huaToolText } from '@hua/agent-kit'
+import { chooseGenerationDefault, generationDetails, approvalTargets, defineHuaTool, huaToolText } from '@hua/agent-kit'
 import type {} from '@hua/connections'
 import type { TaskOrigin } from '@hua/contracts'
 import type {} from '@hua/flows'
 import { newSlotItemId } from '@hua/ids'
 import { taskApprovalDigest, type GenTask } from '@hua/gen-tasks'
-import { quoteStillValid, taskQuote, type CostEstimate } from '@hua/generation'
+import { resolveCanvasGeneration, quoteStillValid, taskQuote, type CostEstimate } from '@hua/generation'
 import type { AssetScope, ImageResultPolicy } from '@hua/story-assets'
 import type {} from '@hua/style-profiles'
 import { Big } from 'big.js'
@@ -26,6 +26,7 @@ interface Args {
   readonly refs: readonly string[]
   readonly request?: string
   readonly model?: string
+  readonly userOverride?: boolean
   readonly regenerate?: boolean
   readonly operation?: 'create' | 'edit' | 'regenerate'
   readonly resultPolicy?: ImageResultPolicy
@@ -40,13 +41,18 @@ function plan(ctx: Context, args: Args, exec: ToolExecution) {
   const style = ctx.styleProfiles.read(scope)?.image
   const source = ctx.connections.sourceFor('image')
   const edit = args.operation === 'edit'
+  const choice = ctx.canvas.read(canvasId).generationDefaults?.image
+  if (!choice) throw chooseGenerationDefault('image')
+  const requested = args.model ?? choice.model
+  if (requested !== choice.model && !args.userOverride) throw new ToolArgsError(['仅用户明确要求更换模型时传 userOverride。'])
   const model = ctx.generation.listModels({ kind: 'image' }).find(item =>
-    (args.model === undefined || item.key === args.model)
+    item.key === requested
     && (!edit || (item.capabilities.supportsReferenceImages && (item.capabilities.maxInputImages ?? 0) >= 1
       && item.capabilities.maxReferenceImages !== 0))
     && ctx.connections.selector.candidates({ kind: 'image', source, model: item.key }).length)
   if (!model && edit) throw new ToolArgsError(['修改原图需要支持参考图的生图模型和可用连接，请更换模型或检查连接。'])
-  if (!model) throw new ToolArgsError(['请先配置可用的生图模型和连接。'])
+  if (!model) throw new ToolArgsError(['默认生图模型不可用，请用户重新选择模型或恢复连接。'])
+  const { params, differences } = resolveCanvasGeneration(choice, model.key, {}, model.ui)
   const policy = args.resultPolicy ?? 'primary'
   const redraw = edit || args.operation === 'regenerate' || (args.operation === undefined && args.regenerate) || policy !== 'primary'
   const seen = new Set<string>()
@@ -79,16 +85,16 @@ function plan(ctx: Context, args: Args, exec: ToolExecution) {
     const prompt = [title, asset.description, style?.prompt, style?.negativePrompt && '避免：' + style.negativePrompt, args.request?.trim()]
       .filter(Boolean).join('\n')
     const media = edit && original ? [{ kind: 'image' as const, role: 'reference' as const, mediaObjectId: original.mediaId }] : []
-    const draft = { model: model.key, params: { prompt }, media }
+    const draft = { model: model.key, params: { ...params, prompt }, media }
     const validated = ctx.generation.validate(draft)
     if (edit && !isDeepStrictEqual(validated.media, media)) {
       throw new ToolArgsError(['所选模型无法使用原图修改，请更换支持参考图的模型。'])
     }
     const label = edit && original ? `修改 @${original.refKey} · ${title}` : title
-    return [{ ref, variant, title, label, draft, validated, request: imageRequest(asset, variant, style, policy) }]
+    return [{ ref, variant, title, label, params, draft, validated, request: imageRequest(asset, variant, style, policy) }]
   })
   if (!items.length) throw new ToolArgsError([skipped.join('；') || '请至少提供一个资产或状态引用。'])
-  return { sessionId, callId: exec.callId, canvasId, source, model: model.displayName, items, skipped }
+  return { sessionId, callId: exec.callId, canvasId, source, model: model.displayName, items, skipped, differences }
 }
 
 function changed() {
@@ -195,7 +201,7 @@ export function registerGeneration(ctx: Context) {
     parameters: {
       refs: { type: 'array', required: true, items: { type: 'string' }, description: '已选用的资产名称、资产引用或状态引用，每项一张。' },
       request: { type: 'string', description: '用户对这批图片的补充要求。' },
-      model: { type: 'string', description: '可选生图模型，默认使用画布首个有连接的生图模型。' },
+      model: { type: 'string' }, userOverride: { type: 'boolean' },
       operation: { type: 'string', enum: ['create', 'edit', 'regenerate'], description: '首次生成用 create，修改当前主图用 edit（需要支持参考图的模型），重做用 regenerate。' },
       resultPolicy,
       regenerate: { type: 'boolean', description: '明确重做时开启，默认替换主图并保留旧图。' },
@@ -219,8 +225,11 @@ export function registerGeneration(ctx: Context) {
         const targets = approvalTargets(ctx.canvas, ctx.canvas.read(approved.input.canvasId), [], items.map(item =>
           `${purposes[item.request.resultPolicy]} · ${item.label}`.slice(0, 200)))
         const nodes = targets.nodes.map((node, index) => {
-          const original = items[index]?.draft.media[0]
-          return original ? { ...node, thumbnail: { mediaId: original.mediaObjectId, video: false } } : node
+          const item = items[index]
+          if (!item) throw changed()
+          const original = item.draft.media[0]
+          return { ...node, settings: generationDetails(ctx.generation, item.validated),
+            ...(original && { thumbnail: { mediaId: original.mediaObjectId, video: false } }) }
         })
         return Promise.resolve({
           targets: { ...targets, nodes },
@@ -243,10 +252,10 @@ export function registerGeneration(ctx: Context) {
       if (!approved || !isDeepStrictEqual(approved.input, plan(ctx, args, exec))) throw changed()
       exec.signal.throwIfAborted()
       const { items, canvasId, sessionId, callId, skipped } = approved.input
-      const { created } = ctx.canvas.apply(canvasId, items.map(({ title, draft, variant }, index) => ({
+      const { created } = ctx.canvas.apply(canvasId, items.map(({ title, draft, params, variant }, index) => ({
         op: 'add_node', tempId: `image-${index}`,
         node: {
-          nodeType: 'image_generation', assetVariantId: variant.id, model: draft.model,
+          nodeType: 'image_generation', assetVariantId: variant.id, model: draft.model, params,
           title: title.slice(0, 200), prompt: draft.params.prompt,
           ...(draft.media.length && { mediaSlots: { inputImages: draft.media.map(({ mediaObjectId }, order) => ({
             id: newSlotItemId(), order, required: true, source: { type: 'media_object' as const, mediaObjectId },
@@ -277,7 +286,7 @@ export function registerGeneration(ctx: Context) {
         const current = ctx.genTasks.get(task.id) ?? task
         return { ...describe(ctx, current, item.ref), taskId: task.id, ...(jobId && { jobId }) }
       })
-      const summary = [...skipped, ...results.map(row =>
+      const summary = [...approved.input.differences, ...skipped, ...results.map(row =>
         `${row.ref}：${row.detail}，节点 ${row.nodeId}${'taskId' in row ? '，任务 ' + row.taskId : ''}`)].join('\n')
       return Promise.resolve({ summary, results })
     },
