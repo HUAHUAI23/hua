@@ -58,12 +58,13 @@ function appendOutput(ctx: Context, snapshot: CanvasSnapshot, runId: FlowRunId, 
  * Reject unsupported references before any upstream node can incur a charge.
  * @param snapshot - Canvas state used to plan the run.
  * @param nodeIds - Only members scheduled for this run.
+ * @param ctx - Host used for checking available relay connections.
  */
-export function validatePlanReferences(snapshot: CanvasSnapshot, nodeIds: readonly NodeId[]): void {
+export function validatePlanReferences(snapshot: CanvasSnapshot, nodeIds: readonly NodeId[], ctx: Context): void {
   const members = new Set(nodeIds)
   for (const { id, data } of snapshot.nodes) {
     if (members.has(id) && data.nodeType === 'video_generation' && data.model && data.mediaSlots.referenceVideos?.length) {
-      validateLocalReferenceVideo(data.model)
+      validateLocalReferenceVideo(data.model, ctx)
     }
   }
 }
@@ -103,7 +104,7 @@ export function resolveNodeQuoteInput(ctx: Context, snapshot: CanvasSnapshot, no
 function nodeInputs(ctx: Context, snapshot: CanvasSnapshot, nodeId: NodeId, pending?: ReadonlySet<NodeId>) {
   const data = snapshot.nodes.find(node => node.id === nodeId)?.data
   if (!data || !('mediaView' in data) || !data.model) throw new FlowError('HUA_FLOW_TARGET_INVALID')
-  if (data.mediaSlots.referenceVideos?.length) validateLocalReferenceVideo(data.model)
+  if (data.mediaSlots.referenceVideos?.length) validateLocalReferenceVideo(data.model, ctx)
   const kind = data.nodeType === 'image_generation' ? 'image' : 'video'
   const source = ctx.connections.resolveSource(kind, data.model)
   const draft = { model: data.model, params: { ...data.params, prompt: data.prompt } }
@@ -569,7 +570,7 @@ export function installFlows(ctx: Context, groupConcurrency: number, recoverOnSt
       }
       if (approval && !flow) throw new FlowError('HUA_FLOW_TARGET_INVALID')
       const plan = planGroup(snapshot, target.groupId, target.memberIds)
-      validatePlanReferences(snapshot, plan.map(member => member.nodeId))
+      validatePlanReferences(snapshot, plan.map(member => member.nodeId), ctx)
       const reservations = flow ? reserveFlowApproval(ctx, snapshot, plan, flow) : undefined
       const id = store.start(canvasId, origin, { groupId: target.groupId, plan }, reservations, plannedInputs(snapshot, plan))
       publish(id)

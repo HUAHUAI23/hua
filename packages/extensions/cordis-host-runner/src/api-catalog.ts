@@ -6674,6 +6674,14 @@ export const EVENT_API: readonly EventApiEntry[] = [
     parameters: [{ name: 'event', description: 'Safe operation usage attribution.' }],
   },
   {
+    name: 'hua/generation/can-relay-video',
+    mode: 'bail',
+    signature: '\'hua/generation/can-relay-video\'(model: GenerationTaskDraft[\'model\']): true | undefined',
+    summary: '是否有配置完成的参考视频中转，预检不会预留连接或上传文件。',
+    description: '是否有配置完成的参考视频中转，预检不会预留连接或上传文件。',
+    parameters: [{ name: 'model', description: '当前视频模型。' }],
+  },
+  {
     name: 'hua/generation/connection-health',
     mode: 'emit',
     signature: '\'hua/generation/connection-health\'(event: ConnectionHealthEvent): void',

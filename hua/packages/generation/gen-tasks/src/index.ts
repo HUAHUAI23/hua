@@ -5,10 +5,10 @@ import { Context } from '@deepseek-ai/cordis'
 import { HarnessError } from '@deepseek-ai/dsh-error'
 import type { JobHandle, JobHooks, JobId, JobOutcome, JobSpec } from '@deepseek-ai/dsh-jobs'
 import type { SessionId } from '@deepseek-ai/dsh-session'
-import type { CostEstimate, GenerationTaskDraft, ValidatedGeneration, ConnectionRoute } from '@hua/generation'
+import type { CostEstimate, GenerationTaskDraft, GenerationService, ValidatedGeneration, ConnectionRoute } from '@hua/generation'
 import { GenerationTaskDraftSchema, GenerationError, InputMediaError, RetryableSubmissionRejection, HUA_GEN_ERROR_CODES, quoteExpired, quoteStillValid } from '@hua/generation'
 import type { GenerationRouteResolver } from '@hua/generation-route'
-import { ReviewError, type PreparedReview, type TaskMediaReview } from '@hua/media-review'
+import { ReviewError, type PreparedReview, type TaskMediaReview, type VideoRelay } from '@hua/media-review'
 import { ConnectionRecordSchema, endpointIssue, type ConnectionRecord } from '@hua/connections'
 
 import { type ConnectionId, type GenTaskId, newGenTaskId, uuidv7 } from '@hua/ids'
@@ -153,10 +153,11 @@ export interface TaskCaller extends ModelCaller {
 /** Services owned by the Host composition that TSK consumes. */
 export interface GenTaskDependencies {
   readonly database: HuaDb
-  readonly validate: (draft: GenerationTaskDraft) => ValidatedGeneration
+  readonly validate: GenerationService['validate']
   readonly estimate: (task: ValidatedGeneration) => CostEstimate
   readonly quoteCloud: (task: ValidatedGeneration, signal: AbortSignal) => Promise<CostEstimate>
   readonly mediaReview?: TaskMediaReview | undefined
+  readonly waitForMediaReview?: (signal: AbortSignal) => Promise<void>
   readonly candidates?: (request: { kind: ValidatedGeneration['kind']; model: string; source: ConnectionSource }) => readonly ConnectionRecord[]
   readonly selectConnection: (request: {
     kind: ValidatedGeneration['kind']; model: string; source: ConnectionSource
@@ -261,7 +262,7 @@ export const Config = Schema.object({
   globalConcurrency: Schema.natural().min(1).max(Number.MAX_SAFE_INTEGER).default(4),
   /** Concurrent poll requests on one bound connection. */
   perConnectionConcurrency: Schema.natural().min(1).max(Number.MAX_SAFE_INTEGER).default(2),
-  /** 真人视频从排队到备案就绪并认领提交的期限。 */
+  /** 真人备案准备和参考视频中转各自的时限。 */
   preparationDeadlineMs: delayMs.default(1_800_000),
   defaultDeadlineMs: delayMs.default(900_000),
   downloadRetryLimit: Schema.natural().max(Number.MAX_SAFE_INTEGER).default(3),
@@ -316,15 +317,22 @@ class PollSlots {
 
 type ReviewDraft = GenerationTaskDraft | ReturnType<typeof GenerationTaskDraftSchema.parse>
 
+function needsVideoRelay(task: GenTask, validated: ValidatedGeneration) {
+  return process.env.HUA_MODEL_MODE === 'real' && task.source === 'byok' && validated.kind === 'video'
+    && validated.media.some(input => input.kind === 'video')
+}
+
 interface Attempt {
   readonly token: string
+  readonly videos?: Pick<VideoRelay, 'current'> & { put(id: MediaObjectId, signal: AbortSignal): Promise<string> }
+  readonly cleanupVideos?: () => void
   /** 未发送就退回队列时恢复原期限。 */
   readonly queuedDeadlineAt: number
   readonly connection: ConnectionRecord
   readonly selection?: ConnectionRecord
   readonly validated: ValidatedGeneration
   readonly controller: AbortController
-  readonly deadline: ReturnType<typeof setTimeout>
+  deadline: ReturnType<typeof setTimeout>
   submission: 'unsent' | 'sent' | 'recovering'
   cancellation?: Promise<void>
   cancelAfterPollAt?: number
@@ -999,7 +1007,7 @@ export class GenTasksService implements GenTasks {
     let connection: ConnectionRecord
     try {
       if (typeof token !== 'string' || !token) throw new GenTaskError('HUA_TASK_INVALID_INPUT')
-      validated = this.dependencies.validate(task.draft)
+      validated = this.dependencies.validate(task.draft, 'recovery')
       connection = this.#boundConnection(task, validated)
     } catch (error) {
       if (task.deadlineAt > this.#now() && this.#waitForVendor(task, error)) return
@@ -1077,23 +1085,13 @@ export class GenTasksService implements GenTasks {
     })
   }
 
-  async #prepareReview(task: GenTask, validated: ValidatedGeneration): Promise<PreparedReview | undefined> {
+  async #prepare<T>(task: GenTask, run: (signal: AbortSignal) => Promise<T>): Promise<T | undefined> {
     const { id } = task
     const controller = new AbortController()
     const deadline = this.#deadline(task)
     this.#preparing.set(id, { controller, deadline })
     try {
-      const { mediaReview, mediaStore, candidates } = this.dependencies
-      const canvas = this.dependencies.canvas?.()
-      if (task.source !== 'byok' || !mediaReview || !canvas
-        || validated.media.some(item => !canReadInput(canvas, mediaStore, task, validated.kind, item))
-        || task.draft.media?.some(item => item.kind === 'image' && !validated.media.some(input =>
-          input.kind === 'image' && input.mediaObjectId === item.mediaObjectId))) throw new ReviewError('rejected')
-      const request = { model: validated.model, kind: validated.kind, source: task.source }
-      const review = await mediaReview.prepare({
-        taskId: id, model: validated.model, media: validated.media, signal: controller.signal,
-        candidates: () => candidates?.(request) ?? this.dependencies.listConnections(validated.kind),
-      })
+      const review = await run(controller.signal)
       if (controller.signal.aborted || this.#cancelIfBlocked(task)) return
       if (this.#now() >= task.deadlineAt) {
         this.#expire(id)
@@ -1102,6 +1100,10 @@ export class GenTasksService implements GenTasks {
       return review
     } catch (error) {
       if (controller.signal.aborted || this.#cancelIfBlocked(task)) return
+      if (error instanceof ReviewError && error.failure === 'upload_timeout') {
+        this.#transition(task, 'failed', { errorCode: error.code })
+        return
+      }
       this.#transition(task, 'failed', {
         errorCode: 'HUA_TASK_MEDIA_REVIEW_FAILED',
         errorDetail: error instanceof ReviewError ? error.code : '素材备案未完成，请检查设置和素材权限。',
@@ -1111,6 +1113,31 @@ export class GenTasksService implements GenTasks {
       clearTimeout(deadline)
       if (this.#preparing.get(id)?.controller === controller) this.#preparing.delete(id)
     }
+  }
+
+  async #prepareReview(task: GenTask, validated: ValidatedGeneration, signal: AbortSignal): Promise<PreparedReview> {
+    const { mediaReview, mediaStore, candidates } = this.dependencies
+    const canvas = this.dependencies.canvas?.()
+    if (task.source !== 'byok' || !mediaReview || !canvas
+      || validated.media.some(item => !canReadInput(canvas, mediaStore, task, validated.kind, item))
+      || task.draft.media?.some(item => item.kind === 'image' && !validated.media.some(input =>
+        input.kind === 'image' && input.mediaObjectId === item.mediaObjectId))) throw new ReviewError('rejected')
+    const request = { model: validated.model, kind: validated.kind, source: task.source }
+    return mediaReview.prepare({
+      taskId: task.id, model: validated.model, media: validated.media, signal,
+      candidates: () => candidates?.(request) ?? this.dependencies.listConnections(validated.kind),
+    })
+  }
+
+  async #waitForRelay(task: GenTask, signal: AbortSignal) {
+    if (!this.dependencies.mediaReview) await this.dependencies.waitForMediaReview?.(signal)
+    signal.throwIfAborted()
+    const { mediaReview, candidates, listConnections } = this.dependencies
+    await mediaReview?.waitForVideoRelay({
+      model: task.model, signal,
+      candidates: () => candidates?.({ kind: 'video', model: task.model, source: task.source }) ?? listConnections('video'),
+    })
+    return true
   }
 
   #stillQueued(task: GenTask): boolean {
@@ -1131,16 +1158,22 @@ export class GenTasksService implements GenTasks {
       this.#transition(task, 'failed', { errorCode: 'HUA_TASK_DEADLINE_EXCEEDED' })
       return
     }
+    if (recovering && process.env.HUA_MODEL_MODE === 'real' && task.source === 'byok'
+      && task.draft.media?.some(item => item.kind === 'video')) {
+      if (!await this.#prepare(task, signal => this.#waitForRelay(task, signal)) || !this.#stillQueued(task)) return
+    }
     let validated: ValidatedGeneration
     let connection: ConnectionRecord
     let review: PreparedReview | undefined
-    const permitted = () => review ? {
-      allowedConnectionIds: this.dependencies.listConnections(validated.kind).filter(review.allows).map(item => item.id),
+    const allows = (item: ConnectionRecord) => (!review || review.allows(item))
+      && (!needsVideoRelay(task, validated) || !!this.dependencies.mediaReview?.videoRelay(item, validated.model))
+    const permitted = () => review || needsVideoRelay(task, validated) ? {
+      allowedConnectionIds: this.dependencies.listConnections(validated.kind).filter(allows).map(item => item.id),
     } : {}
     try {
       validated = this.dependencies.validate(task.draft)
       if (this.#needsReview(task.draft, validated)) {
-        review = await this.#prepareReview(task, validated)
+        review = await this.#prepare(task, signal => this.#prepareReview(task, validated, signal))
         if (!review || !this.#stillQueued(task)) return
         if (review.signal.aborted) {
           this.#schedule(task)
@@ -1150,7 +1183,7 @@ export class GenTasksService implements GenTasks {
       connection = task.source === 'cloud' || (!review && recovering && task.connectionId !== undefined)
         ? this.#boundConnection(task, validated)
         : this.dependencies.selectConnection({ kind: validated.kind, model: validated.model, source: task.source, ...permitted() })
-      if (connection.source !== task.source || (review && !review.allows(connection))) {
+      if (connection.source !== task.source || !allows(connection)) {
         this.dependencies.releaseConnection(connection)
         throw new GenTaskError('HUA_TASK_ROUTE_UNAVAILABLE')
       }
@@ -1169,8 +1202,10 @@ export class GenTasksService implements GenTasks {
         CASE WHEN retry_approval_json IS NULL THEN approval_digest ELSE json_extract(retry_approval_json,'$.digest') END AS approval_digest
         FROM gen_tasks WHERE id=? AND status_version=?`, [id, task.statusVersion])
       if (current?.status !== 'queued') return false
-      if (review && now >= task.deadlineAt) return 'expired'
-      const deadlineAt = review ? now + this.#config.defaultDeadlineMs : task.deadlineAt
+      if (now >= task.deadlineAt) return 'expired'
+      let deadlineAt = task.deadlineAt
+      if (needsVideoRelay(task, validated)) deadlineAt = now + this.#config.preparationDeadlineMs
+      else if (review) deadlineAt = now + this.#config.defaultDeadlineMs
       const attempt = Number(current.attempt) + 1
       const result = db.run(`UPDATE gen_tasks SET status='submitting',status_version=status_version+1,attempt=?,
         submission_token=?,connection_id=?,cloud_inputs_json=NULL,deadline_at=?,updated_at=? WHERE id=? AND status='queued' AND status_version=?`,
@@ -1185,6 +1220,7 @@ export class GenTasksService implements GenTasks {
       return
     }
     let submitting = this.requireTask(id)
+    const preparationDeadlineAt = submitting.deadlineAt
     let attempt = this.#activate(submitting, submissionToken, connection, validated, task, task.source === 'byok' ? connection : undefined)
     this.#notify(submitting, 'queued')
     const excluded = new Set<string>()
@@ -1208,7 +1244,7 @@ export class GenTasksService implements GenTasks {
           return
         }
         const resolveMedia = (review || process.env.HUA_MODEL_MODE === 'real') && route.source === 'byok' && validated.media.length
-          ? await prepareMedia(this.dependencies.mediaStore, this.dependencies.canvas?.(), task, validated, signal, review?.references)
+          ? await prepareMedia(this.dependencies.mediaStore, this.dependencies.canvas?.(), task, validated, signal, review?.references, attempt.videos)
           : undefined
         signal.throwIfAborted()
         if (this.#cancelIfBlocked(submitting, attempt.selection)) return
@@ -1220,7 +1256,7 @@ export class GenTasksService implements GenTasks {
         }
         const checkSubmission = () => {
           signal.throwIfAborted()
-          if (review && !review.allows(attempt.connection)) {
+          if ((review && !review.allows(attempt.connection)) || (attempt.videos && !attempt.videos.current())) {
             attempt.submission = 'unsent'
             throw new InputMediaError('备案配置已变化，请检查连接后重新生成。')
           }
@@ -1233,7 +1269,12 @@ export class GenTasksService implements GenTasks {
           checkSubmission()
           attempt.submission = 'sent'
         }
-        if (review) checkSubmission()
+        if (review || attempt.videos) checkSubmission()
+        if (attempt.videos) {
+          const ready = this.#finishVideoUpload(submitting, attempt)
+          if (!ready) return
+          submitting = ready
+        }
         if (route.source === 'cloud' && !cloudInputs) beforeStart()
         startedAt = this.#now()
         try {
@@ -1272,9 +1313,9 @@ export class GenTasksService implements GenTasks {
           this.#schedule(queued)
           return
         }
-        if (attempt.submission === 'unsent' && error instanceof InputMediaError) {
+        if (attempt.submission === 'unsent' && (error instanceof InputMediaError || error instanceof ReviewError)) {
           if (attempt.selection) this.dependencies.releaseConnection(attempt.selection)
-          this.#transition(submitting, 'failed', { errorCode: error.code, errorDetail: error.message })
+          this.#transition(submitting, 'failed', { errorCode: error.code, ...(error instanceof InputMediaError && { errorDetail: error.message }) })
           return
         }
         const rejected = isSubmissionRejection(error)
@@ -1293,7 +1334,7 @@ export class GenTasksService implements GenTasks {
           try {
             next = this.dependencies.selectConnection({ kind: validated.kind, model: validated.model, source: task.source,
               ...permitted(), excludedConnectionIds: [...excluded] as ConnectionRecord['id'][] })
-            if (next.source !== task.source || next.kind !== validated.kind || excluded.has(String(next.id)) || (review && !review.allows(next))) {
+            if (next.source !== task.source || next.kind !== validated.kind || excluded.has(String(next.id)) || !allows(next)) {
               this.dependencies.releaseConnection(next)
               this.#transition(submitting, 'failed', { ...rejection, errorCode: 'HUA_TASK_ROUTE_UNAVAILABLE' })
               return
@@ -1306,14 +1347,15 @@ export class GenTasksService implements GenTasks {
             })
             return
           }
-          if (this.#now() >= submitting.deadlineAt) {
+          if (this.#now() >= Math.min(submitting.deadlineAt, preparationDeadlineAt)) {
             this.dependencies.releaseConnection(next)
             this.#transition(submitting, 'failed', { errorCode: 'HUA_TASK_DEADLINE_EXCEEDED' })
             return
           }
           try {
-            const switched = this.#recordSubmissionSwitch(submitting, next, error)
+            const switched = this.#recordSubmissionSwitch(submitting, next, error, preparationDeadlineAt)
             attempt.controller.abort()
+            attempt.cleanupVideos?.()
             clearTimeout(attempt.deadline)
             submitting = switched.task
             attempt = this.#activate(switched.task, switched.token, next, validated, task, next)
@@ -1382,15 +1424,49 @@ export class GenTasksService implements GenTasks {
     }
   }
 
-  #recordSubmissionSwitch(task: GenTask, connection: ConnectionRecord, error: unknown): { task: GenTask; token: string } {
+  // 换线重传共用认领时的中转期限。只有本次提交仍持有令牌时才开始生成计时。
+  #finishVideoUpload(task: GenTask, attempt: Attempt): GenTask | undefined {
+    let deadlineAt: number | 'superseded' | undefined
+    try {
+      deadlineAt = this.dependencies.database.transaction(db => {
+        const now = this.#now()
+        if (now >= task.deadlineAt) return
+        const deadline = now + this.#config.defaultDeadlineMs
+        const result = db.run(`UPDATE gen_tasks SET deadline_at=?,updated_at=?
+          WHERE id=? AND status='submitting' AND status_version=? AND submission_token=?`,
+        [deadline, now, task.id, task.statusVersion, attempt.token])
+        if (Number(result.changes) !== 1) return 'superseded'
+        return deadline
+      })
+    } catch (error) {
+      if (attempt.selection) this.dependencies.releaseConnection(attempt.selection)
+      this.#transition(task, 'failed', { errorCode: 'HUA_TASK_PERSISTENCE_FAILED', errorDetail: safeError(error) })
+      return
+    }
+    if (deadlineAt === 'superseded') {
+      if (attempt.selection) this.dependencies.releaseConnection(attempt.selection)
+      this.#stop(task.id, true)
+      return
+    }
+    if (deadlineAt === undefined) {
+      this.#expire(task.id)
+      return
+    }
+    const ready = { ...task, deadlineAt }
+    clearTimeout(attempt.deadline)
+    attempt.deadline = this.#deadline(ready)
+    return ready
+  }
+
+  #recordSubmissionSwitch(task: GenTask, connection: ConnectionRecord, error: unknown, deadlineAt: number): { task: GenTask; token: string } {
     const token = this.#token(task.source)
     const now = this.#now()
     this.dependencies.database.transaction(db => {
       db.run(`UPDATE gen_task_attempts SET state='failed',settled_at=?,error_code=? WHERE task_id=? AND attempt=? AND state='submitting'`,
         [now, error instanceof GenerationError ? error.code : 'HUA_GEN_CONNECTION_MISSING', task.id, task.attempt])
       const changed = db.run(`UPDATE gen_tasks SET connection_id=?,submission_token=?,attempt=attempt+1,
-        status_version=status_version+1,updated_at=? WHERE id=? AND status='submitting' AND attempt=? AND status_version=?`,
-      [connection.id, token, now, task.id, task.attempt, task.statusVersion])
+        status_version=status_version+1,deadline_at=?,updated_at=? WHERE id=? AND status='submitting' AND attempt=? AND status_version=?`,
+      [connection.id, token, deadlineAt, now, task.id, task.attempt, task.statusVersion])
       if (Number(changed.changes) !== 1) throw new GenTaskError('HUA_TASK_STATE_CONFLICT')
       recordSubmission(db, task.id, now, connection)
     })
@@ -1405,7 +1481,35 @@ export class GenTasksService implements GenTasks {
 
   #activate(task: GenTask, token: string, connection: ConnectionRecord, validated: ValidatedGeneration, queued: GenTask | 'recovering', selection?: ConnectionRecord): Attempt {
     const { id } = task
+    const useRelay = needsVideoRelay(task, validated)
+    const resolveRelay = () => this.dependencies.mediaReview?.videoRelay(connection, validated.model)
+    const relay = useRelay && queued !== 'recovering' ? resolveRelay() : undefined
+    // 同次尝试的重复输入共用一份原件，换连接时使用新 token，重启后可从原 token 清理。
+    const key = (mediaId: MediaObjectId) => 'video-' + createHash('sha256').update(JSON.stringify([id, token, mediaId])).digest('hex')
+    const keys = new Set<string>()
+    if (useRelay && queued === 'recovering') {
+      for (const item of validated.media) if (item.kind === 'video') keys.add(key(item.mediaObjectId))
+    }
+    const videos = relay && {
+      current: () => relay.current(),
+      async put(mediaId: MediaObjectId, signal: AbortSignal) {
+        const objectKey = key(mediaId)
+        keys.add(objectKey)
+        return relay.put(objectKey, mediaId, signal)
+      },
+    }
+    const cleanupVideos = () => {
+      // 重启后只在清理时访问中转。插件缺失或配置不可读都不能阻断对账。
+      const remove = async (objectKey: string) => (relay ?? resolveRelay())?.remove(objectKey)
+      for (const objectKey of keys) {
+        void remove(objectKey).catch(() => {
+          process.emitWarning('参考视频中转清理失败，请检查存储的自动清理规则。', { code: 'HUA_VIDEO_RELAY_CLEANUP' })
+        })
+      }
+    }
     const attempt: Attempt = {
+      ...(videos && { videos }),
+      ...(useRelay && { cleanupVideos }),
       token, connection: { ...connection }, ...(selection && { selection }), validated,
       controller: new AbortController(), submission: queued === 'recovering' ? 'recovering' : 'unsent',
       queuedDeadlineAt: queued === 'recovering' ? task.deadlineAt : queued.deadlineAt,
@@ -1678,7 +1782,7 @@ export class GenTasksService implements GenTasks {
     })
   }
 
-  #stop(id: GenTaskId): void {
+  #stop(id: GenTaskId, retainVideos = false): void {
     const preparing = this.#preparing.get(id)
     if (preparing) {
       this.#preparing.delete(id)
@@ -1697,6 +1801,7 @@ export class GenTasksService implements GenTasks {
     this.#active.delete(id)
     clearTimeout(attempt.deadline)
     attempt.controller.abort()
+    if (!retainVideos && !this.#disposed) attempt.cleanupVideos?.()
   }
 
   async #download(id: GenTaskId, liveOutputs?: readonly ProviderOutput[]): Promise<void> {
@@ -1788,7 +1893,7 @@ export class GenTasksService implements GenTasks {
     for (let retry = 0; ; retry++) {
       let retryAfterMs: number | undefined
       try {
-        const validated = this.dependencies.validate(task.draft)
+        const validated = this.dependencies.validate(task.draft, 'recovery')
         const token = this.dependencies.database.read(db => db.get('SELECT submission_token FROM gen_tasks WHERE id=?', [task.id])?.submission_token)
         const attempt = { controller, validated, connection: this.#boundConnection(task, validated), token: text(token), submission: 'recovering' as const }
         const route = await this.#route(task.id, attempt)
@@ -1969,7 +2074,7 @@ export class GenTasksService implements GenTasks {
     const { id, status } = task
     this.dependencies.database.transaction(db => { this.#writeTransition(db, task, to, fields) })
     this.#paused.delete(id)
-    if (to !== 'running') this.#stop(id)
+    if (to !== 'running') this.#stop(id, to === 'unknown')
     if (isSettled(to)) this.#modelDisplay.delete(id)
     const updated = this.requireTask(id)
     this.#notify(updated, status)
@@ -2078,11 +2183,24 @@ export function apply(ctx: Context, config: Config): void {
   ctx.provide('localTasks', localTasks)
   const service = new GenTasksService({
     database: ctx.huaDb, config,
-    validate: draft => ctx.generation.validate(draft),
+    validate: (draft, phase) => ctx.generation.validate(draft, phase),
     modelKind: key => ctx.generation.listModels().find(model => model.key === key)?.kind,
     estimate: task => ctx.generation.estimate(task),
     quoteCloud: (task, signal) => ctx.generation.quote(task, 'cloud', signal),
     get mediaReview() { return ctx.get('mediaReview') },
+    async waitForMediaReview(signal) {
+      const ready = Promise.withResolvers<void>()
+      const fiber = ctx.inject(['mediaReview'], () => { ready.resolve() })
+      const stop = () => { ready.resolve() }
+      signal.addEventListener('abort', stop, { once: true })
+      try {
+        signal.throwIfAborted()
+        await ready.promise
+      } finally {
+        signal.removeEventListener('abort', stop)
+        await fiber.dispose()
+      }
+    },
     candidates: request => ctx.connections.selector.candidates(request),
     selectConnection: request => ctx.connections.select(request),
     reportConnectionSuccess: selection => { ctx.connections.selector.reportSuccess(selection) },

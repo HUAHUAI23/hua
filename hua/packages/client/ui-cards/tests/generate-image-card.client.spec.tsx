@@ -346,6 +346,14 @@ describe('GenerateImageCard', () => {
     expect(results.attachImage).toHaveBeenCalledTimes(2)
   })
 
+  it.each(['en', 'zh'] as const)('shows a media upload timeout in %s', async language => {
+    const { props, taskId, emitSnapshot } = fixture(language)
+    const view = render(<Card {...props as ComponentProps<typeof Card>} />)
+    await act(async () => {})
+    act(() => { emitSnapshot({ taskId, source: 'byok', status: 'failed', statusVersion: 3, media: [], errorCode: 'HUA_MEDIA_REVIEW_UPLOAD_TIMEOUT' }) })
+    expect(view.getByRole('alert').textContent).toBe(language === 'en' ? en.mediaUploadTimeout : zh.mediaUploadTimeout)
+  })
+
   it('offers local tracking controls for accepted tasks and ignores a late pause after resuming', async () => {
     const { props, actions, taskId, emitSnapshot } = fixture('zh')
     Object.assign(actions, { cancelTask: vi.fn() })

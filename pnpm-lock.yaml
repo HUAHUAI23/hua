@@ -1590,6 +1590,9 @@ importers:
       '@hua/media-review':
         specifier: workspace:~
         version: link:../../packages/generation/media-review
+      '@hua/media-review-volcengine':
+        specifier: workspace:~
+        version: link:../../packages/generation/media-review-volcengine
       '@hua/media-store':
         specifier: workspace:^
         version: link:../../packages/media/media-store
@@ -5458,6 +5461,31 @@ importers:
       '@deepseek-ai/cordis':
         specifier: workspace:~
         version: link:../../../../vendor/cordis
+
+  hua/packages/generation/media-review-volcengine:
+    dependencies:
+      '@hua/media-review':
+        specifier: workspace:~
+        version: link:../media-review
+      '@hua/provider-callers':
+        specifier: workspace:~
+        version: link:../../provider-callers/provider-callers
+      aws4fetch:
+        specifier: 1.0.20
+        version: 1.0.20
+      fast-xml-parser:
+        specifier: 5.11.1
+        version: 5.11.1
+      zod:
+        specifier: 4.6.6
+        version: 4.6.6
+    devDependencies:
+      '@deepseek-ai/cordis':
+        specifier: workspace:~
+        version: link:../../../../vendor/cordis
+      '@hua/ids':
+        specifier: workspace:~
+        version: link:../../foundation/ids
 
   hua/packages/generation/usage:
     dependencies:

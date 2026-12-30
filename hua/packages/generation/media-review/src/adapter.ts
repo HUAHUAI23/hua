@@ -6,13 +6,14 @@ import type { MediaObject, OpenedMedia } from '@hua/media-store'
 import type { HttpTransport } from '@hua/provider-callers'
 import { z } from 'zod'
 
-const failures = z.enum(['auth_failed', 'permission_denied', 'space_unavailable', 'rejected', 'source_unreachable', 'transient'])
+const failures = z.enum(['auth_failed', 'permission_denied', 'space_unavailable', 'rejected', 'source_unreachable', 'upload_timeout', 'transient'])
 export type ReviewFailure = z.infer<typeof failures>
 
 /** 插件只返回错误类别。限流表示请求被明确拒收，不占上传次数。 */
 export class ReviewError extends HarnessError {
   constructor(readonly failure: ReviewFailure, readonly throttled = false) {
-    super('素材备案未完成，请检查备案配置或素材后重试。', 'HUA_MEDIA_REVIEW_' + failure.toUpperCase())
+    super(failure === 'upload_timeout' ? '素材上传超时，请检查网络或减小文件后重试。' : '素材备案未完成，请检查备案配置或素材后重试。',
+      'HUA_MEDIA_REVIEW_' + failure.toUpperCase())
     this.name = 'ReviewError'
   }
 }
@@ -83,6 +84,13 @@ export type ReviewAdapter = z.input<typeof metadata> & {
   readonly find: (context: ReviewOperation, name: string) => Promise<string | undefined>
   readonly inspect: (context: ReviewOperation, remoteId: string) => Promise<Inspection>
   readonly remove?: (context: ReviewOperation, remoteId: string) => Promise<void>
+}
+
+/** 只接收随同注册的适配器的设置。key 由 Host 分配，重启后可据此清理，不持久化签名地址。 */
+export interface MediaRelay {
+  readonly setup: (context: ReviewContext) => Promise<void>
+  readonly put: (context: ReviewOperation, key: string, file: OpenedMedia) => Promise<string>
+  readonly remove: (context: ReviewOperation, key: string) => Promise<void>
 }
 
 /** 中转实现拥有临时对象，上传请求结束后撤销临时地址。 */

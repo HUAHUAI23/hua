@@ -162,6 +162,12 @@ describe('task-queue-model pure helpers', () => {
     expect(view.container.textContent).not.toContain('private')
   })
 
+  it.each(['en', 'zh'] as const)('shows a media upload timeout in %s', async language => {
+    const mock = createMockActions([makeItem({ status: 'failed', errorCode: 'HUA_MEDIA_REVIEW_UPLOAD_TIMEOUT' })])
+    const view = render(<TaskBar actions={mock.actions} t={createLocale(language)} initialExpanded />)
+    expect(await view.findByText(language === 'en' ? en.mediaUploadTimeout : zh.mediaUploadTimeout)).toBeTruthy()
+  })
+
   it('resolves explicit vs indeterminate stage progress and maps error codes', () => {
     expect(resolveTaskProgress(makeItem({ status: 'running', progress: 72 }))).toEqual({
       value: 72,

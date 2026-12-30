@@ -661,7 +661,7 @@ export class CanvasImages extends TypertRemoteService {
     if (plan.order.length === 0) {
       throw new FlowError('HUA_FLOW_TARGET_INVALID')
     }
-    validatePlanReferences(snapshot, plan.order)
+    validatePlanReferences(snapshot, plan.order, this.ctx)
     const startNode = snapshot.nodes.find(item => item.id === nodeId)
     if (startNode && (startNode.data.nodeType === 'video_generation' || startNode.data.nodeType === 'image_generation')) {
       if (!startNode.data.model) {

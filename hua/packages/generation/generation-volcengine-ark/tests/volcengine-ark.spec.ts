@@ -279,6 +279,26 @@ describe('@hua/generation-volcengine-ark offline mock replay', () => {
 })
 
 describe('@hua/generation-volcengine-ark Host BYOK integration (HUA_MODEL_MODE=real)', () => {
+  it('sends a relayed reference video to Seedance and rechecks availability before submission', async () => {
+    const { ctx, service, selector, routeResolver, fetchMock } = await bootHost('real')
+    const stop = ctx.on('hua/generation/can-relay-video', model => model === SEEDANCE_20_KEY ? true : undefined)
+    const media = [{ kind: 'video', role: 'reference', mediaObjectId: newMediaObjectId() }] as const
+    const validated = service.validate({ model: SEEDANCE_20_KEY, params: { prompt: '海浪' }, media })
+    const selected = selector.select({ kind: 'video', model: validated.model, source: 'byok' })
+    const route = await routeResolver.resolve(selected, newGenTaskId(), 'reference', new AbortController().signal)
+    const url = 'https://private.invalid/video?signature=temporary'
+    const options = { ...route, resolveMedia: () => url }
+    fetchMock.mockResolvedValueOnce(Response.json({ id: 'cgt-video' }))
+    await expect(service.submit(validated, options)).resolves.toMatchObject({ providerTaskId: 'cgt-video' })
+    const request = new Request(...fetchMock.mock.calls[0]!)
+    expect(await request.json()).toMatchObject({
+      content: [{ type: 'text' }, { type: 'video_url', role: 'reference_video', video_url: { url } }],
+    })
+    stop()
+    expect(() => service.submit(validated, options)).toThrow(/公网 HTTPS/)
+    expect(fetchMock).toHaveBeenCalledOnce()
+  })
+
   it('validates, estimates, routes BYOK, and submits a Seedream image generation over HTTPS', async () => {
     const { service, selector, routeResolver, resolveCredential, fetchMock } = await bootHost('real')
 

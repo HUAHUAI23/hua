@@ -9,47 +9,103 @@ const delay = z.int().min(1).max(2_147_483_647)
 /** Host 调度参数，时间单位为毫秒。 */
 export const Config = z.strictObject({
   pollMs: delay.default(5000), retryMs: delay.default(60_000), throttleMs: delay.default(15_000),
-  requestTimeoutMs: delay.default(60_000), cleanupMs: delay.default(30_000), maxAttempts: z.int().positive().default(5),
+  requestTimeoutMs: delay.default(60_000), uploadTimeoutMs: delay.default(600_000),
+  cleanupMs: delay.default(30_000), maxAttempts: z.int().positive().default(5),
 }).prefault({})
 export type Config = z.input<typeof Config>
 
-function publicUrl(value: string) {
+/** @param value 中转返回的临时地址。@returns 可提交给厂商的 HTTPS 地址。 */
+export function publicUrl(value: string) {
   const parsed = URL.parse(value)
   if (!parsed || parsed.protocol !== 'https:' || parsed.username || parsed.password) throw new ReviewError('source_unreachable')
   return value
 }
 
+function warnRelay() {
+  process.emitWarning('素材中转副本未清理，请检查中转存储的自动清理规则。', { code: 'HUA_MEDIA_REVIEW_RELAY' })
+}
+
+export type Upload = <T>(run: () => Promise<T>) => Promise<T>
+
 export class Scheduler {
-  readonly #pending = new Map<string, Promise<void>>()
+  readonly #pending = new Map<string, { work: Promise<void>; controller: AbortController; users: number }>()
   readonly #cooldown = new Map<string, number>()
   relay: ReviewRelay | undefined
 
   constructor(readonly bindings: Bindings, readonly records: Records, readonly config: z.output<typeof Config>) {}
 
-  #once(id: string, run: () => Promise<void>) {
-    const pending = this.#pending.get(id)
-    if (pending) return pending
-    const work = run().finally(() => { this.#pending.delete(id) })
-    this.#pending.set(id, work)
-    return work
+  async #once(id: string, run: (signal: AbortSignal) => Promise<void>, waiter?: AbortSignal) {
+    waiter?.throwIfAborted()
+    let pending = this.#pending.get(id)
+    if (!pending) {
+      const controller = new AbortController()
+      const work = run(controller.signal).finally(() => { this.#pending.delete(id) })
+      pending = { work, controller, users: 0 }
+      this.#pending.set(id, pending)
+    }
+    const { work, controller } = pending
+    if (!waiter) return work
+    pending.users++
+    const release = () => {
+      if (--pending.users === 0 && waiter.aborted) controller.abort()
+    }
+    waiter.addEventListener('abort', release, { once: true })
+    try {
+      await untilAbort(waiter, () => work)
+    } finally {
+      waiter.removeEventListener('abort', release)
+      if (!waiter.aborted) release()
+    }
+  }
+
+  // 凭据和传输层持有同一个信号。上传期间切换计时，后续备案请求重新计时。
+  async timed<T>(parent: AbortSignal, run: (signal: AbortSignal, upload: Upload) => Promise<T>): Promise<T> {
+    const timeout = new AbortController()
+    const signal = AbortSignal.any([parent, timeout.signal])
+    const requestTimer = () => setTimeout(() => { timeout.abort() }, this.config.requestTimeoutMs)
+    let timer = requestTimer()
+    const upload: Upload = async send => {
+      signal.throwIfAborted()
+      clearTimeout(timer)
+      timer = setTimeout(() => { timeout.abort(new ReviewError('upload_timeout')) }, this.config.uploadTimeoutMs)
+      try {
+        return await send()
+      } finally {
+        clearTimeout(timer)
+        if (!signal.aborted) timer = requestTimer()
+      }
+    }
+    try {
+      return await untilAbort(signal, () => run(signal, upload))
+    } catch (error) {
+      if (timeout.signal.reason instanceof ReviewError) throw timeout.signal.reason
+      throw error
+    } finally {
+      clearTimeout(timer)
+    }
   }
 
   dueAt(item: ReviewRecord) {
     return Math.max(item.next_at, this.#cooldown.get(item.adapter) ?? 0)
   }
 
-  advance(item: ReviewRecord, kind: MediaInput['kind'], entry: Registration, binding: Binding) {
-    return this.#once(item.id, async () => {
+  advance(item: ReviewRecord, kind: MediaInput['kind'], entry: Registration, binding: Binding, waiter: AbortSignal) {
+    return this.#once(item.id, async active => {
       const { adapter, lifetime } = entry
-      const signal = AbortSignal.any([lifetime.signal, AbortSignal.timeout(this.config.requestTimeoutMs)])
+      const parent = AbortSignal.any([lifetime.signal, active])
       let current = item
       try {
-        await untilAbort(signal, async () => {
+        await this.timed(parent, async (signal, upload) => {
           const { context, secrets } = await this.bindings.open(binding, adapter, signal)
           if (!this.records.active(item.id)) return
+          const name = 'hua-' + item.id
+          const removeSource = async () => {
+            await entry.relay?.remove(context, name).catch(warnRelay)
+          }
           if (item.remote_id) {
             const result = await adapter.inspect(context, item.remote_id)
             signal.throwIfAborted()
+            if (result.state !== 'processing') await removeSource()
             if (result.state === 'rejected') throw new ReviewError('rejected')
             if (result.state === 'processing') {
               this.records.save(item, { failure: null, next_at: Date.now() + this.config.pollMs })
@@ -60,7 +116,6 @@ export class Scheduler {
             this.records.save(item, { state: 'ready', ref, failure: null })
             return
           }
-          const name = 'hua-' + item.id
           const found = item.attempts > 0 ? await adapter.find(context, name) : undefined
           signal.throwIfAborted()
           let remote = found
@@ -82,19 +137,29 @@ export class Scheduler {
               }
               if (adapter.source === 'file') {
                 send()
-                remote = await adapter.submit(context, { ...info, source: 'file', stream: file.stream })
+                remote = await upload(() => adapter.submit(context, { ...info, source: 'file', stream: file.stream }))
+              } else if (entry.relay) {
+                const scoped = entry.relay
+                const url = publicUrl(await upload(() => scoped.put(context, name, file)))
+                signal.throwIfAborted()
+                try {
+                  send()
+                  remote = await adapter.submit(context, { ...info, source: 'url', url })
+                } catch (error) {
+                  // 请求结果未知时保留源文件，供已受理的异步任务继续读取。
+                  if (current === item || (error instanceof ReviewError && (error.throttled || error.failure !== 'transient'))) await removeSource()
+                  throw error
+                }
               } else {
                 signal.throwIfAborted()
                 if (!relay) throw new ReviewError('source_unreachable')
-                const source = await relay(file, signal)
+                const source = await upload(() => relay(file, signal))
                 try {
                   const url = publicUrl(source.url)
                   send()
                   remote = await adapter.submit(context, { ...info, source: 'url', url })
                 } finally {
-                  await source.dispose().catch(() => {
-                    process.emitWarning('素材中转副本未清理，请检查中转存储的自动清理规则。', { code: 'HUA_MEDIA_REVIEW_RELAY' })
-                  })
+                  await source.dispose().catch(warnRelay)
                 }
               }
             } finally {
@@ -109,10 +174,10 @@ export class Scheduler {
           })
         })
       } catch (error) {
-        if (lifetime.signal.aborted) return
+        if (parent.aborted) return
         this.#failure(current, binding, safeFailure(error), current !== item)
       }
-    })
+    }, waiter)
   }
 
   #failure(item: ReviewRecord, binding: Binding, error: ReviewError, submitted: boolean) {
@@ -122,6 +187,8 @@ export class Scheduler {
       const next = now + this.config.throttleMs + Math.floor(Math.random() * this.config.throttleMs)
       this.#cooldown.set(item.adapter, next)
       this.records.save(item, { failure, next_at: next, attempts: item.attempts - Number(submitted) })
+    } else if (failure === 'upload_timeout') {
+      this.records.save(item, { state: 'failed', failure })
     } else if (failure === 'rejected') {
       this.records.save(item, { state: 'rejected', failure, attempts: item.attempts - Number(submitted) })
     } else if (failure === 'transient' || failure === 'source_unreachable') {
@@ -143,14 +210,18 @@ export class Scheduler {
         if (!entry || !this.records.claimRemoval(item.id)) return
         try {
           const { adapter, lifetime } = entry
-          if (adapter.remove && (item.remote_id || item.attempts)) {
+          const removeAsset = adapter.remove && (item.remote_id || item.attempts)
+          // 上传与写入 submitting 之间也可能退出。中转键不依赖厂商回执。
+          const relay = item.state === 'ready' ? undefined : entry.relay
+          if (removeAsset || relay) {
             const binding = this.bindings.all().find(row => row.adapter === item.adapter && row.space === item.space && !row.failure
               && this.bindings.host.connections.list('video').some(connection => this.bindings.matches(row, connection)))
             if (!binding) throw new ReviewError('space_unavailable')
             const signal = AbortSignal.any([lifetime.signal, AbortSignal.timeout(this.config.requestTimeoutMs)])
             await untilAbort(signal, async () => {
               const { context } = await this.bindings.open(binding, adapter, signal)
-              await removeCopy(adapter, context, item)
+              if (removeAsset) await removeCopy(adapter, context, item)
+              await relay?.remove(context, 'hua-' + item.id)
             })
           }
           if (!lifetime.signal.aborted) this.records.finishRemoval(item.id)

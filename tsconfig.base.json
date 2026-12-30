@@ -835,6 +835,7 @@
       "@hua/llm-cloud": ["./hua/packages/llm/llm-cloud/src"],
       "@hua/media-derive": ["./hua/packages/media/media-derive/src"],
       "@hua/media-review": ["./hua/packages/generation/media-review/src"],
+      "@hua/media-review-volcengine": ["./hua/packages/generation/media-review-volcengine/src"],
       "@hua/media-store": ["./hua/packages/media/media-store/src"],
       "@hua/model-catalog": ["./hua/packages/model-catalog/model-catalog/src"],
       "@hua/playbooks": ["./hua/packages/content/playbooks/src"],

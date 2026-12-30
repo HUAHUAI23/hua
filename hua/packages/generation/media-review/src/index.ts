@@ -6,15 +6,15 @@ import type { SqliteSession } from '@hua/db'
 import type { MediaInput } from '@hua/generation'
 import type { ConnectionId, GenTaskId, MediaObjectId } from '@hua/ids'
 import { createHttpTransport } from '@hua/provider-callers'
-import { checkMedium, ReviewError, type ReviewAdapter, type ReviewRelay } from './adapter.ts'
+import { checkMedium, ReviewError, safeFailure, type MediaRelay, type ReviewAdapter, type ReviewOperation, type ReviewRelay } from './adapter.ts'
 import { Bindings, untilAbort, type ReviewHost } from './bindings.ts'
 import { Records, type ReviewRecord } from './records.ts'
-import { Config, Scheduler } from './scheduler.ts'
+import { Config, publicUrl, Scheduler, type Upload } from './scheduler.ts'
 import { MEDIA_REVIEW_MIGRATIONS } from './schema.ts'
 
 export { Config, MEDIA_REVIEW_MIGRATIONS, ReviewError }
 export type { ReviewHost }
-export type { Inspection, ReviewAdapter, ReviewConnection, ReviewContext, ReviewFailure, ReviewOperation, ReviewRelay, ReviewUpload } from './adapter.ts'
+export type { Inspection, MediaRelay, ReviewAdapter, ReviewConnection, ReviewContext, ReviewFailure, ReviewOperation, ReviewRelay, ReviewUpload } from './adapter.ts'
 
 /** 安全的连接设置视图，停用后仍可读取已保存的普通字段。 */
 export interface ReviewSettings {
@@ -41,8 +41,17 @@ export interface ReviewRequest {
   signal: AbortSignal
 }
 
+/** 仅供选定连接的一次生成尝试使用。删除不依赖已被取消的提交信号。 */
+export interface VideoRelay {
+  current(): boolean
+  put(key: string, mediaId: MediaObjectId, signal: AbortSignal): Promise<string>
+  remove(key: string): Promise<void>
+}
+
 /** gen-tasks 依赖的唯一备案端口。 */
 export interface TaskMediaReview {
+  waitForVideoRelay(request: Pick<ReviewRequest, 'model' | 'candidates' | 'signal'>): Promise<void>
+  videoRelay(connection: ConnectionRecord, model: string): VideoRelay | undefined
   prepare(request: ReviewRequest): Promise<PreparedReview>
   release(db: SqliteSession, taskId: GenTaskId): void
 }
@@ -69,10 +78,14 @@ export class MediaReviewService implements TaskMediaReview {
     this.#timer.unref()
   }
 
-  /** @param adapter 版本 1 的适配器。@returns 停用函数，保留配置与任务占用。 */
-  register(adapter: ReviewAdapter): () => void {
+  /**
+   * @param adapter 版本 1 的适配器。
+   * @param relay 仅该适配器可用的中转，使用同一连接的设置。
+   * @returns 停用函数，保留配置与任务占用。
+   */
+  register(adapter: ReviewAdapter, relay?: MediaRelay): () => void {
     this.#lifetime.signal.throwIfAborted()
-    const remove = this.#bindings.register(adapter)
+    const remove = this.#bindings.register(adapter, relay)
     for (const wake of this.#waiting) wake()
     return remove
   }
@@ -116,6 +129,64 @@ export class MediaReviewService implements TaskMediaReview {
     }
   }
 
+  /**
+   * @param request 重启时待提交的模型、候选连接与任务取消信号。
+   * @returns 有中转可用或已配置的适配器均已注册后返回，提交前仍须预检。
+   */
+  async waitForVideoRelay(request: Pick<ReviewRequest, 'model' | 'candidates' | 'signal'>): Promise<void> {
+    const signal = AbortSignal.any([request.signal, this.#lifetime.signal])
+    const bindings = this.#bindings
+    while (true) {
+      signal.throwIfAborted()
+      const choices = request.candidates()
+      if (choices.some(item => this.videoRelay(item, request.model))) return
+      if (!bindings.all().some(row => !bindings.registrations.has(row.adapter)
+        && choices.some(item => bindings.matches(row, item)))) return
+      await this.#wait(signal)
+    }
+  }
+
+  /**
+   * @param connection 目标生成连接。
+   * @param model 仅允许适配器明确支持且声明了视频限制的模型。
+   * @returns 不含凭据的临时中转，连接不适用时为空。
+   */
+  videoRelay(connection: ConnectionRecord, model: string): VideoRelay | undefined {
+    const bindings = this.#bindings
+    const binding = bindings.all().find(row => bindings.matches(row, connection))
+    if (!binding) return
+    const entry = bindings.registrations.get(binding.adapter)
+    if (!entry?.relay || !entry.adapter.supports.includes(model) || !entry.adapter.limits.video) return
+    const { adapter, lifetime, relay } = entry
+    const current = () => !lifetime.signal.aborted && bindings.all().some(row => row.adapter === binding.adapter
+      && row.space === binding.space && row.secrets === binding.secrets && row.settings === binding.settings
+      && bindings.matches(row, connection))
+    const execute = async <T>(signal: AbortSignal, run: (context: ReviewOperation, upload: Upload) => Promise<T>) => {
+      try {
+        return await this.#scheduler.timed(AbortSignal.any([signal, lifetime.signal]), async (bounded, upload) => {
+          if (!current()) throw new ReviewError('space_unavailable')
+          const { context } = await bindings.open(binding, adapter, bounded)
+          return run(context, upload)
+        })
+      } catch (error) {
+        throw safeFailure(error)
+      }
+    }
+    return {
+      current,
+      put: (key, mediaId, signal) => execute(signal, async (context, upload) => {
+        const file = await bindings.host.mediaStore.open(mediaId, undefined, context.signal)
+        try {
+          checkMedium(adapter, 'video', file.object)
+          return publicUrl(await upload(() => relay.put(context, key, file)))
+        } finally {
+          if (!file.stream.locked) await file.stream.cancel()
+        }
+      }),
+      remove: key => execute(lifetime.signal, context => relay.remove(context, key)),
+    }
+  }
+
   async prepare(request: ReviewRequest): Promise<PreparedReview> {
     const { taskId, media, model } = request
     const signal = AbortSignal.any([request.signal, this.#lifetime.signal])
@@ -154,6 +225,7 @@ export class MediaReviewService implements TaskMediaReview {
       }
       if (used.length !== inputs.size || used.some(item => !inputs.has(item.media_id))) throw new ReviewError('rejected')
       const failed = used.find(item => item.state === 'rejected' || item.state === 'failed')
+      if (failed?.failure === 'upload_timeout') throw new ReviewError('upload_timeout')
       if (failed) throw new ReviewError(failed.state === 'rejected' ? 'rejected' : 'transient')
       const pending = used.filter(item => item.state !== 'ready').sort((a, b) => this.#scheduler.dueAt(a) - this.#scheduler.dueAt(b))[0]
       if (pending) {
@@ -161,7 +233,7 @@ export class MediaReviewService implements TaskMediaReview {
         if (!kind) throw new ReviewError('rejected')
         const wait = this.#scheduler.dueAt(pending) - Date.now()
         if (wait > 0) await delay(wait, undefined, { signal })
-        else await untilAbort(signal, () => this.#scheduler.advance(pending, kind, entry, binding))
+        else await this.#scheduler.advance(pending, kind, entry, binding, signal)
         continue
       }
       const references = new Map<MediaObjectId, string>()
@@ -210,4 +282,9 @@ export function apply(ctx: Context, config: Config = {}) {
   }, config)
   ctx.effect(() => () => { service.dispose() }, 'hua-media-review.lifecycle')
   ctx.provide('mediaReview', service)
+  ctx.on('hua/generation/can-relay-video', model => {
+    if (ctx.connections.sourceFor('video') !== 'byok') return
+    const choices = ctx.connections.selector.candidates({ model, kind: 'video', source: 'byok' })
+    return choices.some(item => service.videoRelay(item, model)) ? true : undefined
+  })
 }

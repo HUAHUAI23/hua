@@ -60,6 +60,7 @@ const ERROR_KEYS: Readonly<Record<string, CanvasCardsLocaleKey>> = {
   HUA_TASK_DOWNLOAD_FAILED: 'errorDownloadFailed',
   HUA_TASK_RESULT_EXPIRED: 'errorResultExpired',
   HUA_TASK_DEADLINE_EXCEEDED: 'errorDeadlineExceeded',
+  HUA_MEDIA_REVIEW_UPLOAD_TIMEOUT: 'mediaUploadTimeout',
   HUA_TASK_ROUTE_UNAVAILABLE: 'errorRouteUnavailable',
   HUA_GEN_INSUFFICIENT_BALANCE: 'errorBalance',
   HUA_GEN_INVALID_KEY: 'errorKey',

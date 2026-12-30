@@ -2,9 +2,10 @@ import { ReadableStream } from 'node:stream/web'
 import { Context } from '@deepseek-ai/cordis'
 import * as plugin from '../src/index.ts'
 import { afterEach, expect, it, vi } from 'vitest'
+import { ModelKeySchema } from '@hua/contracts'
 import { openTestDatabase } from '@hua/db'
 import { newConnectionId, newGenTaskId, newMediaObjectId } from '@hua/ids'
-import { MEDIA_REVIEW_MIGRATIONS, MediaReviewService, ReviewError, type Inspection, type ReviewAdapter, type ReviewHost, type ReviewRequest } from '../src/index.ts'
+import { MEDIA_REVIEW_MIGRATIONS, MediaReviewService, ReviewError, type Inspection, type MediaRelay, type ReviewAdapter, type ReviewHost, type ReviewRequest } from '../src/index.ts'
 
 const model = 'video/test/demo'
 const label = { en: 'Token', zh: '令牌' }
@@ -31,7 +32,7 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
-function fixture() {
+function fixture(config: plugin.Config = {}) {
   const db = openTestDatabase()
   cleanup.push(db.cleanup)
   const { database } = db
@@ -62,7 +63,7 @@ function fixture() {
     },
   }
   const start = () => {
-    const service = new MediaReviewService(host, { pollMs: 5, retryMs: 5, throttleMs: 5 })
+    const service = new MediaReviewService(host, { pollMs: 5, retryMs: 5, throttleMs: 5, ...config })
     cleanup.push(() => { service.dispose() })
     return service
   }
@@ -380,4 +381,178 @@ it('installs the Host service twice and preserves a single migration and binding
     }
   }
   expect(db.database.read(tx => tx.all("SELECT version FROM hua_migrations WHERE module='media_review'"))).toEqual([{ version: 1 }])
+})
+
+it.each([0, -1, 1.5, 2_147_483_648, null])('rejects an invalid upload timeout %s', uploadTimeoutMs => {
+  expect(plugin.Config.safeParse({ uploadTimeoutMs }).success).toBe(false)
+})
+
+it.each(['scoped', 'global'] as const)('allows a slow %s relay and gives CreateAsset a fresh request timeout', async scope => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  const { service, input, id } = fixture({ requestTimeoutMs: 100, uploadTimeoutMs: 500 })
+  const transfer = Promise.withResolvers<string>()
+  const receipt = Promise.withResolvers<string>()
+  const submit = vi.fn<ReviewAdapter['submit']>(() => receipt.promise)
+  const put = vi.fn(() => transfer.promise)
+  const remove = vi.fn(async () => {})
+  if (scope === 'scoped') service.register({ ...own, submit }, { setup: async () => {}, put, remove })
+  else {
+    service.register({ ...own, submit })
+    service.registerRelay(async () => ({ url: await put(), dispose: remove }))
+  }
+  await service.configure(id, own.id, { token: 'private-value-12' })
+  const work = service.prepare(input)
+  await vi.advanceTimersByTimeAsync(400)
+  expect(put).toHaveBeenCalledOnce()
+  expect(submit).not.toHaveBeenCalled()
+  transfer.resolve('https://private.invalid/source')
+  await vi.advanceTimersByTimeAsync(90)
+  expect(submit).toHaveBeenCalledOnce()
+  expect(submit.mock.calls[0]![0].signal.aborted).toBe(false)
+  receipt.resolve('remote')
+  await work
+  expect(remove).toHaveBeenCalledOnce()
+})
+
+it('reports an image upload timeout and cleans the relay key after restart without a submission', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+  const { service, input, id, database, start } = fixture()
+  const transfer = Promise.withResolvers<string>()
+  const put = vi.fn<MediaRelay['put']>(() => transfer.promise)
+  const submit = vi.fn(own.submit)
+  const relay = { setup: async () => {}, put, remove: vi.fn<MediaRelay['remove']>().mockResolvedValue(undefined) }
+  service.register({ ...own, submit }, relay)
+  await service.configure(id, own.id, { token: 'private-value-12' })
+  const failure = expect(service.prepare(input)).rejects.toMatchObject({ code: 'HUA_MEDIA_REVIEW_UPLOAD_TIMEOUT' })
+  await vi.advanceTimersByTimeAsync(600_000)
+  await failure
+  expect(put.mock.calls[0]![0].signal.aborted).toBe(true)
+  expect(service.settings(id).available).toBe(true)
+  expect(service.list()[0]).toMatchObject({ state: 'failed', failure: 'upload_timeout', attempts: 0 })
+  transfer.resolve('https://private.invalid/?signature=private')
+  await vi.advanceTimersByTimeAsync(0)
+  expect(submit).not.toHaveBeenCalled()
+  database.transaction(db => { service.release(db, input.taskId) })
+  service.dispose()
+  const resumed = start()
+  const find = vi.fn(own.find)
+  resumed.register({ ...own, find }, relay)
+  vi.setSystemTime(Date.now() + 600_001)
+  await resumed.cleanup()
+  expect(find).not.toHaveBeenCalled()
+  expect(relay.remove).toHaveBeenCalledExactlyOnceWith(expect.anything(), put.mock.calls[0]![1])
+  expect(resumed.list()).toEqual([])
+})
+
+it('allows a slow reference video upload beyond the ordinary request timeout', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  const { service, host, connection, id, mediaObjectId } = fixture()
+  const transfer = Promise.withResolvers<string>()
+  const put = vi.fn<MediaRelay['put']>(() => transfer.promise)
+  const file = host.mediaStore.get(mediaObjectId)!
+  const open = host.mediaStore.open
+  host.mediaStore.open = async (...args) => ({
+    ...await open(...args), object: { ...file, mime: 'video/mp4', bytes: 200 * 1024 * 1024 },
+  })
+  service.register({ ...own, limits: { ...limits, video: { formats: ['video/mp4'], maxBytes: 200 * 1024 * 1024 } } },
+    { setup: async () => {}, put, remove: async () => {} })
+  await service.configure(id, own.id, { token: 'private-value-12' })
+  const work = service.videoRelay(connection, model)!.put('video', mediaObjectId, new AbortController().signal)
+  await vi.advanceTimersByTimeAsync(300_000)
+  expect(put.mock.calls[0]![0].signal.aborted).toBe(false)
+  transfer.resolve('https://private.invalid/file')
+  await expect(work).resolves.toBe('https://private.invalid/file')
+})
+
+it('stops a shared upload only when its last waiting task is cancelled', async () => {
+  const { service, input, id } = fixture()
+  const transfer = Promise.withResolvers<string>()
+  const put = vi.fn<MediaRelay['put']>(() => transfer.promise)
+  const submit = vi.fn(own.submit)
+  service.register({ ...own, submit }, { setup: async () => {}, put, remove: async () => {} })
+  await service.configure(id, own.id, { token: 'private-value-12' })
+  const first = new AbortController()
+  const second = new AbortController()
+  const a = service.prepare({ ...input, signal: first.signal })
+  const b = service.prepare({ ...input, taskId: newGenTaskId(), signal: second.signal })
+  await vi.waitFor(() => { expect(put).toHaveBeenCalledOnce() })
+  const { signal } = put.mock.calls[0]![0]
+  first.abort()
+  await expect(a).rejects.toThrow()
+  expect(signal.aborted).toBe(false)
+  second.abort()
+  await expect(b).rejects.toThrow()
+  expect(signal.aborted).toBe(true)
+  transfer.resolve('https://private.invalid/file')
+  await new Promise(resolve => setImmediate(resolve))
+  expect(submit).not.toHaveBeenCalled()
+})
+
+it('retains the scoped relay source until async inspection completes and reuses its key on recovery', async () => {
+  const { service, start, id, input } = fixture()
+  const put = vi.fn(async () => 'https://private.invalid/file?signature=secret')
+  const remove = vi.fn<MediaRelay['remove']>(async () => {})
+  const relay = { setup: vi.fn(async () => {}), put, remove }
+  const inspect = vi.fn<ReviewAdapter['inspect']>().mockResolvedValueOnce({ state: 'processing' })
+    .mockResolvedValue({ state: 'ready', ref: 'asset://remote' })
+  const submit = vi.fn<ReviewAdapter['submit']>(async () => 'remote')
+  service.register({ ...own, submit, inspect }, relay)
+  await service.configure(id, own.id, { token: 'private-value-12' })
+  const controller = new AbortController()
+  const pending = service.prepare({ ...input, signal: controller.signal }).catch(() => undefined)
+  inspect.mockImplementationOnce(async () => {
+    controller.abort()
+    return { state: 'processing' }
+  })
+  await pending
+  expect(remove).not.toHaveBeenCalled()
+  service.dispose()
+  const resumed = start()
+  resumed.register({ ...own, submit, inspect }, relay)
+  await resumed.prepare(input)
+  expect(put).toHaveBeenCalledOnce()
+  expect(submit).toHaveBeenCalledOnce()
+  expect(remove).toHaveBeenCalledOnce()
+  expect(remove.mock.calls[0]![0].settings.token).toBe('private-value-12')
+  expect(remove.mock.calls[0]![1]).toBe(submit.mock.calls[0]![1].name)
+  expect(JSON.stringify(resumed.list())).not.toContain('signature')
+})
+
+it('preflights only configured eligible video routes and invalidates prior settings without reading credentials', async () => {
+  const { host, id, connection } = fixture()
+  const db = openTestDatabase()
+  cleanup.push(db.cleanup)
+  const ctx = new Context()
+  const key = ModelKeySchema.parse(model)
+  let source = 'byok'
+  ctx.provide('huaDb', db.database)
+  ctx.provide('connections', {
+    ...host.connections, sourceFor: () => source, selector: { candidates: () => [connection] },
+  })
+  ctx.provide('credentials', host.credentials)
+  ctx.provide('mediaStore', host.mediaStore)
+  try {
+    await ctx.plugin(plugin)
+    const service = ctx.mediaReview
+    const disable = service.register({ ...own, limits: { ...limits, video: { formats: ['video/mp4'], maxBytes: 30 } } },
+      { setup: async () => {}, put: vi.fn(), remove: vi.fn() })
+    const canRelay = () => ctx.bail('hua/generation/can-relay-video', key)
+    expect(canRelay()).toBeUndefined()
+    await service.configure(id, own.id, { token: 'private-value-12' })
+    const read = vi.spyOn(host.credentials, 'resolve')
+    expect(canRelay()).toBe(true)
+    expect(read).not.toHaveBeenCalled()
+    const relay = service.videoRelay(connection, key)!
+    expect(relay.current()).toBe(true)
+    expect(service.videoRelay(connection, 'video/test/unsupported')).toBeUndefined()
+    source = 'cloud'
+    expect(canRelay()).toBeUndefined()
+    source = 'byok'
+    await service.configure(id, own.id, { token: 'private-value-34' })
+    expect(relay.current()).toBe(false)
+    disable()
+    expect(canRelay()).toBeUndefined()
+  } finally {
+    await ctx.fiber.dispose()
+  }
 })
