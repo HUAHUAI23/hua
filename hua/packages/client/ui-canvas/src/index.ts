@@ -781,9 +781,9 @@ export class CanvasImages extends TypertRemoteService {
     }
     const active = activePersonRun(flows, canvasId, { groupId, members })
     if (active) return active
-    // An enclosing or nested group can already own a run that includes these members.
-    if (flows.activeRuns(canvasId).some(run => run.nodes.some(({ nodeId, status }) =>
-      members.has(nodeId) && (status === 'queued' || status === 'running')))) {
+    // A run of an enclosing or nested group can already include these members and charge for them.
+    if (flows.activeRuns(canvasId).some(run => 'groupId' in run.target && run.target.groupId !== groupId
+      && run.nodes.some(({ nodeId, status }) => members.has(nodeId) && (status === 'queued' || status === 'running')))) {
       throw new CanvasError('Group members are already running', 'HUA_CANVAS_OP_INVALID')
     }
     const run = flows.run(canvasId, memberIds ? { groupId, memberIds } : { groupId }, origin)

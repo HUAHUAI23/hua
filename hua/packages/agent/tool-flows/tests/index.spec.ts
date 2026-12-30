@@ -124,6 +124,28 @@ it('rejects Seedance reference videos before approving the upstream generation',
   expect(create).not.toHaveBeenCalled()
 })
 
+it('names the unfinished upstream outside the run before pricing or approval', async () => {
+  const { ctx, id, a, b, groupId, create, invoke } = await setup(0)
+  const { created: { outside } } = ctx.canvas.apply(id, [
+    { op: 'add_node', tempId: 'outside', node: { nodeType: 'image_generation', model: openAIImageSpec.key, title: '港口设定', prompt: 'port' } },
+  ], person)
+  assert.isDefined(outside)
+  ctx.canvas.apply(id, [
+    { op: 'connect', edge: { kind: 'media', source: outside, target: a, targetSlot: 'inputImages' } },
+    { op: 'connect', edge: { kind: 'media', source: a, target: b, targetSlot: 'inputImages' } },
+  ], person)
+  const quote = vi.spyOn(ctx.generation, 'quote')
+  const approve = vi.spyOn(ctx.approval, 'request')
+  const group = await invoke({ groupId })
+  expect(group.error?.message).toContain(`「港口设定」（${outside}）`)
+  // Leaving a member out of the run makes it an upstream outside the run.
+  const partial = await invoke({ groupId, memberIds: [b] })
+  expect(partial.error?.message).toContain(`「A」（${a}）`)
+  expect(quote).not.toHaveBeenCalled()
+  expect(approve).not.toHaveBeenCalled()
+  expect(create).not.toHaveBeenCalled()
+})
+
 it('runs a direct group when one BYOK price is missing and becomes available before dispatch', async () => {
   const { ctx, agent, groupId, create, invoke } = await setup(null)
   ctx.huaPolicy.setDirect(agent.session, true)

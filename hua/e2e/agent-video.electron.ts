@@ -130,6 +130,12 @@ test('混合时长分镜重启后整批调整，单独确认才插入画布', as
   }, { mediaImport: true, asyncProviders: {}, llm: agent.llm })
 })
 
+function groupId(result: string) {
+  const id = /groupId 为 ([\da-f-]{36})/.exec(result)?.[1]
+  if (!id) throw new Error(`缺少组 ID：${result}`)
+  return id
+}
+
 test('助手编写程序渲染旋转立方体，接为参考并经一次确认生成视频', async () => {
   const prompt = '渲染一个旋转立方体的 3D 视频，放到画布上当参考，再生成一段视频'
   const agent = scenario(prompt, [
@@ -171,6 +177,54 @@ test('助手编写程序渲染旋转立方体，接为参考并经一次确认�
     await agent.replay(app)
     expect(providerReplay!.videoRequests).toHaveLength(1)
   }, { mediaImport: true, asyncProviders: {}, llm: agent.llm })
+})
+
+test('助手把两个镜头编入嵌套组，经一次确认按连线运行整组', async () => {
+  const prompt = '把两个镜头编成一组，再和场景备注放进同一组，然后运行整组'
+  const agent = scenario(prompt, [
+    { name: 'canvas_add_nodes', input: { nodes: [
+      { nodeType: 'video_generation', title: '船灯亮起', prompt: '雾中亮起两盏船灯', model: THREE_SHOT_VIDEO_MODEL_KEY, params: { durationSeconds: 5, returnLastFrame: true } },
+    ] } },
+    { name: 'canvas_add_nodes', input: { nodes: [
+      { nodeType: 'video_generation', title: '木船靠岸', prompt: '木船破雾靠岸', model: THREE_SHOT_VIDEO_MODEL_KEY, params: { durationSeconds: 5 } },
+    ] } },
+    { name: 'canvas_add_nodes', input: { nodes: [
+      { title: '港口设定', text: '雨夜老港口，栈桥尽头有两盏船灯。' },
+    ] } },
+    calls => ({ name: 'canvas_connect', input: { edges: [{ kind: 'continuation', source: nodeId(calls[0].text), target: nodeId(calls[1].text) }] } }),
+    calls => ({ name: 'canvas_group', input: { nodeIds: [nodeId(calls[0].text), nodeId(calls[1].text)], title: '靠岸' } }),
+    calls => ({ name: 'canvas_group', input: { nodeIds: [groupId(calls[4].text), nodeId(calls[2].text)], title: '雾港' } }),
+    calls => ({ name: 'flow_run', input: { groupId: groupId(calls[5].text) } }),
+  ], '已提交整组运行。')
+  await withApp(async app => {
+    const { page, providerReplay } = app
+    await app.resizeWindow(1440, 900)
+    await app.openCanvas()
+    await app.chat(prompt)
+    await app.waitForApprovalPrompt()
+    const approval = page.locator('[data-approval-card="interactive"]')
+    await expect(approval).toHaveCount(1)
+    await expect(page.locator('.react-flow__node-node_group')).toHaveCount(2)
+    expect(providerReplay!.videoRequests).toHaveLength(0)
+    await page.getByRole('button', { name: '适应视图', exact: true }).click()
+    await page.waitForTimeout(400)
+    await captureThemes(page, 'agent-group-approval')
+    await app.approveSpend()
+    const calls = await agent.completed(app)
+    const node = (id: string) => page.locator(`.react-flow__node[data-id="${id}"]`)
+    const [opening, landing] = [0, 1].map(index => nodeId(calls[index].text))
+    const [inner, outer] = [4, 5].map(index => groupId(calls[index].text))
+    await expect(node(inner).locator('[data-group-member-count]')).toHaveAttribute('data-group-member-count', '2')
+    await expect(node(outer).locator('[data-group-header] strong').first()).toHaveText('雾港')
+    for (const id of [opening, landing]) await expect(node(id).locator('[data-run-status="succeeded"]').first()).toBeVisible()
+    expect(providerReplay!.videoRequests.map(request => JSON.stringify(request.body.content))).toEqual([
+      expect.stringContaining('雾中亮起两盏船灯'), expect.stringMatching(/木船破雾靠岸.*first_frame/),
+    ])
+    await captureThemes(page, 'agent-group-done')
+    await agent.replay(app)
+    await expect(app.page.locator('.react-flow__node-node_group')).toHaveCount(2)
+    expect(providerReplay!.videoRequests).toHaveLength(2)
+  }, { mediaImport: true, asyncProviders: { videoPollsBeforeSuccess: 1 }, llm: agent.llm, patch: chineseLocale })
 })
 
 /** 逆序放入两段画面相反的素材，画布位置和导入顺序都与镜号相反。 */

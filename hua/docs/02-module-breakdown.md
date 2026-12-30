@@ -158,7 +158,7 @@ interface CanvasService {
 // CanvasOp: add_node | update_node | remove_node | connect | disconnect | group | ungroup | move（只有人会用）
 ```
 
-- 节点类型沿用 mina：`image_generation`、`video_generation`、`local_upload`、`text`、`document_ref`、`flow_group`、`node_group`。M1 只实现 `image_generation`、`text`、`local_upload`。
+- 节点类型沿用 mina：`image_generation`、`video_generation`、`local_upload`、`text`、`document_ref`、`node_group`。M1 只实现 `image_generation`、`text`、`local_upload`。
 - 校验（`validateCanvas`）在初次加载、快照压缩和 `apply` 时执行。
 
 ### 3.6 M1 工具清单（TOOL-CNV / TOOL-GEN）
@@ -182,7 +182,7 @@ interface CanvasService {
 |---|---|---|
 | UI-CANVAS-1 | React Flow 外壳、Y.Doc 同步、平移缩放、选择、撤销 | M1 |
 | UI-CANVAS-2 | 节点：生图（提示词、模型、参数、结果画廊）、文本、上传 | M1 |
-| UI-CANVAS-3 | 节点：生视频、分组（flow_group / node_group）、连线槽位、运行态 | M2 |
+| UI-CANVAS-3 | 节点：生视频、分组（node_group，可嵌套）、连线槽位、运行态 | M2 |
 | UI-CANVAS-4 | 媒体查看器、版本选择、接续尾帧、Agent 修改高亮、「@ 给 Agent」 | M2 |
 
 ## 5. 按人数的分配方案

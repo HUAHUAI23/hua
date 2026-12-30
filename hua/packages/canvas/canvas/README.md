@@ -6,7 +6,7 @@ Host Canvas Service Definition shared by the Client Remote Controller, Agent too
 
 `connect` 可用 `incoming` 和 `targetTempId` 引用同批次前面新建的目标节点。临时 ID 仅在本批次有效，引用失败时整批回滚。`media` 连线可带 `order` 指定素材在槽位中的次序，省略时排在末尾。
 
-Host 支持文本、上传、图像、视频、文档引用节点与两类分组。通过 `group` 组合非空、无重复且同父级的节点（`memberTempIds` 可引用同一批次中 `add_node` 或 `group` 以 `tempId` 新建的节点），`ungroup` 将成员还给原父级。普通组可包含流程组，根层普通组还可包含一层普通组。其他组嵌套均拒绝。分组保留绝对画布坐标，普通移动不能更改归属。显式 `move.detach` 将成员移出一层，移出或删除最后一个成员保留空组。传 `emptyPosition` 和空成员列表可直接创建两种空组，`emptySize` 可指定尺寸。`attach_to_group` 将同级节点并入原组，可传单个成员的新位置，后代随之平移。提交前，Host 通过 `hua/canvas/membership-busy` 将画布编号和受影响的组及成员编号（`CanvasMembershipCheck`）交给流程服务检查。用户和助手编辑、撤销和重做时，Host 比较整批操作前后的成员关系。受影响的组或成员运行中，禁止改变成员关系，包括删除成员、解组和重新编组。
+Host 支持文本、上传、图像、视频、文档引用节点与组，组类型只有 `node_group`。通过 `group` 组合非空、无重复且同父级的节点（`memberTempIds` 可引用同一批次中 `add_node` 或 `group` 以 `tempId` 新建的节点），`ungroup` 将成员还给原父级。组可以逐层嵌套，层数不限，不能包含自身或自己的上级。带 `config.section` 的分集分区只能放在根层。分组保留绝对画布坐标，普通移动不能更改归属。显式 `move.detach` 将成员移出一层，移出或删除最后一个成员保留空组。传 `emptyPosition` 和空成员列表可直接创建空组，`emptySize` 可指定尺寸。`attach_to_group` 将同级节点并入原组，可传单个成员的新位置，后代随之平移。提交前，Host 通过 `hua/canvas/membership-busy` 将画布编号和受影响的组及成员编号（`CanvasMembershipCheck`）交给流程服务检查。用户和助手编辑、撤销和重做时，Host 比较整批操作前后的成员关系。受影响的组或成员运行中，禁止改变成员关系，包括删除成员、解组和重新编组。
 
 界面按成员位置绘制展开的分组。`groupDisplayPositions(nodes)` 返回各分组显示的左上角坐标，留白取自 `canvasGroupPadding`。`move` 只写入 `frames` 中列出的节点，移动分组的调用方须同时提交后代的新坐标。
 
