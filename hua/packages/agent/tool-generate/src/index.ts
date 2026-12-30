@@ -19,6 +19,7 @@ import { registerRecovery } from './recovery.ts'
 import { accessibleTask, registerDiscovery, taskGuidance } from './tasks.ts'
 import { registerConnectionTools } from './connections.ts'
 import { registerAccountTools } from './account.ts'
+import { registerDefaults } from './defaults.ts'
 import { registerModelTools } from './models.ts'
 
 export const name = 'hua-tool-generate'
@@ -239,6 +240,7 @@ function replayGeneration(ctx: Context, kind: 'image' | 'video', cards: WeakMap<
  */
 export function apply(ctx: Context): void {
   registerModelTools(ctx)
+  registerDefaults(ctx)
   registerConnectionTools(ctx)
   registerAccountTools(ctx)
   type Quote = Awaited<ReturnType<typeof quote>>

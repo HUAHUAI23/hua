@@ -12,6 +12,8 @@ Host 插件通过 `@hua/agent-kit` 注册 `generate_image` 和 `generate_video`�
 
 `list_model_prices` 和 `read_model_price` 查询对话模型每百万 token 的单价与币种。`save_model_price` 和 `remove_model_price` 只改本地单价，不改变云端计费。来源 `user`、`builtin`、`missing` 分别表示用户设置、内置价和缺价，缺价不能视为免费。
 
+`canvas_get_defaults` 按类型列出当前选择、可用模型与推荐参数。`canvas_set_default` 在用户选定后保存该类默认值，传 `clear` 清除。两者均不触发生成。
+
 仅在用户明确要求生成或重新生成图片、视频时调用。用 `canvas_read` 查找当前会话中已配置模型、提示词和参数的生图或视频生成节点，仅传 `{ nodeId }`。视频模型必须支持异步任务。缺少节点或配置无效时，根据错误码刷新画布或修正节点。缺少审批、被拒绝或超出预算时停止，不自动重试。
 
 生图、视频和重试先检查模型是否仍注册，再检查连接。重试只检查原计费来源。模型已移除时提示换模型或重新启用插件，连接不可用时提示检查连接。两种情况都不报价、不申请审批、不提交任务。

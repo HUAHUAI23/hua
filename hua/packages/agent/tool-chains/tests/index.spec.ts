@@ -223,6 +223,28 @@ it.each(['主画布', '无主会话的独立画布', '其他会话的项目画�
   }
 })
 
+it('沿用画布模型与画幅，逐镜保留时长并阻止自动截短', async () => {
+  const { call, ctx, documents, scope } = await setup(true)
+  ctx.canvas.apply(scope.id, [{ op: 'set_generation_default', kind: 'video',
+    choice: { model: 'video', params: { resolution: '720p', ratio: '16:9', durationSeconds: 8 } } }], { author: 'person', clientId: 'test' })
+  const content = '#shot 1 [sh_aaaa]\nduration: 4s\n---\n渡口空镜\n\n#shot 2 [sh_bbbb]\nduration: 6s\n---\n船靠岸'
+  const doc = documents.create(scope, { kind: 'storyboard', title: '渡口', content: content.replace('6s', '9s'), author: 'person' })
+  const compile = (version: number) => call('compile_shots', {
+    storyboard: { documentId: doc.id, version }, shotIds: ['sh_aaaa', 'sh_bbbb'],
+  })
+  const blocked = await compile(1)
+  if (blocked.isError) throw new Error(blocked.error.message)
+  expect(blocked.value).toMatchObject({ status: 'not_applied' })
+  expect(JSON.stringify(blocked.value)).toContain('4、5、6、7、8')
+  expect(ctx.canvas.read(scope.id).nodes).toHaveLength(0)
+  documents.save(doc.id, content, { expectedVersion: 1, author: 'person' })
+  expect((await compile(2)).value).toHaveProperty('receipt.kind', 'plan')
+  const nodes = ctx.canvas.read(scope.id).nodes.map(node => node.data)
+  for (const durationSeconds of [4, 6]) {
+    expect(nodes).toContainEqual(expect.objectContaining({ model: 'video', params: { resolution: '720p', ratio: '16:9', durationSeconds } }))
+  }
+})
+
 it('本地编译遇到阻塞时返回逐镜原因，成功时直接插入画布，不发起生成', async () => {
   const { call, ctx, documents, scope, startJob } = await setup(true)
   const content = '#shot 1 [sh_aaaa]\nduration: 4s\n---\n'

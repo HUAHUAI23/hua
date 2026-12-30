@@ -1,6 +1,6 @@
 /** 从 Host 授权的 AST 清单与 GEN 参数构造编译快照。 */
 import type { PlanShot, ReferenceSnapshot, ShotCapabilities } from '@hua/compiler'
-import type { ModelSpecView } from '@hua/generation'
+import { supportedDurations, type ModelSpecView } from '@hua/generation'
 import type { AssetManifest, StoryAssets } from '@hua/story-assets'
 import { ChainError } from '../../errors.ts'
 import type { ChainContext } from '../../input.ts'
@@ -31,12 +31,7 @@ function positive(value: unknown): value is number {
 /** GEN 公开的可选秒数和默认时长。 */
 export function videoTiming({ ui }: ModelSpecView) {
   const field = ui?.fields.find(item => item.key === 'durationSeconds')
-  const seconds = field?.options?.map(option => Number(option.value)).filter(positive) ?? []
-  if (!seconds.length && field && positive(field.min) && positive(field.max)) {
-    const step = field.step ?? 1
-    if (!positive(step)) throw new ChainError('HUA_CHAIN_MODEL_UNAVAILABLE')
-    for (let n = field.min; n <= field.max; n += step) seconds.push(n)
-  }
+  const seconds = supportedDurations(ui)
   const fallback = ui?.defaults.durationSeconds ?? field?.defaultValue
   return { seconds, ...(positive(fallback) && { fallback }) }
 }

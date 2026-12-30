@@ -5,6 +5,7 @@ import { brandString } from '@deepseek-ai/dsh-brand'
 import { HarnessError } from '@deepseek-ai/dsh-error'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import type { ToolExecution } from '@deepseek-ai/dsh-tools'
+import { resolveCanvasGeneration, supportedDurations } from '@hua/generation'
 import { CanvasError } from '@hua/canvas'
 import type { ChainKey, ChainRequest, ChainRunId, ChainScope } from '@hua/chains'
 import {
@@ -46,7 +47,7 @@ const segmentSchema = z.strictObject({
   toMs: z.int().positive(),
 }).refine(segment => segment.fromMs < segment.toMs)
 const assetTypeSchema = z.enum(['character', 'scene', 'prop'])
-const modelSchema = z.strictObject({ model: ModelKeySchema, params: ModelParamsSchema })
+const modelSchema = z.strictObject({ model: ModelKeySchema.optional(), params: ModelParamsSchema.optional() })
 const assetContextFields = {
   assets: z.strictObject({
     type: assetTypeSchema.optional(),
@@ -88,7 +89,8 @@ const intentSchemas = {
     ...shotSelectionFields,
     ...assetContextFields,
     canvasId: CanvasIdSchema.optional(),
-    video: modelSchema,
+    video: modelSchema.optional(),
+    userOverride: z.boolean().optional(),
     firstFrame: modelSchema.optional(),
     script: sourceSchema.optional(),
     uploads: z.array(MediaObjectIdSchema).optional(),
@@ -169,7 +171,7 @@ function stripUndefined<T>(value: T): T {
  * @param bound - 当前会话的作用域与画布绑定。
  * @returns 可交给 ctx.chains 的完整 ChainRequest。
  */
-export function parseChainRunRequest(args: object, bound: BoundScope): ChainRequest {
+export function parseChainRunRequest(args: object, bound: BoundScope, ctx: Context, notes: string[]): ChainRequest {
   rejectExtraKeys(args, ['chain', 'locale', 'idempotencyKey', 'intent'], true)
   const header = runHeaderSchema.safeParse(args)
   if (!header.success) {
@@ -185,12 +187,42 @@ export function parseChainRunRequest(args: object, bound: BoundScope): ChainRequ
     if (compileIntent.canvasId !== undefined && compileIntent.canvasId !== bound.canvasId) {
       throw new ChainToolInputError('HUA_CHAIN_FORBIDDEN', '编译计划只能针对当前会话绑定的画布运行，禁止跨画布提交。')
     }
+    const defaults = ctx.canvas.read(bound.canvasId).generationDefaults
+    const { video, firstFrame, userOverride, ...rest } = compileIntent
+    function resolve(kind: 'image' | 'video', input: typeof video) {
+      const choice = defaults?.[kind]
+      const model = input?.model ?? (choice && ModelKeySchema.parse(choice.model))
+      if (!model) throw new ChainToolInputError('HUA_CHAIN_INVALID_INPUT', `请先用 canvas_get_defaults 让用户选择 ${kind} 模型。`)
+      const generation = ctx.get('generation')
+      const connections = ctx.get('connections')
+      if (choice?.model === model && connections && !connections.selector.candidates({ kind, model, source: connections.sourceFor(kind) }).length) {
+        throw new ChainToolInputError('HUA_CHAIN_MODEL_UNAVAILABLE', `默认模型 ${model} 不可用，请用户重新选择。`)
+      }
+      const spec = generation?.spec(model)
+      const { params, differences } = resolveCanvasGeneration(choice, model, input?.params ?? {}, spec?.ui)
+      if (differences.length) {
+        if (!userOverride) throw new ChainToolInputError('HUA_CHAIN_INVALID_INPUT', '与画布默认值不同，仅当用户明确要求时可传 userOverride。')
+        notes.push(`${kind} 按用户要求调整 ${differences.join('，')}`)
+      }
+      const seconds = supportedDurations(spec?.ui)
+      if (seconds.length) {
+        const hint = '可选时长（秒）' + seconds.join('、')
+        if (params.durationSeconds !== undefined && !seconds.includes(Number(params.durationSeconds))) {
+          throw new ChainToolInputError('HUA_CHAIN_INVALID_INPUT', hint)
+        }
+        notes.push(hint)
+      }
+      return { model, params }
+    }
     return stripUndefined({
       scope: bound.scope,
       chain: 'shots_compile',
       locale,
       idempotencyKey,
-      intent: { ...compileIntent, canvasId: bound.canvasId },
+      intent: {
+        ...rest, canvasId: bound.canvasId, video: resolve('video', video),
+        ...((firstFrame || defaults?.image) && { firstFrame: resolve('image', firstFrame) }),
+      },
     }) as ChainRequest<'shots_compile'>
   }
   return stripUndefined({

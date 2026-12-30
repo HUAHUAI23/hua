@@ -35,7 +35,7 @@ const shots = {
 } as const
 const model = {
   type: 'object', additionalProperties: false,
-  properties: { model: requiredText, params: { type: 'object', required: true, additionalProperties: true } },
+  properties: { model: text, params: { type: 'object', additionalProperties: true } },
 } as const
 
 /** 输出语言不影响业务动作。 */
@@ -85,7 +85,7 @@ export const catalog = [
     name: 'compile_shots', chain: 'shots_compile', hua: localDraft,
     description: '把分镜表的指定镜头放到当前画布，返回视频节点和逐镜报告。保留手改，不启动视频生成。',
     parameters: {
-      ...shots, ...context, video: { ...model, required: true }, firstFrame: model, script: source,
+      ...shots, ...context, video: model, firstFrame: model, script: source, userOverride: { type: 'boolean' },
       uploads: { type: 'array', items: text },
     },
   },

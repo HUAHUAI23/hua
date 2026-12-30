@@ -508,6 +508,34 @@ describe('contract derivation & full operation/field coverage gate', () => {
 })
 
 describe('registered model validation, media slot roles (#795) and concurrent person/agent editing', () => {
+  it('fills the saved frame, separates shot duration and reports explicit overrides without changing defaults', async () => {
+    const { call, canvasId, ctx } = await createCanvasToolHost()
+    const models = VOLCENGINE_ARK_MODEL_SPECS.filter(item => item.kind === 'video')
+    const model = models[0]!.key
+    const alternate = models[1]!.key
+    const params = { durationSeconds: 8, ratio: '16:9', resolution: '720p' }
+    const origin = { author: 'person', clientId: 'one' } as const
+    const op = { op: 'set_generation_default', kind: 'video', choice: { model, params } } as const
+    ctx.canvas.apply(canvasId, [op], origin)
+    const add = { title: '船', nodeType: 'video_generation', prompt: '靠岸' }
+    const result = await call('canvas_add_nodes', { nodes: [add, { ...add, params: { durationSeconds: 5 } }] })
+    expect(JSON.stringify(result.value)).toContain('可选时长')
+    const nodes = ctx.canvas.read(canvasId).nodes.map(node => node.data)
+    for (const extra of [{}, { durationSeconds: 5 }]) {
+      expect(nodes).toContainEqual(expect.objectContaining({ model, params: { resolution: '720p', ratio: '16:9', ...extra } }))
+    }
+    const nodesWithOverride = [{ ...add, model: alternate }]
+    expect((await call('canvas_add_nodes', { nodes: nodesWithOverride })).isError).toBe(true)
+    const changed = await call('canvas_add_nodes', { nodes: nodesWithOverride, userOverride: true })
+    expect(JSON.stringify(changed.value)).toContain(alternate)
+    expect((await call('canvas_read', {})).value).toMatchObject({ generationDefaults: { video: { model, params } } })
+    const invalid = await call('canvas_add_nodes', { nodes: [{ ...add, params: { durationSeconds: 300 } }] })
+    expect(invalid.error?.message).toContain('可选时长')
+    ctx.canvas.apply(canvasId, [{ ...op, choice: { model: 'removed', params } }], origin)
+    expect((await call('canvas_add_nodes', { nodes: [add] })).error?.message).toContain('请用户重新选择')
+    expect(ctx.canvas.read(canvasId).nodes).toHaveLength(3)
+  })
+
   it('validates video models and parameters against registered ModelSpecs and returns actionable fix guidance', async () => {
     const { call } = await createCanvasToolHost('video-param-validation')
     const veo = GOOGLE_GENAI_MODEL_SPECS.find(spec => spec.kind === 'video')

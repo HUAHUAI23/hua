@@ -179,6 +179,24 @@ describe.each(['image', 'video'] as const)('example vendor %s', kind => {
   })
 })
 
+it('presents connected options, validates and saves a chosen frame or clears only its kind', async () => {
+  const { ctx, invokeTool, create, approve } = await manualTasks()
+  const apply = vi.spyOn(ctx.canvas, 'apply')
+  const options = await invokeTool('canvas_get_defaults', { kind: 'image' })
+  expect(options.value).toContain(image.model)
+  const input = { kind: 'image', model: image.model, params: image.params }
+  for (const invalid of [{ model: 'offline' }, { params: { size: 'invalid' } }, { params: { prompt: 'x' } }]) {
+    expect((await invokeTool('canvas_set_default', { ...input, ...invalid })).isError).toBe(true)
+  }
+  expect(apply).not.toHaveBeenCalled()
+  expect((await invokeTool('canvas_set_default', input)).isError).toBe(false)
+  expect(apply.mock.calls[0]).toMatchObject([canvasId, [{ kind: 'image', choice: { model: image.model, params: image.params } }], { author: 'agent' }])
+  expect((await invokeTool('canvas_set_default', { kind: 'image', clear: true })).isError).toBe(false)
+  expect(apply).toHaveBeenLastCalledWith(canvasId, [{ op: 'set_generation_default', kind: 'image', choice: null }], expect.anything())
+  expect(create).not.toHaveBeenCalled()
+  expect(approve).not.toHaveBeenCalled()
+})
+
 describe('generate_image', () => {
   it('uses the canvas draft and ModelSpec price for exactly one approved task and ends the turn', async () => {
     const { ctx, agent, registration, canvasForSession, approve, create, attachJob, invoke, resolveSource } = await setup()

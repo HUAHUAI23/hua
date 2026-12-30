@@ -252,8 +252,8 @@ it('isolates tools and services across sessions and intersects Agent restriction
   const tools = () => ctx.tools.getAll(agent).map(row => row.name).sort()
   expect(tools()).toEqual([
     'adopt_asset_image', 'asset_attach_image', 'asset_list', 'asset_read', 'asset_video', 'asset_voice', 'cancel_task', 'canvas_add_nodes',
-    'canvas_connect', 'canvas_disconnect', 'canvas_export_media', 'canvas_group', 'canvas_import_media', 'canvas_move_nodes', 'canvas_read', 'canvas_remove_nodes',
-    'canvas_select_output', 'canvas_ungroup', 'canvas_update_node', 'check_doc_sources', 'check_task',
+    'canvas_connect', 'canvas_disconnect', 'canvas_export_media', 'canvas_get_defaults', 'canvas_group', 'canvas_import_media', 'canvas_move_nodes', 'canvas_read', 'canvas_remove_nodes',
+    'canvas_select_output', 'canvas_set_default', 'canvas_ungroup', 'canvas_update_node', 'check_doc_sources', 'check_task',
     'copy_asset', 'create_asset', 'create_canvas', 'create_connection', 'create_variant', 'delete_asset', 'delete_variant', 'doc_create', 'doc_list', 'doc_read', 'doc_save', 'flow_run', 'generate_image', 'generate_video',
     'knowledge_add', 'knowledge_always', 'knowledge_create', 'knowledge_deleted', 'knowledge_list', 'knowledge_move', 'knowledge_read', 'knowledge_reference', 'knowledge_remove', 'knowledge_restore', 'knowledge_save', 'knowledge_search',
     'list_canvases', 'list_connections', 'list_doc_versions', 'list_model_prices', 'list_models', 'list_node_attempts', 'list_reserved_refs', 'list_tasks', 'list_vendors', 'manage_canvas', 'media_view', 'open_canvas', 'prepare_asset_node', 'read_model_price', 'read_model_source', 'read_usage',

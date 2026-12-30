@@ -15,7 +15,7 @@ export const inject = ['huaTools', 'canvasSelection', 'canvas']
 
 type Entry = typeof catalog[number]
 
-function requestFor(entry: Entry, args: object, bound: BoundScope, exec: ToolExecution): ChainRequest {
+function requestFor(entry: Entry, args: object, bound: BoundScope, exec: ToolExecution, ctx: Context, notes: string[]): ChainRequest {
   rejectExtraKeys(args, ['locale', ...Object.keys(entry.parameters)])
   const { locale = 'zh-Hans', ...intent } = args as Record<string, unknown>
   if (entry.chain === 'screenplay' || entry.chain === 'storyboard') {
@@ -30,7 +30,7 @@ function requestFor(entry: Entry, args: object, bound: BoundScope, exec: ToolExe
   if ('assets' in entry.parameters) intent.assets ??= {}
   return parseChainRunRequest({
     chain: entry.chain, locale, intent, idempotencyKey: `${bound.sessionId}:${exec.callId}`,
-  }, bound)
+  }, bound, ctx, notes)
 }
 
 /** 先订阅再读状态，覆盖派发返回前已经完成的任务。 */
@@ -84,7 +84,8 @@ function register(ctx: Context, entry: Entry) {
     async execute(args, exec) {
       exec.signal.throwIfAborted()
       const bound = resolveBinding(ctx, exec)
-      const request = requestFor(entry, args, bound, exec)
+      const notes: string[] = []
+      const request = requestFor(entry, args, bound, exec, ctx, notes)
       const origin = { author: 'agent', sessionId: bound.sessionId, callId: exec.callId } as const
       try {
         const preview = request.chain === 'shots_compile' ? ctx.chainPreview.preview(request, origin) : undefined
@@ -99,7 +100,8 @@ function register(ctx: Context, entry: Entry) {
           || run.application === 'playbook' || (local && run.targetCanvasId !== current.canvasId)) {
           throw new HarnessError('会话绑定或目标已变化，请核对原画布。', 'HUA_CHAIN_FORBIDDEN')
         }
-        return finish(ctx, run, origin, preview?.planId)
+        const result = finish(ctx, run, origin, preview?.planId)
+        return { ...result, summary: [result.summary, ...notes].join('\n') }
       } catch (error) {
         if (exec.signal.aborted) throw error
         throw toChainToolError(error)

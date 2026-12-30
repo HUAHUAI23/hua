@@ -27,6 +27,7 @@ const output = {
     type: 'object',
     properties: {
       canvasId: { type: 'string' },
+      generationDefaults: { type: 'json' },
       seq: { type: 'integer', required: true },
       depth: { type: 'string', required: true, enum: ['summary', 'full'] },
       totalNodes: { type: 'integer', required: true },
@@ -73,7 +74,7 @@ interface ReadCanvasArgs {
 export function createCanvasReadTool(canvas: CanvasToolService, logger?: CanvasToolLogger): HuaToolDefinition {
   return defineHuaTool({
     name: 'canvas_read',
-    description: '读取当前会话画布的节点与连线摘要，或按节点 ID 读取完整详情。视频或分镜图生成前用 check_visual_inputs 核对缺图，详情中 createdBy=plan 的节点须传原分镜 documentId 和 shotIds。返回画布序号、节点与连线列表，只读不收费。',
+    description: '读画布生成默认值、节点与连线。生成前用 check_visual_inputs 核对缺图，createdBy=plan 须传原分镜 documentId 和 shotIds。',
     hua: canvasToolMetadata.canvas_read,
     parameters: {
       nodeIds: {
@@ -139,6 +140,7 @@ export function createCanvasReadTool(canvas: CanvasToolService, logger?: CanvasT
         .map(edge => toJson(edge))
       return Promise.resolve({
         canvasId: snapshot.id,
+        generationDefaults: toJson(snapshot.generationDefaults ?? {}),
         seq: snapshot.seq,
         depth,
         totalNodes: snapshot.nodes.length,

@@ -34,7 +34,7 @@
 | `canvas.follow` | 纯显示状态 | — | Y.Doc 增量订阅，断线重同步 |
 | `canvas.hasNode` | 已有工具 | `canvas_read` | 按节点 ID 查是否仍存在 |
 | `canvas.saveView` | 纯显示状态 | — | 保存个人视口与布局 |
-| `canvas.edit` | 已有工具 | `canvas_add_nodes`、`canvas_update_node`、`canvas_move_nodes`、`canvas_remove_nodes`、`canvas_connect`、`canvas_disconnect`、`canvas_group`、`canvas_ungroup` | 内容与布局编辑按操作分发，复制可读后新建，见 #802 |
+| `canvas.edit` | 已有工具 | `canvas_set_default`、`canvas_add_nodes`、`canvas_update_node`、`canvas_move_nodes`、`canvas_remove_nodes`、`canvas_connect`、`canvas_disconnect`、`canvas_group`、`canvas_ungroup` | 内容与布局编辑按操作分发，复制可读后新建，见 #802 |
 | `canvas.undo` | 已有工具 | `undo_edit` | C3 · 撤回指定可撤销事务，返回序号 |
 | `canvas.redo` | 已有工具 | `redo_edit` | C3 · 重做指定事务，返回序号 |
 | `canvas.canUndoAgentCall` | 纯显示状态 | — | 卡片按钮是否可用，执行时由 Host 重新检查 |
@@ -246,6 +246,8 @@ KBL-1 已提供的 Host 方法中，`knowledge.updateLibrary`、`knowledge.delet
 | `read_workspace` | 工作区 | 是 | `read_workspace` | 本工作区已有内容的名称、是否不再询问，其他工作区的 ID 和名称 |
 | `keep_in_workspace` | 工作区 | 是 | `keep_in_workspace` | 记住用户同意在本工作区做多部片子 |
 | `create_workspace` | 工作区 | 是 | `create_workspace` | 新工作区的目录，传入用户消息时返回其中新对话的 ID |
+| `canvas_get_defaults` | 画布 | 是 | `canvas_get_defaults` | 读取当前画布图片或视频默认值、可用项与推荐项 |
+| `canvas_set_default` | 画布 | 是 | `canvas_set_default` | 按用户选择设置或清除单类生成默认值 |
 | `canvas_read` | 画布 | 是 | `read_canvas` | 画布摘要或详情，深度是同一读取的投影 |
 | `canvas_add_nodes` | 画布 | 是 | `create_nodes` | 同一事务批量建节点，返回节点 ID |
 | `canvas_update_node` | 画布 | 是 | `update_node` | 内容变更字段与图片裁切、标注新版本，按节点类型校验 |

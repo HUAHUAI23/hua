@@ -61,6 +61,7 @@ export interface CanvasReadPresentation {
 
 /** The model-facing value returned by canvas_read. */
 export interface CanvasReadResult {
+  readonly generationDefaults?: JsonValue
   /** Omitted when the conversation has no selected or bound canvas. */
   readonly canvasId?: string
   readonly seq: number
