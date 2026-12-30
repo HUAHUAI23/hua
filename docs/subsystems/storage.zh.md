@@ -415,6 +415,22 @@ Source: [`hua/packages/content/chains/src/jobs.ts`](../../hua/packages/content/c
 
 Source: [`hua/packages/account/entitlement/src/index.ts`](../../hua/packages/account/entitlement/src/index.ts)
 
+<a id="huaconnectionsreview-changed--emit"></a>
+
+#### `hua/connections/review-changed` — emit
+
+Video registration availability changed after configuration, adapter changes or loss of access.
+
+```ts cordis-catalog
+/**
+ * Video registration availability changed after configuration, adapter changes or loss of access.
+ * @mode emit
+ */
+'hua/connections/review-changed'(): void
+```
+
+Source: [`hua/packages/connections/connections/src/index.ts`](../../hua/packages/connections/connections/src/index.ts)
+
 <a id="huaconnectionssource-changed--emit"></a>
 
 #### `hua/connections/source-changed` — emit

@@ -14,6 +14,7 @@ import {
 } from './adapter.ts'
 
 export interface ReviewHost {
+  changed?: () => void
   database: HuaDb
   connections: Pick<ConnectionsService, 'list'>
   credentials: Pick<CredentialProvider, 'resolve' | 'set' | 'unset'>
@@ -122,7 +123,7 @@ export class Bindings {
     const { adapter, lifetime } = entry
     if (!input && (!old || old.adapter !== adapterId || old.identity !== identity(record))) throw new ReviewError('space_unavailable')
     const signal = AbortSignal.any([lifetime.signal, AbortSignal.timeout(this.timeoutMs)])
-    const ref = adapter.credential === 'own' ? 'HUA_REVIEW_' + uuidv7().replaceAll('-', '_').toUpperCase() : ''
+    let ref = ''
     this.#saving.add(id)
     let stored = false
     try {
@@ -135,7 +136,10 @@ export class Bindings {
         await entry.relay?.setup(context)
         return result
       }), secrets)
-      if (ref) {
+      if (adapter.credential === 'own') {
+        ref = !input && old ? old.secrets : 'HUA_REVIEW_' + uuidv7().replaceAll('-', '_').toUpperCase()
+      }
+      if (ref && ref !== old?.secrets) {
         await this.host.credentials.set(credentialRef(ref), JSON.stringify(secrets))
         stored = true
       }
@@ -151,14 +155,18 @@ export class Bindings {
     } catch (error) {
       if (stored) await this.#forget(ref)
       const failure = safeFailure(error)
-      if (!input && old) this.host.database.transaction(db => db.run(
-        'UPDATE media_review_bindings SET failure=?,updated_at=? WHERE connection_id=? AND adapter=? AND identity=? AND secrets=?',
-        [failure.failure, Date.now(), id, adapterId, old.identity, old.secrets]))
+      if (!input && old) {
+        this.host.database.transaction(db => db.run(
+          'UPDATE media_review_bindings SET failure=?,updated_at=? WHERE connection_id=? AND adapter=? AND identity=? AND secrets=?',
+          [failure.failure, Date.now(), id, adapterId, old.identity, old.secrets]))
+        this.host.changed?.()
+      }
       throw failure
     } finally {
       this.#saving.delete(id)
     }
-    if (old?.secrets) await this.#forget(old.secrets)
+    this.host.changed?.()
+    if (old?.secrets && old.secrets !== ref) await this.#forget(old.secrets)
     return this.settings(id)
   }
 

@@ -238,11 +238,12 @@ describe('@hua/gen-tasks', () => {
       const second = { ...first, id: newConnectionId() }
       const foreign = { ...first, id: newConnectionId() }
       const connections = [first, foreign, second]
+      const keys = new Map([['TEST_KEY', 'token']])
       const review = new MediaReviewService({
         database: env.database, mediaStore: store, connections: { list: () => connections },
         credentials: {
-          resolve: async () => ({ value: 'token', source: 'keychain' }),
-          set: vi.fn(), unset: vi.fn(),
+          resolve: async ref => ({ value: keys.get(ref)!, source: 'keychain' }),
+          set: async (ref, value) => { keys.set(ref, value) }, unset: async ref => { keys.delete(ref) },
         },
         transport: { request: vi.fn() },
       }, { pollMs: 5, uploadTimeoutMs })
@@ -312,7 +313,7 @@ describe('@hua/gen-tasks', () => {
       const holds = () => env.database.read(db => genTasksPlugin.readTaskReservations(db, original.origin.initiator.sessionId))
       const close = cleanup
       cleanup = async () => { tasks.dispose(); review.dispose(); await ctx.fiber.dispose(); await close?.() }
-      return { tasks, open, input, inspect, gate, upload, review, submit, poll, payloads, select, holds, foreign, disable, enable, adapter, store, preflight, queryByToken }
+      return { tasks, open, input, inspect, gate, upload, review, connections, submit, poll, payloads, select, holds, foreign, disable, enable, adapter, store, preflight, queryByToken }
     }
 
     async function withVideo(scenario: 'retry' | 'async' | 'normal', uploadTimeoutMs?: number) {
@@ -409,6 +410,29 @@ describe('@hua/gen-tasks', () => {
       expect(submit).not.toHaveBeenCalled()
       expect(select).toHaveBeenCalledOnce()
       expect(holds()).toEqual([])
+    })
+
+    it('submits once and removes the relay object when the same credentials are rechecked during upload', async () => {
+      const { tasks, input, submit, put, remove, connections, adapter, review, disable, foreign } = await withVideo('normal')
+      disable()
+      review.register({
+        ...adapter, source: 'url', credential: 'own',
+        limits: { ...adapter.limits, video: { formats: ['video/mp4'], maxBytes: 50 } },
+        settings: [{ type: 'secret', key: 'key', label: { en: 'Key', zh: '密钥' } }],
+      }, { setup: async () => {}, put, remove })
+      for (const connection of connections) {
+        if (connection !== foreign) await review.configure(connection.id, adapter.id, { key: 'relay-token' })
+      }
+      put.mockImplementationOnce(async ({ connection }, key) => {
+        await review.configure(connection.id, adapter.id)
+        return 'https://private.invalid/' + key
+      })
+      const { id } = tasks.create(input)
+      await vi.waitFor(() => { expect(tasks.get(id)?.status).toBe('succeeded') })
+      await vi.waitFor(() => { expect(remove).toHaveBeenCalledOnce() })
+      expect(put).toHaveBeenCalledOnce()
+      expect(submit).toHaveBeenCalledOnce()
+      expect(remove.mock.calls[0]![1]).toBe(put.mock.calls[0]![1])
     })
 
     it('leaves a superseding submission untouched when a video upload finishes late', async () => {

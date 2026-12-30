@@ -678,6 +678,11 @@ declare module '@deepseek-ai/cordis' {
      * @param event Capability kind and newly persisted source (`byok` or `cloud`).
      */
     'hua/connections/source-changed'(event: ConnectionSourceChangedEvent): void
+    /**
+     * Video registration availability changed after configuration, adapter changes or loss of access.
+     * @mode emit
+     */
+    'hua/connections/review-changed'(): void
   }
 }
 
@@ -884,18 +889,22 @@ export class ConnectionsRemoteController extends TypertRemoteService {
   }
 
   /**
-   * Subscribe to billing sources and changes to the generation vendor catalog.
+   * Subscribe to billing sources and changes to generation vendors and media registration.
    * @param signal - Remote subscriber lifetime.
-   * @returns The current sources, then saved source changes and vendor invalidations in order.
+   * @returns The current sources, then saved source changes and vendor or registration invalidations in order.
    */
   @Remote({ mode: 'stream' })
-  async *followSources(signal: AbortSignal): AsyncIterable<ConnectionSourceChangedEvent | { kind: 'vendors' }> {
+  async *followSources(signal: AbortSignal): AsyncIterable<ConnectionSourceChangedEvent | { kind: 'vendors' | 'review' }> {
     const lifetime = AbortSignal.any([signal, this.lifetime.signal])
     if (lifetime.aborted) return
-    const pending: (ConnectionSourceChangedEvent | { kind: 'vendors' })[] = []
+    const pending: (ConnectionSourceChangedEvent | { kind: 'vendors' | 'review' })[] = []
     let ready = Promise.withResolvers<void>()
     const stop = this.ctx.on('hua/connections/source-changed', event => {
       pending.push(event)
+      ready.resolve()
+    })
+    const stopReview = this.ctx.on('hua/connections/review-changed', () => {
+      pending.push({ kind: 'review' })
       ready.resolve()
     })
     const stopVendors = this.ctx.on('hua/connections/vendor-changed', () => {
@@ -916,6 +925,7 @@ export class ConnectionsRemoteController extends TypertRemoteService {
       }
     } finally {
       lifetime.removeEventListener('abort', wake)
+      stopReview()
       stopVendors()
       stop()
     }

@@ -29,6 +29,7 @@ export function apply(ctx, config) {
     find: async () => undefined,
     async inspect(_context, id) {
       const state = await readFile(config.decision, 'utf8')
+      if (state === 'denied') throw new ReviewError('permission_denied')
       return state === 'ready' ? { state, ref: 'asset://' + id } : { state }
     },
   }), 'desktop registration replay')

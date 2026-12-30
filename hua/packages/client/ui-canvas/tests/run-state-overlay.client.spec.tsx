@@ -186,9 +186,20 @@ describe('NodeRunOverlay states and interactions', () => {
     expect(screen.getByRole('alert').textContent).toContain('reviewImage 2 · reviewDenied')
   })
 
+  it('only offers setup when the video model supports image registration', () => {
+    const props = { nodeId, nodeType: 'video_generation' as const, t,
+      runtime: { runId: 'old', status: 'failed' as const, errorCode: 'HUA_GEN_REAL_PERSON_REJECTED' },
+      flows: { run: vi.fn(), cancel: vi.fn() } }
+    const view = render(<NodeRunOverlay {...props} reviewStatus="missing" />)
+    expect(screen.getByRole('button', { name: 'reviewConfigure' })).toBeTruthy()
+    view.rerender(<NodeRunOverlay {...props} reviewStatus="unsupported" />)
+    expect(screen.getByTestId('node-run-error-summary').textContent).toBe('reviewNotSupported')
+    expect(screen.queryByTestId('node-run-retry-button')).toBeNull()
+  })
+
   it('retries only the rejected video run with registration enabled', async () => {
     const run = vi.fn().mockResolvedValue({ id: 'new' })
-    render(<NodeRunOverlay nodeId={nodeId} nodeType="video_generation" t={t} canReview
+    render(<NodeRunOverlay nodeId={nodeId} nodeType="video_generation" t={t} reviewStatus="ready"
       runtime={{ runId: 'old', status: 'failed', errorCode: 'HUA_GEN_REAL_PERSON_REJECTED' }}
       flows={{ run, cancel: vi.fn() }} />)
     fireEvent.click(screen.getByRole('button', { name: 'reviewRetry' }))

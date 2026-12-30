@@ -31,7 +31,7 @@ BYOK 与 cloud 是互斥来源。一次选择只返回请求来源的候选，�
 
 仅当健康状态改变时，插件才发出 `hua/generation/connection-health` 事件。载荷只含连接 ID `connectionId`、新状态 `state` 和失败时的错误码 `errorCode`。当四类能力的 BYOK/cloud 来源保存成功且值实际改变时，插件发出 `hua/connections/source-changed` 事件（重复设置同一来源无副作用、不发事件）。
 
-设置页和画布共用 Remote 流 `followSources`，先收到四类能力的当前来源，之后按顺序收到来源变更。收到 `kind: 'vendors'` 时刷新生成厂商和模型目录。
+设置页和画布共用 Remote 流 `followSources`，先收到四类能力的当前来源，之后按顺序收到来源变更。收到 `kind: 'vendors'` 时刷新生成厂商和模型目录。收到 `kind: 'review'` 时重新查询视频连接的备案状态。
 
 ## 厂商与模型范围
 

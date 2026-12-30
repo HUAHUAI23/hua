@@ -1,6 +1,7 @@
 /** 视频连接的备案配置。仅在用户主动检查时提交当前适配器的字段。 */
 import { useCallback, useEffect, useRef, useState, type ChangeEvent } from 'react'
 import { Button, Field, SecretInput, Select, TextInput } from '@hua/ui-kit/client'
+import type { ConnectionSettingsView } from '@hua/connections/types'
 import type { ReviewSettings } from '@hua/media-review/types'
 import type { ModelsSettingsLocaleKey } from './locales.ts'
 import styles from './settings-models.module.css'
@@ -30,7 +31,11 @@ function reason(code: string | null | undefined): ModelsSettingsLocaleKey {
 }
 
 /** @param props 当前视频连接和检查操作。@returns 无适配器时隐藏的备案行。 */
-export function MediaReview({ id, actions, t }: Props) {
+export function MediaReview({ connection, revision, actions, t }: Omit<Props, 'id'> & {
+  connection: ConnectionSettingsView
+  revision: number | undefined
+}) {
+  const id = connection.id
   const [view, setView] = useState<ReviewSettings>()
   const [selected, select] = useState<string>()
   const [failed, fail] = useState(false)
@@ -38,9 +43,11 @@ export function MediaReview({ id, actions, t }: Props) {
   const [busy, setBusy] = useState(false)
   useEffect(() => {
     let active = true
-    void actions.settings(id).then(next => { if (active) setView(next) }, () => { if (active) fail(true) })
+    void actions.settings(connection.id).then(next => {
+      if (active) { fail(false); setView(next) }
+    }, () => { if (active) fail(true) })
     return () => { active = false }
-  }, [actions, id, attempt])
+  }, [actions, connection, revision, attempt])
   const reload = useCallback(() => { fail(false); refresh(n => n + 1) }, [])
   if (failed) return <div className={styles.rowDetail} role="alert">{t('registrationTitle')} · {t('reviewFailed')}
     <Button onClick={reload}>{t('reviewAgain')}</Button></div>
@@ -54,7 +61,7 @@ export function MediaReview({ id, actions, t }: Props) {
         options={view.adapters.map(item => ({ value: item.id, label: view.adapters.some(other => other.id !== item.id && other.name === item.name)
           ? item.name + ' · ' + item.id : item.name }))}
         onChange={select} value={adapter.id} />}
-      <ReviewForm key={adapter.id} {...{ id, actions, t, view, adapter, setView, busy, setBusy }} />
+      <ReviewForm key={JSON.stringify([adapter.id, view.canRecheck === false])} {...{ id, actions, t, view, adapter, setView, busy, setBusy }} />
     </div>
   </details>
 }
@@ -99,12 +106,19 @@ function ReviewForm({ id, actions, t, view, adapter, setView, busy, setBusy }: P
     setError(undefined)
     update(prev => ({ ...prev, [key]: next }))
   }, [])
+  const required = adapter.settings.filter(field => field.type === 'secret' || !field.default)
+  const more = adapter.settings.filter(field => field.type !== 'secret' && field.default)
+  const renderField = (field: typeof adapter.settings[number]) => <ReviewField key={field.key} field={field}
+    value={draft[field.key] ?? ''} busy={busy} change={change} lang={lang} t={t} saved={saved && !!view.canRecheck} />
   return <>
     <p className={styles.connectionNote}>{adapter.instructions?.[lang]}
       <a className={styles.connectionLink} href={adapter.helpUrl} target="_blank" rel="noreferrer">{t('reviewGuide')}</a>
     </p>
-    {adapter.settings.map(field => <ReviewField key={field.key} field={field} value={draft[field.key] ?? ''}
-      busy={busy} change={change} lang={lang} t={t} saved={saved && !!view.canRecheck} />)}
+    {required.map(renderField)}
+    {more.length > 0 && <details>
+      <summary>{t('reviewMore')}</summary>
+      <div className={styles.reviewFields}>{more.map(renderField)}</div>
+    </details>}
     {error && <p className={styles.rowDetail} role="alert" data-tone="error">{t(error)}</p>}
     <div className={styles.rowActions}>
       <Button variant="primary" busy={busy} disabled={incomplete} onClick={submit}>

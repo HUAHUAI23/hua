@@ -473,6 +473,13 @@
 }
 
 /* Connection dialog: sizes follow @hua/ui-kit */
+.reviewFields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
+  gap: 12px;
+  margin-top: 12px;
+}
+
 .connectionForm {
   display: grid;
   grid-template-columns: minmax(0, 1fr);

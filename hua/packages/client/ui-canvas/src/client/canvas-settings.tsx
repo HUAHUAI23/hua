@@ -1,6 +1,7 @@
 /** Generation choices shared by the active canvas and its assistant. */
 import { useCallback, useState, type ReactNode } from 'react'
 import type { PropsRenderSlots } from '@deepseek-ai/dsh-client-ui-slots/client'
+import { Switch } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { Button, Dialog, Notice, Select } from '@hua/ui-kit/client'
 import type { CanvasGenerationChoice as Choice, CanvasGenerationDefaults } from '@hua/canvas/types'
 import type { GenerationModelOption } from '../types.ts'
@@ -77,7 +78,9 @@ export function CanvasSettings({ preferences, models, t, onClose, openModels, re
     const fallback = renderSettings(null)
     return renderSlot?.('hua.canvas.prompts', { renderLibrary: renderSettings }, { fallback }) ?? fallback
   }
-  const canReview = models.some(model => model.kind === 'video' && model.canReview)
+  const canReview = models.some(model => model.kind === 'video' && model.reviewStatus === 'ready')
+  const unsupported = models.some(model => model.kind === 'video' && model.hasConnection)
+    && !models.some(model => model.kind === 'video' && model.hasConnection && model.reviewStatus !== 'unsupported')
   const kinds = ['image', 'video'] as const
   const missing = kinds.filter(kind => !models.some(item => item.kind === kind && item.hasConnection !== false))
   return renderSettings(
@@ -90,11 +93,15 @@ export function CanvasSettings({ preferences, models, t, onClose, openModels, re
       {kinds.map(kind => <GenerationSection key={kind}
         kind={kind} preferences={preferences} models={models} t={t} />)}
       {preferences.setRealPersonMode && <section className={css.group}>
-        <label><input type="checkbox" role="switch" checked={!!preferences.realPersonMode}
-          disabled={preferences.saving || (!canReview && !preferences.realPersonMode)}
-          onChange={event => { preferences.setRealPersonMode?.(event.target.checked) }} /> {t('realPersonMode')}</label>
-        <p>{t(canReview ? 'reviewHint' : 'reviewMissing')}</p>
-        {!canReview && openModels && <Button onClick={configure}>{t('reviewConfigure')}</Button>}
+        <div className={css.reviewRow}>
+          <h3>{t('realPersonMode')}</h3>
+          <Switch label={t('realPersonMode')} checked={!!preferences.realPersonMode}
+            disabled={preferences.saving || (!canReview && !preferences.realPersonMode)}
+            describedBy="hua-review-hint" onChange={preferences.setRealPersonMode} />
+        </div>
+        <p id="hua-review-hint">{t('reviewHint')}</p>
+        {!canReview && <p>{t(unsupported ? 'reviewNotSupported' : 'reviewMissing')}</p>}
+        {!canReview && openModels && <div><Button onClick={configure}>{t('reviewConfigure')}</Button></div>}
       </section>}
     </section>
   )

@@ -6,7 +6,7 @@ import { kitEn, kitZh } from '@hua/ui-kit/client'
 export const en = {
   registrationTitle: 'Media registration', reviewProvider: 'Registration provider', reviewReady: 'Available',
   reviewPending: 'Not configured', reviewAgain: 'Check again', reviewSave: 'Check and save', reviewChecking: 'Checking…',
-  reviewGuide: 'Setup instructions', reviewSaved: 'Saved on this device', reviewRequired: 'To change the configuration, fill in all fields, including keys.',
+  reviewMore: 'More settings', reviewGuide: 'Setup instructions', reviewSaved: 'Saved on this device', reviewRequired: 'To change the configuration, fill in all fields, including keys.',
   reviewAuth: 'Unavailable. Check your access keys.', reviewPermission: 'Unavailable. Check service and storage permissions.',
   reviewSpace: 'Unavailable. Check the project and media group.', reviewSource: 'Unavailable. Check the relay and network.',
   reviewFailed: 'Unavailable. Check your connection and try again.', reviewRejected: 'The provider rejected this configuration.',
@@ -419,7 +419,7 @@ export type ModelsSettingsLocaleKey = keyof typeof en
 export const zh: Record<ModelsSettingsLocaleKey, string> = {
   registrationTitle: '素材备案', reviewProvider: '备案服务', reviewReady: '可用',
   reviewPending: '未配置', reviewAgain: '重新检查', reviewSave: '检查并保存', reviewChecking: '检查中…',
-  reviewGuide: '开通指南', reviewSaved: '已在本机保存', reviewRequired: '修改配置时请填齐所有字段，包括密钥',
+  reviewMore: '更多设置', reviewGuide: '开通指南', reviewSaved: '已在本机保存', reviewRequired: '修改配置时请填齐所有字段，包括密钥',
   reviewAuth: '不可用，请核对访问密钥', reviewPermission: '不可用，请检查服务和存储权限',
   reviewSpace: '不可用，请检查项目和素材组', reviewSource: '不可用，请检查中转和网络',
   reviewFailed: '不可用，请检查网络后重试', reviewRejected: '厂商拒绝了这组配置', reviewTimeout: '上传超时，请检查网络',

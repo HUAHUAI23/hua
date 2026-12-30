@@ -154,6 +154,70 @@ it('rechecks only the saved identity and keeps secrets on the Host', async () =>
   expect(result.available).toBe(true)
 })
 
+it('keeps a reference video upload and cleanup valid across a successful recheck only', async () => {
+  const { service, host, connection, id, input, mediaObjectId, vault } = fixture()
+  const file = host.mediaStore.open
+  host.mediaStore.open = async (...args) => {
+    const opened = await file(...args)
+    return { ...opened, object: { ...opened.object, mime: 'video/mp4' } }
+  }
+  const started = Promise.withResolvers<undefined>()
+  const upload = Promise.withResolvers<string>()
+  const setup = vi.fn(own.setup)
+  const remove = vi.fn<MediaRelay['remove']>(async () => {})
+  service.register({ ...own, setup, limits: { ...limits, video: { formats: ['video/mp4'], maxBytes: 32 } } }, {
+    setup: async () => {}, remove, put: async () => { started.resolve(undefined); return upload.promise },
+  })
+  await service.configure(id, own.id, { token: 'first-token' })
+  const before = [...vault.keys()]
+  const relay = service.videoRelay(connection, model)!
+  const pending = relay.put('key', mediaObjectId, input.signal)
+  await started.promise
+  await service.configure(id, own.id)
+  expect([...vault.keys()]).toEqual(before)
+  upload.resolve('https://relay.invalid/video')
+  expect(await pending).toBe('https://relay.invalid/video')
+  expect(relay.current()).toBe(true)
+  await relay.remove('key')
+  expect(remove).toHaveBeenCalledOnce()
+  setup.mockRejectedValueOnce(new ReviewError('auth_failed'))
+  await expect(service.configure(id, own.id)).rejects.toMatchObject({ failure: 'auth_failed' })
+  expect(relay.current()).toBe(false)
+  await expect(relay.remove('key')).rejects.toMatchObject({ failure: 'space_unavailable' })
+  expect(remove).toHaveBeenCalledOnce()
+  setup.mockResolvedValueOnce('new-space')
+  await service.configure(id, own.id)
+  expect(relay.current()).toBe(false)
+  const next = service.videoRelay(connection, model)!
+  host.connections = { list: () => [{ ...connection, secretRef: 'ROTATED' }] }
+  expect(next.current()).toBe(false)
+})
+
+it.each([true, false])('selects the image-capable space regardless of candidate order (video first %s)', async videoFirst => {
+  const { service, host, connection, id, input, mediaObjectId } = fixture()
+  const other = { ...connection, id: newConnectionId() }
+  const routes = videoFirst ? [other, connection] : [connection, other]
+  host.connections = { list: () => routes }
+  const video: ReviewAdapter = { ...adapter, id: 'video', reviews: ['video'],
+    limits: { video: { formats: ['video/mp4'], maxBytes: 32 } }, setup: async () => 'other' }
+  service.register(video)
+  service.register(adapter)
+  await service.configure(other.id, video.id, {})
+  expect(service.imageStatus(model, routes)).toBe('missing')
+  expect(service.imageStatus('video/test/other', routes)).toBe('unsupported')
+  await expect(service.prepare(input)).rejects.toMatchObject({ failure: 'space_unavailable' })
+  expect(service.progress(input.taskId).total).toBe(0)
+  await service.configure(id, adapter.id, {})
+  expect(service.imageStatus(model, routes)).toBe('ready')
+  const ready = await service.prepare(input)
+  expect(ready.references.get(mediaObjectId)).toBe('asset://remote')
+  expect(ready.allows(other)).toBe(false)
+  await service.configure(other.id, adapter.id, {})
+  await expect(service.prepare({ ...input, candidates: () => [other] })).resolves.toMatchObject({ references: ready.references })
+  await service.configure(other.id, video.id, {})
+  await expect(service.prepare({ ...input, candidates: () => [other] })).rejects.toMatchObject({ failure: 'space_unavailable' })
+})
+
 it('shares a file review and applies connection authentication only to the allowed path', async () => {
   const { service, id, database, input, request, connection, mediaObjectId } = fixture()
   const submit = vi.fn<ReviewAdapter['submit']>(async (ctx, upload) => {
@@ -369,11 +433,22 @@ it('waits for every distinct medium and keeps the same local file separate in tw
 })
 
 it('identifies the input whose upload lost access before the connection became unavailable', async () => {
-  const { service, input, id } = fixture()
+  const { service, input, id, host, connection, vault } = fixture()
+  vault.set('ROTATED', 'replacement-token')
+  const states: boolean[] = []
+  host.changed = () => { states.push(service.settings(id).available === true) }
   service.register({ ...adapter, submit: async () => { throw new ReviewError('permission_denied') } })
   await service.configure(id, adapter.id, {})
   await expect(service.prepare(input)).rejects.toMatchObject({ failure: 'permission_denied', imageIndex: 1 })
   expect(service.settings(id).available).toBe(false)
+  await service.configure(id, adapter.id)
+  expect(states.slice(-3)).toEqual([true, false, true])
+  for (const change of [{ secretRef: 'ROTATED' }, { secretRef: 'ROTATED', upstream: 'Renamed' }]) {
+    host.connections = { list: () => [{ ...connection, ...change }] }
+    expect(service.settings(id)).toMatchObject({ available: false, canRecheck: false })
+    await expect(service.configure(id, adapter.id)).rejects.toMatchObject({ failure: 'space_unavailable' })
+    await expect(service.configure(id, adapter.id, {})).resolves.toMatchObject({ available: true, canRecheck: true })
+  }
 })
 
 it('does not send an unreviewed image when a reactivated plugin no longer supports the connection', async () => {

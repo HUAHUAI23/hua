@@ -10,6 +10,7 @@ import type {
   ConnectionTestResult,
 } from '@hua/connections/types'
 import type { ModelInfo } from '@hua/generation/types'
+import { ConnectionList } from '../src/client/ConnectionList.tsx'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
@@ -292,7 +293,10 @@ describe('ModelsSettingsSection', () => {
     } }))
     fireEvent.click(await screen.findByText(/Media registration ·/))
     expect(screen.getByText('Enable screening first')).toBeTruthy()
-    expect(screen.getByDisplayValue('test')).toBeTruthy()
+    const more = screen.getByText(en.reviewMore)
+    expect(more.closest('details')?.open).toBe(false)
+    fireEvent.click(more)
+    expect(screen.getByDisplayValue('test').closest('details')?.open).toBe(true)
     const token = screen.getByLabelText('Studio key') as HTMLInputElement
     expect(token.type).toBe('password')
     fireEvent.change(token, { target: { value: 'sample' } })
@@ -304,6 +308,42 @@ describe('ModelsSettingsSection', () => {
     expect(configure).toHaveBeenCalledWith({ id: video.id, adapterId: 'studio', values: { workspace: 'test', tier: 'free', token: 'sample' } })
     fireEvent.click(screen.getByText(en.reviewAgain))
     await waitFor(() => { expect(configure).toHaveBeenLastCalledWith({ id: video.id, adapterId: 'studio' }) })
+  })
+
+  it('reloads a fieldless binding on key replacement, rename, permission loss and recovery without leaving settings', async () => {
+    const video = { ...sampleConnections[1]!, kind: 'video' as const, format: 'volcengine-ark', vendor: 'volcengine' }
+    const adapter: import('@hua/media-review/types').ReviewSettings['adapters'][number] = {
+      id: 'studio', name: 'Studio', source: 'file', credential: 'connection', reviews: ['image'], supports: ['video/test/demo'],
+      helpUrl: 'https://example.invalid/guide', limits: {}, settings: [],
+    }
+    const ready = { adapters: [adapter], adapterId: adapter.id, available: true, canRecheck: true }
+    const changed = { ...ready, canRecheck: false, available: false }
+    const settings = vi.fn().mockResolvedValueOnce(ready).mockResolvedValueOnce(changed).mockResolvedValueOnce(changed)
+      .mockResolvedValueOnce({ ...ready, available: false, failure: 'permission_denied' }).mockResolvedValue(ready)
+    const configure = vi.fn().mockResolvedValue(ready)
+    const review = { settings, configure, language: () => 'en' as const }
+    const list = (connection: typeof video, revision = 0) => <ConnectionList
+      connections={[connection]} vendors={[]} vendorRevision={0} review={review} reviewRevision={revision}
+      busyId={null} tests={{}} shares={new Map()} t={translateEn} onManage={vi.fn()} onDelete={vi.fn()}
+      onTest={vi.fn()} onToggle={vi.fn()} />
+    const view = render(list(video))
+    fireEvent.click(await screen.findByText(/Media registration · Available/))
+    expect(screen.getByText(en.reviewAgain)).toBeTruthy()
+    // The replacement key can have the same last four characters.
+    const replaced = { ...video }
+    const renamed = { ...video, upstream: 'Other studio' }
+    for (const connection of [replaced, renamed]) {
+      view.rerender(list(connection))
+      const summary = await screen.findByText(/Media registration · Not configured/)
+      if (!summary.closest('details')?.open) fireEvent.click(summary)
+      fireEvent.click(screen.getByText(en.reviewSave))
+      expect(await screen.findByText(en.reviewAgain)).toBeTruthy()
+      expect(configure).toHaveBeenLastCalledWith({ id: video.id, adapterId: 'studio', values: {} })
+    }
+    view.rerender(list(renamed, 1))
+    expect(await screen.findByText(/Media registration · Unavailable. Check service/)).toBeTruthy()
+    view.rerender(list(renamed, 2))
+    expect(await screen.findByText(/Media registration · Available/)).toBeTruthy()
   })
 
   it('opens on the saved connections, with provider, use, key tail, share, and an untested status', async () => {

@@ -6,7 +6,7 @@ import { IconShieldOutlineRegular, IconWarningOutlineRegular } from '@deepseek-a
 import { createPortal } from 'react-dom'
 import type { CanvasEdge, CanvasNode } from '@hua/contracts'
 import type { NodeId } from '@hua/ids'
-import type { CanvasFlowActions, CanvasNodeRunStatus } from '../types.ts'
+import type { CanvasFlowActions, CanvasNodeRunStatus, GenerationModelOption } from '../types.ts'
 import { localizeGenerationError } from './generation-composer.tsx'
 import type { CanvasNodeRuntimeState, CanvasTranslate, RunStateSyncStatus } from './node-registry.ts'
 import { downstreamNodes, RunEstimate, useRunPrice, type RunPricing } from './run-price.tsx'
@@ -18,7 +18,7 @@ export type DisplayNodeRunStatus = CanvasNodeRunStatus | 'cancelling'
 
 /** Props for {@link NodeRunOverlay}. */
 export interface NodeRunOverlayProps extends RunPricing {
-  readonly canReview?: boolean | undefined
+  readonly reviewStatus?: GenerationModelOption['reviewStatus']
   readonly nodes?: readonly CanvasNode[] | undefined
   readonly edges?: readonly CanvasEdge[] | undefined
   readonly nodeId: NodeId
@@ -114,7 +114,7 @@ export const NodeRunOverlay = memo(function NodeRunOverlay({
   runStateSync = 'ready',
   hasDownstream = false,
   continuedTitle,
-  canReview, nodes, edges, ...pricing
+  reviewStatus, nodes, edges, ...pricing
 }: NodeRunOverlayProps) {
   const uploadUpdated = runtime?.staleReason === 'upload'
   const staleText = uploadUpdated ? t('uploadUpdated')
@@ -153,7 +153,9 @@ export const NodeRunOverlay = memo(function NodeRunOverlay({
 
   const media = isVideo || nodeType === 'image_generation'
   const refused = media && displayStatus === 'failed' ? rejection(runtime?.errorCode) : undefined
-  const offerReview = isVideo && refused === 'personRejected' && !!runtime?.runId && !runtime.cloudDisplay
+  const personBlocked = isVideo && refused === 'personRejected' && !!runtime?.runId && !runtime.cloudDisplay
+  const offerReview = personBlocked && reviewStatus !== 'unsupported'
+  const canReview = reviewStatus === 'ready'
   const review = displayStatus === 'queued' && runtime?.modelDisplay?.review
   const showDownstreamButton = isStale && hasDownstream && typeof flows?.runDownstream === 'function'
   const cloud = runtime?.cloudDisplay
@@ -274,7 +276,7 @@ export const NodeRunOverlay = memo(function NodeRunOverlay({
     void triggerRetry(true, confirmMode)
   }
 
-  const errorSummary = offerReview ? t(canReview ? 'reviewHint' : 'reviewMissing') : refused ? t(refused === 'personRejected' ? 'editRejectedPerson' : 'editRejectedPrompt') : retryError
+  const errorSummary = personBlocked && !offerReview ? t('reviewNotSupported') : offerReview ? t(canReview ? 'reviewHint' : 'reviewMissing') : refused ? t(refused === 'personRejected' ? 'editRejectedPerson' : 'editRejectedPrompt') : retryError
     ?? reviewFailureText(runtime.errorCode, runtime.error, t)
     ?? (runtime.errorCode
       ? localizeGenerationError(runtime.errorCode, t, isVideo)
@@ -427,7 +429,7 @@ export const NodeRunOverlay = memo(function NodeRunOverlay({
                       disabled={!canRetry || !price.ready()}
                       onClick={handleRetryClick}
                     >
-                      {t(offerReview ? 'reviewRetry' : isDownloadFailure ? 'retrieveAgain' : 'retryRun')}
+                      {t(offerReview ? canReview ? 'reviewRetry' : 'reviewConfigure' : isDownloadFailure ? 'retrieveAgain' : 'retryRun')}
                     </button>
                   )}
                 </div>

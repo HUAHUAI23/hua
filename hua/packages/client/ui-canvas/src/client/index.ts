@@ -344,9 +344,9 @@ export type {
 const en = {
   ...kitEn,
   realPersonMode: 'Real person mode', reviewRetry: 'Enable real person mode and retry',
-  reviewHint: 'Register video input images with the provider before generation.',
+  reviewHint: 'Register first and last frames and reference images with the provider before generating a video to reduce face-related blocks.',
   reviewMissing: 'Set up media registration on your own video connection first.',
-  reviewNotSupported: 'Choose a video model with media registration enabled.',
+  reviewNotSupported: 'This model cannot register images. Choose a supported video model.',
   reviewConfigure: 'Set up media registration',
   canvasSettings: 'Canvas settings', generationDefaults: 'Generation defaults', promptPackages: 'Prompt packages',
   generationDefaultsHint: 'You and the assistant share these defaults. Changing a parameter selects the current model.',
@@ -669,9 +669,9 @@ const en = {
 const zh: Record<keyof typeof en, string> = {
   ...kitZh,
   realPersonMode: '真人模式', reviewRetry: '开启真人模式后重试',
-  reviewHint: '生成视频前，先向厂商备案首帧、尾帧和参考图。',
+  reviewHint: '首尾帧或参考图含人物时，先向厂商备案再生成视频，减少被拦截的情况。',
   reviewMissing: '请先在自备密钥的视频连接中配置素材备案。',
-  reviewNotSupported: '请选择已有可用备案配置的视频模型。',
+  reviewNotSupported: '当前模型不支持图片备案，请换用支持备案的视频模型。',
   reviewConfigure: '设置素材备案',
   canvasSettings: '画布设置', generationDefaults: '生成默认值', promptPackages: '提示词包',
   generationDefaultsHint: '你和助手共用这张画布的生成默认值。调整参数后会固定使用当前模型。',

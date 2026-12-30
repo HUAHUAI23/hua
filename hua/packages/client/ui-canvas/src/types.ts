@@ -95,7 +95,7 @@ export interface GenerationModelOption {
   readonly capabilities?: ModelMediaCapabilities
   /** False when no enabled connection can serve this model. Defaults to true when omitted. */
   readonly hasConnection?: boolean
-  readonly canReview?: boolean
+  readonly reviewStatus?: 'ready' | 'missing' | 'unsupported'
 }
 
 /** Handle returned when a canvas flow run is accepted by ctx.flows.run. */

@@ -18,6 +18,10 @@ export { Config, MEDIA_REVIEW_MIGRATIONS, ReviewError }
 export type { ReviewHost }
 export type { Inspection, MediaRelay, ReviewAdapter, ReviewConnection, ReviewContext, ReviewFailure, ReviewOperation, ReviewRelay, ReviewUpload } from './adapter.ts'
 
+function supportsInputs(adapter: ReviewAdapter, model: string, requiresImage: boolean) {
+  return adapter.supports.includes(model) && (!requiresImage || adapter.reviews.includes('image'))
+}
+
 /** 安全的连接设置视图，停用后仍可读取已保存的普通字段。 */
 export interface ReviewSettings {
   adapters: Pick<ReviewAdapter, 'id' | 'name' | 'helpUrl' | 'instructions' | 'settings' | 'source' | 'supports' | 'reviews' | 'limits' | 'credential'>[]
@@ -94,7 +98,11 @@ export class MediaReviewService implements TaskMediaReview {
     this.#lifetime.signal.throwIfAborted()
     const remove = this.#bindings.register(adapter, relay)
     for (const wake of this.#waiting) wake()
-    return remove
+    this.#bindings.host.changed?.()
+    return () => {
+      remove()
+      this.#bindings.host.changed?.()
+    }
   }
 
   /** @param relay 仅用于声明 url 的适配器。@returns 移除该中转的函数。 */
@@ -115,6 +123,20 @@ export class MediaReviewService implements TaskMediaReview {
    */
   configure(id: ConnectionId, adapterId: string, values?: Readonly<Record<string, string>>): Promise<ReviewSettings> {
     return this.#bindings.configure(id, adapterId, values)
+  }
+
+  /**
+   * @param model 视频模型。
+   * @param candidates 当前可选的自备连接。
+   * @returns 真人模式能否备案图片，或需要更换模型、配置连接。
+   */
+  imageStatus(model: string, candidates: readonly ConnectionRecord[]): 'ready' | 'missing' | 'unsupported' {
+    const bindings = this.#bindings
+    const adapters = [...bindings.registrations.values()].filter(({ adapter }) => supportsInputs(adapter, model, true))
+    if (!adapters.length) return 'unsupported'
+    const rows = bindings.all()
+    return candidates.some(connection => rows.some(row => bindings.matches(row, connection)
+      && adapters.some(({ adapter }) => adapter.id === row.adapter))) ? 'ready' : 'missing'
   }
 
   /** @returns 记录、使用任务与清理时间。 */
@@ -167,7 +189,8 @@ export class MediaReviewService implements TaskMediaReview {
     const { adapter, lifetime, relay } = entry
     const current = () => !lifetime.signal.aborted && bindings.all().some(row => row.adapter === binding.adapter
       && row.space === binding.space && row.secrets === binding.secrets && row.settings === binding.settings
-      && bindings.matches(row, connection))
+      && bindings.matches(row, connection)
+      && bindings.host.connections.list('video').some(item => bindings.matches(row, item)))
     const execute = async <T>(signal: AbortSignal, run: (context: ReviewOperation, upload: Upload) => Promise<T>) => {
       try {
         return await this.#scheduler.timed(AbortSignal.any([signal, lifetime.signal]), async (bounded, upload) => {
@@ -207,7 +230,10 @@ export class MediaReviewService implements TaskMediaReview {
       const pin = used[0]
       const choices = bindings.all().filter(row => !pin || (row.adapter === pin.adapter && row.space === pin.space))
       const candidates = request.candidates().flatMap(connection => choices.filter(row => bindings.matches(row, connection)))
-      const binding = candidates.find(row => bindings.registrations.get(row.adapter)?.adapter.supports.includes(model))
+      const binding = candidates.find(row => {
+        const entry = bindings.registrations.get(row.adapter)
+        return entry && supportsInputs(entry.adapter, model, images.length > 0)
+      })
       if (!binding) {
         if (candidates.some(row => !bindings.registrations.has(row.adapter))) {
           await this.#wait(signal)
@@ -226,10 +252,7 @@ export class MediaReviewService implements TaskMediaReview {
       const { adapter } = entry
       const inputs = new Map<MediaObjectId, MediaInput['kind']>()
       for (const input of media) {
-        if (!adapter.reviews.includes(input.kind)) {
-          if (input.kind === 'image') throw new ReviewError('rejected', false, imageNumber(input.mediaObjectId))
-          continue
-        }
+        if (!adapter.reviews.includes(input.kind)) continue
         const file = bindings.host.mediaStore.get(input.mediaObjectId)
         try {
           if (!file) throw new ReviewError('rejected')
@@ -305,6 +328,7 @@ export const inject = ['huaDb', 'mediaStore', 'connections', 'credentials']
 export function apply(ctx: Context, config: Config = {}) {
   ctx.effect(() => ctx.huaDb.registerMigrations('media_review', MEDIA_REVIEW_MIGRATIONS), 'media_review migrations')
   const service = new MediaReviewService({
+    changed: () => { ctx.emit('hua/connections/review-changed') },
     database: ctx.huaDb, mediaStore: ctx.mediaStore, connections: ctx.connections, credentials: ctx.credentials,
     transport: createHttpTransport(process.env.HUA_MODEL_MODE === 'real' ? fetch : () => Promise.reject(new ReviewError('source_unreachable'))),
   }, config)

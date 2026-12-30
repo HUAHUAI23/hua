@@ -331,15 +331,11 @@ export class CanvasImages extends TypertRemoteService {
     return modelParamsUi(spec)
   }
 
-  private canReview(model: GenerationModelOption['key']): boolean {
+  private reviewStatus(model: GenerationModelOption['key']): NonNullable<GenerationModelOption['reviewStatus']> {
     const service = this.ctx.get('mediaReview')
     const { connections } = this.ctx
-    if (!service || connections.sourceFor('video') !== 'byok') return false
-    return connections.selector.candidates({ kind: 'video', model, source: 'byok' }).some(connection => {
-      const view = service.settings(connection.id)
-      return view.available && view.adapters.some(adapter => adapter.id === view.adapterId
-        && adapter.supports.includes(model) && adapter.reviews.includes('image'))
-    })
+    if (!service || connections.sourceFor('video') !== 'byok') return 'missing'
+    return service.imageStatus(model, connections.selector.candidates({ kind: 'video', model, source: 'byok' }))
   }
 
   /** Return all image and video generation models with ModelSpec UI metadata and connection status. */
@@ -362,7 +358,7 @@ export class CanvasImages extends TypertRemoteService {
         ui: resolvedUi,
         capabilities: { ...spec.capabilities },
         source, hasConnection,
-        ...(kind === 'video' && this.canReview(spec.key) && { canReview: true }),
+        ...(kind === 'video' && { reviewStatus: this.reviewStatus(spec.key) }),
       }
     })
   }
@@ -623,7 +619,7 @@ export class CanvasImages extends TypertRemoteService {
       const last = flows.nodeState(canvasId, nodeId)
       if (!last || last.status !== 'failed' || last.runId !== request.reviewRetry
         || node?.data.nodeType !== 'video_generation' || !node.data.model) throw new GenTaskError('HUA_TASK_STATE_CONFLICT')
-      if (!this.canReview(node.data.model)) throw new GenerationError('Review unavailable', 'HUA_GEN_CONNECTION_MISSING')
+      if (this.reviewStatus(node.data.model) !== 'ready') throw new GenerationError('Review unavailable', 'HUA_GEN_CONNECTION_MISSING')
       this.ctx.canvas.apply(canvasId, [{ op: 'set_real_person_mode', enabled: true }], origin)
     }
     const run = flows.run(canvasId, { nodeId }, origin)

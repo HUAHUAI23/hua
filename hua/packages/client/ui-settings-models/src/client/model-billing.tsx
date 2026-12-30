@@ -156,8 +156,9 @@ export function registerBilling(ctx: Context, tests: ConnectionTests): void {
       for await (const frame of stream) {
         if (controller.signal.aborted) return
         const update = frame.value
-        if (update.kind === 'vendors') publish({ ...current, vendorRevision: (current.vendorRevision ?? 0) + 1 })
-        else publish({ ...current, sources: { ...current.sources, [update.kind]: update.source } })
+        if ('source' in update) publish({ ...current, sources: { ...current.sources, [update.kind]: update.source } })
+        else if (update.kind === 'vendors') publish({ ...current, vendorRevision: (current.vendorRevision ?? 0) + 1 })
+        else publish({ ...current, reviewRevision: (current.reviewRevision ?? 0) + 1 })
         frame.accept()
       }
     })().catch((_error: unknown) => {

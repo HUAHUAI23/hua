@@ -112,6 +112,7 @@ export function ModelsSettingsSection({ page, actions, priceFocus, modelFocus, t
   const [phase, setPhase] = useState<LoadPhase>('loading')
   const [models, setModels] = useState<readonly ModelInfo[]>([])
   const [connections, setConnections] = useState<readonly ConnectionSettingsView[]>([])
+  const [reviewRevision, setReviewRevision] = useState(0)
   const [vendorRevision, setVendorRevision] = useState(0)
   const [vendors, setVendors] = useState<readonly ConnectionVendorView[]>([])
   const [sources, setSources] = useState<CapabilitySourceMap>(DEFAULT_CAPABILITY_SOURCES)
@@ -161,6 +162,7 @@ export function ModelsSettingsSection({ page, actions, priceFocus, modelFocus, t
   useEffect(() => {
     let revision = billing?.get().vendorRevision
     const stop = assistant ? undefined : billing?.subscribe(() => {
+      setReviewRevision(billing.get().reviewRevision ?? 0)
       const next = billing.get().vendorRevision
       if (next === revision) return
       revision = next
@@ -313,6 +315,7 @@ export function ModelsSettingsSection({ page, actions, priceFocus, modelFocus, t
                   busyId={busyConnectionId}
                   connections={saved}
                   review={actions.review}
+                  reviewRevision={reviewRevision}
                   onDelete={setDeleteTarget}
                   onManage={manage}
                   onTest={runTest}
