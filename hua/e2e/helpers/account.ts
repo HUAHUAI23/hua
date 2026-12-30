@@ -1,4 +1,5 @@
 import type { ElectronApplication, Page } from 'playwright/test'
+import { openSettings } from './product-ui.ts'
 import { stubSafeStorage } from './safe-storage.ts'
 
 /** 打开中文界面的账号设置。 */
@@ -9,8 +10,7 @@ export async function openAccount(page: Page, app: ElectronApplication, resizeWi
     shell.openExternal = async (url) => { Reflect.set(globalThis, 'huaOpenedUrl', url) }
   })
   await resizeWindow(1440, 900)
-  await page.getByRole('button', { name: /^(Settings|设置)$/ }).click()
-  const settings = page.getByRole('dialog', { name: /^(Settings|设置)$/ })
+  const settings = await openSettings(page)
   // 截图使用中文界面。
   await settings.getByRole('button', { name: /^(General|通用)$/ }).click()
   await settings.getByRole('button', { name: /^English$/ }).click()
