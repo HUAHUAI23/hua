@@ -319,6 +319,8 @@
 | UF-10 | 写作进度改为单行状态条，失败说清原因 [#1223](https://github.com/HUAHUAI23/hua/issues/1223) | 3 | — |
 | UF-11 | 未完成和正在写的稿件也能选中提问与修改 [#1224](https://github.com/HUAHUAI23/hua/issues/1224) | 2.5 | — |
 | UF-12 | 统一各页面的空状态 [#1225](https://github.com/HUAHUAI23/hua/issues/1225) | 2 | — |
+| WRT-1 | 作品脱离工作区，每个作品有自己的会话 [#1230](https://github.com/HUAHUAI23/hua/issues/1230) | 4 | WSP-FIX-2、UF-10、UF-11 |
+| WRT-2 | 文字创作界面去掉工作区，定稿交接时选择工作区 [#1231](https://github.com/HUAHUAI23/hua/issues/1231) | 3 | WRT-1 |
 | IMG-1 | 图片裁切 [#1162](https://github.com/HUAHUAI23/hua/issues/1162) | 3 | REL-2、UF-2 |
 | IMG-2 | 图片标注 [#1180](https://github.com/HUAHUAI23/hua/issues/1180) | 3.5 | IMG-1 |
 | IMG-3 | 多图拼图 [#1181](https://github.com/HUAHUAI23/hua/issues/1181) | 2.5 | IMG-1 |
