@@ -17,6 +17,7 @@
   line-height: 20px;
 }
 
+.popover[data-size='lg'] { width: min(400px, 100vw - 24px); }
 .popover :is(input, button, select) { line-height: 20px; }
 
 /* The primitive puts the mask immediately before the dialog in the portal. */

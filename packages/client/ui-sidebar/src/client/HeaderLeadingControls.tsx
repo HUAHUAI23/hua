@@ -2,7 +2,7 @@
 import {
   IconNewChatOutlineRegular, IconPanelLeftOutlineRegular, Tooltip,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
-import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
+import type { InjectFace, PropsLocale, PropsRenderSlots, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 // Type-only: pulls the frame's shell.leading slot declaration.
 import type {} from '@deepseek-ai/dsh-client-ui-layout/client'
 import type { SidebarRootInjected } from './contract/slots.ts'
@@ -11,6 +11,7 @@ import css from './HeaderLeadingControls.module.css'
 /** Full props of the shell.leading occupant. */
 export type HeaderLeadingControlsProps =
   PropsRuntime<'shell.leading'>
+  & PropsRenderSlots<'sidebar.leading.status'>
   & InjectFace<SidebarRootInjected>
   & PropsLocale<'sidebar'>
 
@@ -22,7 +23,7 @@ export type HeaderLeadingControlsProps =
  * @returns the sidebar toggle, plus New Session when available and access allows `session/create`.
  */
 export function HeaderLeadingControls({
-  compactSidebar, toggleSidebar, startSession, trackEntryClick, useRemoteAccess, useShortcuts, t,
+  compactSidebar, toggleSidebar, startSession, trackEntryClick, useRemoteAccess, useShortcuts, t, renderSlot,
 }: HeaderLeadingControlsProps) {
   // A page whose access snapshot excludes starting a Session keeps only the sidebar toggle here.
   const canStartSession = useRemoteAccess('session/create')
@@ -59,6 +60,7 @@ export function HeaderLeadingControls({
           </button>
         </Tooltip>
       )}
+      {renderSlot('sidebar.leading.status', {})}
     </div>
   )
 }

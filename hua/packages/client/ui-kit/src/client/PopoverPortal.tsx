@@ -10,6 +10,8 @@ export interface PopoverPortalProps {
   readonly anchorRef: RefObject<HTMLElement | null>
   readonly ariaLabel: string
   readonly onClose: () => void
+  /** `lg` fits lists with thumbnails and row actions. */
+  readonly size?: 'md' | 'lg'
   readonly children: ReactNode
 }
 
@@ -33,6 +35,7 @@ export function PopoverPortal({
   anchorRef,
   ariaLabel,
   onClose,
+  size = 'md',
   children,
 }: PopoverPortalProps) {
   const panelRef = useRef<HTMLDivElement>(null)
@@ -99,6 +102,7 @@ export function PopoverPortal({
       aria-label={ariaLabel}
       className={styles.popover}
       data-hua-popover=""
+      data-size={size}
       style={position}
     >
       {children}

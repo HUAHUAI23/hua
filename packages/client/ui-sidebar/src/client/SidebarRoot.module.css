@@ -83,12 +83,27 @@
 
 :global([data-windows-titlebar]) .collapsed .panelList,
 :global([data-windows-titlebar]) .collapsed .regionArea,
-:global([data-windows-titlebar]) .collapsed .footArea {
+:global([data-windows-titlebar]) .collapsed .settingsArea,
+:global([data-windows-titlebar]) .collapsed .footerActions {
   display: none;
+}
+
+/* Status entries follow the caption's sidebar and New Session controls. */
+:global([data-windows-titlebar]) .collapsed .footerStatus {
+  position: fixed;
+  top: calc((var(--dsh-windows-titlebar-height) - 28px) / 2);
+  left: 84px;
+  z-index: 30;
+  width: auto;
+  -webkit-app-region: no-drag;
 }
 
 :global(html[data-windows-titlebar]:has([data-sidebar-collapsed='true'])) {
   --dsh-windows-menu-start: 84px;
+}
+
+:global(html[data-windows-titlebar]:has([data-sidebar-collapsed='true'] [data-sidebar-status])) {
+  --dsh-windows-menu-start: 128px;
 }
 
 :global([data-windows-titlebar]) .collapsed .newSession {
@@ -589,6 +604,7 @@
 
 :global([data-sidebar-compact]) .panelRow { min-height: 36px; }
 :global([data-sidebar-compact]) .footArea { flex-direction: column-reverse; }
+:global([data-sidebar-compact]) .footerStatus { order: 1; }
 
 .newSessionShortcut {
   opacity: 0;
@@ -903,6 +919,7 @@
 }
 
 .settingsArea,
+.footerStatus,
 .footerActions {
   flex: none;
   min-width: 0;

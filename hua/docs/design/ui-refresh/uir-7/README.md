@@ -82,8 +82,8 @@
 | 素材库 | 未选画布、空列表、作用域、分类、筛选、搜索 | 已统一 | [未选画布](assets-light.png)隐藏不可用操作，[空列表](library-dark.png)只留一个新建按钮 |
 | 素材库 | 新建、编辑、同名提示、删除确认 | 已统一 | [新建](new-asset-dark.png)，[校验](../../../../packages/client/ui-kit/tests/__screenshots__/asset-light-1440.png) |
 | 素材库 | 详情、变体、图片、视频、声音与媒体查看器 | 已统一 | [资产面板](../../../../packages/client/ui-assets/tests/__screenshots__/assets-theme-light.png)，沿用媒体查看器 |
-| 任务 | 任务栏、队列、分类、进度、定位、取消、重试、结果未知确认 | 已统一 | [运行中](queue-dark.png)，[任务状态](../../../../packages/client/ui-tasks/tests/__screenshots__/task-bar-status-light.png) |
-| 任务 | 空队列、加载、失败 | 已统一 | [空队列](../../../../packages/client/ui-tasks/tests/__screenshots__/task-bar-empty.png)，[加载](../../../../packages/client/ui-tasks/tests/__screenshots__/task-bar-loading.png)，[失败](../../../../packages/client/ui-tasks/tests/__screenshots__/task-bar-error.png) |
+| 任务 | 任务栏、队列、分类、进度、定位、取消、重试、结果未知确认 | 已统一 | [运行中](queue-dark.png)，[侧栏入口](../../../../e2e/wlk-3/running-sidebar-light.png) |
+| 任务 | 完成、失败提示 | 已统一 | [完成](../../../../e2e/wlk-3/finished-light.png)，[失败](../../../../e2e/wlk-3/failed-light.png) |
 | 账号 | 登录、会员、额度、存储空间、离线与重连、退出 | 已统一 | [未登录](account-light.png)，[会员](account-member-dark.png)，[离线](account-offline-light.png) |
 | 账号 | 公开价格、订单、账单、购买与支付提示 | 已统一 | [价格](account-signed-out-prices-dark.png)，共用账号卡片和弹窗 |
 | 设置 | 通用、语言、外观、版本、助手、会话偏好 | 已统一 | [通用](general-light.png)，[助手](preferences-dark.png)，下拉与选中项使用暖色 |

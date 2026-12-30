@@ -13,6 +13,10 @@
   ],
   "references": [
     { "path": "../ui-kit" },
+    { "path": "../../../../packages/client/ui-jobs" },
+    { "path": "../../../../packages/client/ui-primitives" },
+    { "path": "../../../../packages/client/ui-sidebar" },
+    { "path": "../../../../packages/core/session" },
     { "path": "../../../../packages/client/locale/tsconfig.client.json" },
     { "path": "../../../../packages/client/ui-layout/tsconfig.json" },
     { "path": "../../../../packages/client/ui-renderer/tsconfig.json" },

@@ -100,6 +100,8 @@ The sidebar root supplies inherited CSS properties to `sidebar.workspaces` and `
 
 Declaration-aware `slots.inject()` lets a replacing package activate before or after the sidebar. The foot is the `sidebar.settings` seat: the sidebar renders only the bottom-pinned layout slot and shares its column state (`wide`). The `/client` exports are the plugin body (`apply`/`inject`) plus the contract types only; SidebarRoot, the row components, and the tree derivation remain package-internal behind the slot registration.
 
+The foot also holds `sidebar.footer.status`, a list above Settings for entries that report ongoing work. While the frame hides the column, the leading seat renders `sidebar.leading.status` after New Session; under Windows captions the collapsed column moves its own status entries into the caption row. Each entry there is one 36 by 28 pixel control whose root carries `data-sidebar-status`, which widens the frame's leading clearance and moves the Windows caption menus.
+
 </details>
 
 -----

@@ -98,7 +98,7 @@ export function ViewportControls({ children, t, zoom, mapOpen, toggleMap, zoomIn
         strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round"><path d={icons[key]} /></svg>
     </button>
   }
-  return <div className={css.controls} onBlur={event => {
+  return <div className={css.controls} data-canvas-toolbar onBlur={event => {
     if (!event.currentTarget.contains(event.relatedTarget)) setEditing(false)
   }}>
     {children}

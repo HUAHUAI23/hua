@@ -100,6 +100,8 @@ root 作用域的 `sidebar.session.action` HOC slot 包裹新建会话按钮及�
 
 声明感知的 `slots.inject()` 让替换包无论先于还是后于侧边栏激活都能生效。页脚承载 `sidebar.settings` 席位：侧边栏只渲染固定在底部的布局 slot，并共享其栏状态（`wide`）。`/client` 导出接口只包含插件主体（`apply`/`inject`）及约定类型；SidebarRoot、行组件与树派生仍由 slot 注册封装在包内。
 
+侧栏底部还有列表插槽 `sidebar.footer.status`，位于设置上方，用于显示进行中工作的入口。框架隐藏侧栏时，左上角控件在新会话按钮后渲染 `sidebar.leading.status`；Windows 标题栏下，收起的侧栏把自己的状态入口移到标题栏。此处每个入口是一个 36×28 像素的控件，根元素带 `data-sidebar-status`，框架据此加宽左上角留白并右移 Windows 标题栏菜单。
+
 </details>
 
 -----

@@ -439,6 +439,9 @@ export function SidebarRoot({
 
       {/* Footer actions stack above Settings in both sidebar widths. */}
       <div className={css.footArea}>
+        <div className={css.footerStatus}>
+          {renderSlot('sidebar.footer.status', { wide })}
+        </div>
         <div className={css.footerActions}>
           {renderSlot('sidebar.footer.action', { wide })}
         </div>

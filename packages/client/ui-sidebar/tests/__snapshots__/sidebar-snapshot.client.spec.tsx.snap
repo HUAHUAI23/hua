@@ -91,6 +91,15 @@ exports[`sidebar shell snapshots > renders Windows caption controls in expanded 
       class="footArea"
     >
       <div
+        class="footerStatus"
+      >
+        <div
+          data-plugin=""
+          data-slot="sidebar.footer.status"
+          style="display: contents;"
+        />
+      </div>
+      <div
         class="footerActions"
       >
         <div
@@ -262,6 +271,15 @@ exports[`sidebar shell snapshots > renders Windows caption controls in expanded 
       class="footArea"
     >
       <div
+        class="footerStatus"
+      >
+        <div
+          data-plugin=""
+          data-slot="sidebar.footer.status"
+          style="display: contents;"
+        />
+      </div>
+      <div
         class="footerActions"
       >
         <div
@@ -391,6 +409,15 @@ exports[`sidebar shell snapshots > renders the collapsed rail after the crossfad
     <div
       class="footArea"
     >
+      <div
+        class="footerStatus"
+      >
+        <div
+          data-plugin=""
+          data-slot="sidebar.footer.status"
+          style="display: contents;"
+        />
+      </div>
       <div
         class="footerActions"
       >
@@ -563,6 +590,15 @@ exports[`sidebar shell snapshots > renders the expanded column (wordmark, capsul
       class="footArea"
     >
       <div
+        class="footerStatus"
+      >
+        <div
+          data-plugin=""
+          data-slot="sidebar.footer.status"
+          style="display: contents;"
+        />
+      </div>
+      <div
         class="footerActions"
       >
         <div
@@ -733,6 +769,15 @@ exports[`sidebar shell snapshots > renders the expanded column in the default lo
     <div
       class="footArea"
     >
+      <div
+        class="footerStatus"
+      >
+        <div
+          data-plugin=""
+          data-slot="sidebar.footer.status"
+          style="display: contents;"
+        />
+      </div>
       <div
         class="footerActions"
       >

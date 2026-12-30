@@ -2,22 +2,46 @@
 
 import type { Context } from '@deepseek-ai/cordis'
 import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
+import { CanvasError } from '@hua/canvas'
 import { GenTaskIdSchema, GenTaskStatusSchema, ModelKeySchema, type GenTaskStatus } from '@hua/contracts'
-import { GenTaskError, type GenTask } from '@hua/gen-tasks'
+import { GenTaskError, type GenTask, type GenTaskFilter } from '@hua/gen-tasks'
 import type {} from '@hua/generation'
 import type {} from '@hua/media-store'
-import type { MediaObjectId } from '@hua/ids'
+import type { CanvasId, MediaObjectId, NodeId } from '@hua/ids'
 import type {
   TaskQueueActionTarget,
+  TaskQueueCost,
   TaskQueueEvent,
   TaskQueueItem,
   TaskQueueListRequest,
   TaskQueueMedia,
+  TaskQueuePage,
   TaskQueueRetryTarget,
 } from './types.ts'
 
 const DEFAULT_TASK_LIST_LIMIT = 100
 const MAX_TASK_LIST_LIMIT = 200
+/** The first page never omits these, so counts and pending decisions stay complete. */
+const OPEN_TASKS = [
+  { statuses: ['queued', 'submitting', 'running', 'downloading', 'unknown'] },
+  { statuses: ['failed'], errorCode: 'HUA_TASK_DOWNLOAD_FAILED' },
+] as const satisfies readonly GenTaskFilter[]
+/** Largest page `genTasks.list` accepts. */
+const OPEN_BATCH = 1000
+
+interface Place {
+  readonly title: string | null
+  readonly canvasTitle: string | null
+}
+type PlaceReader = (canvasId: CanvasId, nodeId: NodeId) => Place
+
+/** Only a successful receipt reports a charge; an estimate is meaningful until the task ends. */
+function projectCost({ status, estimate, actualAmount }: GenTask): TaskQueueCost | undefined {
+  const { currency } = estimate
+  if (actualAmount !== undefined) return { currency, amount: actualAmount, actual: true }
+  if (status === 'failed' || status === 'cancelled') return undefined
+  return { currency, amount: estimate.amount, actual: false }
+}
 
 function normalizeLimit(limit: number | undefined): number {
   if (limit === undefined || !Number.isFinite(limit)) return DEFAULT_TASK_LIST_LIMIT
@@ -41,21 +65,40 @@ export class TaskQueueRemote extends TypertRemoteService {
   }
 
   /**
-   * List recent persistent generation tasks as safe UI projections ordered newest-first.
-   * @param request - optional status filter and result limit.
-   * @returns Safe task snapshots with same-origin thumbnail URLs.
+   * List persistent generation tasks as safe UI projections ordered newest-first.
+   * @param request - optional status filter, page size, cursor and tasks to refresh.
+   * @returns One page of task snapshots with same-origin thumbnail URLs.
    */
   @Remote('list')
-  list(request?: TaskQueueListRequest): readonly TaskQueueItem[] {
+  list(request?: TaskQueueListRequest): TaskQueuePage {
+    const { genTasks } = this.ctx
     const statuses = parseStatuses(request?.statuses)
     const limit = normalizeLimit(request?.limit)
-    const tasks = this.ctx.genTasks.list({
+    const before = request?.before === undefined ? undefined : genTasks.get(GenTaskIdSchema.parse(request.before))
+    if (request?.before !== undefined && !before) throw new GenTaskError('HUA_TASK_NOT_FOUND')
+    const page = genTasks.list({
       ...(statuses ? { statuses } : {}),
+      ...(before ? { before: { id: before.id, createdAt: before.createdAt } } : {}),
       limit,
     })
-    return tasks
-      .map(task => this.project(task))
-      .toSorted((left, right) => right.updatedAt - left.updatedAt || right.createdAt - left.createdAt)
+    const tasks = new Map(page.map(task => [task.id, task]))
+    if (!statuses && !before && page.length === limit) {
+      for (const filter of OPEN_TASKS) {
+        for (const task of this.listAll(filter)) tasks.set(task.id, task)
+      }
+    }
+    for (const id of request?.known ?? []) {
+      const task = genTasks.get(GenTaskIdSchema.parse(id))
+      if (task) tasks.set(task.id, task)
+    }
+    const last = page.length === limit ? page.at(-1) : undefined
+    const place = this.places()
+    return {
+      items: [...tasks.values()]
+        .map(task => this.project(task, place))
+        .toSorted((left, right) => right.updatedAt - left.updatedAt || right.createdAt - left.createdAt),
+      ...(last ? { next: last.id } : {}),
+    }
   }
 
   /**
@@ -97,7 +140,7 @@ export class TaskQueueRemote extends TypertRemoteService {
   }
 
   /**
-   * Stream task update and settlement events from the Host to the bottom task bar.
+   * Stream task update and settlement events from the Host to the task list.
    * @param signal - abort signal closed when the client unsubscribes or disconnects.
    * @returns Async iterable of task lifecycle events in emission order.
    */
@@ -144,6 +187,15 @@ export class TaskQueueRemote extends TypertRemoteService {
     }
   }
 
+  private *listAll(filter: GenTaskFilter): Generator<GenTask> {
+    let before: GenTask | undefined
+    do {
+      const batch = this.ctx.genTasks.list({ ...filter, ...(before && { before }), limit: OPEN_BATCH })
+      yield* batch
+      before = batch.length === OPEN_BATCH ? batch.at(-1) : undefined
+    } while (before)
+  }
+
   private projectMedia(mediaId: MediaObjectId): TaskQueueMedia {
     return {
       id: mediaId,
@@ -152,10 +204,40 @@ export class TaskQueueRemote extends TypertRemoteService {
     }
   }
 
-  private project(task: GenTask): TaskQueueItem {
+  /** Read each canvas once per request. Deleted canvases and nodes have no place to locate. */
+  private places(): PlaceReader {
+    const canvases = new Map<CanvasId, { title: string; nodes: ReadonlyMap<NodeId, string> } | undefined>()
+    const read = (canvasId: CanvasId) => {
+      const canvas = this.ctx.get('canvas')
+      try {
+        return canvas && {
+          title: canvas.get(canvasId).title,
+          nodes: new Map(canvas.read(canvasId).nodes.map(node => [node.id, node.data.title.trim()])),
+        }
+      } catch (error) {
+        if (!(error instanceof CanvasError) || error.code !== 'HUA_CANVAS_NOT_FOUND') {
+          this.ctx.logger('ui-tasks').warn('Canvas unavailable to the task list', { canvasId, error })
+        }
+        return undefined
+      }
+    }
+    return (canvasId, nodeId) => {
+      if (!canvases.has(canvasId)) canvases.set(canvasId, read(canvasId))
+      const canvas = canvases.get(canvasId)
+      const title = canvas?.nodes.get(nodeId)
+      return { title: title || null, canvasTitle: canvas && title !== undefined ? canvas.title : null }
+    }
+  }
+
+  private project(task: GenTask, place = this.places()): TaskQueueItem {
     const { models } = this.ctx.generation
     const key = ModelKeySchema.safeParse(task.model)
-    const name = key.success && models.has(key.data) ? models.get(key.data).displayName.trim() : undefined
+    const model = key.success && models.has(key.data) ? models.get(key.data) : undefined
+    const name = model?.displayName.trim()
+    const kind = model?.kind ?? (['image', 'video', 'audio'] as const).find(value => value === task.model.split('/')[0])
+    const { canvasId, nodeId } = task.origin
+    const initiator = task.retryInitiator ?? task.origin.initiator
+    const cost = projectCost(task)
     const media = task.resources
       .filter(resource => resource.role === 'output')
       .toSorted((left, right) => left.ordinal - right.ordinal)
@@ -163,6 +245,9 @@ export class TaskQueueRemote extends TypertRemoteService {
     return {
       taskId: task.id,
       modelName: name && name !== task.model && name !== task.model.split('/').at(-1) ? name : null,
+      ...(kind ? { kind } : {}),
+      ...place(canvasId, nodeId),
+      ...(cost ? { cost } : {}),
       status: task.status,
       statusVersion: task.statusVersion,
       attempt: task.attempt,
@@ -171,9 +256,10 @@ export class TaskQueueRemote extends TypertRemoteService {
       source: task.source,
       ...(task.cloudDisplay && { cloudDisplay: task.cloudDisplay }),
       ...(task.modelDisplay && { modelDisplay: task.modelDisplay }),
-      canvasId: task.origin.canvasId,
-      nodeId: task.origin.nodeId,
-      initiatorAuthor: task.origin.initiator.author,
+      canvasId,
+      nodeId,
+      initiatorAuthor: initiator.author,
+      ...(initiator.author === 'agent' ? { sessionId: initiator.sessionId } : {}),
       createdAt: task.createdAt,
       updatedAt: task.updatedAt,
       ...(task.settledAt !== undefined ? { settledAt: task.settledAt } : {}),

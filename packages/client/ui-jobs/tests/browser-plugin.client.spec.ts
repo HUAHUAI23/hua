@@ -124,6 +124,26 @@ describe('ui-jobs browser half', () => {
     expect(kills).toEqual([['sess-live', 'bash-3'], ['sess-live', 'bash-4']])
   })
 
+  it('leaves out job kinds another view presents, from the section and the activity count', async () => {
+    const { ctx, state } = await bench()
+    const registerSource = vi.fn<SessionActivities['registerSource']>(() => () => {})
+    ctx.provide('sessionActivities', { registerSource } as never)
+    await vi.waitFor(() => { expect(registerSource).toHaveBeenCalledOnce() })
+    ctx.on('jobs/kind-hidden', kind => kind === 'render' ? true : undefined)
+    const rows = [runningJob(), runningJob({ id: 'render-1' as JobView['id'], kind: 'render' })]
+    state.set({ rows: { mixed: rows }, observed: {} })
+    expect(registerSource.mock.calls[0]![0].observe(brandString<SessionId>('mixed')).getSnapshot()).toEqual([{ id: 'bash-1', status: 'running' }])
+    const entry = ctx.slots
+      .entries('conversation.session.panel.section')
+      .find(candidate => candidate.options.id === 'background-jobs')
+    const inject = entry?.inject as (() => JobsSectionInjected) | undefined
+    if (inject === undefined) throw new Error('background-jobs entry registered no inject face')
+    const face = inject()
+    const visible = face.visibleJobs(rows)
+    expect(visible).toEqual([rows[0]])
+    expect(face.visibleJobs(rows)).toBe(visible)
+  })
+
   it('reports a Session\'s jobs as activities while observed, keeps its roster open meanwhile, and leaves with the fiber (HMR safety)', async () => {
     const { ctx, fiber, state } = await bench()
     const removed = vi.fn()

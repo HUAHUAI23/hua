@@ -79,7 +79,7 @@
 | `cardTasks.watchFlowRun` | 纯显示状态 | — | 流程卡实时进度 |
 | `cardTasks.cancelFlowRun` | 已有工具 | `cancel_task` | 停止可访问的手动或本会话流程 |
 | `taskQueue.list` | 已有工具 | `list_tasks` | 当前画布或项目的近期任务分页与任务 ID |
-| `taskQueue.watch` | 纯显示状态 | — | 底栏增量更新 |
+| `taskQueue.watch` | 纯显示状态 | — | 任务入口和提示增量更新 |
 | `taskQueue.retry` | 已有工具 | `retry_task` | 重新生成须经花费策略，下载失败用 retry_download，未知结果拒绝重试 |
 | `taskQueue.cancel` | 已有工具 | `cancel_task` | 取消可访问的生成任务，含手动任务 |
 | `documents.list` | 已有工具 | `doc_list` | 摘要和版本 |

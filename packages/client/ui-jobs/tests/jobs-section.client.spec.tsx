@@ -102,10 +102,10 @@ function props(
     return select(jobsState)
   }
   return {
-    sessionId: SESSION, useJobs, watchRows, observe, killJob, useStore: hookOf(store), actions: store.actions, t,
+    sessionId: SESSION, useJobs, visibleJobs: rows => rows, watchRows, observe, killJob, useStore: hookOf(store), actions: store.actions, t,
     useAccess: () => mayKill, renderFactorySlot: renderPanelFactory,
   } as Pick<JobsSectionProps,
-    'sessionId' | 'useJobs' | 'watchRows' | 'observe' | 'killJob' | 'useStore' | 'actions' | 't' | 'useAccess' | 'renderFactorySlot'> as JobsSectionProps
+    'sessionId' | 'useJobs' | 'visibleJobs' | 'watchRows' | 'observe' | 'killJob' | 'useStore' | 'actions' | 't' | 'useAccess' | 'renderFactorySlot'> as JobsSectionProps
 }
 
 describe('JobsSection visibility', () => {

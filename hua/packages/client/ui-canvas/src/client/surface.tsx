@@ -2422,7 +2422,7 @@ export function Surface({
     </div>}
     {showSelectionBar && (
       <div
-        className={css.selectionBar}
+        className={css.selectionBar} data-canvas-toolbar
         role="toolbar"
         aria-label={t('selectionActions')}
         data-canvas-selection-bar="true"

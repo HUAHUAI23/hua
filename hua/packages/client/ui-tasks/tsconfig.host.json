@@ -12,6 +12,8 @@
   "references": [
     { "path": "../../../../vendor/cordis" },
     { "path": "../../../../packages/typert/protocol/tsconfig.json" },
+    { "path": "../../../../packages/core/session" },
+    { "path": "../../canvas/canvas" },
     { "path": "../../foundation/contracts" },
     { "path": "../../foundation/ids" },
     { "path": "../../generation/gen-tasks" },
