@@ -74,7 +74,7 @@ Y.Doc
 
 JSON 形式（读取结果、`NodeInit`、`NodePatch`、边）以 `@hua/contracts` 为准。
 
-**节点类型**（M1：`image_generation`、`text`、`local_upload`；M2：`video_generation`、`flow_group`、`node_group`、`document_ref`）。边的 `kind`：`media`（槽位输入）、`continuation`（接续）、`reference`。
+**节点类型**（M1：`image_generation`、`text`、`local_upload`；M2：`video_generation`、`node_group`、`document_ref`）。边的 `kind`：`media`（槽位输入）、`continuation`（接续）、`reference`。
 
 **运行态不放进 Y.Doc**：`flow_node_states`（运行中、排队、失败原因、关联的任务）存放在 SQLite 中，通过事件推送给界面；Y.Doc 只保存「用户可编辑的内容」和「选定的输出版本」（`mediaView`）。原因：运行态变化频繁，不需要撤销，也不需要同步到其他设备。
 
@@ -99,7 +99,7 @@ type CanvasOp =
   | { op: 'update_node'; nodeId: NodeId; patch: NodePatch }        // 文本字段走 Y.Text
   | { op: 'remove_node'; nodeId: NodeId }
   | { op: 'connect'; edge: EdgeInit } | { op: 'disconnect'; edgeId: EdgeId }
-  | { op: 'group'; nodeIds: NodeId[]; kind: 'flow_group' | 'node_group' } | { op: 'ungroup'; groupId: NodeId }
+  | { op: 'group'; nodeIds: NodeId[] } | { op: 'ungroup'; groupId: NodeId }
   | { op: 'move'; frames: Record<NodeId, FrameInit> }
 interface Origin { author: 'person' | 'agent' | 'plan'; sessionId?: string; callId?: string }
 ```

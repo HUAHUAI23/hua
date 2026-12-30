@@ -71,7 +71,7 @@ for (const file of ['slots-and-capabilities.fixtures.json', 'references.fixtures
         expect(item.identity).toEqual({ kind: 'shot', documentId: request.documentId, shotId: expected.identity.shotId })
         expect(isPlanItemBlocked(item)).toBe(!expected.insertable)
         expect(item.edges.map(({ source, target }) => ({ fromNodeKey: source, toNodeKey: target }))).toEqual(expected.edges)
-        expect(item.group?.containerType).toBe(expected.keyframeNode ? 'flow_group' : undefined)
+        expect(Boolean(item.group)).toBe(Boolean(expected.keyframeNode))
       }
     })
 

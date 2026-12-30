@@ -431,7 +431,7 @@ function collectGroupDescendants(
     visited.add(current.id)
     if (isMediaBearingNode(current)) {
       collected.push(current)
-    } else if (current.data.nodeType === 'flow_group' || current.data.nodeType === 'node_group') {
+    } else if (current.data.nodeType === 'node_group') {
       queue.push(...(childrenByParent.get(current.id) ?? []))
     }
   }
@@ -617,7 +617,7 @@ export function createCanvasExportMediaTool(
                 `找不到节点 ${requestedId}，请先用 canvas_read 刷新画布节点 ID。`,
               )
             }
-            if (found.data.nodeType === 'flow_group' || found.data.nodeType === 'node_group') {
+            if (found.data.nodeType === 'node_group') {
               const members = collectGroupDescendants(found.id, childrenByParent)
               if (members.length === 0) {
                 throw new CanvasMediaToolError('HUA_MEDIA_EXPORT_NO_MEDIA', `分组节点 ${found.id} 中没有可导出的媒体节点。`)
@@ -684,10 +684,7 @@ export function createCanvasExportMediaTool(
               matchingMedia.push({ media, kind })
             }
           }
-          if (requestedNodeIds && matchingMedia.length === 0 && !requestedNodeIds.some(id => {
-            const target = nodesById.get(id)
-            return target?.data.nodeType === 'flow_group' || target?.data.nodeType === 'node_group'
-          })) {
+          if (requestedNodeIds && matchingMedia.length === 0 && !requestedNodeIds.some(id => nodesById.get(id)?.data.nodeType === 'node_group')) {
             throw new CanvasMediaToolError(
               'HUA_MEDIA_EXPORT_NO_MEDIA',
               `节点 ${node.id} 的媒体类型不在所选 kinds 范围内。`,

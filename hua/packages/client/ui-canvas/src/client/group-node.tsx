@@ -1,11 +1,10 @@
 import { collectGroupRunIds } from '@hua/canvas'
-import { RunEstimate, useRunPrice } from './run-price.tsx'
+import { missingInputNames, RunEstimate, useRunPrice } from './run-price.tsx'
 import { isBusyRuntimeState } from './node-runtime.ts'
 import { GroupActions, RunSlot } from './node-toolbar.tsx'
 import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import type { CanvasNode, GenTaskStatus } from '@hua/contracts'
+import type { GenTaskStatus } from '@hua/contracts'
 import type { NodeId } from '@hua/ids'
-import { canConvertCanvasGroupMode } from '../sections.ts'
 import { localizeGenerationError } from './generation-composer.tsx'
 import { GROUP_PADDING_TOP } from './group-layout.ts'
 import type { CanvasNodeRuntimeState, CanvasNodeUiProps, HandleSpec, NodeUiDefinition } from './node-registry.ts'
@@ -15,7 +14,7 @@ import css from './surface.module.css'
 const GROUP_CHROME_GAP = 16
 const GROUP_NOTICE_FALLBACK_HEIGHT = 44
 
-/** Aggregate execution summary computed for a `flow_group` and its executable members. */
+/** Aggregate execution summary computed for a group and its executable members, including nested groups. */
 export interface GroupRunSummary {
   readonly status: 'idle' | 'submitting' | 'cancelling' | GenTaskStatus
   readonly runId?: string
@@ -29,16 +28,11 @@ export interface GroupRunSummary {
   readonly error?: string
 }
 
-/** Return true when a canvas node participates in flow execution inside a `flow_group`. */
-export function isRunnableGroupMember(node: CanvasNode): boolean {
-  return node.data.nodeType === 'image_generation' || node.data.nodeType === 'video_generation'
-}
-
 /**
- * Aggregate a flow group's own runtime state and its executable members' runtime states
+ * Aggregate a group's own runtime state and its executable members' runtime states
  * into a single group-level status summary.
- * @param groupRuntime - Runtime state directly associated with the `flow_group` ID.
- * @param memberRuntimes - Runtime states of runnable (`image_generation` / `video_generation`) members.
+ * @param groupRuntime - Runtime state directly associated with the group ID.
+ * @param memberRuntimes - Runtime states of runnable (`image_generation` / `video_generation`) members at any depth.
  * @returns Group-level status, active `runId` (when running), and per-status counts.
  */
 export function summarizeGroupRun(
@@ -84,6 +78,11 @@ export function summarizeGroupRun(
       else if (state.status === 'unknown') unknown += 1
     }
   }
+
+  // Every member has since run on its own or in another group, so the settled result no longer applies.
+  const superseded = groupRuntime.status !== 'unknown' && !isBusyRuntimeState(groupRuntime)
+    && memberRuntimes.some(state => state?.runId) && !memberRuntimes.some(state => state?.runId === activeRunId)
+  if (activeRunId && superseded) return summarizeGroupRun(undefined, memberRuntimes)
 
   let status: GroupRunSummary['status'] = 'idle'
   if (groupRuntime.cancelling) {
@@ -183,38 +182,32 @@ const GroupContainerCard = memo(function GroupContainerCard({
   const [actionError, setActionError] = useState<string | null>(null)
   const [confirmedUnknownSignature, setConfirmedUnknownSignature] = useState<string | undefined>(undefined)
   const hasToolbar = useContext(RunSlot)?.id === id
-  const isFlowGroup = node.data.nodeType === 'flow_group'
   const graphNodes = useMemo(
     () => (nodes && nodes.some(item => item.id === id) ? nodes : [node, ...groupMembers]),
     [groupMembers, id, node, nodes],
   )
   const runnableIds = useMemo(
-    () => (isFlowGroup ? groupMembers.filter(isRunnableGroupMember).map(member => member.id) : collectGroupRunIds(graphNodes, id)),
-    [graphNodes, groupMembers, id, isFlowGroup],
+    () => collectGroupRunIds(graphNodes, id),
+    [graphNodes, id],
   )
+  const missingNames = useMemo(
+    () => missingInputNames(graphNodes, edges ?? [], runnableIds, t),
+    [edges, graphNodes, runnableIds, t],
+  )
+  const missing = missingNames && t('groupMissingInputs', { names: missingNames })
   const pricedMembers = useMemo(() => {
-    if (!flows?.runGroup || !(isFlowGroup || hasToolbar)) return []
+    if (!flows?.runGroup || missing) return []
     const members = new Set(runnableIds)
     return graphNodes.filter(item => members.has(item.id))
-  }, [flows, graphNodes, hasToolbar, isFlowGroup, runnableIds])
+  }, [flows, graphNodes, missing, runnableIds])
   const price = useRunPrice({ billing, quoteNode }, pricedMembers, t, edges)
   const memberRuntimes = useMemberRuntimes(runnableIds, getMemberRuntime, subscribeMemberRuntime)
   const summary = useMemo(
-    () => (isFlowGroup ? summarizeGroupRun(runtime, memberRuntimes) : {
-      status: 'idle' as const,
-      runnableTotal: 0,
-      succeeded: 0,
-      running: 0,
-      queued: 0,
-      failed: 0,
-      cancelled: 0,
-      unknown: 0,
-    }),
-    [isFlowGroup, memberRuntimes, runtime],
+    () => summarizeGroupRun(runtime, memberRuntimes),
+    [memberRuntimes, runtime],
   )
 
   const unconfirmedUnknownTargets = useMemo(() => {
-    if (!isFlowGroup) return []
     const targets: Array<{ readonly nodeId: NodeId; readonly runId?: string }> = []
     if (runtime?.status === 'unknown' && !runtime.unknownConfirmed) {
       targets.push({ nodeId: id, ...(runtime.runId !== undefined ? { runId: runtime.runId } : {}) })
@@ -227,7 +220,7 @@ const GroupContainerCard = memo(function GroupContainerCard({
       }
     }
     return targets
-  }, [id, isFlowGroup, memberRuntimes, runnableIds, runtime])
+  }, [id, memberRuntimes, runnableIds, runtime])
 
   const unknownSignature = useMemo(
     () => unconfirmedUnknownTargets.map(target => `${target.nodeId}:${target.runId ?? 'unknown'}`).join('|'),
@@ -240,12 +233,11 @@ const GroupContainerCard = memo(function GroupContainerCard({
     || summary.status === 'queued'
     || summary.status === 'downloading'
   const needsUnknownConfirmation = Boolean(
-    isFlowGroup
-    && !isBusy
+    !isBusy
     && unknownSignature
     && confirmedUnknownSignature !== unknownSignature,
   )
-  const statusLabel = isFlowGroup ? renderStatusLabel(summary, t) : null
+  const statusLabel = renderStatusLabel(summary, t)
   const canRunGroup = Boolean(
     flows?.runGroup
     && runnableIds.length > 0
@@ -255,11 +247,10 @@ const GroupContainerCard = memo(function GroupContainerCard({
     // A parent group can own a run that includes these members.
     && !memberRuntimes.some(isBusyRuntimeState)
     && !needsUnknownConfirmation
-    && (isFlowGroup || !memberRuntimes.some(state => state?.status === 'unknown' && !state.unknownConfirmed)),
+    && !missing,
   )
   const canCancelGroup = Boolean(
-    isFlowGroup
-    && flows
+    flows
     && isBusy
     && summary.runId
     && summary.status !== 'cancelling',
@@ -300,13 +291,6 @@ const GroupContainerCard = memo(function GroupContainerCard({
     }
   }, [canCancelGroup, flows, summary.runId, t])
 
-  const modeDisabledReason = useMemo(() => {
-    const targetKind = isFlowGroup ? 'node_group' : 'flow_group'
-    const conversionAllowed = canConvertCanvasGroupMode(graphNodes, id, targetKind)
-    if (conversionAllowed) return undefined
-    return isFlowGroup ? t('nestedMode') : t('hasGroupsMode')
-  }, [graphNodes, id, isFlowGroup, t])
-
   const errorMessage = actionError ?? summary.error ?? null
   const warningMessage = needsUnknownConfirmation ? t('unknownRetryWarning') : null
 
@@ -345,16 +329,14 @@ const GroupContainerCard = memo(function GroupContainerCard({
   return (
     <section
       ref={containerRef}
-      className={`${css.groupContainer} ${isFlowGroup ? css.flowGroupContainer : ''} ${groupCollapsed ? css.groupCollapsed : ''}`}
-      data-group-kind={node.data.nodeType}
+      className={`${css.groupContainer} ${groupCollapsed ? css.groupCollapsed : ''}`}
       data-group-id={id}
       data-group-collapsed={groupCollapsed ? 'true' : 'false'}
       data-group-status={summary.status}
       data-selected={selected ? 'true' : 'false'}
     >
-      {selected && <GroupActions price={price} id={id} flow={isFlowGroup} canRun={canRunGroup} t={t}
-        busy={isBusy || memberRuntimes.some(isBusyRuntimeState)} run={handleRunGroup} ungroup={onUngroup}
-        modeDisabledReason={modeDisabledReason} />}
+      {selected && <GroupActions price={price} id={id} missing={missing} runnable={runnableIds.length > 0} canRun={canRunGroup} t={t}
+        busy={isBusy || memberRuntimes.some(isBusyRuntimeState)} run={handleRunGroup} ungroup={onUngroup} />}
       <div ref={chromeRef} className={css.groupChrome} data-group-chrome="true">
         <header className={css.groupHeader} data-group-header="true">
         <button
@@ -370,9 +352,6 @@ const GroupContainerCard = memo(function GroupContainerCard({
         </button>
         <div className={css.groupTitleBlock}>
           <strong className={css.groupTitle} title={node.data.title}>{node.data.title}</strong>
-          <span className={css.groupKindBadge}>
-            {isFlowGroup ? t('flowGroupLabel') : t('nodeGroupLabel')}
-          </span>
           <span className={css.groupMemberCount} data-group-member-count={groupMembers.length}>
             {`${groupMembers.length} ${t('groupMembers')}`}
           </span>
@@ -391,7 +370,7 @@ const GroupContainerCard = memo(function GroupContainerCard({
               {statusLabel}
             </span>
           )}
-          {isFlowGroup && (
+          {(isBusy || runnableIds.length > 0) && (
             isBusy ? (
               <button
                 type="button"
@@ -414,17 +393,13 @@ const GroupContainerCard = memo(function GroupContainerCard({
                     {t('confirmUnknownRetry')}
                   </button>
                 )}
-                {!hasToolbar && <RunEstimate price={price} t={t} />}
+                {!hasToolbar && <RunEstimate price={price} missing={missing} t={t} />}
                 {!hasToolbar && <button
                   type="button"
                   className={`${css.groupActionButton} ${css.groupRunButton}`}
                   data-action="run-group"
                   disabled={!canRunGroup || !price.ready()}
-                  title={
-                    needsUnknownConfirmation
-                      ? t('unknownRetryWarning')
-                      : (runnableIds.length === 0 ? t('groupNoRunnableMembers') : t('runGroup'))
-                  }
+                  title={needsUnknownConfirmation ? t('unknownRetryWarning') : missing ?? t('runGroup')}
                   onClick={() => { void handleRunGroup() }}
                 >
                   {t('runGroup')}
@@ -464,9 +439,7 @@ const GroupContainerCard = memo(function GroupContainerCard({
       {groupCollapsed ? (
         <div className={`${css.groupCollapsedSummary} nodrag nopan`} data-group-collapsed-summary="true">
           <span>
-            {isFlowGroup
-              ? `${groupMembers.length} ${t('groupMembers')} · ${runnableIds.length} ${t('groupRunnableMembers')}`
-              : `${groupMembers.length} ${t('groupMembers')}`}
+            {`${groupMembers.length} ${t('groupMembers')} · ${runnableIds.length} ${t('groupRunnableMembers')}`}
           </span>
           {warningMessage && (
             <div className={`${css.groupNoticeBanner} ${css.groupWarningBanner}`} role="alert" data-group-unknown-warning="true">
@@ -486,32 +459,18 @@ const GroupContainerCard = memo(function GroupContainerCard({
   )
 })
 
-/** Built-in memoized container card for executable `flow_group` canvas nodes. */
-export const FlowGroupNodeCard = memo(function FlowGroupNodeCard(props: CanvasNodeUiProps) {
-  if (props.node.data.nodeType !== 'flow_group') return null
-  return <GroupContainerCard {...props} />
-})
-
-/** Built-in memoized container card for visual `node_group` canvas nodes. */
-export const NodeGroupNodeCard = memo(function NodeGroupNodeCard(props: CanvasNodeUiProps) {
+/** Built-in memoized container card for group canvas nodes. */
+export const GroupNodeCard = memo(function GroupNodeCard(props: CanvasNodeUiProps) {
   if (props.node.data.nodeType !== 'node_group') return null
   return <GroupContainerCard {...props} />
 })
 
 const NO_GROUP_HANDLES: HandleSpec[] = []
 
-/** Built-in NodeUiDefinition for executable `flow_group` container nodes. */
-export const flowGroupNodeDefinition: NodeUiDefinition = {
-  type: 'flow_group',
-  render: FlowGroupNodeCard,
-  defaultSize: nodeSizes.flow_group,
-  handles: () => NO_GROUP_HANDLES,
-}
-
-/** Built-in NodeUiDefinition for visual `node_group` container nodes. */
-export const nodeGroupNodeDefinition: NodeUiDefinition = {
+/** Built-in NodeUiDefinition for group container nodes. */
+export const groupNodeDefinition: NodeUiDefinition = {
   type: 'node_group',
-  render: NodeGroupNodeCard,
+  render: GroupNodeCard,
   defaultSize: nodeSizes.node_group,
   handles: () => NO_GROUP_HANDLES,
 }

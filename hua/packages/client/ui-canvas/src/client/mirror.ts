@@ -232,7 +232,7 @@ export class Mirror {
       }
       const width = frame.size?.width ?? fallback.w
       const height = frame.size?.height ?? fallback.h
-      const isGroup = data.nodeType === 'flow_group' || data.nodeType === 'node_group'
+      const isGroup = data.nodeType === 'node_group'
       const handles: NonNullable<Card['handles']> = isGroup ? [] : layoutNodeHandles(this.#resolveHandles(parsed), width, height)
       this.#cards.set(id, {
         id,

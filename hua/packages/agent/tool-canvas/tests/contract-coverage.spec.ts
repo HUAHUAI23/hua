@@ -153,7 +153,7 @@ describe('contract derivation & full operation/field coverage gate', () => {
     const { ctx, agent } = await createCanvasToolHost('tool-desc-budget')
     const canvasTools = ctx.tools.getAll(agent).filter(tool => tool.name.startsWith('canvas_'))
     expect(ctx.tools.get('canvas_read', agent)?.description).toMatch(/check_visual_inputs.*createdBy=plan.*documentId.*shotIds/)
-    expect(ctx.tools.get('canvas_group', agent)?.description).toMatch(/node_group.*groupId.*flow_run.*嵌套/)
+    expect(ctx.tools.get('canvas_group', agent)?.description).toMatch(/嵌套.*groupId.*flow_run/)
     const update = ctx.tools.get('canvas_update_node', agent)?.description
     expect(update).toMatch(/patch.*crop.*annotate.*collage.*四选一/)
     expect(update).toMatch(/标注.*默认.*原图/)
@@ -364,29 +364,18 @@ describe('contract derivation & full operation/field coverage gate', () => {
     const uploadId = byTitle('参考原图')
     const docNodeId = byTitle('第一集分镜稿')
 
-    const flowGrouped = await call('canvas_group', { nodeIds: [txtId, uploadId], kind: 'flow_group', title: '素材流程组' })
-    expect(flowGrouped.isError).toBe(false)
-    if (flowGrouped.isError) throw new Error(flowGrouped.error.message)
-    const flowGroupId = (flowGrouped.value as { groupId: string }).groupId
+    const grouped = await call('canvas_group', { nodeIds: [txtId, uploadId], title: '素材组' })
+    expect(grouped.isError).toBe(false)
+    if (grouped.isError) throw new Error(grouped.error.message)
+    const groupId = (grouped.value as { groupId: string }).groupId
 
     expect((await call('canvas_move_nodes', { moves: [{ nodeId: txtId }], detach: true })).isError).toBe(false)
-    expect((await call('canvas_group', { groupId: flowGroupId, nodeIds: [txtId] })).isError).toBe(false)
+    expect((await call('canvas_group', { groupId, nodeIds: [txtId] })).isError).toBe(false)
     expect((await call('canvas_update_node', {
-      nodeId: flowGroupId,
-      patch: { nodeType: 'flow_group', title: '已命名流程组' },
+      nodeId: groupId,
+      patch: { nodeType: 'node_group', title: '已命名组' },
     })).isError).toBe(false)
-    expect((await call('canvas_ungroup', { groupIds: [flowGroupId] })).isError).toBe(false)
-
-    const nodeGrouped = await call('canvas_group', { nodeIds: [txtId, uploadId], kind: 'node_group', title: '视觉整理组' })
-    expect(nodeGrouped.isError).toBe(false)
-    if (nodeGrouped.isError) throw new Error(nodeGrouped.error.message)
-    const nodeGroupId = (nodeGrouped.value as { groupId: string }).groupId
-
-    expect((await call('canvas_update_node', {
-      nodeId: nodeGroupId,
-      patch: { nodeType: 'node_group', title: '已命名节点组' },
-    })).isError).toBe(false)
-    expect((await call('canvas_ungroup', { groupIds: [nodeGroupId] })).isError).toBe(false)
+    expect((await call('canvas_ungroup', { groupIds: [groupId] })).isError).toBe(false)
 
     const connected = await call('canvas_connect', {
       edges: [
@@ -866,7 +855,7 @@ describe('connected media slots kept without item ids', () => {
 })
 
 describe('moving groups with canvas_move_nodes', () => {
-  /** node_group 外层包含文本 C 与 flow_group 内层；内层包含文本 A、B。根层另有 other。 */
+  /** 外层组包含文本 C 与内层组；内层包含文本 A、B。根层另有 other。 */
   async function nestedGroups(sessionName: string) {
     const host = await createCanvasToolHost(sessionName)
     const person = { author: 'person', clientId: 'person-1' } as const
@@ -881,9 +870,9 @@ describe('moving groups with canvas_move_nodes', () => {
     assert.isDefined(b)
     assert.isDefined(c)
     assert.isDefined(other)
-    const inner = host.ctx.canvas.apply(host.canvasId, [{ op: 'group', nodeIds: [a, b], kind: 'flow_group', tempId: 'g' }], person).created.g
+    const inner = host.ctx.canvas.apply(host.canvasId, [{ op: 'group', nodeIds: [a, b], tempId: 'g' }], person).created.g
     assert.isDefined(inner)
-    const outer = host.ctx.canvas.apply(host.canvasId, [{ op: 'group', nodeIds: [inner, c], kind: 'node_group', tempId: 'g' }], person).created.g
+    const outer = host.ctx.canvas.apply(host.canvasId, [{ op: 'group', nodeIds: [inner, c], tempId: 'g' }], person).created.g
     assert.isDefined(outer)
     const nodes = () => host.ctx.canvas.read(host.canvasId).nodes
     const frame = (id: string) => nodes().find(node => node.id === id)?.frame

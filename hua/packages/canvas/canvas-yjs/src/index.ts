@@ -216,7 +216,7 @@ export function apply(ctx: Context, config: Config): void {
 }
 
 function isGroupInit(node: CanvasAddNode): node is Exclude<CanvasAddNode, CanvasAddLeaf> {
-  return node.nodeType === 'node_group' || node.nodeType === 'flow_group'
+  return node.nodeType === 'node_group'
 }
 
 function addLeafInit(leaf: CanvasAddLeaf): NodeInit {
@@ -267,7 +267,7 @@ function removalOps(nodes: readonly CanvasNode[], ids: readonly string[]): Canva
     const remove = selected.delete(node.id) || inherited
     if (node.data.nodeType === 'document_ref') return
     for (const member of children.get(node.id) ?? []) visit(member, remove)
-    if (remove) ops.push(node.data.nodeType === 'node_group' || node.data.nodeType === 'flow_group'
+    if (remove) ops.push(node.data.nodeType === 'node_group'
       ? { op: 'ungroup', groupId: node.id } : { op: 'remove_node', nodeId: node.id })
   }
   for (const node of nodes) if (!node.frame.parentId) visit(node, false)
@@ -319,7 +319,7 @@ export class CanvasRemoteController extends TypertRemoteService {
       const frame = { position: { x: edit.x, y: edit.y } }
       const group = isGroupInit(node)
       const ops: CanvasOp[] = group
-        ? [{ op: 'group', tempId: 'node', kind: node.nodeType, title: node.title, nodeIds: [], emptyPosition: frame.position }]
+        ? [{ op: 'group', tempId: 'node', title: node.title, nodeIds: [], emptyPosition: frame.position }]
         : [{ op: 'add_node', tempId: 'node', node: addLeafInit(node), frame }]
       if (edit.op === 'add_node' && edit.incoming) {
         if (group) throw invalidOperation('Cannot connect to a group')
@@ -355,7 +355,7 @@ export class CanvasRemoteController extends TypertRemoteService {
     }
     if (edit.op === 'rename_group') {
       const group = this.ctx.canvas.read(id).nodes.find(node => node.id === edit.nodeId)
-      if (!group || (group.data.nodeType !== 'node_group' && group.data.nodeType !== 'flow_group')
+      if (!group || group.data.nodeType !== 'node_group'
         || group.data.title !== edit.expectedTitle) throw invalidOperation('Group changed before rename')
       return this.ctx.canvas.apply(id, [{ op: 'update_node', nodeId: group.id,
         patch: { nodeType: group.data.nodeType, title: edit.title } }], origin).seq
@@ -369,7 +369,7 @@ export class CanvasRemoteController extends TypertRemoteService {
     if (edit.op === 'resize_group') {
       const nodes = this.ctx.canvas.read(id).nodes
       const group = nodes.find(node => node.id === edit.groupId)
-      if (!group || (group.data.nodeType !== 'node_group' && group.data.nodeType !== 'flow_group')
+      if (!group || group.data.nodeType !== 'node_group'
         || nodes.some(node => node.frame.parentId === group.id)) throw invalidOperation('Select an empty group')
       const frame = { ...group.frame, position: { x: edit.x, y: edit.y }, size: { width: edit.width, height: edit.height } }
       return this.ctx.canvas.apply(id, [{ op: 'move', frames: { [group.id]: frame } }], origin).seq
@@ -2169,7 +2169,6 @@ function readDataField(data: CanvasNode['data'], field: string): string | number
   if (field === 'nodeType') return data.nodeType
   if (field === 'title') return data.title
   switch (data.nodeType) {
-    case 'flow_group':
     case 'node_group':
       return undefined
     case 'document_ref':

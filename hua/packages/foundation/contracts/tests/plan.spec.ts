@@ -23,7 +23,7 @@ const report = {
 }
 const firstFrame = { kind: 'media', source: keyframe.key, target: video.key, targetSlot: 'firstFrame', order: 0 }
 const shot = {
-  identity, inputFingerprint: 'a'.repeat(64), group: { containerType: 'flow_group', title: '车站' },
+  identity, inputFingerprint: 'a'.repeat(64), group: { title: '车站' },
   nodes: [keyframe, video], edges: [firstFrame], report,
 }
 const nextVideo = {

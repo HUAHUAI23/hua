@@ -115,7 +115,7 @@ function buildItem(
   const inputFingerprint = createHash('sha256').update(canonicalJson(basis)).digest('hex')
   return {
     identity: { kind: 'shot', documentId, shotId }, inputFingerprint, nodes, edges,
-    ...(nodes.length > 1 && { group: { containerType: 'flow_group', title } }),
+    ...(nodes.length > 1 && { group: { title } }),
     report,
   }
 }

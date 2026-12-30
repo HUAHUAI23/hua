@@ -191,7 +191,7 @@ export function projectPlan(graph: PlanGraph, previousNodes: readonly CanvasNode
     const groupId = item.group ? oldGroup?.nodeId ?? newNodeId() : undefined
     if (item.group && groupId) {
       const old = nodesById.get(groupId)
-      const group: CanvasNode = { id: groupId, createdBy: 'plan', data: { nodeType: item.group.containerType, title: item.group.title }, frame: old?.frame ?? layout.nextFrame(item.group.containerType, 0) }
+      const group: CanvasNode = { id: groupId, createdBy: 'plan', data: { nodeType: 'node_group', title: item.group.title }, frame: old?.frame ?? layout.nextFrame('node_group', 0) }
       rows.set(groupKey, group)
       nextRecords.set(groupKey, { key: groupKey, nodeId: groupId, documentId: item.identity.documentId, inputFingerprint: item.inputFingerprint })
       orphans.delete(groupId)

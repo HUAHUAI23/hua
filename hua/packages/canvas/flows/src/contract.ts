@@ -48,7 +48,7 @@ export class FlowError extends HarnessError {
 /** Resolved draft and billing source for a single node, before a run is reserved. */
 export type NodeTaskRequest = Pick<Parameters<GenTasks['create']>[0], 'draft' | 'source'>
 
-/** A group target can be a flow_group or a node_group. */
+/** A group target runs every generator inside it, including nested groups. */
 export type FlowTarget = { readonly nodeId: NodeId } | { readonly groupId: NodeId }
 
 /** 向下重跑传入本次调度的直接前驱运行。单独运行节点时省略，组内依赖由组计划确定。 */

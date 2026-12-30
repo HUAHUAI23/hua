@@ -69,7 +69,7 @@ export function apply(ctx: Context): void {
     },
   } as const
   const parameters = {
-    nodeId: { type: 'string' }, groupId: { type: 'string', description: 'node_group/flow_group' }, memberIds: { type: 'array', items: { type: 'string' } },
+    nodeId: { type: 'string' }, groupId: { type: 'string', description: 'node_group' }, memberIds: { type: 'array', items: { type: 'string' } },
     userOverride: { type: 'boolean' },
   } as const
   ctx.huaTools.register(defineHuaTool({
@@ -130,7 +130,7 @@ export function apply(ctx: Context): void {
   }
   ctx.huaTools.register(defineHuaTool({
     name: 'flow_run',
-    description: '按要求运行节点或组（普通组含嵌套，可限 memberIds）。合计审批，返回 runId，可能收费，勿自动重试。',
+    description: '按要求运行节点或组（含子组，可限 memberIds）。合计审批，返回 runId，可能收费，勿自动重试。',
     parameters,
     hua, output, execute,
   }))

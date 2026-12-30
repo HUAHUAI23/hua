@@ -54,7 +54,7 @@ CHN 计划通过 `CanvasService.insertPlan` 应用。Host 检查画布或项目�
 
 卡片定位前调用只读 Remote 方法 `hasNode` 检查目标。画布或节点不存在时返回 `false`。
 
-`canvas.edit` 的 `add_image` 接收标题、可选模型和画布坐标，返回提交序号与 Host 分配的节点 ID。`add_node` 的生成节点可带 `prompt` 与 `params`。新建单个节点时还可带 `incoming`，在同一次提交中创建节点与入边并一起撤销。`add_node` 供新建菜单使用，可新建生图、生视频、文本、本地上传节点，或新建节点组、流程组；新建组为空，返回的节点 ID 是组的 ID。空组使用 `resize_group` 调整位置与尺寸。拖入节点与批量加入分组都用 `attach_to_group`，可附单个节点的落点。两者的写入都归属当前连接的用户撤销栈，一次新建是一个撤销步骤。同一连接可用返回的序号调用 `undo_add_image`，仅当画布没有后续提交时通过反向删除撤销该次新建。
+`canvas.edit` 的 `add_image` 接收标题、可选模型和画布坐标，返回提交序号与 Host 分配的节点 ID。`add_node` 的生成节点可带 `prompt` 与 `params`。新建单个节点时还可带 `incoming`，在同一次提交中创建节点与入边并一起撤销。`add_node` 供新建菜单使用，可新建生图、生视频、文本、本地上传节点，或新建组；新建组为空，返回的节点 ID 是组的 ID。空组使用 `resize_group` 调整位置与尺寸。拖入节点与批量加入分组都用 `attach_to_group`，可附单个节点的落点。两者的写入都归属当前连接的用户撤销栈，一次新建是一个撤销步骤。同一连接可用返回的序号调用 `undo_add_image`，仅当画布没有后续提交时通过反向删除撤销该次新建。
 
 `canvas.edit` 的 `rename_group` 只在分组原名与 `expectedTitle` 相同时保存新标题。
 

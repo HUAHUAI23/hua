@@ -4,6 +4,8 @@ import { useContext, useCallback, useEffect, useMemo, useState, useSyncExternalS
 import type { CanvasEdge, CanvasNode } from '@hua/contracts'
 import type { NodeId } from '@hua/ids'
 import type { CanvasComposerProps, CanvasTranslate } from './node-registry.ts'
+import { missingRunInputs } from '@hua/canvas'
+import { videoSourceName } from './continuation.ts'
 import { collectDownstreamRunnablePlan, limitDownstreamPlan } from '../continuation.ts'
 import css from './surface.module.css'
 
@@ -138,8 +140,22 @@ export function useRunPrice(
   return { ...price, label: reason ?? price.label, ready }
 }
 
-/** 报价失败时只重试询价，不触发生成。 */
-export function RunEstimate({ price, t }: { price: ReturnType<typeof useRunPrice>; t: CanvasTranslate }) {
+/**
+ * 整组运行前列出缺内容的上游，避免部分成员已计费后才失败。
+ * @returns 用节点标题拼成的列表。上游都已就绪时为 undefined。
+ */
+export function missingInputNames(
+  nodes: readonly CanvasNode[], edges: readonly CanvasEdge[], memberIds: readonly NodeId[], t: CanvasTranslate,
+): string | undefined {
+  return missingRunInputs(nodes, edges, memberIds)
+    .map(({ id, data }) => data.nodeType === 'video_generation' ? videoSourceName(id, nodes, t) : data.title).join(' · ') || undefined
+}
+
+/** 缺上游时先说明缺哪个节点，报价失败时只重试询价，不触发生成。 */
+export function RunEstimate({ price, missing, t }: {
+  price: ReturnType<typeof useRunPrice>; missing?: string | undefined; t: CanvasTranslate
+}) {
+  if (missing) return <span className={`${css.estimate} ${css.missingInputs}`} role="status" title={missing} data-missing-inputs>{missing}</span>
   if (!price.error && !price.label) return null
   return <span className={css.estimate} role="status">
     {price.error ?? price.label}

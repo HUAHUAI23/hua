@@ -173,8 +173,8 @@ async function groupScene(fake: ReturnType<typeof provider>) {
   const extra = created.n5
   assert.isDefined(extra)
   const nodeIds = Object.values(created).filter(nodeId => nodeId !== extra)
-  ctx.canvas.apply(id, [{ op: 'group', kind: 'flow_group', nodeIds }], person)
-  const groupId = ctx.canvas.read(id).nodes.find(node => node.data.nodeType === 'flow_group')?.id
+  ctx.canvas.apply(id, [{ op: 'group', nodeIds }], person)
+  const groupId = ctx.canvas.read(id).nodes.find(node => node.data.nodeType === 'node_group')?.id
   assert.isDefined(groupId)
   env.agent.session.append('turn/start', { turn: 1 })
   const result = await invoke('flow_run', { groupId }, 'group')
@@ -197,8 +197,8 @@ it('画三张不同角度的猫，直接生成不询问，切回确认后整组�
       nodeType: 'image_generation' as const, title: angle, prompt: '猫的' + angle, model: openAIImageSpec.key,
     },
   })), person)
-  ctx.canvas.apply(id, [{ op: 'group', kind: 'flow_group', nodeIds: Object.values(created) }], person)
-  const groupId = ctx.canvas.read(id).nodes.find(node => node.data.nodeType === 'flow_group')?.id
+  ctx.canvas.apply(id, [{ op: 'group', nodeIds: Object.values(created) }], person)
+  const groupId = ctx.canvas.read(id).nodes.find(node => node.data.nodeType === 'node_group')?.id
   assert.isDefined(groupId)
   const bytes = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64')
   const { id: mediaObjectId } = await ctx.mediaStore.importStream(ReadableStream.from([bytes]), { purpose: 'generation_output' })
@@ -339,7 +339,7 @@ const stopCases = (['agent', 'canvas'] as const).flatMap(source =>
   [false, true].flatMap(direct =>
     (['task', 'run', 'panel'] as const).flatMap(stop =>
       (['submitting', 'polling', 'succeeded'] as const).flatMap(stage =>
-        (['flow_group', 'node_group', 'downstream', 'independent'] as const).map(relation =>
+        (['group', 'downstream', 'independent'] as const).map(relation =>
           ({ source, direct, stop, stage, relation }))))))
 
 it.each(stopCases)('停止后提交与实扣 $source direct=$direct $stop $stage $relation', async ({ source, direct, stop, stage, relation }) => {
@@ -379,8 +379,7 @@ it.each(stopCases)('停止后提交与实扣 $source direct=$direct $stop $stage
     if (source === 'agent') expect(await invoke('run_downstream', { nodeId: a }, 'chain')).toMatchObject({ isError: false })
     else canvas.runDownstream({ canvasId, nodeId: a })
   } else {
-    const kind = relation === 'node_group' ? 'node_group' : 'flow_group'
-    const { created: { groupId } } = ctx.canvas.apply(canvasId, [{ op: 'group', kind, nodeIds: [a, b], tempId: 'groupId' }], person)
+    const { created: { groupId } } = ctx.canvas.apply(canvasId, [{ op: 'group', nodeIds: [a, b], tempId: 'groupId' }], person)
     assert.isDefined(groupId)
     if (source === 'agent') expect(await invoke('flow_run', { groupId }, 'group')).toMatchObject({ isError: false })
     else canvas.runGroup({ canvasId, groupId })
@@ -549,7 +548,7 @@ it('整组、子集、单节点交叠时各自复用仍活跃的原请求', asyn
   const { ctx, a, b } = await scene(fake)
   const canvasId = ctx.canvas.canvasForSession(sessionId)!
   const { created: { groupId } } = ctx.canvas.apply(canvasId, [
-    { op: 'group', kind: 'flow_group', nodeIds: [a, b], tempId: 'groupId' },
+    { op: 'group', nodeIds: [a, b], tempId: 'groupId' },
   ], { author: 'person', clientId: 'canvas' })
   assert.isDefined(groupId)
   const canvas = new CanvasImages(ctx)
@@ -578,7 +577,7 @@ it.each([false, true])('整组部分成功按实际金额结算，重试只占�
   const canvasId = ctx.canvas.canvasForSession(sessionId)
   assert.isDefined(canvasId)
   const { created } = ctx.canvas.apply(canvasId, [
-    { op: 'group', tempId: 'batch', kind: 'flow_group', nodeIds: [a, b] },
+    { op: 'group', tempId: 'batch', nodeIds: [a, b] },
   ], { author: 'person', clientId: 'batch' })
   const bytes = Buffer.from(imagenOutput.bytesBase64Encoded, 'base64')
   const { id: mediaObjectId } = await ctx.mediaStore.importStream(ReadableStream.from([bytes]), { purpose: 'generation_output' })
