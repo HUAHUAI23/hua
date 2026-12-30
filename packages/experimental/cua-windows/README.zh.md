@@ -26,6 +26,8 @@ Windows x64 的 Desktop 和 npm 安装包在 `native/bin/win-x64` 下自带 help
 
 `buildTimeoutMs` 默认 300000，`connectTimeoutMs` 默认 600000，`pollIntervalMs` 默认 25。辅助功能树默认最多读取 2000 个节点、深度 25。一次读取可传入 `maxElements` 和 `maxDepth`。组合包仅在原生 Windows 上加载此提供方。显式在 WSL 中配置提供方时，`windowsPowerShellPath` 默认是 `powershell.exe`。目前 WSL 缓存只复制 exe，多文件发布目录不能直接从该缓存启动。
 
+只要还有 Host 或 Agent 连接，Windows 共享助手就会继续运行。最后一个连接完成清理后，助手随即退出，安装程序即可替换其文件。
+
 <a id="interface-semantics"></a>
 ## 接口语义
 

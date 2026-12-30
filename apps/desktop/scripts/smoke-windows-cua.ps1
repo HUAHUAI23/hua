@@ -18,7 +18,7 @@ function Invoke-HuaCuaFrame([hashtable]$Frame) {
 }
 
 $server = Start-Process -FilePath $Executable -ArgumentList @(
-    '--shared-server', '--runtime-key', $runtime, '--connect-timeout-ms', '10000', '--grace-ms', '3000'
+    '--shared-server', '--runtime-key', $runtime, '--connect-timeout-ms', '15000', '--grace-ms', '3000'
 ) -PassThru -NoNewWindow
 try {
     $pipe.Connect(15000)
@@ -51,10 +51,14 @@ try {
         $reply.result.captureAvailable -isnot [bool] -or $reply.result.helper.path -ne $Executable) {
         throw 'Invalid Windows Computer Use permission status'
     }
+    $shutdown = [Diagnostics.Stopwatch]::StartNew()
     $closed = Invoke-HuaCuaFrame @{ type = 'close' }
     if ($closed.type -ne 'closed') { throw 'Computer Use failed to acknowledge cleanup' }
     $pipe.Dispose()
     if (!$server.WaitForExit(20000) -or $server.ExitCode -ne 0) { throw 'Computer Use failed to exit cleanly' }
+    if ($shutdown.ElapsedMilliseconds -ge 10000) {
+        throw "Computer Use took $($shutdown.ElapsedMilliseconds)ms to exit after the last connection closed"
+    }
 } finally {
     $pipe.Dispose()
     if (!$server.HasExited) {

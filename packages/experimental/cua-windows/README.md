@@ -26,6 +26,8 @@ Windows x64 Desktop and npm installations include the helper under `native/bin/w
 
 `buildTimeoutMs` defaults to 300000, `connectTimeoutMs` to 600000, and `pollIntervalMs` to 25. Accessibility reads default to 2000 nodes and depth 25. Pass `maxElements` and `maxDepth` to override either limit for one read. The bundle loads this provider only on native Windows. When configured explicitly in WSL, `windowsPowerShellPath` defaults to `powershell.exe`. The WSL cache currently copies only the exe, so a multi-file publish cannot start from that cache.
 
+The shared Windows helper stays running while a Host or Agent is connected. It exits when the last connection finishes cleanup so the installer can replace its files.
+
 <a id="interface-semantics"></a>
 ## Interface semantics
 

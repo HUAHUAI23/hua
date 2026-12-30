@@ -62,7 +62,8 @@ internal static class NativeServer
                 {
                     clients.TryRemove(completed, out _);
                     if (completed.IsFaulted) Report("NATIVE_CONNECTION", completed.Exception!);
-                    lock (membership) { if (--connections == 0) lifetime.CancelAfter(connectTimeoutMs); }
+                    // Serve has finished cleanup. Only the initial connection needs a startup deadline.
+                    lock (membership) { if (--connections == 0) lifetime.Cancel(); }
                 }, CancellationToken.None,
                     TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
             }
