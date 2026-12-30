@@ -593,6 +593,43 @@ describe('ModelsSettingsSection', () => {
   }
   const type = (field: HTMLElement, value: string) => { fireEvent.change(field, { target: { value } }) }
 
+  it.each(['zh', 'en'] as const)('renders plugin fields in %s and saves credentials separately', async language => {
+    const name = language === 'zh' ? '团队' : 'Team'
+    const client = language === 'zh' ? '客户密钥' : 'Client key'
+    const token = language === 'zh' ? '令牌' : 'Token'
+    const actions = createActions({
+      review: { language: () => language, settings: async () => ({ adapters: [] }), configure: vi.fn() },
+      listVendors: async () => [...vendors, { id: 'bridge', name: 'Bridge', offers: [{
+        kind: 'image', families: 'GPT', format: 'bridge', relayFormat: 'bridge', baseUrl: 'https://bridge.test',
+        models: [{ id: 'image/openai/gpt-image-1', name: 'GPT Image 1' }],
+        settings: [
+          { key: 'team', type: 'text', label: { zh: '团队', en: 'Team' } },
+          { key: 'zone', type: 'select', label: { zh: '区域', en: 'Region' }, default: 'west',
+            options: [{ value: 'west', label: { zh: '西区', en: 'West' } }] },
+          { key: 'client', type: 'secret', label: { zh: '客户密钥', en: 'Client key' } },
+          { key: 'token', type: 'secret', label: { zh: '令牌', en: 'Token' } },
+        ],
+      }] }],
+    })
+    const dialog = await openNew(actions, 'Bridge')
+    expect(dialog.queryByLabelText(en.fieldSecret)).toBeNull()
+    expect(dialog.getByText(language === 'zh' ? '西区' : 'West')).toBeTruthy()
+    expect(document.activeElement).toBe(dialog.getByLabelText(client))
+    expect(dialog.getByLabelText(token).getAttribute('type')).toBe('password')
+    type(dialog.getByLabelText(client), 'private-key')
+    fireEvent.click(dialog.getByRole('button', { name: en.dialogSave }))
+    expect(dialog.getByText(en.errorPluginSecrets)).toBeTruthy()
+    expect(dialog.getByText(en.errorPluginSettings)).toBeTruthy()
+    expect(actions.upsertConnection).not.toHaveBeenCalled()
+    type(dialog.getByLabelText(token), 'private-token')
+    type(dialog.getByLabelText(name), 'film')
+    fireEvent.click(dialog.getByRole('button', { name: en.dialogSave }))
+    await dialog.findByTestId('connection-test-result')
+    expect(actions.upsertConnection).toHaveBeenCalledWith(expect.objectContaining({
+      settings: { team: 'film', zone: 'west' }, secrets: { client: 'private-key', token: 'private-token' },
+    }))
+  })
+
   it('adds an official connection with only the key, tests it once, and says that it works', async () => {
     const actions = createActions()
     const dialog = await openNew(actions, 'Volcengine')

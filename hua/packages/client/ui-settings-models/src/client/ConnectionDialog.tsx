@@ -16,6 +16,7 @@ import { mapUpsertErrorKey, type ConnectionUpsertPayload } from './connection-fo
 import type { CapabilitySourceMap, ConnectionTestState } from './connection-health-domain.ts'
 import type { ModelsSettingsLocaleKey } from './locales.ts'
 import { ChatModels } from './ChatModels.tsx'
+import { PluginField } from './PluginField.tsx'
 import { ModelPicker } from './ModelPicker.tsx'
 import styles from './settings-models.module.css'
 
@@ -28,6 +29,7 @@ type Stage = 'form' | 'saving' | 'testing' | 'result'
 
 /** Props for {@link ConnectionDialog}. */
 export interface ConnectionDialogProps {
+  readonly language: 'zh' | 'en'
   readonly probeChat: (input: ChatProbeInput) => Promise<ChatProbeResult>
   readonly initialModel?: string | undefined
   readonly customChatModels: (
@@ -82,7 +84,7 @@ function automaticName(draft: ConnectionDraft, vendor: ConnectionVendorView | un
  * @returns The open dialog.
  */
 export function ConnectionDialog({
-  probeChat, initialModel, customChatModels, connection: initialConnection, defaultKind, vendors, connections, sources, t, onSave, onTest, onUseOwn, onClose,
+  language, probeChat, initialModel, customChatModels, connection: initialConnection, defaultKind, vendors, connections, sources, t, onSave, onTest, onUseOwn, onClose,
 }: ConnectionDialogProps) {
   const [connection, setConnection] = useState(initialConnection)
   const [opened] = useState(() => connection ? editDraft(vendors, connection) : createDraft(vendors, defaultKind))
@@ -149,7 +151,7 @@ export function ConnectionDialog({
     const moved = 'baseUrl' in patch || 'channel' in patch
     const formatChanged = 'format' in patch || 'customFormat' in patch || 'channel' in patch
     setErrors(current => Object.fromEntries(Object.entries(current)
-      .filter(([field]) => !(field in patch) && !(formatChanged && field === 'endpoints') && !(moved && (field === 'secret' || field === 'baseUrl')))))
+      .filter(([field]) => !(field in patch) && !(field === 'secret' && 'secrets' in patch) && !(formatChanged && field === 'endpoints') && !(moved && (field === 'secret' || field === 'baseUrl')))))
     setSaveError(undefined)
   }, [])
 
@@ -172,7 +174,7 @@ export function ConnectionDialog({
       return
     }
     if (closed()) return
-    const clean = { ...draft, secret: '' }
+    const clean = { ...draft, secret: '', ...(draft.secrets && { secrets: {} }) }
     // 对话等连接的返回地址已隐藏，弹窗内仍可用刚提交的中转地址判断同源。
     const masked = !endpointOperations(offer?.endpoints).length
     const knownAddress = masked && draft.channel === 'relay' && draft.baseUrl.trim()
@@ -267,6 +269,7 @@ export function ConnectionDialog({
               <span>{kindName(draft.kind, t)}</span>
             </p>
             <Details
+              language={language}
               manualModels={manualModels}
               probeChat={probeChat}
               customChatModels={customChatModels}
@@ -355,7 +358,8 @@ function VisionOptions({ baseUrl, change, customChatModels, draft, id, upstream,
   )
 }
 
-function Details({ manualModels, probeChat, customChatModels, draft, errors, vendor, vendors, offer, connection, defaultName, t, change }: {
+function Details({ language, manualModels, probeChat, customChatModels, draft, errors, vendor, vendors, offer, connection, defaultName, t, change }: {
+  readonly language: 'zh' | 'en'
   readonly manualModels: RefObject<Map<string, boolean>>
   readonly probeChat: ConnectionDialogProps['probeChat']
   readonly customChatModels: ConnectionDialogProps['customChatModels']
@@ -398,9 +402,21 @@ function Details({ manualModels, probeChat, customChatModels, draft, errors, ven
     change({ aliases: { ...draft.aliases, [model]: name } })
   }, [change, draft.aliases])
 
+  const changeSetting = useCallback((key: string, value: string) => {
+    const secret = offer?.settings?.some(field => field.key === key && field.type === 'secret')
+    if (secret) change({ secrets: { ...draft.secrets, [key]: value } })
+    else change({ settings: { ...draft.settings, [key]: value } })
+  }, [change, draft.secrets, draft.settings, offer])
   const desktop = 'dshDesktop' in globalThis
   const savedKey = connection && !changesOrigin(draft, connection) ? connection : undefined
   const secretHint = desktop ? 'fieldSecretHint' : 'fieldSecretWebHint'
+  const keyHint = <span className={styles.connectionNote}>
+    <span>{t(savedKey?.credentialConfigured ? 'fieldSecretSavedHint' : secretHint)}</span>
+    {desktop ? null : <a className={styles.connectionLink} href="/auth" rel="noopener noreferrer" target="_blank">{t('credentialProtection')}</a>}
+    {draft.channel === 'official' && vendor?.keyUrl
+      ? <a className={styles.connectionLink} href={vendor.keyUrl} rel="noreferrer" target="_blank">{t('getKey')}</a>
+      : null}
+  </span>
   const modelField = (
     <Field error={errorText(errors.models)} hint={t(allowAll ? 'fieldModelsHint' : 'fieldModelsRequiredHint')} label={t('fieldModels')}>
       <ModelPicker
@@ -462,15 +478,16 @@ function Details({ manualModels, probeChat, customChatModels, draft, errors, ven
       ) : null}
 
       <div className={styles.connectionKey}>
-        <Field
+        {offer?.settings ? <>
+          {offer.settings.map(field => <PluginField key={field.key} field={field}
+            busy={false} change={changeSetting} lang={language} t={t} saved={!!savedKey?.credentialConfigured}
+            focus={field.type === 'secret'} value={(field.type === 'secret' ? draft.secrets : draft.settings)?.[field.key] ?? ''} />)}
+          {errors.settings && <Notice tone="error">{t(errors.settings)}</Notice>}
+          {errors.secret && <Notice tone="error">{t(errors.secret)}</Notice>}
+          {keyHint}
+        </> : <Field
           error={errorText(errors.secret)}
-          hint={<span className={styles.connectionNote}>
-            <span>{t(savedKey?.credentialConfigured ? 'fieldSecretSavedHint' : secretHint)}</span>
-            {desktop ? null : <a className={styles.connectionLink} href="/auth" rel="noopener noreferrer" target="_blank">{t('credentialProtection')}</a>}
-            {draft.channel === 'official' && vendor?.keyUrl
-              ? <a className={styles.connectionLink} href={vendor.keyUrl} rel="noreferrer" target="_blank">{t('getKey')}</a>
-              : null}
-          </span>}
+          hint={keyHint}
           label={t('fieldSecret')}
         >
           <SecretInput
@@ -480,7 +497,7 @@ function Details({ manualModels, probeChat, customChatModels, draft, errors, ven
             t={t}
             value={draft.secret}
           />
-        </Field>
+        </Field>}
         {draft.channel === 'official' ? (
           <p className={styles.connectionNote}>
             <span>{t('officialHost').replace('{host}', () => officialHost)}</span>

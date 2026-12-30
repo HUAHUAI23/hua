@@ -45,6 +45,8 @@ export interface ConnectionUpsertPayload {
   readonly weight: number
   readonly enabled: boolean
   readonly secret?: string
+  readonly settings?: Readonly<Record<string, string>>
+  readonly secrets?: Readonly<Record<string, string>>
 }
 
 /**
