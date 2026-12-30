@@ -1,8 +1,8 @@
 # @hua/playbooks
 
-助手调用按本次工具执行的画布和真实发起会话核对作品范围。选中其他画布不会接管该画布的主会话。
+Host 管理独立的文字创作域。普通对话和作品会话都能调用工作台工具。每部作品按 ID 打开独立会话，写作、连写和通知都使用该会话。归档和删除作品会停下活动并归档会话。
 
-`ctx.playbooks` 提供 [PLY §3](../../../docs/modules/PLY.md#3-服务接口) 的 Host 单步写作服务。方法发布总是产生新 ID。作品固定引用创建时的方法快照和原文起点，写作预览按所选材料的当前版本、目标、采纳方式和调用上限生成请求摘要。工作台和助手先等模型能力就绪，再同步复核材料。默认未设预算时，缺价不阻止写作。设置预算后，工作台在消费单次报价时按绑定会话核对同币种已用费用、在途预留和本次上限。超限返回 `HUA_PLY_BUDGET_EXCEEDED`，无法核对时返回 `HUA_PLY_BUDGET_UNAVAILABLE`，两者均不创建运行。助手写作沿用工具调用的预留。位置用阶段 ID、步骤 ID 和集号定位，全文稿使用 `null`。
+`ctx.playbooks` 提供 [PLY §3](../../../docs/modules/PLY.md#3-服务接口) 的 Host 单步写作服务。作者发布方法时生成新 ID，内置方法按内容复用快照。作品固定引用创建时的方法快照和原文起点，写作预览按所选材料的当前版本、目标、采纳方式和调用上限生成请求摘要。工作台和助手先等模型能力就绪，再同步复核材料。默认未设预算时，缺价不阻止写作。设置预算后，工作台在消费单次报价时按绑定会话核对同币种已用费用、在途预留和本次上限。超限返回 `HUA_PLY_BUDGET_EXCEEDED`，无法核对时返回 `HUA_PLY_BUDGET_UNAVAILABLE`，两者均不创建运行。助手写作沿用工具调用的预留。位置用阶段 ID、步骤 ID 和集号定位，全文稿使用 `null`。
 
 步骤可用 `model: { provider, model }` 指定提供方与模型 ID。方法快照和导出文件只保存这两个标识，省略时跟随作品。指定模型不在本机目录中时提示并跟随作品。报价摘要绑定实际提供方、模型和选择方式，连接更新后需重新估价。单步选择不修改会话模型。
 
@@ -44,7 +44,7 @@ fake 在追加检查点时增加作品修订。请求重放与决定重放先核
 
 ## 本机存储
 
-Host 加载 `@hua/playbooks` 插件后通过 `ctx.huaDb` 登记 `playbooks` 迁移，并在 `canvas`、`documents`、`chains`、`playbookChains` 与 `jobs` 就绪后挂载唯一的 `ctx.playbooks` 实例（`recoverOnStart: true`）与 `PlaybooksController`（由 `typert-loader` 自动登记 `@hua/playbooks/typert`）。`canAccess`、`approved` 与 `origin` 分别由 Host 对照当前工具调用的会话画布绑定与花费门控，或已认证本机所有者 `Peer` 的实时画布域与单次报价台账（含会话、模型路由和额度来源一致性校验）动态解析。方法快照、作品、检查点分别通过 `writeSyncable` 写入 `script_methods`、`scripts`、`script_checkpoints`，对应的 outbox 实体为 `script_method`、`script`、`script_checkpoint`。作品只能引用同域方法。全文位置的 `episode_no` 为 0，检查点只引用 DOC 版本，父记录必须在同作品同位置。墓碑仍保留序号。
+Host 加载 `@hua/playbooks` 插件后通过 `ctx.huaDb` 登记 `playbooks` 迁移，并在 `documents`、`chains`、`playbookChains` 与 `jobs` 就绪后挂载唯一的 `ctx.playbooks` 实例（`recoverOnStart: true`）与 `PlaybooksController`（由 `typert-loader` 自动登记 `@hua/playbooks/typert`）。`canAccess`、`approved` 与 `origin` 分别由 Host 对照当前工具调用的发起会话与花费门控，或已认证本机所有者 `Peer` 的文字创作域与单次报价台账（含会话、模型路由和额度来源一致性校验）动态解析。方法快照、作品、检查点分别通过 `writeSyncable` 写入 `script_methods`、`scripts`、`script_checkpoints`，对应的 outbox 实体为 `script_method`、`script`、`script_checkpoint`。作品只能引用同域方法。全文位置的 `episode_no` 为 0，检查点只引用 DOC 版本，父记录必须在同作品同位置。墓碑仍保留序号。
 
 `script_runs` 与 `script_auto_writes` 仅存本机。每部作品仅允许一条处于 `queued`、`running`、`awaiting_checkpoint`、`applying` 或 `unknown` 的单步运行记录，以及至多一条处于 `running` 或 `paused` 的分集连写记录。`estimateAutoWrite` 锁定指定分集阶段从首个未完成步骤至终点集的步骤序列与按币种汇总的费用上限，`startAutoWrite` 原子登记连写与首步运行并在单步采用后自动推进后续步骤，遇到待确认候选、手改未确认稿件、缺前置材料、会话预算不足或单步失败时暂停在对应步骤。首步与后续步骤均须符合原会话、永久集键、步骤顺序、模型路由、单价、逐步费用上限和会话剩余预算。报价失效时暂停，继续前重新估价。手改冲突保留候选，应用结果未决时等待核对回执。`stopAutoWrite(scriptId, autoWriteId)` 核对在途单步的取消结果，单步 `cancel` 只影响仍以该单步为当前运行的连写。暂停后按永久集键、请求内的步骤和当前有效采纳记录更新进度，删减的集不会因追加而恢复。冷启动先核对 `script_runs` 与 CHN 回执，已完成且无手改冲突的末步自动收尾，中断或未完成连写转为 `paused` 等待人工继续，不自动重新提交付费调用。运行记录在迁移 2 中持久化原始 `expectedRevision`。采纳时在同一事务中写入检查点、递增作品 `revision` 并更新运行回执，备份修订 `rev` 由数据库独立维护。Host 使用 `createPlaybookCatalog` 实现方法发布、详情与分页查询，作品创建、读取和列表，以及手改确认与交接；使用 `createPlaybookRunner` 接入单步 `estimate`、`run`、`cancel`、`reconcile` 与 `decide`，并在 `read` 中恢复本机活动运行。估价将方法指令、按全文优先再按集号升序排列的承接材料（移植自 `reference/mina/apps/api/src/modules/screenwriting/engine/step-runner.ts` 的 `stableReferenceOrder`）、写入目标与 `chains.estimate` 费用上限冻结为规范摘要；启动先核对作用域、同键幂等记录、未漂移报价与 Host 审批，在 SQLite `BEGIN IMMEDIATE` 事务中登记 `queued` 占位并发出通知复核后再调用 `PlaybookChains.run`，同键并发只派发一次，异参、旧报价、输入漂移与未授权零调用。普通连接核对其他连接刚登记的占位时，按键查不到链就保留 `queued`，以便启动方继续派发。已登记链运行 ID 的记录缺失时仍冻结为 `unknown`。`cancel`、`reconcile` 与 `decide` 在判断运行状态前均复核所属作品的访问权限，撤权后统一返回 `HUA_PLY_NOT_FOUND`。`reconcile` 核对 CHN 运行与回执，按报价中的确认方式处理成功候选。采纳执行期间显示 `applying`。返回结果不明或重启后，SQLite 保留 `applying`，作品视图、同请求重放和未能确认回执的对账均返回 `unknown` 与 `HUA_PLY_OUTCOME_UNKNOWN`。工作台提供 `reconcile`，直到核实唯一文档回执并补记检查点。采纳先原子登记 `applying`，通知返回后再次核对权限、作品修订、当前运行、目标与直接和间接依据。写前复核失败时恢复待审并返回原错误，读取恢复后可重新采纳或拒绝。复核通过后由 `PlaybookChains.apply` 写入 DOC 并在 SQLite 同步记录检查点与运行回执；拒绝只结束运行而保留既有稿件。结果不明或落库失败时保持活动名额冻结等待核对，后续决定可幂等重放。
 

@@ -59,9 +59,10 @@ export interface Chains {
   findByKey(scope: ChainScope, idempotencyKey: string): ChainRun | undefined
   /**
    * @param runId - 已登记的运行。
+   * @param writingSession - 从作品会话查询时，要求该写作运行归属此会话。
    * @returns 当前运行快照。
    */
-  get(runId: ChainRunId): ChainRun
+  get(runId: ChainRunId, writingSession?: SessionId): ChainRun
   /**
    * @param runId - 已登记的运行。
    * @returns 终态及回执，运行中为 undefined。

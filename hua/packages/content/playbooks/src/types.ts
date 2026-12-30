@@ -1,4 +1,6 @@
 /** 工作台的不可变方法、作品进度、单步授权和稿件历史。 */
+import { SessionId } from '@deepseek-ai/dsh-session/types'
+export { WRITING_SCOPE } from '@hua/documents/types'
 import { defaultMethod } from './default-method.generated.ts'
 export * from './revisions.ts'
 import type { WritingReason } from '@hua/chains/types'
@@ -21,6 +23,15 @@ export const MAX_CREATIVE_NOTES_LENGTH = 4000
 export type MethodId = Branded<'HuaMethodId'>
 /** 作品标识，由 `@hua/contracts` 声明。Remote 类型必须从本子路径导出，因此这里保留别名。 */
 export type ScriptId = ContractScriptId
+
+/**
+ * @param id - 作品主键。
+ * @returns 重启、改名和恢复归档后不变的会话 ID。
+ */
+export function writingSessionId(id: ScriptId): SessionId {
+  return SessionId(`writing-${id}`)
+}
+
 /** 阶段改名或调序后保留的标识。 */
 export type StageId = Branded<'HuaStageId'>
 /** 步骤在方法内的稳定标识。 */

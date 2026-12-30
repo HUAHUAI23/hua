@@ -1,5 +1,5 @@
 /** 方法库在确认导入前只读取文件，作品始终绑定创建时选中的方法。 */
-import { type ComponentProps, type ReactNode, useCallback, useMemo, useRef, useState } from 'react'
+import { type ComponentProps, useCallback, useMemo, useRef, useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { IconSearchOutlineRegular, IconSkillOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { Button, Dialog, EmptyState, LibraryCard } from '@hua/ui-kit/client'
@@ -19,7 +19,6 @@ import styles from './playbooks.module.css'
 export interface MethodLibraryViewProps {
   readonly actions: PlaybooksActions
   readonly scope: DocumentScope
-  readonly scopeError: ReactNode
   readonly searchQuery: string
   readonly selectedMethodId: MethodId | undefined
   readonly onSelectMethod: (methodId: MethodId | undefined) => void
@@ -45,7 +44,7 @@ function download(method: MethodDefinition) {
 
 /** @param props - 当前项目或画布的查询、导航和新作入口。 */
 export function MethodLibraryView({
-  actions, scope, scopeError, searchQuery, selectedMethodId, onSelectMethod, onUseMethod, t,
+  actions, scope, searchQuery, selectedMethodId, onSelectMethod, onUseMethod, t,
 }: MethodLibraryViewProps) {
   const client = useQueryClient()
   const file = useRef<HTMLInputElement>(null)
@@ -147,11 +146,11 @@ export function MethodLibraryView({
     setPosition(undefined)
     onSelectMethod(result.id)
   }, [onSelectMethod])
-  const refreshError = scopeError ?? (methods.isError && <div role="alert" className={styles.stateBox}>
+  const refreshError = methods.isError && <div role="alert" className={styles.stateBox}>
     <p>{t('methodsError')}</p>
     <p>{t(mapPlaybookErrorKey(methods.error))}</p>
     <button type="button" className={styles.secondaryButton} onClick={() => { void methods.refetch() }}>{t('retry')}</button>
-  </div>)
+  </div>
   if (editing) return <MethodEditor position={editing === 'new' ? undefined : position} actions={actions} scope={scope} snapshot={editing === 'new' ? undefined : editing}
     t={t} onClose={closeEditor} refreshError={refreshError}
     onPublished={published} />

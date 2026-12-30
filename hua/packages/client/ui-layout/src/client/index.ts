@@ -201,6 +201,7 @@ export async function apply(ctx: Context): Promise<() => Promise<void>> {
   ctx.on('hua/workspace/current-session', () => main.getSnapshot() ?? undefined)
   ctx.effect(() => main.subscribe(() => { ctx.emit('hua/workspace/session-changed') }), 'hua-ui-layout: main session')
   // These IDs belong to ensureMainSession even before the first message binds a canvas.
+  ctx.on('workspace/session-hidden', id => id.startsWith('writing-') ? true : undefined)
   ctx.on('workspace/blank-reserved', id => id.startsWith('canvas-') || id.startsWith('writing-') ? true : undefined)
   const dispose = await ctx.remote.$mount(canvasRemote)
   try {

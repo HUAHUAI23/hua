@@ -5,6 +5,7 @@ import type { ChainCompletion } from '@hua/chains'
 import type { BasisRef } from '@hua/documents'
 import { newCanvasId, uuidv7 } from '@hua/ids'
 import { brandString } from '@deepseek-ai/dsh-brand'
+import { WRITING_SCOPE } from '@hua/playbooks/types'
 import type { Position, RequestId, RunId, ScriptId } from '@hua/playbooks'
 import { HandoffDialog } from '../src/client/HandoffDialog.tsx'
 import { QueryClientProvider } from '@tanstack/react-query'
@@ -59,7 +60,7 @@ function observeWorkspaceWidth() {
 /** 每次运行依次返回「稿件 1」「稿件 2」…。 */
 function setup({ method = STAGED_METHOD, episodes = 2 } = {}) {
   const canvasId = newCanvasId()
-  const scope = { kind: 'canvas', id: canvasId } as const
+  const scope = WRITING_SCOPE
   const bench = createFakeWorkbench([{ id: canvasId, title: '雾港', sessionId: brandString<SessionId>('sess-main') }])
   const { documents, playbooks } = bench
   let count = 0
@@ -544,12 +545,12 @@ describe('写作', () => {
   })
 
   it('会话接通前不能开始写作，并说明原因', async () => {
-    const { mount, actions, canvasId, work } = setup()
+    const { mount, actions, work } = setup()
     let connect = () => {}
     const ready = new Promise<void>(resolve => { connect = resolve })
     vi.spyOn(actions, 'retainSession').mockImplementation(id => createFakeSessionRef(id, ready).ref)
     const place = createPlaceStore()
-    place.write({ open: { canvasId, scriptId: work.id, title: work.title } })
+    place.write({ open: { scriptId: work.id, title: work.title } })
     mount(place)
     await waitFor(() => { expect(primary().disabled).toBe(true) })
     expect(within(screen.getByRole('toolbar', { name: zh.barLabel })).getByText(new RegExp(zh.conversationRestoring))).toBeTruthy()
@@ -1012,7 +1013,7 @@ describe('写作过程', () => {
 
 describe('步骤历史', () => {
   it('完成三步后从第一步旧结果重做，后两步需更新，旧稿可读且能切回继续', async () => {
-    const { mount, canvasId, work, playbooks, adopt, documents, execute } = setup({ episodes: 1 })
+    const { mount, work, playbooks, adopt, documents, execute } = setup({ episodes: 1 })
     await adopt(at.outline)
     await adopt(at.outline)
     await adopt(at.cast)
@@ -1021,7 +1022,7 @@ describe('步骤历史', () => {
     expect(completed.progress).toEqual({ completed: 3, total: 3 })
     const last = playbooks.handoff(work.id, 1)
     const place = createPlaceStore()
-    place.write({ open: { canvasId, scriptId: work.id, title: work.title, position: at.outline } })
+    place.write({ open: { scriptId: work.id, title: work.title, position: at.outline } })
     mount(place)
     await waitFor(() => { expect(editor().value).toBe('稿件 2') })
     fireEvent.click(button(zh.stepHistory))
@@ -1055,11 +1056,11 @@ describe('步骤历史', () => {
   })
 
   it('改动已采用的上游稿件时指出实际引用者，不触发重写', async () => {
-    const { mount, canvasId, work, adopt, execute } = setup()
+    const { mount, work, adopt, execute } = setup()
     await adopt(at.outline)
     await adopt(at.cast)
     const place = createPlaceStore()
-    place.write({ open: { canvasId, scriptId: work.id, title: work.title, position: at.outline } })
+    place.write({ open: { scriptId: work.id, title: work.title, position: at.outline } })
     mount(place)
     await waitFor(() => { expect(editor().value).toBe('稿件 1') })
     fireEvent.change(editor(), { target: { value: '渡船靠岸' } })
@@ -1507,16 +1508,13 @@ describe('位置与资料', () => {
     expect(await screen.findByTestId('playbooks-new-script-card')).toBeTruthy()
   })
 
-  it('记住的作品或画布已不存在时回到列表', async () => {
-    const { mount, canvasId, work } = setup()
+  it('记住的作品已不存在时回到列表', async () => {
+    const { mount, work } = setup()
     const place = createPlaceStore()
-    place.write({ open: { canvasId, scriptId: brandString<ScriptId>(uuidv7()), title: '已删除' } })
+    place.write({ open: { scriptId: brandString<ScriptId>(uuidv7()), title: '已删除' } })
     mount(place)
     expect(await screen.findByTestId('playbooks-new-script-card')).toBeTruthy()
     expect(place.read().open).toBeUndefined()
-    cleanup()
-    place.write({ open: { canvasId: newCanvasId(), scriptId: brandString<ScriptId>(uuidv7()), title: '已删除' } })
-    mount(place)
     expect(await screen.findByTestId(`playbook-script-card-${work.id}`)).toBeTruthy()
   })
 

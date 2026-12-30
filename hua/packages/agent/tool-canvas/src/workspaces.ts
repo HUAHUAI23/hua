@@ -7,12 +7,11 @@ import type {} from '@deepseek-ai/dsh-api-workspace-controller'
 import { createUserMessage, type UserMessage } from '@deepseek-ai/dsh-llm'
 import { extractTextContent } from '@deepseek-ai/dsh-llm/message'
 import type {} from '@deepseek-ai/dsh-subagent'
-import { ToolArgsError, type ToolExecution } from '@deepseek-ai/dsh-tools'
+import { ToolArgsError } from '@deepseek-ai/dsh-tools'
 import type {} from '@deepseek-ai/dsh-workspace'
 import { defineHuaTool, huaToolText } from '@hua/agent-kit'
 import type { CanvasWorkspace } from '@hua/canvas'
 import type {} from '@hua/documents'
-import { runWithPlaybookToolInvocation } from '@hua/playbooks'
 import { CanvasToolError, requireAgent } from './tool-utils.ts'
 import { writtenDirectory } from './written-directory.ts'
 
@@ -43,11 +42,9 @@ function filledCanvases(ctx: Context, projectId: CanvasWorkspace['projectId']): 
   return titles
 }
 
-function content(ctx: Context, owner: Agent, callId: ToolExecution['callId'], { projectId }: CanvasWorkspace) {
+function content(ctx: Context, { projectId }: CanvasWorkspace) {
   const scope = { kind: 'project', id: projectId } as const
   return {
-    works: runWithPlaybookToolInvocation({ author: { author: 'agent', sessionId: owner.session.id, callId }, scope, owner, approved: () => false },
-      () => ctx.get('playbooks')?.list(scope, { limit: LISTED }).items.map(item => item.title) ?? []),
     documents: ctx.get('documents')?.list(scope).slice(0, LISTED).map(item => item.title) ?? [],
     canvases: filledCanvases(ctx, projectId),
     assets: ctx.storyAssets.list(scope).slice(0, LISTED).map(item => item.name),
@@ -103,13 +100,13 @@ export function workspaceTools(ctx: Context) {
   return [
     defineHuaTool({
       name: 'read_workspace',
-      description: '查看本工作区已有的作品、文档、画布和资产名称，以及其他工作区的 ID 和名称。开始一部片子前用它判断是否换了片子。keepHere 为 true 表示用户已同意都放在这里，不再询问。',
+      description: '查看本工作区已有的文档、画布和资产名称，以及其他工作区的 ID 和名称。开始一部片子前用它判断是否换了片子。keepHere 为 true 表示用户已同意都放在这里，不再询问。',
       hua: { sideEffect: 'read', kind: 'instant', produces: ['workspace'] },
       parameters: {},
       output: {
         schema: { type: 'object', additionalProperties: false, properties: {
           title: text, empty: { type: 'boolean', required: true }, keepHere: { type: 'boolean', required: true },
-          works: names, documents: names, canvases: names, assets: names,
+          documents: names, canvases: names, assets: names,
           others: { type: 'array', required: true, items: { type: 'object', additionalProperties: false, properties: { workspaceId: text, title: text } } },
         } },
         render: (_args, value) => huaToolText(JSON.stringify(value)),
@@ -117,7 +114,7 @@ export function workspaceTools(ctx: Context) {
       execute(_args, exec) {
         const agent = requireAgent(exec.agent)
         const workspace = requireWorkspace(ctx, agent)
-        const listed = content(ctx, agent, exec.callId, workspace)
+        const listed = content(ctx, workspace)
         return Promise.resolve({
           title: workspace.title, empty: Object.values(listed).every(items => items.length === 0),
           keepHere: workspace.keepHere === true, ...listed,

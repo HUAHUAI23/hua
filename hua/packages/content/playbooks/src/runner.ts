@@ -4,6 +4,7 @@ import { brandString } from '@deepseek-ai/dsh-brand'
 import {
   ChainError, splitWrittenText, type ChainOutcome, type ChainPreviewEvent, type ChainRun, type Chains, type ChainSettledEvent, type DocumentReceipt, type PlaybookChains, type WrittenOpening,
 } from '@hua/chains'
+import { writingSessionId } from './types.ts'
 import { writingReason } from '@hua/chains/types'
 import type { DocumentScope } from '@hua/documents'
 import type { TaskInitiator } from '@hua/contracts'
@@ -41,11 +42,11 @@ export interface PlaybookRunnerOptions extends PlaybookCatalogOptions {
   /** 绑定 PLY 运行的派发与唯一应用入口。 */
   readonly playbookChains: Pick<PlaybookChains, 'apply'> & {
     run(...args: [
-      ...Parameters<PlaybookChains['run']>, model: StepDefinition['model'], preview: (event: ChainPreviewEvent) => void, origin?: TaskInitiator,
+      ...Parameters<PlaybookChains['run']>, model: StepDefinition['model'], preview: (event: ChainPreviewEvent) => void, origin: TaskInitiator | undefined, scriptId: ScriptId,
     ]): ChainRun
   }
   /** 按方法快照解析实际路由，并将同一选择绑定到报价服务。 */
-  readonly resolveRoute?: (scope: DocumentScope, model: StepDefinition['model']) => NonNullable<Quote['route']>
+  readonly resolveRoute?: (scriptId: ScriptId, model: StepDefinition['model']) => NonNullable<Quote['route']>
   /** Host 对当前冻结报价的审批结果。 */
   readonly approved: (quote: Quote) => boolean
   /** Host 对当前分集连写冻结报价的审批结果，省略时回退检查首步报价。 */
@@ -64,7 +65,7 @@ export interface PlaybookRunnerOptions extends PlaybookCatalogOptions {
     origin: TaskInitiator,
   ) => void
   /** Host 从当前调用者解析的发起人。 */
-  readonly origin: () => TaskInitiator
+  readonly origin: (scriptId: ScriptId) => TaskInitiator
   /** CHN job 的 Host 所有者。 */
   readonly owner?: Parameters<PlaybookChains['run']>[2]
   /** 仅由独占冷启动的 Host 在 CHN 完成恢复后启用，普通连接不抢占正在派发的运行。 */
@@ -257,10 +258,9 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
       if (step.retryFrom !== undefined) return { work: loaded, retry: stopped }
       return { work: loaded, opening: readOpening(stopped, step) }
     }))
-    const route = options.resolveRoute?.(work.method.scope, locate(work.slots, step).definition.model)
-    if (route?.mode !== 'step') return quoteStep(work, step, options.chains, route, opening, retry)
-    const model = { provider: route.provider, model: route.model }
-    return quoteStep(work, step, { estimate: request => options.chains.estimate(request, undefined, model), outcome: id => options.chains.outcome(id) }, route, opening, retry)
+    const route = options.resolveRoute?.(work.id, locate(work.slots, step).definition.model)
+    const model = route?.mode === 'step' ? { provider: route.provider, model: route.model } : undefined
+    return quoteStep(work, step, { estimate: request => options.chains.estimate(request, writingSessionId(work.id), model), outcome: id => options.chains.outcome(id) }, route, opening, retry)
   }
 
   function markState(
@@ -560,7 +560,7 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
       updateRun(run, 'rejected')
       return catalog.read(run.scriptId, run.position)
     }
-    adopt(run, run.chainRunId, options.origin())
+    adopt(run, run.chainRunId, options.origin(run.scriptId))
     return catalog.read(run.scriptId, run.position)
   }
 
@@ -650,7 +650,7 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
         const remaining = permissions.get(autoId) ?? []
         const check = () => {
           const work = storage(() => database.read(db => script(db, step.scriptId)))
-          const route = options.resolveRoute?.(scope, prepared.slot.definition.model)
+          const route = options.resolveRoute?.(step.scriptId, prepared.slot.definition.model)
           if (!isDeepStrictEqual(route, quote.route)) throw new PlaybookError('HUA_PLY_APPROVAL_REQUIRED')
           checkAutoDispatch(work, remaining, quote, options.autoWriteStamp)
           options.checkAutoWriteBudget?.(scope, quote, initiator)
@@ -679,6 +679,7 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
         quote.route?.mode === 'step' ? { provider: quote.route.provider, model: quote.route.model } : undefined,
         event => { live.push(queued, event) },
         autoId ? initiator : undefined,
+        step.scriptId,
       )
     } catch (cause) {
       const error = mapRunError(cause)
@@ -1255,7 +1256,7 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
       }
       if (!granted) throw new PlaybookError('HUA_PLY_APPROVAL_REQUIRED')
 
-      const initiator = options.origin()
+      const initiator = options.origin(request.scriptId)
       const firstStep = planned.firstPrepared.quote.step
       const reservation = storage(() => database.transaction(db => {
         const work = script(db, request.scriptId)
@@ -1452,7 +1453,7 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
       }
       if (!granted) throw new PlaybookError('HUA_PLY_APPROVAL_REQUIRED')
 
-      const initiator = options.origin()
+      const initiator = options.origin(step.scriptId)
       const autoOrigin = quote.checkpoint === 'auto_if_ready' ? initiator : null
       const reservation = storage(() => database.transaction(db => {
         const work = script(db, step.scriptId)

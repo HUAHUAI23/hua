@@ -961,6 +961,7 @@ export function WorkspaceBrowser({
   unarchiveSession,
   createWorkspace,
   searchSessions,
+  sessionVisible,
   searchResultLimit,
   useDirectoryFlow,
   useHostInfo,
@@ -979,7 +980,10 @@ export function WorkspaceBrowser({
   const addShortcut = shortcuts.find(row => row.id === 'workspace.add')
   const shortcutState = useWorkspaceShortcuts(state => state)
   // Ordering remains live while the rail or search replaces the list body.
-  const list = useSessions(state => state)
+  const allSessions = useSessions(state => state)
+  const list = useMemo(() => sessionVisible
+    ? { ...allSessions, ids: allSessions.ids.filter(sessionVisible) }
+    : allSessions, [allSessions, sessionVisible])
   const storedWorkspaces = useWorkspaces(state => state.items)
   // The resolved name, not `t`, is the memo dependency: the bound seat keeps
   // its identity across a language switch.

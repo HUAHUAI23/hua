@@ -1,6 +1,6 @@
 # @hua/tool-playbooks
 
-Host 提供 `ctx.playbooks` 后，插件在 Agent 会话中注册工作台工具。读写限定在会话所属的工作区，写作无需创建或选择画布。方法发布和作品创建由工作台校验引用、原文版本与集目录。
+Host 提供 `ctx.playbooks` 后，插件在 Agent 会话中注册工作台工具。普通对话也可在文字创作域创建和读取作品，`playbook_create_from_text` 未指定方法时使用共用的默认方法。创建后可从回执打开该作品。方法发布和作品创建由工作台校验引用、原文版本与集目录。
 
 `playbook_export_work` 接收作品 `scriptId`、会话可写目录下的 `path`（.txt 或 .md）和可选的 `range`（`final` 或 `all`）。导出单独请求用户确认路径和缺稿提示，完全权限会话也需确认。确认后独占新建文件。同名文件保留。没有可导出的已采用稿件时返回 `blocked`。写作方法 JSON 沿用 `playbook_export`。
 
@@ -25,7 +25,7 @@ Host 提供 `ctx.playbooks` 后，插件在 Agent 会话中注册工作台工具
 `playbook_run` 是模型写作 job，不触发生成审批。`playbook_auto_write` 按分集阶段与终点集逐币种汇总估价，在授权目标中列出各币种上限。通用花费策略检查首个币种，工具在询问前核对其余币种，Host 在启动前复核全部币种，扣除本次调用自己的预留。`playbook_auto_write` 作为 `spend` job 沿用当前会话的「生成前问我 / 直接生成」权限和会话预算，通过审批后调用 `ctx.playbooks.startAutoWrite` 逐集自动采纳推进；`check_task` 和 `cancel_task` 均接受连写 ID（`autoWriteId`）或单步运行 ID。回执的 `model` 返回实际提供方和模型 ID，指定模型缺失时另附 `warning` 说明已跟随作品。未设预算时可用缺价模型写作，回执省略金额，按实际 token 记录用量。`authorRequest` 只用于本轮。自动确认步骤在检查通过后自动采纳，其余步骤等待作者确认。agent-kit 与 huaPolicy 审核位置、预期修订、请求 ID、报价、目标和输入版本，派发前再次核对。运行回执包含可用的 job 和链 ID。`cancel_task` 与 `check_task` 将运行 ID 填入 taskId，分别请求取消和核对，未知结果不自动重试。`playbook_decide` 和 `playbook_amend` 每次单独请求作者确认，不继承花费许可。
 作品和分集工具见 [AGT-TOOLS](../../../docs/modules/AGT-TOOLS.md)。从文档或粘贴原文创建作品时不传集数，粘贴原文以请求 ID 去重。当创建回执或 `playbook_read` 的 `script` 视图给出 `suggestedEpisodeCount` 时，用 `playbook_episode_count` 提议总集数并请求一次确认。后续改总数也需确认，缩减时提示移除的集号范围。编辑使用读取到的修订，删除作品或分集时单独请求作者确认。
 
-Host 构造工作台时，在同步的 `canAccess` 中对照 `getPlaybookToolInvocation()`（以及兼容的 `getPlaybookToolAccess()`）校验会话与画布域（包括按运行 ID 取消或核对），在 `origin` 中取该调用的 `author`，在 `approved` 中对经 `agent-kit` 与 `huaPolicy` 放行的报价调用其 `approved(quote)`。凭据仅在本次同步服务调用期间有效。工具不注册第二套工作台或持有 CHN 的写入凭据。
+Host 构造工作台时，在同步的 `canAccess` 中对照 `getPlaybookToolInvocation()`（以及兼容的 `getPlaybookToolAccess()`）校验发起会话与文字创作域（包括按运行 ID 取消或核对），在 `origin` 中用作品会话接收写作结果，在 `approved` 中对经 `agent-kit` 与 `huaPolicy` 放行的报价调用其 `approved(quote)`。凭据仅在本次同步服务调用期间有效。工具不注册第二套工作台或持有 CHN 的写入凭据。
 
 `playbook_read` 的 `methods` 首页包含内置入口 `builtin`，空项目也可用。用 `method` 读取步骤，`playbook_export` 导出完整原文，`playbook_copy` 新增个人副本。以上操作可传 `language` 选择内置原文，默认 `zh-Hans`，英文用 `en`。内置入口不接受重命名或删除。
 

@@ -98,7 +98,7 @@ async function mountReplay(
   })
   await sessions.retainFor(ctx, id, { source: 'mainView', facets: { conversation: true } }).ready
   if (withWorkbench) {
-    await sessions.add({ id: SessionId('canvas-a') })
+    ctx.on('hua/workspace/wait-for-session', async () => {})
     ctx.provide('layout', { selectPanel: vi.fn() } as never)
     await runtime.root.declare({
       main: { kind: 'keyed', scope: 'root' },
@@ -840,8 +840,7 @@ it('cold-recovers video generation and flow run cards from Session events and ct
 
 const writingTarget = {
   scriptId: '018f2f4e-7a50-7cc0-8a12-0d8d4ef0b101',
-  canvasId: '018f2f4e-7a50-7cc0-8a12-0d8d4ef0b106',
-  scope: { kind: 'project', id: '018f2f4e-7a50-7cc0-8a12-0d8d4ef0b107' },
+  scope: { kind: 'project', id: '00000000-0000-7000-8000-000000000001' },
   position: { stageId: 'drafts', stepId: 'write', episode: 1 },
 }
 
@@ -883,11 +882,11 @@ it('replays writing approval, candidate, stale inputs and rejection without reso
   expect(write).not.toHaveBeenCalled()
 })
 
-it.each(['Outdated inputs', 'Checkpoints', 'Input changes'])('opens the recorded episode and source canvas from %s', async title => {
+it.each(['Outdated inputs', 'Checkpoints', 'Input changes'])('opens the recorded episode and work session from %s', async title => {
   stubDomApis()
-  const { canvasId, scope, scriptId, position } = writingTarget
-  const first = { id: '018f2f4e-7a50-7cc0-8a12-0d8d4ef0b105', title: 'Canvas A', sessionId: SessionId('canvas-a') }
-  const second = { id: canvasId, title: 'Canvas B', projectId: scope.id, sessionId: SessionId('canvas-b') }
+  const { scope, scriptId, position } = writingTarget
+  const sessionId = SessionId('writing-' + scriptId)
+  const ensureMainSession = vi.fn(async () => ({ ok: true, value: { sessionId } }))
   const list = vi.fn(async () => ({ ok: true, value: { items: [] } }))
   const watch = vi.fn(async function* () {})
   const estimateAutoWrite = vi.fn(async () => { throw new Error('Estimate unavailable') })
@@ -906,32 +905,31 @@ it.each(['Outdated inputs', 'Checkpoints', 'Input changes'])('opens the recorded
       activeRun: null, checkpoints: [], changes: [], waiting: [], actions: [],
     },
   }))
-  const { runtime, view } = await mountReplay('playbook.session.v4.jsonl', second.sessionId, {
-    canvas: { list: async () => ({ ok: true, value: { items: [first, second], views: [] } }) },
-    canvasLayout: {}, documents: {}, cardTasks: {}, playbooks: { list, watch, read, estimateAutoWrite },
+  const { runtime, view } = await mountReplay('playbook.session.v4.jsonl', 'ordinary', {
+    canvas: {}, canvasLayout: { ensureMainSession }, documents: {}, cardTasks: {}, playbooks: { list, watch, read, estimateAutoWrite },
   }, true)
   onTestFinished(() => runtime.dispose())
-  expect((await view.findByTestId('playbooks-canvas-menu')).textContent).toContain(first.title)
+  await runtime.sessions.add({ id: sessionId })
   expect(view.queryByTestId('playbooks-conversation-pane')).toBeNull()
-  const refs = (id: SessionId) => runtime.sessions.retainInfo(id).getSnapshot().referenceCount
-  expect(refs(first.sessionId)).toBe(0)
-  const before = refs(second.sessionId)
+  const refs = () => runtime.sessions.retainInfo(sessionId).getSnapshot().referenceCount
   const card = (await view.findByText(`Writing · ${title}`)).closest('section')!
   expect(read).not.toHaveBeenCalled()
   expect(watch).not.toHaveBeenCalled()
   fireEvent.click(card.querySelector('button')!)
   const episode = await view.findByLabelText('Episode Ep 1 · Arrival')
   expect(view.getByTestId('script-detail-title').textContent).toBe('Two episodes')
-  const shown = view.getByTestId('playbooks-conversation-pane').querySelector<HTMLElement>('[data-conversation-session]')
-  expect(shown?.dataset.conversationSession).toBe(second.sessionId)
+  await waitFor(() => {
+    const shown = view.getByTestId('playbooks-conversation-pane').querySelector<HTMLElement>('[data-conversation-session]')
+    expect(shown?.dataset.conversationSession).toBe(sessionId)
+  })
+  expect(ensureMainSession).toHaveBeenCalledWith({ scriptId })
   expect(list).toHaveBeenLastCalledWith(scope, undefined)
   expect(watch).toHaveBeenCalledWith({ scriptId, scope }, expect.anything())
   expect(read).toHaveBeenNthCalledWith(1, scriptId, position)
   expect(episode.dataset.value).toBe('1')
   const steps = within(view.getByRole('navigation', { name: 'Steps' }))
   expect(steps.getByRole('button', { name: /Write/ }).getAttribute('aria-current')).toBe('step')
-  await waitFor(() => { expect(refs(second.sessionId)).toBe(before + 1) })
-  expect(refs(first.sessionId)).toBe(0)
+  await waitFor(() => { expect(refs()).toBe(1) })
 
   expect(estimateAutoWrite).not.toHaveBeenCalled()
   fireEvent.click(episode)
@@ -945,14 +943,12 @@ it.each(['Outdated inputs', 'Checkpoints', 'Input changes'])('opens the recorded
   await waitFor(() => { expect(view.getByLabelText('Episode Ep 1 · Arrival').dataset.value).toBe('1') })
   expect(watch).toHaveBeenCalledTimes(1)
   fireEvent.click(view.getByTestId('script-detail-back'))
-  expect((await view.findByTestId('playbooks-canvas-menu')).textContent).toContain(second.title)
-  await waitFor(() => { expect(refs(second.sessionId)).toBe(before) })
+  await waitFor(() => { expect(refs()).toBe(0) })
 })
 
 it('opens and reopens the 21st method from its recorded preview after a manual selection', async () => {
   stubDomApis()
-  const { canvasId, scope } = writingTarget
-  const canvas = { id: canvasId, title: 'Canvas B', projectId: scope.id, sessionId: SessionId('canvas-b') }
+  const { scope } = writingTarget
   const methods = Array.from({ length: 21 }, (_, index) => ({
     id: `018f2f4e-7a50-7cc0-8a12-0d8d4ef0b2${String(index).padStart(2, '0')}`,
     name: `Method ${index + 1}`, scope, stageCount: 1, updatedAt: 21 - index,
@@ -970,8 +966,8 @@ it('opens and reopens the 21st method from its recorded preview after a manual s
       instruction: 'Draft the story. Keep the original ending.',
     }] }],
   } }))
-  const { runtime, view } = await mountReplay('playbook.session.v4.jsonl', canvas.sessionId, {
-    canvas: { list: async () => ({ ok: true, value: { items: [canvas], views: [] } }) },
+  const { runtime, view } = await mountReplay('playbook.session.v4.jsonl', 'ordinary', {
+    canvas: {},
     canvasLayout: {}, documents: { list: async () => ({ ok: true, value: [] }) }, cardTasks: {},
     playbooks: { list: async () => ({ ok: true, value: { items: [] } }), listMethods, method },
   }, true)
@@ -1014,13 +1010,12 @@ it('replays the recorded chain cost and blockers without a live chain service', 
 
 it('cold-replays writing notices once while keeping other jobs and mixed replies', async () => {
   stubDomApis()
-  const { canvasId, scope, scriptId, position } = writingTarget
-  const sessionId = SessionId('writing-results')
-  const canvas = { id: canvasId, title: 'Canvas B', projectId: scope.id, sessionId }
+  const { scope, scriptId, position } = writingTarget
+  const sessionId = SessionId('writing-' + scriptId)
   const chainId = (id: number) => `018f2f4e-7a50-7cc0-8a12-0d8d4ef0b20${String(id)}`
   const saved = localStorage.getItem('hua.playbooks.place')
   localStorage.setItem('hua.playbooks.place', JSON.stringify({
-    open: { canvasId, scriptId, title: 'Return', position },
+    open: { scriptId, title: 'Return', position },
     writingSteps: Object.fromEntries([2, 3, 4].map(id => [chainId(id), { ...position, scriptId }])),
     panel: { width: 46, closed: true },
   }))
@@ -1040,8 +1035,7 @@ it('cold-replays writing notices once while keeping other jobs and mixed replies
     },
   })
   const { runtime, view } = await mountReplay('writing-results.session.v4.jsonl', sessionId, {
-    canvas: { list: async () => ({ ok: true, value: { items: [canvas], views: [] } }) },
-    canvasLayout: {}, documents: {}, cardTasks: {},
+    canvas: {}, canvasLayout: { ensureMainSession: async () => ({ ok: true, value: { sessionId } }) }, documents: {}, cardTasks: {},
     chains: { watch: async function* () {
       yield { run: { id: chainId(1), application: 'playbook', status: 'succeeded' },
         outcome: { status: 'succeeded', receipts: [], candidate: { chain: 'screenplay', content: 'Arrival draft' } } }

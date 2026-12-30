@@ -35,6 +35,8 @@
   },
   "dependencies": {
     "@deepseek-ai/dsh-agent": "workspace:~",
+    "@deepseek-ai/dsh-api-session-controller": "workspace:^",
+    "@deepseek-ai/dsh-workspace": "workspace:^",
     "@deepseek-ai/dsh-attachment": "workspace:~",
     "@deepseek-ai/dsh-brand": "workspace:~",
     "@deepseek-ai/dsh-error": "workspace:~",

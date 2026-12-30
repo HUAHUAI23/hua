@@ -3,10 +3,10 @@ import { Context } from '@deepseek-ai/cordis'
 import type { SessionBinding, SessionReference } from '@deepseek-ai/dsh-api-session-controller/client'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client'
-import { SessionId } from '@deepseek-ai/dsh-session/types'
+import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { chainDefinitions, ChainRegistry, createFakeChains, type ChainCompletion, type ChainRequest } from '@hua/chains'
 import { createFakeDocuments, type DocumentId, type DocumentScope } from '@hua/documents'
-import type { CanvasId } from '@hua/ids'
+import { writingSessionId } from '@hua/playbooks/types'
 import {
   createFakePlaybooks,
   previewMethodImport,
@@ -200,8 +200,8 @@ export function createFakeWorkbench(canvases: readonly PlaybookCanvasSummary[]) 
   const openCanvas = vi.fn<PlaybooksActions['openCanvas']>()
   const openDocuments = vi.fn<NonNullable<PlaybooksActions['openDocuments']>>()
   const retainSession = vi.fn((sessionId: SessionId) => createFakeSessionRef(sessionId).ref)
-  const ensureMainSession = vi.fn(async (canvasId: CanvasId) => ({
-    sessionId: SessionId(`sess-${canvasId}`),
+  const ensureWritingSession = vi.fn(async (scriptId: ScriptId) => ({
+    sessionId: writingSessionId(scriptId),
   }))
 
   let navigateListener: ((target: PlaybookNavigateTarget) => void) | undefined
@@ -285,7 +285,7 @@ export function createFakeWorkbench(canvases: readonly PlaybookCanvasSummary[]) 
     previewReopen: async target => playbooks.previewReopen(target),
     reopen: async (target, fingerprint) => playbooks.reopen(target, fingerprint, 'person'),
     amend: async (step, draft) => playbooks.amend(step, draft),
-    ensureMainSession,
+    ensureWritingSession,
     retainSession,
     openCanvas,
     openDocuments,
@@ -320,7 +320,7 @@ export function createFakeWorkbench(canvases: readonly PlaybookCanvasSummary[]) 
     openCanvas,
     openDocuments,
     retainSession,
-    ensureMainSession,
+    ensureWritingSession,
     emitNavigate: (target: PlaybookNavigateTarget) => { navigateListener?.(target) },
   }
 }

@@ -4,7 +4,6 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { JobToolCall } from '@deepseek-ai/dsh-jobs'
 import type { TaskInitiator } from '@hua/contracts'
 import type { DocumentScope } from '@hua/documents'
-import type { CanvasId } from '@hua/ids'
 import type { AutoWriteQuote, Quote } from './types.ts'
 
 /** 经由桌面端 Remote 发起的操作固定归属为人工发起人。 */
@@ -34,13 +33,11 @@ export interface PlaybookRemoteContext extends ResolvedPlaybookAccess {
 
 /** Agent 工具在同步服务调用栈内向 Host 提供的会话绑定、所有者和花费放行凭据。 */
 export interface PlaybookToolInvocationContext {
-  /** Host 双向核验会话与画布后签发的 Agent 发起人。 */
+  /** 发起工具调用的 Agent 与会话。 */
   readonly author: Extract<TaskInitiator, { readonly author: 'agent' }>
-  /** 会话绑定的项目或独立画布作用域。 */
+  /** Host 共享的文字创作域。 */
   readonly scope: DocumentScope
-  /** 会话绑定的画布标识。 */
-  readonly canvasId?: CanvasId
-  /** 可选：发起本次工具调用的 Agent 实例，用于模型选择与 job 归属。 */
+  /** 可选：发起本次工具调用的 Agent 实例，用于核验调用者。 */
   readonly owner?: Agent
   /** 可选：与本次工具执行关联的 job 调用链标识。 */
   readonly toolCall?: JobToolCall
@@ -92,7 +89,7 @@ export function getPlaybookToolInvocation(): PlaybookToolInvocationContext | und
 
 /**
  * 在同步工具调用栈内绑定工作台工具凭据，调用返回后立即恢复原栈帧。
- * @param context - 已通过会话与画布双向核验的工具调用凭据。
+ * @param context - 发起会话与文字创作域的工具调用凭据。
  * @param fn - 同步执行的 PLY 服务操作。
  * @returns 回调返回值。
  */

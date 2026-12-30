@@ -19,7 +19,7 @@ import { binding, withAccess, type PlaybookToolAccess } from './access.ts'
 export { getPlaybookToolAccess, type PlaybookToolAccess, type PlaybookToolAccessOptions } from './access.ts'
 
 export const name = 'hua-tool-playbooks'
-export const inject = ['huaTools', 'canvasSelection', 'canvas']
+export const inject = ['huaTools']
 
 type Result = { status: string } & Record<string, JsonValue>
 
@@ -74,7 +74,7 @@ async function authorize(ctx: Context, exec: ToolExecution, access: PlaybookTool
     agent: exec.agent, toolName: exec.name, callId: exec.callId, signal: exec.signal,
     reason: `请确认本次工作台操作，付费授权不包含此决定。${reason}`,
   }, exec.name === 'playbook_export_work' || exec.name === 'playbook_episode_count' || exec.name === 'playbook_rewrite_selection' ? 'confirmation' : 'permission')
-  if (answer !== 'allowed-once' || !isDeepStrictEqual(access, binding(ctx, exec))) {
+  if (answer !== 'allowed-once' || !isDeepStrictEqual(access, binding(exec))) {
     throw new PlaybookError('HUA_PLY_APPROVAL_REQUIRED')
   }
 }
@@ -107,7 +107,7 @@ function estimateAutoWrite(ctx: Context, args: InferArgs<typeof autoWriteInput>,
   if (!args.stageId.trim() || args.toEpisode < 1 || args.toEpisode > MAX_EPISODES) {
     throw new PlaybookError('HUA_PLY_INVALID_POSITION')
   }
-  const access = binding(ctx, exec)
+  const access = binding(exec)
   const request: AutoWriteRequest = {
     scriptId: brandString<ScriptId>(args.scriptId),
     expectedRevision: args.expectedRevision,
@@ -138,7 +138,7 @@ function estimate(ctx: Context, args: InferArgs<typeof runInput>, exec: ToolExec
   checkRunIds(args)
   if (args.candidateText !== undefined && !args.candidateRunId) throw new PlaybookError('HUA_PLY_MISSING_INPUT')
   if (!args.requestId.trim()) throw new PlaybookError('HUA_PLY_REQUEST_CONFLICT')
-  const access = binding(ctx, exec)
+  const access = binding(exec)
   const scriptId = brandString<ScriptId>(args.scriptId)
   const location = focus(args.position)
   const quote = withAccess(access, () => {
@@ -164,26 +164,23 @@ function register(ctx: Context): void {
   ) {
     const entry = defineHuaTool({
       name: tool, description, parameters, output: output(tool),
-      hua: { kind: 'instant', sideEffect, requires: ['canvas', 'playbooks'] },
+      hua: { kind: 'instant', sideEffect, requires: ['playbooks'] },
       async execute(args, exec) {
         try {
           checkKeys(args, parameters)
-          if (sideEffect === 'read' && exec.agent && !ctx.canvas.projectForSession?.(exec.agent.session.id, exec.agent.session.header.cwd) && !ctx.canvasSelection.current(ctx.canvas, exec.agent.session)) {
-            return { status: 'empty', items: [] }
-          }
-          const access = binding(ctx, exec)
+          const access = binding(exec)
           const input = structuredClone(args)
           if (confirm) await authorize(ctx, exec, access, confirm(input))
           const owner = exec.agent ? { owner: exec.agent } : undefined
           const planned = await withAccess(access, () => execute(input, access.scope), undefined, owner)
-          if ('status' in planned) return { ...planned, scope: access.scope, ...(access.canvasId && { canvasId: access.canvasId }) }
+          if ('status' in planned) return { ...planned, scope: access.scope }
           if ('prepare' in planned) {
             await planned.prepare()
             exec.signal.throwIfAborted()
-            if (!isDeepStrictEqual(access, binding(ctx, exec))) throw new PlaybookError('HUA_PLY_NOT_FOUND')
+            if (!isDeepStrictEqual(access, binding(exec))) throw new PlaybookError('HUA_PLY_NOT_FOUND')
           } else await authorize(ctx, exec, access, planned.reason)
           const result = await withAccess(access, () => planned.commit(exec), undefined, owner)
-          return { ...result, scope: access.scope, ...(access.canvasId && { canvasId: access.canvasId }) }
+          return { ...result, scope: access.scope }
         } catch (error) {
           if (exec.signal.aborted) throw error
           if ((tool === 'playbook_continue' || tool === 'playbook_redo_step') && error instanceof PlaybookError) {
@@ -255,10 +252,14 @@ function register(ctx: Context): void {
         ...(work.suggestedEpisodeCount && { suggestedEpisodeCount: work.suggestedEpisodeCount }) }
     })
 
-  instant('playbook_create_from_text', '把提供的原文保存为文档并创建作品，返回作品与文档 ID。重试沿用同一请求 ID。', 'draft',
-    { title: text, methodId: text, text, requestId: text }, (args, scope) => {
+  instant('playbook_create_from_text', '把提供的原文保存为文档并创建作品。省略 methodId 时使用默认方法，用户可从卡片打开作品。重试沿用同一请求 ID。', 'draft',
+    { title: text, methodId: { type: 'string' }, text, requestId: text }, (args, scope) => {
+      const selected = args.methodId ?? ctx.playbooks.listMethods(scope).defaultMethod?.id
+      const methodId = selected === undefined || selected === BUILTIN_METHOD_ID
+        ? ctx.playbooks.publish(scope, { ...defaultMethod('zh-Hans'), purpose: 'builtin' }).id
+        : brandString<MethodId>(selected)
       const work = ctx.playbooks.createFromText(scope, {
-        ...args, methodId: brandString<MethodId>(args.methodId), requestId: brandString<RequestId>(args.requestId),
+        ...args, methodId, requestId: brandString<RequestId>(args.requestId),
       }, 'agent')
       return { status: 'created', scriptId: work.id, revision: work.revision, document: { ...work.source }, position: { ...work.focus },
         ...(work.suggestedEpisodeCount && { suggestedEpisodeCount: work.suggestedEpisodeCount }) }
@@ -369,15 +370,15 @@ function register(ctx: Context): void {
     })
   const quotes = new WeakMap<ToolExecution, ReturnType<typeof estimate>>()
   const run = defineHuaTool({
-    name: 'playbook_run', description: '仅在用户要求写作或改稿时启动单步后台写作，返回运行与 job ID。工作区的修改意见默认针对当前位置，沿用 scriptId、expectedRevision 和 position。修改待审稿传 candidateRunId、authorRequest 和已提供的手改 candidateText，无需先拒绝。用 check_task 核对。按方法确认方式采纳，勿自动重试。',
+    name: 'playbook_run', description: '仅在用户要求写作或改稿时启动单步后台写作，返回运行与 job ID。作品会话的修改意见默认针对当前位置，沿用 scriptId、expectedRevision 和 position。修改待审稿传 candidateRunId、authorRequest 和已提供的手改 candidateText，无需先拒绝。用 check_task 核对。按方法确认方式采纳，勿自动重试。',
     parameters: runInput, output: output('playbook_run'),
     hua: {
-      kind: 'job', sideEffect: 'model', requires: ['canvas', 'playbooks'],
+      kind: 'job', sideEffect: 'model', requires: ['playbooks'],
       async prepare(args, exec) {
         checkRunIds(args)
         let snapshot: ReturnType<typeof estimate>
         try {
-          const access = binding(ctx, exec)
+          const access = binding(exec)
           await withAccess(access, () => ctx.playbooks.prepareModel?.(access.scope, {
             scriptId: brandString<ScriptId>(args.scriptId), ...focus(args.position),
           }), undefined,
@@ -408,7 +409,7 @@ function register(ctx: Context): void {
         return Promise.resolve({
           ...(quote.route && { model: { provider: quote.route.provider, model: quote.route.model },
             ...(quote.route.mode === 'fallback' && { warning: '指定模型在本机不可用，已跟随作品模型。' }) }),
-          ...running(result), scope: access.scope, ...(access.canvasId && { canvasId: access.canvasId }),
+          ...running(result), scope: access.scope,
           ...(quote.ceiling.currency !== 'UNPRICED' && { estimate: { amount: quote.ceiling.amount, currency: quote.ceiling.currency } }),
         })
       } catch (error) {
@@ -428,12 +429,12 @@ function register(ctx: Context): void {
     hua: {
       kind: 'job',
       sideEffect: 'spend',
-      requires: ['canvas', 'playbooks'],
+      requires: ['playbooks'],
       async estimate(args, exec) {
         const previous = autoQuotes.get(exec)
         let snapshot: ReturnType<typeof estimateAutoWrite>
         try {
-          const access = binding(ctx, exec)
+          const access = binding(exec)
           await withAccess(access, () => ctx.playbooks.prepareAutoWrite?.(access.scope, {
             scriptId: brandString<ScriptId>(args.scriptId),
             expectedRevision: args.expectedRevision,
@@ -470,7 +471,6 @@ function register(ctx: Context): void {
         }) ?? []
         if (current.quote.ceiling.metrics.unpriced) costs.push('未设单价')
         return Promise.resolve({
-          ...(current.access.canvasId && { canvasId: current.access.canvasId }),
           target: `《${current.workTitle}》${current.stageTitle} 第 ${String(current.quote.fromEpisode)}–${String(current.quote.toEpisode)} 集（${String(current.quote.stepCount)} 步），${costs.join(' + ') || '未设单价'}`,
           ...(current.route && { model: `${current.route.provider}/${current.route.model}` }),
           quotaSource: current.quotaSource,
@@ -499,7 +499,6 @@ function register(ctx: Context): void {
           ...autoWriting(result),
           estimates: (quote.ceilings ?? []).map(({ amount, currency }) => ({ amount, currency })),
           scope: access.scope,
-          ...(access.canvasId && { canvasId: access.canvasId }),
           ...(quote.ceiling.currency !== 'UNPRICED' && { estimate: { amount: quote.ceiling.amount, currency: quote.ceiling.currency } }),
         })
       } catch (error) {
@@ -513,9 +512,9 @@ function register(ctx: Context): void {
   ctx.huaTools.registerTask('playbook', (id, exec, cancel) => {
     // 只读预设未开放工作台运行控制。
     if (cancel && !ctx.huaTools.get('playbook_run', exec.agent) && !ctx.huaTools.get('playbook_auto_write', exec.agent)) return
-    if (!exec.agent || !ctx.canvas.projectForSession?.(exec.agent.session.id, exec.agent.session.header.cwd) && !ctx.canvasSelection.current(ctx.canvas, exec.agent.session)) return
+    if (!exec.agent) return
     try {
-      const access = binding(ctx, exec)
+      const access = binding(exec)
       const reconcileAutoWrite = ctx.playbooks.reconcileAutoWrite?.bind(ctx.playbooks)
       if (reconcileAutoWrite) {
         try {

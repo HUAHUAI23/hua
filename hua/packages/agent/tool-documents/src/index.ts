@@ -1,4 +1,5 @@
 /** 文档工具与编辑器共用 Host 的版本、依据和写入检查。 */
+import { WRITING_SCOPE, isWritingSession } from '@hua/documents/types'
 import type { Context } from '@deepseek-ai/cordis'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { HarnessError } from '@deepseek-ai/dsh-error'
@@ -59,7 +60,7 @@ function invalid(message: string): never {
 
 function parseScope(ctx: Context, exec: ToolExecution, value: InferArgs<typeof listParameters>['scope']): DocumentScope {
   const session = exec.agent?.session
-  const projectId = session && ctx.canvas.projectForSession?.(session.id, session.header.cwd)
+  const projectId = session && (isWritingSession(session.id) ? WRITING_SCOPE.id : ctx.canvas.projectForSession?.(session.id, session.header.cwd))
   if (projectId) {
     if (value && (value.kind !== 'project' || value.id !== projectId)) invalid('请使用当前工作区。')
     return { kind: 'project', id: projectId }
@@ -154,7 +155,7 @@ export function apply(ctx: Context): void {
   function ownedId(value: string, exec: ToolExecution) {
     const id = parseId(value)
     const session = exec.agent?.session
-    const project = session && ctx.canvas.projectForSession?.(session.id, session.header.cwd)
+    const project = session && (isWritingSession(session.id) ? WRITING_SCOPE.id : ctx.canvas.projectForSession?.(session.id, session.header.cwd))
     if (project) {
       const { scope } = documents.read(id).document
       if (scope.kind !== 'project' || scope.id !== project) throw new DocumentError('HUA_DOC_NOT_FOUND')
@@ -196,7 +197,7 @@ export function apply(ctx: Context): void {
     },
     execute: (args, exec) => call(listParameters, args, () => {
       const { offset, limit } = page(args, maxList)
-      if (!args.scope && exec.agent && !ctx.canvas.projectForSession?.(exec.agent.session.id, exec.agent.session.header.cwd) && !ctx.canvasSelection.current(ctx.canvas, exec.agent.session)) return { documents: [] }
+      if (!args.scope && exec.agent && !isWritingSession(exec.agent.session.id) && !ctx.canvas.projectForSession?.(exec.agent.session.id, exec.agent.session.header.cwd) && !ctx.canvasSelection.current(ctx.canvas, exec.agent.session)) return { documents: [] }
       const views = documents.list(parseScope(ctx, exec, args.scope), args.kind ? { kind: args.kind } : undefined)
       return {
         documents: views.slice(offset, offset + limit).map(({ id, title, kind, currentVersion }) => ({ id, title, kind, currentVersion })),

@@ -3,6 +3,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { Button, Dialog, isSaveShortcut } from '@hua/ui-kit/client'
 import { assetNames } from '@hua/story-assets/types'
 import { useQuery, QueryClientProvider, type QueryClient } from '@tanstack/react-query'
+import { WRITING_SCOPE } from '@hua/documents/types'
 import type { DocumentAuthor, DocumentContent, DocumentId, DocumentKind, DocumentScope } from '@hua/documents/types'
 import { buildDocumentConflict, type DocumentConflictState } from './conflict.ts'
 import { ConflictDialog, type TranslateFn } from './ConflictDialog.tsx'
@@ -98,7 +99,8 @@ function DocumentsWorkspaceInner({ actions, queryClient, t }: DocumentsWorkspace
   const current = canvasesQuery.data?.currentProjectId
   const scopeKey = selectedCanvas?.projectId ? 'project:' + selectedCanvas.projectId
     : selectedScope ? `${selectedScope.kind}:${selectedScope.id}` : current ? 'project:' + current : scopes.keys().next().value
-  const activeScope = scopeKey ? scopes.get(scopeKey)?.scope : undefined
+  const writing = selectedScope?.kind === 'project' && selectedScope.id === WRITING_SCOPE.id
+  const activeScope = writing ? WRITING_SCOPE : scopeKey ? scopes.get(scopeKey)?.scope : undefined
 
   const listQuery = useDocumentsListQuery(
     actions,
@@ -523,7 +525,7 @@ function DocumentsWorkspaceInner({ actions, queryClient, t }: DocumentsWorkspace
         </div>
 
         <div className={styles.headerActions}>
-          <label className={styles.scopeLabel}>
+          {!writing && <label className={styles.scopeLabel}>
             <span>{t('scopeLabel')}</span>
             <select
               className={styles.scopeSelect}
@@ -543,7 +545,7 @@ function DocumentsWorkspaceInner({ actions, queryClient, t }: DocumentsWorkspace
                 <option key={key} value={key}>{option.label}</option>
               ))}
             </select>
-          </label>
+          </label>}
 
           <button
             type="button"

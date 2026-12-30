@@ -2,7 +2,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { createUserMessage, type MessageSource } from '@deepseek-ai/dsh-llm'
 import type { SessionId } from '@deepseek-ai/dsh-session'
-import { acknowledgeWritingNotice, pendingWritingNotices, type RunId } from '@hua/playbooks'
+import { acknowledgeWritingNotice, pendingWritingNotices, writingSessionId, type RunId } from '@hua/playbooks'
 
 declare module '@deepseek-ai/dsh-llm' {
   interface MessageSourceMap {
@@ -46,7 +46,7 @@ export function restoreWriting(ctx: Context, liveOnly: boolean): void {
       const missing: Notice[] = []
       for (const notice of notices) {
         try {
-          const { jobId } = host.chains.get(notice.chainRunId)
+          const { jobId } = host.chains.get(notice.chainRunId, id)
           if (jobId && !seen.has(notice.id) && !settled.has(jobId)) missing.push(notice)
           confirmed.push(notice)
         } catch (error) {
@@ -75,7 +75,11 @@ export function restoreWriting(ctx: Context, liveOnly: boolean): void {
       for (const notice of confirmed) acknowledgeWritingNotice(host.huaDb, notice.id, id)
     }
 
-    const pending = Map.groupBy(pendingWritingNotices(host.huaDb), notice => notice.sessionId)
+    const pending = Map.groupBy(pendingWritingNotices(host.huaDb).filter(notice => {
+      if (notice.sessionId === writingSessionId(notice.scriptId)) return true
+      host.logger.warn('作品与待投递会话不匹配，保留通知', notice.id)
+      return false
+    }), notice => notice.sessionId)
     const work = host.agents.withoutInitiator(async () => {
       for (const [id, notices] of pending) {
         if (stopped) return

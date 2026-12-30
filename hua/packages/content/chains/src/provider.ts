@@ -1,4 +1,5 @@
 /** 本机单链服务。预览只有同步编译路径，模型派发必须另行绑定审批。 */
+import { isWritingSession, WRITING_SCOPE } from '@hua/documents/types'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { LlmResolvedModelInfo } from '@deepseek-ai/dsh-llm'
@@ -52,6 +53,12 @@ function authorize(ctx: Context, request: ChainRequest, sessionId: SessionId | u
 
 // 文字创作可以只有工作区会话。分镜编译等画布链仍须核验实际目标。
 function authorizeWriting(ctx: Context, request: ChainRequest, sessionId: SessionId, cwd?: string) {
+  if (isWritingSession(sessionId)) {
+    if (request.chain !== 'screenplay' || request.scope.kind !== 'project' || request.scope.id !== WRITING_SCOPE.id) {
+      throw new ChainError('HUA_CHAIN_FORBIDDEN')
+    }
+    return {}
+  }
   const bound = ctx.canvas.projectForSession?.(sessionId)
   const project = bound ?? (cwd === undefined ? undefined : ctx.canvas.projectForSession?.(sessionId, cwd))
   if (project) {
@@ -71,6 +78,10 @@ function authorizeWriting(ctx: Context, request: ChainRequest, sessionId: Sessio
 
 // 后台结算和冷启动只复核当时的授权目标，不使用其他工具调用当前选中的画布。
 function authorizeStoredWriting(ctx: Context, { request, basis, sessionId }: StoredChainRun) {
+  if (isWritingSession(sessionId)) {
+    authorizeWriting(ctx, request, sessionId)
+    return
+  }
   if (basis?.canvasId) checkCanvas(ctx, request, basis.canvasId)
   const { scope } = request
   if (scope.kind === 'project') {
@@ -241,7 +252,13 @@ export function createChains(ctx: Context, routesOrConfig: Routes | ChainSpendCo
       if (owner || !sessionId || request.chain !== 'shots_compile') throw new ChainError('HUA_CHAIN_APPROVAL_REQUIRED')
       return preview(request, sessionId, { author: 'person' })
     },
-    get: id => access(id).run,
+    get(id, writingSession) {
+      const entry = access(id)
+      if (writingSession && (!entry.playbookRunId || entry.sessionId !== writingSession)) {
+        throw new ChainError('HUA_CHAIN_FORBIDDEN')
+      }
+      return entry.run
+    },
     findByKey(scope, key) {
       const entry = store.findByKey(scope, key)
       return entry && access(entry.run.id).run

@@ -51,6 +51,8 @@ it('reserves canvas and writing drafts for their own views', async () => {
     const dispose = await apply(context as never)
     expect(events.bail('workspace/blank-reserved', SessionId('canvas-1'))).toBe(true)
     expect(events.bail('workspace/blank-reserved', SessionId('writing-1'))).toBe(true)
+    expect(events.bail('workspace/session-hidden', SessionId('writing-1'))).toBe(true)
+    expect(events.bail('workspace/session-hidden', SessionId('chat'))).toBeUndefined()
     expect(events.bail('workspace/blank-reserved', SessionId('session-canvas-1'))).toBeUndefined()
     await dispose()
   } finally {

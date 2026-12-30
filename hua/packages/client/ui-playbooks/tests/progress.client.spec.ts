@@ -1,5 +1,5 @@
 import { brandString } from '@deepseek-ai/dsh-brand'
-import { newCanvasId, uuidv7 } from '@hua/ids'
+import { uuidv7 } from '@hua/ids'
 import type { DocumentId } from '@hua/documents/types'
 import type { FollowingStep, RunView, ScriptView } from '@hua/playbooks/types'
 import { expect, it, vi } from 'vitest'
@@ -76,7 +76,7 @@ it('本机记录可往返，损坏或不可用时从空记录开始', () => {
   const values = new Map<string, string>()
   const storage = { getItem: (key: string) => values.get(key) ?? null, setItem: (key: string, value: string) => { values.set(key, value) } }
   const change = {
-    open: { canvasId: newCanvasId(), scriptId: brandString<ScriptView['id']>(uuidv7()), title: '雾港', position: at.episode(2) },
+    open: { scriptId: brandString<ScriptView['id']>(uuidv7()), title: '雾港', position: at.episode(2) },
     panel: { width: 60, closed: true },
     drafts: { [brandString<DocumentId>(uuidv7())]: { base: 3, content: '未保存' } },
   }

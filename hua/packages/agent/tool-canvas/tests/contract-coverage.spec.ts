@@ -1256,10 +1256,11 @@ describe('按原文拆分画布', () => {
     expect((await split({ source })).isError).toBe(true)
   })
 
-  it('按工作区核对作品原文和版本，不读取另一工作区的作品', async () => {
-    const { ctx, projectId, split } = await setup('拆作品')
+  it('从文字创作域核对作品原文和版本，拒绝其他域', async () => {
+    const { ctx, split } = await setup('拆作品')
+    const { WRITING_SCOPE } = await import('@hua/playbooks')
     const source = { kind: 'work', id: uuidv7() }
-    const scope = { kind: 'project', id: projectId }
+    const scope = { ...WRITING_SCOPE }
     const documentId = uuidv7()
     const draft = { documentId: uuidv7(), version: 3 }
     ctx.provide('playbooks', { read: () => ({ scope, source: { documentId, version: 2 }, finalDrafts: [draft] }) })

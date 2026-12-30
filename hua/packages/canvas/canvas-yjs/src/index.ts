@@ -481,7 +481,7 @@ export class CanvasRemoteController extends TypertRemoteService {
   private async currentProject(sessionId: SessionId | undefined, workspaces: readonly CanvasWorkspace[]) {
     if (sessionId === undefined) return workspaces.find(item => item.workspaceId)?.projectId
     const projectId = this.ctx.canvas.projectForSession?.(sessionId)
-    if (projectId || !workspaces.length) return projectId
+    if (projectId || !workspaces.length || sessionId.startsWith('writing-')) return projectId
     // 移除或重新登记目录后，底座的成员列表不再包含原会话。
     const session = this.ctx.get('sessions')?.get(sessionId) ?? await this.ctx.get('sessionPersistence')?.stat(sessionId)
     return workspaces.find(item => item.path === session?.header.cwd)?.projectId
@@ -611,9 +611,10 @@ export class CanvasServiceController extends Service implements CanvasService {
   }
 
   projectForSession(sessionId: SessionId, cwd?: string): ProjectId | undefined {
+    if (sessionId.startsWith('writing-')) return undefined
     const items = this.workspaces()
     if (!items.length) return undefined
-    const bound = items.find(item => item.sessionIds.includes(sessionId) || sessionId === `writing-${item.projectId}`)
+    const bound = items.find(item => item.sessionIds.includes(sessionId))
     if (bound) return bound.projectId
     const main = this.provider.canvasForSession(sessionId)
     if (main) return this.provider.get(main).projectId

@@ -6,6 +6,7 @@ import LocalJobRegistry from '@deepseek-ai/dsh-jobs-local'
 import * as ToolJobs from '@deepseek-ai/dsh-tool-jobs'
 import { TaskInitiatorSchema, TaskOriginSchema } from '@hua/contracts'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
+import { SessionId } from '@deepseek-ai/dsh-session'
 import * as JsonlPersistence from '@deepseek-ai/dsh-session-persistence-jsonl'
 import TypertRegistry from '@deepseek-ai/dsh-typert-registry'
 import * as tasks from '@hua/gen-tasks'
@@ -64,10 +65,10 @@ function waitForHost(check: () => void) {
   return vi.waitFor(check, { timeout: 10_000 })
 }
 
-async function waitForIdle(ctx: Context, adapter: MockAdapter) {
+async function waitForIdle(ctx: Context, adapter: MockAdapter, id = session) {
   await waitForHost(() => {
     expect(adapter.requests).toHaveLength(1)
-    expect(ctx.agents.get(session)?.status).toBe('idle')
+    expect(ctx.agents.get(id)?.status).toBe('idle')
   })
 }
 
@@ -362,6 +363,8 @@ it('合成成功后离线积压，重启接管过期租约，刷盘未确认再�
 it('重启只投递助手的中断写作，通知已刷盘但未确认时再次重启不请求模型', async () => {
   const env = await createTestEnvironment()
   env.database.close()
+  const script = uuidv7()
+  const session = SessionId('writing-' + script)
   const writing = uuidv7()
   const manual = uuidv7()
   const unavailable = uuidv7()
@@ -385,8 +388,7 @@ it('重启只投递助手的中断写作，通知已刷盘但未确认时再次�
       expect(await ctx.sessions.flush(handle.agent.session)).toBe(true)
       await handle.dispose()
       const method = uuidv7()
-      const script = uuidv7()
-      const scope = { scope_kind: 'project', scope_id: newProjectId() }
+      const scope = { scope_kind: 'project', scope_id: playbooks.WRITING_SCOPE.id }
       ctx.huaDb.transaction(db => {
         db.writeSyncable('script_methods', {
           ...scope, id: method, name: '逐集', fingerprint: 'abc',
@@ -413,7 +415,7 @@ it('重启只投递助手的中断写作，通知已刷盘但未确认时再次�
         return false
       })
       await ctx.plugin(wake)
-      await waitForIdle(ctx, adapter)
+      await waitForIdle(ctx, adapter, session)
       const messages = JSON.stringify(adapter.requests[0]!.messages)
       expect(messages).toContain(writing)
       expect(messages).toContain('unknown')

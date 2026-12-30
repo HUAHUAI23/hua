@@ -1,6 +1,7 @@
 /** 仅接受生产工具与操作相符的 v1 摘要。历史记录不含正文和方法提示词。 */
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { isUuidV7, type CanvasId, type ProjectId } from '@hua/ids'
+import { WRITING_SCOPE } from '@hua/documents/types'
 import type { PlaybookNavigateTarget } from '@hua/ui-playbooks/client'
 import { z } from 'zod'
 
@@ -9,6 +10,7 @@ const statuses = {
   playbook_read: ['methods', 'scripts', 'method', 'script', 'history', 'episodes', 'changes', 'stale', ...runs],
   playbook_publish: ['method'],
   playbook_create: ['created'],
+  playbook_create_from_text: ['created'],
   playbook_run: runs,
   playbook_cancel: runs,
   playbook_reconcile: runs,
@@ -63,7 +65,8 @@ export function readPlaybook(tool: string, value: unknown): PlaybookCardMeta | n
   const parsed = recorded.safeParse(value)
   if (!parsed.success || parsed.data.tool !== tool) return null
   const card = parsed.data
-  if (Boolean(card.scope) !== Boolean(card.canvasId)) return null
+  if (!card.canvasId && card.scope && card.scope.id !== WRITING_SCOPE.id) return null
+  if (card.canvasId && !card.scope) return null
   if (card.scope?.kind === 'canvas' && card.scope.id !== card.canvasId) return null
   const allowed: readonly string[] = statuses[card.tool]
   if (!allowed.includes(card.status)) return null

@@ -197,7 +197,7 @@ function registerAssets(ctx: Context): void {
       const [documents, projectDocuments, scripts] = await Promise.all([
         ctx.remote.documents.list({ kind: 'canvas', id: canvas.id }, { kind: 'script' }).then(unwrap),
         scope.kind === 'project' ? ctx.remote.documents.list(scope, { kind: 'script' }).then(unwrap) : [],
-        ctx.remote.playbooks.list(scope, { limit: 1 }).then(unwrap),
+        ctx.remote.playbooks.list(undefined, { limit: 1 }).then(unwrap),
       ])
       return documents.length > 0 || projectDocuments.length > 0 || scripts.items.length > 0
     },

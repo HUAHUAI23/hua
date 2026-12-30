@@ -1,4 +1,5 @@
 /** 本机界面按 Session 查询、运行和确认单链候选。 */
+import { isWritingSession } from '@hua/documents/types'
 import type { Context } from '@deepseek-ai/cordis'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
@@ -130,6 +131,7 @@ export class ChainsController extends TypertRemoteService {
   get(sessionId: SessionId, runId: ChainRunId): ChainRun {
     this.requireOwner(sessionId)
     if (!runIdSchema.safeParse(runId).success) throw new ChainError('HUA_CHAIN_INVALID_INPUT')
+    if (isWritingSession(sessionId)) return this.ctx.chains.get(runId, sessionId)
     const run = this.ctx.chains.get(runId)
     const project = run.application === 'playbook' && this.canvas.projectForSession?.(sessionId)
     const scope: ChainScope = project ? { kind: 'project', id: project } : this.binding(sessionId).scope

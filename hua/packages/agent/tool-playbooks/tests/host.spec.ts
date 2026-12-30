@@ -101,6 +101,13 @@ async function createRealToolHost(sessionBudgetCny: number | 'unlimited' = 0.45)
   })
   await ctx.plugin(playbooks)
 
+  ctx.provide('sessionController', {
+    resolveAgent: async () => ({ error: { code: 'session/not-found' } }),
+    create: async ({ sessionId }: { sessionId: SessionId }) => {
+      await ctx.agents.create({ sessionId, agentOptions: ROUTE, setup: async scoped => { await scoped.plugin(tools) } })
+      return { sessionId }
+    },
+  })
   const openBoundAgent = async (name: string, bind = true) => {
     const { agent } = await ctx.agents.create({
       sessionId: SessionId(name),
@@ -109,7 +116,7 @@ async function createRealToolHost(sessionBudgetCny: number | 'unlimited' = 0.45)
     })
     const createdCanvas = ctx.canvas.create({ title: name })
     if (bind) ctx.canvas.bindSession(createdCanvas.id, agent.session.id)
-    const scope = { kind: 'canvas', id: createdCanvas.id } as const
+    const scope = playbooks.WRITING_SCOPE
     let seq = 0
     const invoke = (tool: string, args: object) => executeModelToolFixture(ctx, {
       agent,
@@ -124,15 +131,20 @@ async function createRealToolHost(sessionBudgetCny: number | 'unlimited' = 0.45)
   return { ctx, stream, openBoundAgent, jobs, wait }
 }
 
-it('普通对话列作品和检查未知任务不建图', async () => {
+it('普通对话用默认方法创建、读取作品和检查未知任务不建图', async () => {
   const { ctx, openBoundAgent } = await createRealToolHost('unlimited')
   const chat = await openBoundAgent('no-target', false)
   expect(await chat.invoke('read', { view: 'scripts' })).toMatchObject({ isError: false, value: { items: [] } })
+  const created = await chat.invoke('create_from_text', { title: '山林', text: '雾散了。', requestId: 'story' })
+  expect(created.isError).toBe(false)
+  const [work] = ctx.playbooks.list(chat.scope).items
+  expect(work?.title).toBe('山林')
+  expect(await chat.invoke('read', { view: 'script', id: work!.id })).toMatchObject({ isError: false })
   expect((await chat.invoke('check_task', { taskId: 'unknown' })).isError).toBe(true)
   expect(ctx.canvasSelection.current(ctx.canvas, chat.agent.session)).toBeUndefined()
 })
 
-it('真实 Host 装配下 Agent 工具完成发布、建剧、紧预算单次计费运行、采纳与交接，并阻断跨画布越权', async () => {
+it('真实 Host 装配下 Agent 工具完成发布、建剧、紧预算单次计费运行、采纳与交接，且换画布可读', async () => {
   // 预算 0.20 CNY：仅够容纳单次上限 (~0.116 CNY)，若 dispatching 与服务内复核重复计费 (>0.232 CNY) 则会被误拒。
   const { ctx, stream, openBoundAgent } = await createRealToolHost(0.2)
   const writer = await openBoundAgent('writer')
@@ -166,8 +178,8 @@ it('真实 Host 装配下 Agent 工具完成发布、建剧、紧预算单次计
     },
   }
 
-  // 另一画布会话不得读取或启动该作品。
-  expect(await outsider.invoke('read', { view: 'script', id: scriptId })).toMatchObject({ isError: true })
+  // 其他普通对话也能读取作品。
+  expect(await outsider.invoke('read', { view: 'script', id: scriptId })).toMatchObject({ isError: false })
 
   const approval = vi.spyOn(ctx.approval, 'request').mockResolvedValue('allowed-once')
   expect(await writer.invoke('episode_count', { scriptId, expectedRevision: 1, count: 2 })).toMatchObject({ value: { episodeCount: 2 } })
@@ -175,11 +187,11 @@ it('真实 Host 装配下 Agent 工具完成发布、建剧、紧预算单次计
   const started = await writer.invoke('run', { ...step, requestId: 'ep1-run' })
   expect(started).toMatchObject({
     isError: false,
-    meta: { status: 'running', scope: writer.scope, canvasId: writer.canvasId },
+    meta: { status: 'running', scope: writer.scope },
   })
   const runId = ctx.playbooks.read(scriptId).activeRun!.id
 
-  await expect(outsider.invoke('check_task', { taskId: runId })).resolves.toMatchObject({ isError: true })
+  expect(ctx.agents.get(playbooks.writingSessionId(scriptId))).toBeDefined()
   await vi.waitFor(async () => {
     expect(await writer.invoke('check_task', { taskId: runId })).toMatchObject({
       isError: false,
@@ -221,7 +233,6 @@ it('真实 Host 装配下 Agent 工具完成发布、建剧、紧预算单次计
   const original = '渔火在雾中亮起。'
   const replacement = '灯塔划破夜色。'
   const rewrite = { ...target(1), original, replacement }
-  expect(await outsider.invoke('rewrite_selection', rewrite)).toMatchObject({ isError: true })
   expect(await writer.invoke('rewrite_selection', { ...rewrite, original: '不存在' })).toMatchObject({ isError: true })
   expect(approval).toHaveBeenCalledOnce()
   approval.mockResolvedValueOnce('rejected')
@@ -256,10 +267,9 @@ it('真实 Host 装配下 Agent 工具完成发布、建剧、紧预算单次计
   expect(ctx.documents.read(documentId)).toMatchObject({ content: '另一版', version: 7 })
 })
 
-it('助手经作者确认只改未完成正文，保留候选并拒绝读取或确认后过期的修改', async () => {
+it('助手经作者确认只改未完成正文，保留候选并拒绝确认后过期的修改', async () => {
   const { ctx, stream, openBoundAgent } = await createRealToolHost()
   const { invoke, scope } = await openBoundAgent('unfinished')
-  const outsider = await openBoundAgent('elsewhere')
   const source = ctx.documents.create(scope, { kind: 'text', title: '原文', content: '海雾。', author: 'person' })
   const approval = vi.spyOn(ctx.approval, 'request').mockResolvedValue('allowed-once')
   await invoke('publish', { ...method, formatVersion: 2 })
@@ -296,7 +306,6 @@ it('助手经作者确认只改未完成正文，保留候选并拒绝读取或�
   const rewrite = { scriptId, position, draft: await readDraft(), original: '雾港', replacement: '灯塔', start: 3 }
   approval.mockClear()
   const save = vi.spyOn(ctx.documents, 'save')
-  expect(await outsider.invoke('rewrite_selection', rewrite)).toMatchObject({ isError: true })
   for (const invalid of [{ start: undefined }, { start: -1 }, { original: '' }, { original: '旧原文' },
     { draft: { ...rewrite.draft, runId: '' } }, { draft: { ...rewrite.draft, expectedRevision: 1 } }]) {
     expect(await invoke('rewrite_selection', { ...rewrite, ...invalid })).toMatchObject({ isError: true })
@@ -382,7 +391,8 @@ it.each([0.2, 'unlimited'] as const)('真实 Host 按材料选择模块、写作
       { model_key: 'hua-mock/writer', quantity: 150, currency: null, cost_ref: null },
     ])
   }
-  const snapshots = await chains.readChainInputSnapshots(agent.session)
+  expect(await chains.readChainInputSnapshots(agent.session)).toHaveLength(0)
+  const snapshots = await chains.readChainInputSnapshots(ctx.agents.get(playbooks.writingSessionId(scriptId))!.session)
   expect(snapshots).toHaveLength(2)
   expect(JSON.stringify(snapshots[0]?.request)).not.toContain('描写音色')
   const sent = JSON.stringify(snapshots[1]?.request)
@@ -397,7 +407,7 @@ it('会话选中已有画布后可以写作，原有主会话与本会话主画�
   ctx.canvasSelection.select(ctx.canvas, writer.agent.session, original.canvasId, 'open')
   expect(await writer.invoke('publish', method)).toMatchObject({ isError: false })
   expect(ctx.playbooks.listMethods(original.scope).items).toHaveLength(1)
-  expect(ctx.playbooks.listMethods(writer.scope).items).toHaveLength(0)
+  expect(ctx.playbooks.listMethods(writer.scope).items).toHaveLength(1)
   expect(ctx.canvas.get(original.canvasId).sessionId).toBe(original.agent.session.id)
   expect(ctx.canvas.canvasForSession(writer.agent.session.id)).toBe(writer.canvasId)
 })
@@ -481,7 +491,7 @@ it('真实 Host 下 playbook_auto_write 连续推进多集并在后续预算不�
     calls += 1
     if (calls === 1) {
       usage.recordUsage(ctx, {
-        sessionId: writer.agent.session.id,
+        sessionId: playbooks.writingSessionId(scriptId),
         callRef: `extra-spend-${uuidv7()}`,
         source: 'byok',
         modelKey: 'hua-mock/mock-model',

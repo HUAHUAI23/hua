@@ -26,7 +26,6 @@ import type {} from '@deepseek-ai/dsh-client-ui-session/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar/client'
 import type {} from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
-import type { CanvasId } from '@hua/ids'
 import { createElement } from 'react'
 import { BUILTIN_METHOD_ID } from '@hua/playbooks/types'
 import { CanvasCompose } from './CanvasCompose.tsx'
@@ -258,9 +257,6 @@ function registerPlaybooks(ctx: Context): void {
   }
 
   const resetListeners = new Set<() => void>()
-  ctx.on('hua/workspace/session-changed', () => {
-    refreshQueries([...playbooksKeys.canvases(), 'directory'])
-  })
   ctx.on('connection/reset', () => {
     refreshQueries(playbooksKeys.all)
     for (const listener of resetListeners) listener()
@@ -274,10 +270,7 @@ function registerPlaybooks(ctx: Context): void {
     ctx.layout.selectPanel(PLAYBOOKS_PANEL_ID)
   })
 
-  // 画布面板每次呈现画面都会发出此事件，最后一次即当前画布。
-  let currentCanvasId: CanvasId | undefined
   ctx.on('hua/canvas/changed', id => {
-    currentCanvasId = id
     refreshQueries(playbooksKeys.clips(id))
   })
 
@@ -303,7 +296,6 @@ function registerPlaybooks(ctx: Context): void {
       validate: input => ctx.remote.compose.validate(input).then(unwrap),
       create: (input, key) => ctx.remote.compose.create(input, key).then(unwrap),
     },
-    directory: () => ctx.remote.canvas.list(ctx.bail('hua/workspace/current-session')).then(unwrap),
     listCanvases: async () => (await ctx.remote.canvas.list(undefined).then(unwrap)).items,
     listScripts: (scope, page) => ctx.remote.playbooks.list(scope, page).then(unwrap),
     readScript: (id, focus) => ctx.remote.playbooks.read(id, focus).then(unwrap),
@@ -337,7 +329,6 @@ function registerPlaybooks(ctx: Context): void {
     },
     updateScript: (edit, change) => ctx.remote.playbooks.update(edit, change).then(unwrap),
     removeScript: edit => ctx.remote.playbooks.removeScript(edit).then(unwrap),
-    currentCanvas: () => currentCanvasId,
     readChainOutcome: (session, id) => ctx.remote.chains.outcome(session, id).then(unwrap),
     readDraft: (id, version) => ctx.remote.documents.read(id, version === undefined ? undefined : { version }).then(unwrap),
     draftStaleness: id => ctx.remote.documents.staleness(id).then(unwrap),
@@ -380,8 +371,7 @@ function registerPlaybooks(ctx: Context): void {
     }, ({ matched }) => createElement('span', null, matched)),
     watchScript: (request, signal) => ctx.remote.playbooks.watch(request, signal),
     watchWriting: (id, signal) => ctx.remote.playbooks.watchWriting(id, signal),
-    ensureWritingSession: (projectId, signal) => ensureSession({ projectId }, signal),
-    ensureMainSession: (canvasId, signal) => ensureSession({ canvasId }, signal),
+    ensureWritingSession: (scriptId, signal) => ensureSession({ scriptId }, signal),
     retainSession: (sessionId: SessionId) => {
       const sessions = ctx.get('sessions')
       if (!sessions || !isClientSessions(sessions)) {

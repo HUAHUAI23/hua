@@ -8,7 +8,8 @@ import { SessionId } from '@deepseek-ai/dsh-session/types'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import type { CreateDocumentInput, DocumentId, DocumentScope } from '@hua/documents'
-import { newCanvasId, newMediaObjectId, newProjectId, uuidv7 } from '@hua/ids'
+import { WRITING_SCOPE, writingSessionId } from '@hua/playbooks/types'
+import { newCanvasId, newMediaObjectId, uuidv7 } from '@hua/ids'
 import type {
   CreateFromTextInput,
   CreateScriptInput,
@@ -46,58 +47,25 @@ afterEach(() => {
 })
 
 describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-trip flows', () => {
-  it('filters works by workspace even when neither workspace has a canvas', async () => {
-    const { actions, documents, playbooks } = createFakeWorkbench([])
-    const currentProjectId = newProjectId()
-    const other = { kind: 'project', id: newProjectId() } as const
-    const directory = async () => ({
-      items: [], views: [], currentProjectId,
-      workspaces: [
-        { projectId: currentProjectId, title: 'Harbor', registered: true },
-        { projectId: other.id, title: 'Island', registered: true },
-      ],
-    })
-    const method = playbooks.publish(other, SAMPLE_METHOD_DEF)
-    const doc = documents.create(other, { title: 'Story', content: 'Sea', kind: 'text', author: 'person' })
-    playbooks.create(other, { methodId: method.id, title: 'Voyage', source: { documentId: doc.id, version: 1 } })
-    render(<PlaybooksWorkspace documentCopy={documentCopy} actions={{ ...actions, directory }}
+  it('无工作区时可新建作品，切换同名作品只保留对应会话', async () => {
+    const bench = createFakeWorkbench([])
+    const methodId = bench.playbooks.publish(WRITING_SCOPE, SAMPLE_METHOD_DEF).id
+    const works = ['海边', '雪原'].map(text => bench.playbooks.createFromText(WRITING_SCOPE, {
+      title: '来信', methodId, text, requestId: brandString<RequestId>(uuidv7()),
+    }, 'person'))
+    render(<PlaybooksWorkspace documentCopy={documentCopy} actions={bench.actions}
       queryClient={createPlaybooksQueryClient()} t={createTranslator()} />)
-    const filter = await screen.findByRole('button', { name: /Filter by workspace Current workspace/ })
-    expect(screen.queryByText('Voyage')).toBeNull()
-    fireEvent.click(filter)
-    fireEvent.click(await screen.findByRole('menuitem', { name: en.allWorkspaces }))
-    await screen.findByText('Voyage')
-    expect(screen.getByText('Island')).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: /Filter by workspace All workspaces/ }))
-    fireEvent.click(await screen.findByRole('menuitem', { name: en.currentWorkspace }))
-    await waitFor(() => { expect(screen.queryByText('Voyage')).toBeNull() })
-  })
-
-  it.each([true, false])('空的「全部工作区」只在有当前工作区（%s）时提供新建作品', async hasCurrent => {
-    const { actions, openCanvas } = createFakeWorkbench([])
-    const project = newProjectId()
-    const directory = async () => ({
-      items: [], views: [], ...(hasCurrent && { currentProjectId: project }),
-      workspaces: [{ projectId: project, title: 'Harbor', registered: true }],
-    })
-    render(<PlaybooksWorkspace documentCopy={documentCopy} actions={{ ...actions, directory }}
-      queryClient={createPlaybooksQueryClient()} t={createTranslator()} />)
-    if (hasCurrent) await screen.findByTestId('playbooks-scripts-empty')
-    else await screen.findByTestId('playbooks-no-scope')
-    fireEvent.click(screen.getByRole('button', { name: /Filter by workspace Current workspace/ }))
-    fireEvent.click(await screen.findByRole('menuitem', { name: en.allWorkspaces }))
-    const empty = within(await screen.findByTestId('playbooks-scripts-empty'))
-    expect(empty.getByText(hasCurrent ? en.activeEmptyHint : en.activeEmptyNoScopeHint)).toBeTruthy()
-    expect(empty.getAllByRole('button')).toHaveLength(1)
-    expect(screen.queryByTestId('playbooks-new-script-button') !== null).toBe(hasCurrent)
-    fireEvent.click(empty.getByRole('button', { name: hasCurrent ? en.newScript : en.backToCanvas }))
-    expect(screen.queryByTestId('create-script-modal') !== null).toBe(hasCurrent)
-    expect(openCanvas).toHaveBeenCalledTimes(hasCurrent ? 0 : 1)
+    expect(await screen.findByTestId('playbooks-new-script-button')).toBeTruthy()
+    for (const work of [...works, works[0]!]) {
+      fireEvent.click(await screen.findByTestId(`playbook-script-card-${work.id}`))
+      await waitFor(() => { expect(bench.retainSession).toHaveBeenLastCalledWith(writingSessionId(work.id)) })
+      fireEvent.click(await screen.findByTestId('script-detail-back'))
+    }
   })
 
   it('从作品菜单改名、归档、取消归档和确认删除保留原文', async () => {
     const id = newCanvasId()
-    const scope = { kind: 'canvas', id } as const
+    const scope = WRITING_SCOPE
     const { actions, playbooks, documents } = createFakeWorkbench([{ id, title: 'A' }])
     const method = playbooks.publish(scope, SAMPLE_METHOD_DEF)
     const doc = documents.create(scope, { title: 'Story', content: '# Harbor', kind: 'text', author: 'person' })
@@ -136,7 +104,7 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
 
   it('工作台修改分集标题、增加与确认删除分集，至少保留一集', async () => {
     const id = newCanvasId()
-    const scope = { kind: 'canvas', id } as const
+    const scope = WRITING_SCOPE
     const { actions, playbooks, documents } = createFakeWorkbench([{ id, title: 'A' }])
     const method = playbooks.publish(scope, SAMPLE_METHOD_DEF)
     const doc = documents.create(scope, { title: 'Story', content: 'Sea', kind: 'text', author: 'person' })
@@ -164,25 +132,8 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
     await waitFor(() => { expect(playbooks.read(work.id).episodes).toEqual([{ episode: 1, title: 'Port' }]) })
   })
 
-  it('renders empty states (no scope, empty scripts, empty methods, no source doc -> open DOC)', async () => {
+  it('renders empty states (empty scripts, empty methods, no source doc -> open DOC)', async () => {
     const t = createTranslator('en')
-    const emptyCanvasBench = createFakeWorkbench([])
-
-    render(
-      <PlaybooksWorkspace
-        documentCopy={documentCopy}
-        actions={emptyCanvasBench.actions}
-        queryClient={createPlaybooksQueryClient()}
-        t={t}
-      />,
-    )
-    await waitFor(() => {
-      expect(screen.getByTestId('playbooks-no-scope')).toBeTruthy()
-    })
-    fireEvent.click(within(screen.getByTestId('playbooks-no-scope')).getByRole('button', { name: 'Open canvas' }))
-    expect(emptyCanvasBench.openCanvas).toHaveBeenCalledTimes(1)
-    cleanup()
-
     const canvasId = newCanvasId()
     const bench = createFakeWorkbench([{ id: canvasId, title: 'Story Canvas', sessionId: SessionId('sess-1') }])
 
@@ -210,7 +161,7 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
 
   it('creates a script from a pasted story when the scope has no documents or methods', async () => {
     const canvasId = newCanvasId()
-    const scope: DocumentScope = { kind: 'canvas', id: canvasId }
+    const scope = WRITING_SCOPE
     const bench = createFakeWorkbench([{ id: canvasId, title: '雾港' }])
     render(<PlaybooksWorkspace documentCopy={documentCopy} actions={bench.actions} queryClient={createPlaybooksQueryClient()} t={createTranslator('zh')} />)
 
@@ -256,8 +207,8 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
   })
 
   it('新建默认选 23 步，旧四步作品打开后仍按原快照续写', async () => {
-    const scope: DocumentScope = { kind: 'canvas', id: newCanvasId() }
-    const { playbooks, documents, actions } = createFakeWorkbench([{ id: scope.id, title: '旧作' }])
+    const scope = WRITING_SCOPE
+    const { playbooks, documents, actions } = createFakeWorkbench([{ id: newCanvasId(), title: '旧作' }])
     const stages = ['synopsis', 'outline', 'beats', 'script'].map((key, index) => {
       const id = brandString<StepId>(key)
       return {
@@ -299,8 +250,8 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
   })
 
   it('hides episode controls and totals for a whole-work method even when the source mentions episodes', async () => {
-    const scope: DocumentScope = { kind: 'canvas', id: newCanvasId() }
-    const bench = createFakeWorkbench([{ id: scope.id, title: '随笔' }])
+    const scope = WRITING_SCOPE
+    const bench = createFakeWorkbench([{ id: newCanvasId(), title: '随笔' }])
     bench.playbooks.publish(scope, {
       ...SAMPLE_METHOD_DEF,
       name: '随笔写作',
@@ -333,7 +284,7 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
 
   it('keeps the form after a failed creation and reuses the request ID on retry', async () => {
     const canvasId = newCanvasId()
-    const scope: DocumentScope = { kind: 'canvas', id: canvasId }
+    const scope = WRITING_SCOPE
     const bench = createFakeWorkbench([{ id: canvasId, title: 'Retry' }])
     const createFromText = vi.fn((s: DocumentScope, input: CreateFromTextInput) => Promise.resolve(bench.playbooks.createFromText(s, input, 'person')))
     const failure = Object.assign(new Error('disk full'), { code: 'HUA_PLY_STORAGE_FAILED' })
@@ -401,7 +352,7 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
 
   it('keeps the chosen document when a refresh reorders the list, and asks again once it is gone', async () => {
     const canvasId = newCanvasId()
-    const scope: DocumentScope = { kind: 'canvas', id: canvasId }
+    const scope = WRITING_SCOPE
     const bench = createFakeWorkbench([{ id: canvasId, title: 'Reorder' }])
     const create = (title: string) => bench.documents.create(scope, { title, kind: 'text', content: title, author: 'person' })
     const [a, b] = [create('Story A'), create('Story B')]
@@ -434,7 +385,7 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
 
   it('locks the form while a creation is pending and unlocks it after a failure', async () => {
     const canvasId = newCanvasId()
-    const scope: DocumentScope = { kind: 'canvas', id: canvasId }
+    const scope = WRITING_SCOPE
     const bench = createFakeWorkbench([{ id: canvasId, title: 'Pending' }])
     bench.documents.create(scope, { title: 'Treatment', kind: 'text', content: 'Act 1', author: 'person' })
     let fail: ((error: Error) => void) | undefined
@@ -483,15 +434,14 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
     await waitFor(() => { expect(screen.queryByTestId('create-script-modal')).toBeNull() })
   })
 
-  it('recovers from scope, script list, method library, create, and script detail failures', async () => {
+  it('recovers from script list, method library, create, and script detail failures', async () => {
     const t = createTranslator('en')
     const canvasId = newCanvasId()
-    const scope: DocumentScope = { kind: 'canvas', id: canvasId }
+    const scope = WRITING_SCOPE
     const bench = createFakeWorkbench([{ id: canvasId, title: 'Retry Canvas' }])
     const method = bench.playbooks.publish(scope, SAMPLE_METHOD_DEF)
     const source = bench.documents.create(scope, { title: 'Novel Outline', kind: 'text', content: 'Chapter 1', author: 'person' })
 
-    let failScopes = true
     let failScripts = true
     let failCreate = true
     let failRead = true
@@ -502,10 +452,6 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
     })
     const flakyActions: PlaybooksActions = {
       ...bench.actions,
-      listCanvases: vi.fn(async () => {
-        if (failScopes) throw new Error('HUA_PLY_STORAGE_FAILED')
-        return [{ id: canvasId, title: 'Retry Canvas' }]
-      }),
       listScripts: vi.fn(async (s: DocumentScope, page?: Page) => {
         if (failScripts) throw new Error('HUA_PLY_STORAGE_FAILED')
         return bench.playbooks.list(s, page)
@@ -526,13 +472,6 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
         t={t}
       />,
     )
-
-    // 1. Scope load failure -> retry
-    await waitFor(() => {
-      expect(screen.getByTestId('playbooks-scope-error')).toBeTruthy()
-    })
-    failScopes = false
-    fireEvent.click(within(screen.getByTestId('playbooks-scope-error')).getByRole('button', { name: 'Retry' }))
 
     // 2. Script list failure -> retry
     await waitFor(() => {
@@ -608,7 +547,7 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
   it('keeps a requested method selected while the cold method list loads', async () => {
     const t = createTranslator('en')
     const canvasId = newCanvasId()
-    const scope: DocumentScope = { kind: 'canvas', id: canvasId }
+    const scope = WRITING_SCOPE
     const bench = createFakeWorkbench([{ id: canvasId, title: 'Method Canvas' }])
     const first = bench.playbooks.publish(scope, SAMPLE_METHOD_DEF)
     const target = bench.playbooks.publish(scope, {
@@ -645,7 +584,7 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
   it('prevents duplicate script submissions while a creation request is in flight', async () => {
     const t = createTranslator('en')
     const canvasId = newCanvasId()
-    const scope: DocumentScope = { kind: 'canvas', id: canvasId }
+    const scope = WRITING_SCOPE
     const bench = createFakeWorkbench([{ id: canvasId, title: 'Dedup Canvas' }])
     const method = bench.playbooks.publish(scope, SAMPLE_METHOD_DEF)
     const source = bench.documents.create(scope, { title: 'Treatment', kind: 'text', content: 'Act 1', author: 'person' })
@@ -716,8 +655,8 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
   })
 
   it('method cards keep the built-in read only, copy, rename, activate and confirm deletion', async () => {
-    const scope = { kind: 'canvas', id: newCanvasId() } as const
-    const bench = createFakeWorkbench([{ id: scope.id, title: 'Studio' }])
+    const scope = WRITING_SCOPE
+    const bench = createFakeWorkbench([{ id: newCanvasId(), title: 'Studio' }])
     bench.playbooks.publish(scope, SAMPLE_METHOD_DEF)
     render(<PlaybooksWorkspace documentCopy={documentCopy} actions={bench.actions} queryClient={createPlaybooksQueryClient()} t={createTranslator('en')} />)
     fireEvent.click(await screen.findByTestId('playbooks-tab-methods'))
@@ -750,8 +689,8 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
   })
 
   it('rejects invalid files, previews before importing, and allows cancel and retry of the same file', async () => {
-    const scope = { kind: 'canvas', id: newCanvasId() } as const
-    const bench = createFakeWorkbench([{ id: scope.id, title: 'Studio' }])
+    const scope = WRITING_SCOPE
+    const bench = createFakeWorkbench([{ id: newCanvasId(), title: 'Studio' }])
     render(<PlaybooksWorkspace documentCopy={documentCopy} actions={bench.actions} queryClient={createPlaybooksQueryClient()} t={createTranslator('en')} />)
     fireEvent.click(await screen.findByTestId('playbooks-tab-methods'))
     const input = await screen.findByLabelText(en.methodImport)
@@ -774,9 +713,8 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
   it('supports method library inspection, using a method to create, and conversation that appears once a script is open', async () => {
     const t = createTranslator('en')
     const canvasId = newCanvasId()
-    const scope: DocumentScope = { kind: 'canvas', id: canvasId }
-    const sessionId = SessionId('sess-main-1')
-    const bench = createFakeWorkbench([{ id: canvasId, title: 'Main Canvas', sessionId }])
+    const scope = WRITING_SCOPE
+    const bench = createFakeWorkbench([{ id: canvasId, title: 'Main Canvas' }])
     const method = bench.playbooks.publish(scope, SAMPLE_METHOD_DEF)
     bench.documents.create(scope, { title: 'Source Story', kind: 'text', content: 'Once upon a time', author: 'person' })
 
@@ -826,10 +764,10 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
     })
 
     await waitFor(() => {
-      expect(screen.getByTestId('mock-session-provider').getAttribute('data-session-bound')).toBe(sessionId)
+      expect(screen.getByTestId('mock-session-provider').getAttribute('data-session-bound')).toBe(writingSessionId(bench.playbooks.list(scope).items[0]!.id))
       expect(screen.getByTestId('embedded-conversation')).toBeTruthy()
     })
-    expect(bench.retainSession).toHaveBeenCalledWith(sessionId)
+    expect(bench.retainSession).toHaveBeenCalledWith(writingSessionId(bench.playbooks.list(scope).items[0]!.id))
 
     await act(async () => {
       bench.emitNavigate({ view: 'methods', methodId: method.id })
@@ -840,16 +778,6 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
     expect(screen.queryByTestId('playbooks-conversation-pane')).toBeNull()
   })
 
-  it('starts on the canvas the canvas panel showed last', async () => {
-    const first = { id: newCanvasId(), title: 'First' }
-    const second = { id: newCanvasId(), title: 'Second' }
-    const bench = createFakeWorkbench([first, second])
-    const listScripts = vi.fn((scope: DocumentScope, page?: Page) => Promise.resolve(bench.playbooks.list(scope, page)))
-    const actions: PlaybooksActions = { ...bench.actions, listScripts, currentCanvas: () => second.id }
-    render(<PlaybooksWorkspace documentCopy={documentCopy} actions={actions} queryClient={createPlaybooksQueryClient()} t={createTranslator()} />)
-    expect((await screen.findByTestId('playbooks-canvas-menu')).textContent).toBe(`${en.canvasMenu} · Second`)
-        await waitFor(() => { expect(listScripts).toHaveBeenCalledWith({ kind: 'canvas', id: second.id }, undefined) })
-  })
 })
 
 describe('ui-playbooks Cordis client plugin registration', () => {
@@ -863,7 +791,7 @@ describe('ui-playbooks Cordis client plugin registration', () => {
     runtime.slots.installLocale(locale)
 
     const canvasId = newCanvasId()
-    const scope: DocumentScope = { kind: 'canvas', id: canvasId }
+    const scope = WRITING_SCOPE
     const sessionId = SessionId('sess-plugin-1')
     const listed = Promise.withResolvers<undefined>()
     const waitForSession = vi.fn(() => listed.promise)
@@ -1025,8 +953,8 @@ describe('method editor', () => {
       else Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView')
     })
     const t = createTranslator()
-    const scope = { kind: 'canvas', id: newCanvasId() } as const
-    const bench = createFakeWorkbench([{ id: scope.id, title: 'Studio' }])
+    const scope = WRITING_SCOPE
+    const bench = createFakeWorkbench([{ id: newCanvasId(), title: 'Studio' }])
     const delivery = brandString<StepId>('final')
     const method = bench.playbooks.publish(scope, {
       ...SAMPLE_METHOD_DEF,
@@ -1268,7 +1196,6 @@ describe('method editor', () => {
 
   it.each([
     ['listMethods', en.methodsError],
-    ['listCanvases', en.scopeError],
   ] as const)('keeps unpublished instructions through a failed %s refresh and retry', async (list, message) => {
     const { bench, editor, reset } = await openEditor()
     const instruction = editor.getByDisplayValue('Write')

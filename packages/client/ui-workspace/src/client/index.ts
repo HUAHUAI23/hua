@@ -90,6 +90,12 @@ declare module '@deepseek-ai/cordis' {
      */
     'workspace/blank-reserved'(sessionId: SessionId): true | undefined
     /**
+     * Return true when another view owns this Session's navigation and search.
+     * @param sessionId - Session considered for the sidebar.
+     * @mode bail
+     */
+    'workspace/session-hidden'(sessionId: SessionId): true | undefined
+    /**
      * Replace the archive notice with a localized follow-up description.
      * @param sessionId - Session whose archive has succeeded.
      * @param next - fallback to the remaining notice providers.
@@ -194,10 +200,11 @@ export function apply(ctx: Context, config: SyncedConfig<WorkspaceNavigationConf
   ctx.effect(() => ctx.locale.register(NS, { zh, en, ja, es, fr, de, ru, pt }), 'ui-workspace: dictionaries')
   const shortcutControls = createWorkspaceShortcutControls()
 
+  const sessionVisible = (id: SessionId) => !ctx.bail('workspace/session-hidden', id)
   const searchSessions: WorkspaceBrowserInjected['searchSessions'] = async (query, signal) => {
     const result = await sessions.search(query, signal)
     if (!result.ok) throw new Error(result.error.message)
-    return result.value
+    return { ...result.value, items: result.value.items.filter(item => sessionVisible(item.sessionId)) }
   }
 
   // Stable per-surface occupancy sources (the renderer's hook cache keys by
@@ -405,6 +412,7 @@ export function apply(ctx: Context, config: SyncedConfig<WorkspaceNavigationConf
     startSession: (workspaceId, options) => { uiWorkspace.startSession(workspaceId, options) },
     open: openSession,
     searchSessions,
+    sessionVisible,
     searchResultLimit: sessions.searchResultLimit,
     requestSessionRename,
     notifyArchivedNotOpenable: () => { notify({ kind: 'archivedNotOpenable' }) },

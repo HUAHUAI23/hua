@@ -175,6 +175,20 @@ function rerender(b: ReturnType<typeof mount>, overrides: Partial<WorkspaceBrows
 }
 
 describe('WorkspaceBrowser', () => {
+  it.each(['workspace', 'flat'] as const)('omits separately managed sessions from %s navigation', (mode) => {
+    const preferences = createWorkspaceViewStore().create()
+    preferences.actions.setGroupBy(mode)
+    preferences.actions.setGroupExpanded(UNGROUPED_KEY, true)
+    mount({
+      useSessions: hook(sessionState([summary('separate', 11), summary('ordinary', 10)])),
+      useWorkspaces: hook(workspaceState([])),
+      sessionVisible: id => id !== 'separate',
+    })
+    expect(screen.getByText('ordinary')).toBeTruthy()
+    expect(screen.queryByText('separate')).toBeNull()
+  })
+
+
   it.each(['workspace', 'flat', 'ungrouped'] as const)('passes the standard menu factory through the %s list', (mode) => {
     const preferences = createWorkspaceViewStore().create()
     preferences.actions.setGroupBy(mode === 'flat' ? 'flat' : 'workspace')
