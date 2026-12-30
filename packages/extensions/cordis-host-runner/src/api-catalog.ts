@@ -5897,10 +5897,10 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     description: 'Host service backing the generated `ctx.remote.workspace` namespace.',
     methods: [
       {
-        signature: '@Remote(\'missingDirectories\') missingDirectories(): Promise<WorkspaceId[]>',
+        signature: '@Remote(\'missingDirectories\') async missingDirectories(workspaceId?: WorkspaceId): Promise<WorkspaceId[]>',
         description: 'Check folder availability when the workspace chooser opens.',
-        parameters: [],
-        returns: 'Registrations whose directory is currently unavailable.',
+        parameters: [{ name: 'workspaceId', description: 'Limit the check to one registration and report denied access separately.' }],
+        returns: 'Registrations whose directory is missing.',
       },
       {
         signature: '@Remote(\'create\') create(request: WorkspaceCreateRequest): Promise<WorkspaceCreateValue>',
@@ -6106,13 +6106,13 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: 'async resolveByPath(path: string): Promise<Workspace | undefined>',
-        description: 'Resolve by canonical directory path without creating or mutating a workspace. A missing path rejects during `realpath`; an existing unowned directory or a replacement at the same path returns `undefined`.',
+        description: 'Resolve an accessible canonical directory without creating a workspace. A missing path rejects during `realpath`.',
         parameters: [{ name: 'path', description: 'Existing directory path in a fully qualified spelling.' }],
         returns: 'the workspace owning the canonical path, when one exists.',
       },
       {
         signature: 'async missingDirectories(path?: string): Promise<WorkspaceId[]>',
-        description: 'Check current folder availability without modifying any registration.',
+        description: 'Check current folder availability and refresh identities at usable paths.',
         parameters: [{ name: 'path', description: 'Optional directory being added. Only likely matches are returned when supplied.' }],
         returns: 'Missing registrations, without changing their ownership.',
       },
@@ -13635,7 +13635,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'Workspace',
-    declaration: 'export interface Workspace {\n    readonly id: WorkspaceId;\n    readonly path: string;\n    readonly title: string;\n    readonly createdAt: string;\n    readonly updatedAt: string;\n    readonly sessionIds: readonly SessionId[];\n    getSessionHeaders(): readonly SessionHeader[];\n    setTitle(title: string): Promise<void>;\n    attachSession(sessionId: SessionId): Promise<void>;\n    insertSessionBefore(sessionId: SessionId, beforeSessionId?: SessionId): Promise<void>;\n    detachSession(sessionId: SessionId): Promise<void>;\n    status(): Promise<\'ok\' | \'missing-dir\'>;\n}',
+    declaration: 'export interface Workspace {\n    readonly id: WorkspaceId;\n    readonly path: string;\n    readonly title: string;\n    readonly createdAt: string;\n    readonly updatedAt: string;\n    readonly sessionIds: readonly SessionId[];\n    getSessionHeaders(): readonly SessionHeader[];\n    setTitle(title: string): Promise<void>;\n    attachSession(sessionId: SessionId): Promise<void>;\n    insertSessionBefore(sessionId: SessionId, beforeSessionId?: SessionId): Promise<void>;\n    detachSession(sessionId: SessionId): Promise<void>;\n    status(): Promise<\'ok\' | \'missing-dir\' | \'permission-denied\'>;\n}',
   },
   {
     name: 'WorkspaceArchiveAllSessionsRequest',

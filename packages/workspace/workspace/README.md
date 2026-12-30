@@ -74,7 +74,7 @@ The first successful registration records its identity durably. Repeated calls r
 
 ### Grouping sessions under a project
 
-A new session must resolve to the current project directory. If a saved filesystem identity exists, replacing the folder at the same path leaves the project missing. Locate the original folder before reusing its registration. A recorded member keeps its place when a file or symlink replaces that directory, including across restarts and title changes. Relocation saves the old root and the original paths of its members, including symlink aliases. Only recorded members can use these former paths until a path becomes the registered directory again.
+A new session must resolve to the current project directory. An accessible folder at the registered canonical path refreshes the saved identity on startup and on use. When the path is missing, relocation compares file id and birth time independently of device number. Denied access requires system permission. A recorded member keeps its place when a file or symlink replaces that directory, including across restarts and title changes. Relocation saves the old root and the original paths of its members, including symlink aliases. Only recorded members can use these former paths until a path becomes the registered directory again.
 
 ### Hiding and restoring sessions, and removing projects
 

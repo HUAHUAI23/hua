@@ -18,7 +18,7 @@ import { WorkspaceEntity } from './entity.ts'
 import type { WorkspaceEntityHost } from './entity.ts'
 
 export { WorkspaceMoveInvalidError } from './entity.ts'
-import { defaultWorkspaceTitle, directoryKey, fullyQualifiedWorkspacePath, realpathNormalize } from './paths.ts'
+import { defaultWorkspaceTitle, directoryKey, fullyQualifiedWorkspacePath, realpathNormalize, sameDirectory } from './paths.ts'
 import { workspaceDomainSpec } from './spec.ts'
 import type { WorkspaceDomainState, WorkspaceRecord } from './spec.ts'
 import type { SessionActivity, Workspace, WorkspaceId as WorkspaceIdBrand } from './types.ts'
@@ -304,12 +304,8 @@ export class WorkspaceRegistry extends Service {
 
     this.indexHeaders(this.ctx.get('sessions')?.list().map(session => session.header) ?? [])
     this.validateStoredState(this.requireState())
-    await Promise.all([...this.table.entries()].map(([id, record]) => this.indexLimit(async () => {
-      if (record.directoryKey !== undefined) return
-      const key = await directoryKey(record.path).catch(() => undefined)
-      if (key) await this.requireTable().update(id, current => ({ ...current, directoryKey: key }))
-    })))
     this.rebuildEntities()
+    await Promise.all(this.list().map(workspace => this.indexLimit(() => workspace.status())))
   }
 
   /**
@@ -642,9 +638,8 @@ export class WorkspaceRegistry extends Service {
   }
 
   /**
-   * Resolve by canonical directory path without creating or mutating a
-   * workspace. A missing path rejects during `realpath`; an existing unowned
-   * directory or a replacement at the same path returns `undefined`.
+   * Resolve an accessible canonical directory without creating a workspace.
+   * A missing path rejects during `realpath`.
    * @param path - Existing directory path in a fully qualified spelling.
    * @returns the workspace owning the canonical path, when one exists.
    */
@@ -657,7 +652,7 @@ export class WorkspaceRegistry extends Service {
   }
 
   /**
-   * Check current folder availability without modifying any registration.
+   * Check current folder availability and refresh identities at usable paths.
    * @param path - Optional directory being added. Only likely matches are returned when supplied.
    * @returns Missing registrations, without changing their ownership.
    */
@@ -666,8 +661,12 @@ export class WorkspaceRegistry extends Service {
     const key = target === undefined ? undefined : await directoryKey(target)
     const missing = await Promise.all(this.list().map(workspace => this.indexLimit(async () => {
       const saved = this.requireTable().get(workspace.id)?.directoryKey
-      if (target !== undefined && !(key && saved === key)
-        && defaultWorkspaceTitle(target) !== defaultWorkspaceTitle(workspace.path)) return undefined
+      if (target !== undefined) {
+        const candidate = saved === undefined
+          ? defaultWorkspaceTitle(target) === defaultWorkspaceTitle(workspace.path)
+          : sameDirectory(saved, key)
+        if (!candidate) return undefined
+      }
       return await workspace.status() === 'missing-dir' ? workspace.id : undefined
     })))
     return missing.filter(id => id !== undefined)
@@ -682,12 +681,14 @@ export class WorkspaceRegistry extends Service {
   relocate(id: WorkspaceId, path: string): Promise<Workspace> {
     return this.enqueueOperation(async () => {
       const entity = this.entities.get(id)
-      if (!entity || await entity.status() !== 'missing-dir') throw new Error('Workspace is not missing')
+      if (!entity) throw new Error('Workspace is not registered')
       const target = await realpathNormalize(path)
+      if (entity.path === target) return this.createCanonical(target)
+      if (await entity.status() !== 'missing-dir') throw new Error('Workspace is not missing')
       if (this.list().some(item => item.path === target)) throw new Error('Directory is already registered')
       const key = await directoryKey(target)
       const saved = this.requireTable().get(id)?.directoryKey
-      if (saved && saved !== key && (!key || key.split(':')[0] === saved.split(':')[0])) {
+      if (saved !== undefined && !sameDirectory(saved, key)) {
         throw new Error('Selected folder does not match the missing workspace')
       }
       await this.ctx.parallel('workspace/before-relocate', target)
@@ -699,7 +700,7 @@ export class WorkspaceRegistry extends Service {
   private async createCanonical(canonical: string, title?: string, initialSessions?: SessionId[]): Promise<WorkspaceEntity> {
     for (const entity of this.entities.values()) {
       if (entity.path !== canonical) continue
-      if (await entity.status() !== 'ok') throw new Error('Directory path is registered to a missing workspace')
+      await entity.rememberDirectory(canonical, await directoryKey(canonical))
       return entity
     }
 

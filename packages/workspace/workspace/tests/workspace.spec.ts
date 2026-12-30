@@ -403,6 +403,53 @@ describe('WorkspaceRegistry create and lookup', () => {
     expect(await registry.resolveByPath(await makeDir('unowned'))).toBeUndefined()
   })
 
+  it('refreshes the saved device on startup and follows a usable replacement at the same path', async () => {
+    const dir = await makeDir('original')
+    const key = await workspacePaths.directoryKey(dir)
+    const id = brandString<WorkspaceId>('film')
+    const entry = { ...record(dir, ['draft']), directoryKey: key!.replace(/^\d+:/u, '999999999999:') }
+    const pool = storedPool([[id, entry]], { initialized: true, workspaceIds: [id] })
+    const { registry } = await harness({ pool, sessions: [header('draft', dir)] })
+    const workspace = registry.get(id)!
+    expect(storedRecord(pool, id).directoryKey).toBe(key)
+    expect(await workspace.status()).toBe('ok')
+    await rename(dir, join(base, 'old'))
+    expect(await workspace.status()).toBe('missing-dir')
+    await mkdir(dir)
+    expect(await registry.resolveByPath(dir)).toBe(workspace)
+    expect(await registry.relocate(id, dir)).toBe(workspace)
+    expect(await registry.create(dir)).toBe(workspace)
+    expect(storedRecord(pool, id).directoryKey).toBe(await workspacePaths.directoryKey(dir))
+    expect(workspace.sessionIds).toEqual(['draft'])
+  })
+
+  it('recognizes a renamed directory after a remount and rejects a same-name copy', async () => {
+    const dir = await makeDir('original')
+    const key = await workspacePaths.directoryKey(dir)
+    const id = brandString<WorkspaceId>('moved')
+    const entry = { ...record(dir, []), directoryKey: key!.replace(/^\d+:/u, '999999999999:') }
+    const pool = storedPool([[id, entry]], { initialized: true, workspaceIds: [id] })
+    const renamed = join(base, 'renamed')
+    await rename(dir, renamed)
+    const copy = await makeDir('copy/original')
+    const { registry } = await harness({ pool })
+    expect(await registry.missingDirectories(copy)).toEqual([])
+    await expect(registry.relocate(id, copy)).rejects.toThrow(/does not match/)
+    expect(await registry.missingDirectories(renamed)).toEqual([id])
+    expect((await registry.relocate(id, renamed)).path).toBe(renamed)
+  })
+
+  it.each(['EPERM', 'EACCES'])('keeps %s distinct from a missing folder', async (code) => {
+    const { registry } = await harness()
+    const workspace = await registry.create(await makeDir('private'))
+    const probe = vi.spyOn(workspacePaths, 'directoryKey').mockRejectedValue(Object.assign(new Error(), { code }))
+    onTestFinished(() => { probe.mockRestore() })
+    expect(await workspace.status()).toBe('permission-denied')
+    expect(await registry.missingDirectories()).toEqual([])
+    probe.mockRestore()
+    expect(await workspace.status()).toBe('ok')
+  })
+
   it('keeps the account through a rename, a move and a restart even if the original path is reused', async () => {
     const dir = await makeDir('source')
     const sessions = [header('draft', dir)]
@@ -420,8 +467,11 @@ describe('WorkspaceRegistry create and lookup', () => {
     expect(workspace.sessionIds).toEqual(['draft'])
     const moved = join(wrong, 'renamed')
     await rename(renamed, moved)
-    const results = await Promise.allSettled([first.registry.relocate(workspace.id, moved), first.registry.relocate(workspace.id, moved)])
-    expect(results.map(result => result.status)).toEqual(['fulfilled', 'rejected'])
+    const beforeMove = vi.fn()
+    first.ctx.on('workspace/before-relocate', beforeMove)
+    const results = await Promise.all([first.registry.relocate(workspace.id, moved), first.registry.relocate(workspace.id, moved)])
+    expect(results).toEqual([workspace, workspace])
+    expect(beforeMove).toHaveBeenCalledTimes(1)
     await first.ctx.fiber.dispose()
     await mkdir(dir)
     const again = await harness({ pool: first.pool, sessions })
@@ -467,7 +517,7 @@ describe('WorkspaceRegistry create and lookup', () => {
   })
 
   describe.each(['bootstrap', 'attach'])('%s membership', (entry) => {
-    it.each(['missing', 'file', 'directory', 'symlink', 'parent-file', 'loop'])(
+    it.each(['missing', 'file', 'symlink', 'parent-file', 'loop'])(
       'keeps direct and linked members through reindex, rename, relocation and restart (%s)',
       async (kind) => {
         const dir = await makeDir('parent/original')
@@ -487,7 +537,6 @@ describe('WorkspaceRegistry create and lookup', () => {
         expect(workspace.sessionIds).toEqual(ids)
         await rename(dir, moved)
         if (kind === 'file') await writeFile(dir, 'occupied')
-        if (kind === 'directory') await mkdir(dir)
         if (kind === 'symlink') await symlink(await makeDir('unrelated'), dir, 'junction')
         if (kind === 'loop') await symlink(dir, dir, 'junction')
         if (kind === 'parent-file') {
@@ -502,10 +551,6 @@ describe('WorkspaceRegistry create and lookup', () => {
         first.setSessions(listed)
         await first.registry.pinSession(stranger.id)
         expect(workspace.sessionIds).toEqual(ids)
-        if (kind === 'directory') {
-          expect(await first.registry.resolveByPath(dir)).toBeUndefined()
-          await expect(first.registry.create(dir)).rejects.toThrow(/registered/)
-        }
         await expect(workspace.attachSession(stranger.id)).rejects.toThrow()
         await first.ctx.fiber.dispose()
 

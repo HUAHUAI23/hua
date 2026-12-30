@@ -143,6 +143,24 @@ describe('WorkspaceController commands', () => {
     })
   })
 
+  it('distinguishes denied access from missing directories and accepts the original path', async () => {
+    const { controller, root, ctx } = await harness()
+    const path = stageDir(root, 'original')
+    const { workspace } = await controller.create({ path })
+    const relocate = workspace.workspaceId
+    const status = vi.spyOn(ctx.workspaceRegistry.get(relocate)!, 'status')
+    status.mockResolvedValueOnce('permission-denied')
+    await expect(controller.missingDirectories(relocate)).rejects.toMatchObject({
+      code: 'workspace/directory-unavailable', details: { workspaceId: relocate, reason: 'permission-denied' },
+    })
+    await expect(controller.create({ path, relocate })).resolves.toMatchObject({ created: false, workspace })
+    await expect(controller.missingDirectories(relocate)).resolves.toEqual([])
+    vi.spyOn(ctx.workspaceRegistry, 'resolveByPath').mockRejectedValueOnce(Object.assign(new Error(), { code: 'EPERM' }))
+    await expect(controller.create({ path })).rejects.toMatchObject({
+      code: 'workspace/invalid-path', details: { path, permissionDenied: true },
+    })
+  })
+
   it('asks before reconnecting a renamed directory and rejects occupied or unrelated targets', async () => {
     const { controller, root } = await harness()
     const source = stageDir(root, 'film')
@@ -152,8 +170,7 @@ describe('WorkspaceController commands', () => {
     await controller.create({ path: occupied })
     const path = join(root, 'renamed')
     renameSync(source, path)
-    mkdirSync(source)
-    await expect(controller.create({ path: source, separate: true })).rejects.toMatchObject({ code: 'workspace/invalid-path' })
+    expect(await controller.missingDirectories(relocate)).toEqual([relocate])
     await expect(controller.create({ path })).rejects.toMatchObject({
       code: 'workspace/possible-move', details: { candidates: [relocate] },
     })

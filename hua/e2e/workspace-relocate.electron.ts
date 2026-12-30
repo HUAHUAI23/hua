@@ -1,6 +1,6 @@
 /** 工作区文件夹在应用外改名后，重新关联原来的创作数据。 */
 import { expandSidebar } from './helpers/sidebar.ts'
-import { mkdir, rename, rmdir, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'playwright/test'
@@ -153,11 +153,9 @@ test('添加改名目录时确认关联，原对话可继续发送消息', async
     const key = await selected.getAttribute('data-row-key')
     if (!key) throw new Error('未找到原工作区会话')
     await rename(original, join(home, '北岸第二季'))
-    await mkdir(original)
     await add('北岸第二季')
     await page.getByRole('button', { name: 'Yes, reconnect' }).click()
     await expect(picker).toHaveText('北岸')
-    await rmdir(original)
     await writeFile(original, '旧路径已被占用')
     const restored = await app.restart()
     await restored.locator(`[data-row-key="${key}"]`).click()
@@ -166,5 +164,31 @@ test('添加改名目录时确认关联，原对话可继续发送消息', async
     await sendOrdinaryMessage(restored, '继续写守塔人的故事')
     await expect(restored.getByRole('button', { name: /^Completed in/u })).toHaveCount(2)
     await expect(history).toHaveCount(2)
+  })
+})
+
+test('设备号变化后重启，原会话可以继续发送并打开已有画布', async () => {
+  await withApp(async app => {
+    const { page, home } = app
+    await sendOrdinaryMessage(page, '海边灯塔的清晨')
+    await expect(page.getByRole('button', { name: /^Completed in/u })).toHaveCount(1)
+    const key = await page.locator('[data-row-key^="session:"][aria-selected=true]').getAttribute('data-row-key')
+    if (!key) throw new Error('未找到原工作区会话')
+    await app.openCanvas()
+    const file = join(home, 'dsh', 'storages', 'workspace.json')
+    const restored = await app.restart(undefined, async () => {
+      const text = await readFile(file, 'utf8')
+      const changed = text.replace(/("directoryKey"\s*:\s*")\d+:/gu, '$1' + '999999999999:')
+      expect(changed).not.toBe(text)
+      await writeFile(file, changed)
+    })
+    await restored.locator(`[data-row-key="${key}"]`).click()
+    const history = restored.locator('[data-ordinary=true]').getByText('Hua mock reply', { exact: true })
+    await expect(history).toHaveCount(1)
+    await sendOrdinaryMessage(restored, '再写一段')
+    await expect(restored.getByRole('button', { name: /^Completed in/u })).toHaveCount(2)
+    await expect(history).toHaveCount(2)
+    await app.reopenCanvas()
+    expect(await readFile(file, 'utf8')).not.toContain('999999999999:')
   })
 })
