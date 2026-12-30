@@ -21,6 +21,8 @@ interface Request {
 export interface Review extends Passage {
   key: string
   source: string
+  /** 可见文字与原文不同时，仅用于恢复工具条预览。 */
+  visibleText?: string
   instruction: string
   versions: string[]
   index: number
@@ -112,7 +114,8 @@ export function SelectionEditor({ children, identity, title, source, free, disab
     const range = selectedPassage(editor.current, source, free)
     const quote = range && 'quote' in range ? range.quote : undefined
     const selected = quote ?? source
-    if (!range || !selected.slice(range.start, range.end).trim()) {
+    const passage = range && selected.slice(range.start, range.end)
+    if (!range || !passage?.trim()) {
       if (current && !current.answer && !value) update()
       return
     }
@@ -120,7 +123,10 @@ export function SelectionEditor({ children, identity, title, source, free, disab
     if (range.start === current?.start && range.end === current.end && current.source === selected) return
     setMode(disabled || quote !== undefined ? 'ask' : 'edit')
     write('')
-    update({ key: identity, source: selected, start: range.start, end: range.end, instruction: '', versions: [], index: 0 }, quote !== undefined)
+    update({
+      key: identity, source: selected, start: range.start, end: range.end, instruction: '', versions: [], index: 0,
+      ...('visibleText' in range && range.visibleText !== passage && { visibleText: range.visibleText }),
+    }, quote !== undefined)
   })
 
   const finish = useHandler((request: Request, reply: string) => {
@@ -220,7 +226,7 @@ export function SelectionEditor({ children, identity, title, source, free, disab
   const discardOne = useHandler((event: React.MouseEvent<HTMLButtonElement>) => { choose(Number(event.currentTarget.value), false) })
   const tools = current && (
     <div ref={toolbar} className={preview ? styles.inlineTools : styles.selection} aria-label={t('selectionTitle')} role="group">
-      {!preview && <div className={styles.selectionText}>{original}</div>}
+      {!preview && <div className={styles.selectionText}>{current.visibleText ?? original}</div>}
       {current.answer && <div className={styles.answer}>{current.answer}</div>}
       {preview && <div className={styles.toolbar}>
         {current.versions.length > 1 && <>

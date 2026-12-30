@@ -37,16 +37,47 @@ it.each(['> 林岚出场。\n> 船靠岸。', '- 林岚出场。\n  船靠岸。
   const source = `# 雾港\n\n## 雾港\n\n灯塔\n\n## 夜航\n\n靠岸。\n\n${block}`
   expect(selectMarkdown(source, 'h2')).toMatchObject({ start: 9, end: 11 })
   const selected = selectMarkdown(source, 'h2', 'h2:last-of-type + p', 1, 2)
+  expect('visibleText' in selected && selected.visibleText).toMatch(/^港\s*灯塔\s*夜航\s*靠岸$/u)
   expect(source.slice(selected.start, selected.end)).toBe('港\n\n灯塔\n\n## 夜航\n\n靠岸')
 })
 
 it('实体解码后仍修改可见标题，无法对应的局部选区和跨隐藏定义的选区只可提问', () => {
   const source = '## A &amp; B\n\n[资料]: /doc "A & B"\n\nA & B'
   const selected = selectMarkdown(source, 'h2')
+  expect(selected).toMatchObject({ visibleText: 'A & B' })
   expect(source.slice(0, selected.start) + '海港' + source.slice(selected.end)).toBe('## 海港\n\n[资料]: /doc "A & B"\n\nA & B')
   expect(selectMarkdown(source, 'h2', 'h2', 2, 3)).toMatchObject({ quote: '&' })
   expect(selectMarkdown(source, 'h2', 'p')).toHaveProperty('quote')
   expect(selectMarkdown(source, 'p')).toMatchObject({ start: source.lastIndexOf('A & B'), end: source.length })
+})
+
+it.each([zh, en])('选区跨过加粗文字，重启后仍预览可见文字并用原文发送（$selectionTitle）', locale => {
+  const text = '看见**灯塔**了'
+  const send = vi.fn(async (_prompt: string) => {})
+  const conversation = { chat: { subscribe: () => () => {}, getSnapshot: () => EMPTY_CHAT_SNAPSHOT }, send }
+  let saved: string | null = null
+  const storage = { getItem: () => saved, setItem: (_key: string, value: string) => { saved = value } }
+  const open = () => render(
+    <SelectionEditor identity="work" title="稿件" source={text} free disabled={false}
+      conversation={conversation} apply={vi.fn()} place={createPlaceStore(storage)} t={key => locale[key]}>
+      <p><span data-slate-string="">看见</span><strong data-slate-string="">灯塔</strong><span data-slate-string="">了</span></p>
+    </SelectionEditor>,
+  )
+  const { container, unmount } = open()
+  const spans = container.querySelectorAll('[data-slate-string]')
+  const range = document.createRange()
+  range.setStart(spans[0]!.firstChild!, 1)
+  range.setEnd(spans[2]!.firstChild!, 1)
+  range.getBoundingClientRect = () => new DOMRect()
+  window.getSelection()!.removeAllRanges()
+  window.getSelection()!.addRange(range)
+  fireEvent.mouseUp(spans[2]!)
+  expect(screen.getByText('见灯塔了')).toBeTruthy()
+  unmount()
+  open()
+  expect(screen.getByText('见灯塔了')).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: locale.polish }))
+  expect(send).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('> 见**灯塔**了'))
 })
 
 it.each([zh, en])('稿件锁定且会话未就绪时仍提供选段工具条（$selectionTitle）', locale => {

@@ -102,7 +102,7 @@ function renderedPassage(root: HTMLElement, range: Range, source: string): Passa
 /** @param root - 仅包含此稿件的编辑器容器。
  * @param source - 当前 Markdown。
  * @param free - 是否为自由格式文档。
- * @returns 正向和反向选择均使用 DOM Range 的有序端点。
+ * @returns 正反向选择均按原文顺序定位，另取浏览器选中的可见文字供工具条预览。
  */
 export function selectedPassage(root: HTMLElement, source: string, free: boolean) {
   const field = root.querySelector('textarea')
@@ -115,7 +115,7 @@ export function selectedPassage(root: HTMLElement, source: string, free: boolean
   if (rendered && rendered.contains(range.commonAncestorContainer)) {
     const rect = range.getBoundingClientRect()
     const passage = rendered.hasAttribute('data-writing') ? undefined : renderedPassage(rendered, range, source)
-    if (passage) return { ...passage, rect }
+    if (passage) return { ...passage, visibleText: selection.toString(), rect }
     const quote = selection.toString()
     return { start: 0, end: quote.length, quote, rect }
   }
@@ -132,5 +132,5 @@ export function selectedPassage(root: HTMLElement, source: string, free: boolean
   const start = point(range.startContainer, range.startOffset)
   const end = point(range.endContainer, range.endOffset)
   const passage = start && end && markdownRange(source, free, start, end)
-  if (passage) return { ...passage, rect: range.getBoundingClientRect() }
+  if (passage) return { ...passage, visibleText: selection.toString(), rect: range.getBoundingClientRect() }
 }

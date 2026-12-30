@@ -233,7 +233,7 @@ export function ManuscriptPanel({
       </header>
 
       {card}
-      {hint && tab === 'text' && <p className={styles.unfinishedHint} role="status">{t('selectionHint')}</p>}
+      {hint && tab === 'text' && <p className={styles.unfinishedStrip} role="status">{t('selectionHint')}</p>}
       {tab === 'text' && unfinished && !liveRun && !showUnfinished ? (
         <div className={styles.unfinishedStrip}>
           <span>{t('unfinishedExists')}</span>

@@ -83,8 +83,13 @@ it('本机记录可往返，损坏或不可用时从空记录开始', () => {
   createPlaceStore(storage).write(change)
   expect(createPlaceStore(storage).read()).toEqual(change)
 
+  for (const selectionHintSeen of [true, false]) {
+    createPlaceStore(storage).write({ selectionHintSeen })
+    expect(createPlaceStore(storage).read()).toEqual({ ...change, selectionHintSeen })
+  }
+
   const [key] = values.keys()
-  values.set(key!, JSON.stringify({ open: { title: 1 }, panel: { width: 999, closed: false }, drafts: { a: 1 } }))
+  values.set(key!, JSON.stringify({ open: { title: 1 }, selectionHintSeen: 'true', panel: { width: 999, closed: false }, drafts: { a: 1 } }))
   expect(createPlaceStore(storage).read()).toEqual({ open: undefined, panel: { width: PANEL_WIDTH.max, closed: false }, drafts: {} })
 
   const report = vi.spyOn(console, 'error').mockImplementation(() => {})
