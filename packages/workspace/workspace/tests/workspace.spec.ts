@@ -403,24 +403,26 @@ describe('WorkspaceRegistry create and lookup', () => {
     expect(await registry.resolveByPath(await makeDir('unowned'))).toBeUndefined()
   })
 
-  it('refreshes the saved device on startup and follows a usable replacement at the same path', async () => {
+  it('refreshes missing and changed directory keys without changing timestamps or order on restart', async () => {
     const dir = await makeDir('original')
     const key = await workspacePaths.directoryKey(dir)
     const id = brandString<WorkspaceId>('film')
     const entry = { ...record(dir, ['draft']), directoryKey: key!.replace(/^\d+:/u, '999999999999:') }
-    const pool = storedPool([[id, entry]], { initialized: true, workspaceIds: [id] })
+    const otherId = brandString<WorkspaceId>('other')
+    const other = record(await makeDir('other'), [], '2026-07-25T00:00:00.000Z')
+    const pool = storedPool([[id, entry], [otherId, other]], { initialized: true, workspaceIds: [otherId, id] })
     const sessions = [header('draft', dir)]
+    const expected = [[otherId, other.updatedAt], [id, entry.updatedAt]]
     const first = await harness({ pool, sessions })
-    const refreshed = storedRecord(pool, id)
-    expect(refreshed.directoryKey).toBe(key)
-    expect(refreshed.updatedAt).not.toBe(entry.updatedAt)
-    expect(first.registry.get(id)!.updatedAt).toBe(refreshed.updatedAt)
+    expect(storedRecord(pool, id)).toEqual({ ...entry, directoryKey: key })
+    expect(storedRecord(pool, otherId)).toEqual({ ...other, directoryKey: await workspacePaths.directoryKey(other.path) })
+    expect(first.registry.list().map(item => [item.id, item.updatedAt])).toEqual(expected)
     await first.ctx.fiber.dispose()
 
     const { registry, initChanges, changes } = await harness({ pool, sessions })
     const workspace = registry.get(id)!
     expect(initChanges).toEqual([])
-    expect(workspace.updatedAt).toBe(refreshed.updatedAt)
+    expect(registry.list().map(item => [item.id, item.updatedAt])).toEqual(expected)
     expect(await workspace.status()).toBe('ok')
     expect(await registry.create(dir)).toBe(workspace)
     expect(await registry.relocate(id, dir)).toBe(workspace)
@@ -433,6 +435,9 @@ describe('WorkspaceRegistry create and lookup', () => {
     expect(await registry.create(dir)).toBe(workspace)
     expect(storedRecord(pool, id).directoryKey).toBe(await workspacePaths.directoryKey(dir))
     expect(workspace.sessionIds).toEqual(['draft'])
+    expect(workspace.updatedAt).toBe(entry.updatedAt)
+    await workspace.setTitle('Edited')
+    expect(workspace.updatedAt).not.toBe(entry.updatedAt)
   })
 
   it('recognizes a renamed directory after a remount and rejects a same-name copy', async () => {
