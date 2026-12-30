@@ -8,7 +8,7 @@ import styles from './settings-models.module.css'
 
 export interface ReviewActions {
   settings(id: string): Promise<ReviewSettings>
-  configure(input: { id: string; adapterId: string; values?: Record<string, string> }): Promise<ReviewSettings>
+  configure(input: { id: string; adapterId: string; values?: Record<string, string>; createBucket?: boolean }): Promise<ReviewSettings>
   language(): 'zh' | 'en'
 }
 
@@ -20,6 +20,7 @@ interface Props {
 
 function reason(code: string | null | undefined): ModelsSettingsLocaleKey {
   switch (code?.replace(/^HUA_MEDIA_REVIEW_/, '').toLowerCase()) {
+    case 'bucket_missing': return 'reviewBucketMissing'
     case 'permission_denied': return 'reviewPermission'
     case 'auth_failed': return 'reviewAuth'
     case 'source_unreachable': return 'reviewSource'
@@ -83,13 +84,13 @@ function ReviewForm({ id, actions, t, view, adapter, setView, busy, setBusy }: P
   const lang = actions.language()
   const recheck = saved && view.canRecheck && adapter.settings.every(field => draft[field.key] === defaults[field.key])
   const incomplete = !recheck && adapter.settings.some(field => !draft[field.key]?.trim())
-  const check = useCallback(async () => {
+  const check = useCallback(async (createBucket = false) => {
     if (checking.current || incomplete) return
     checking.current = true
     setBusy(true)
     setError(undefined)
     try {
-      const next = await actions.configure({ id, adapterId: adapter.id, ...(!recheck && { values: draft }) })
+      const next = await actions.configure({ id, adapterId: adapter.id, ...(createBucket && { createBucket }), ...(!recheck && { values: draft }) })
       setView(next)
       update(Object.fromEntries(adapter.settings.map(field => [field.key, next.values?.[field.key] ?? ''])))
     } catch (cause) {
@@ -101,6 +102,8 @@ function ReviewForm({ id, actions, t, view, adapter, setView, busy, setBusy }: P
       setBusy(false)
     }
   }, [actions, adapter, draft, id, incomplete, recheck, setBusy, setView, view])
+  const create = useCallback(() => { void check(true) }, [check])
+  const consent = adapter.settings.find(field => field.type === 'select' && field.createBucket)
   const submit = useCallback(() => { void check() }, [check])
   const change = useCallback((key: string, next: string) => {
     setError(undefined)
@@ -120,6 +123,10 @@ function ReviewForm({ id, actions, t, view, adapter, setView, busy, setBusy }: P
       <div className={styles.reviewFields}>{more.map(renderField)}</div>
     </details>}
     {error && <p className={styles.rowDetail} role="alert" data-tone="error">{t(error)}</p>}
+    {error === 'reviewBucketMissing' && consent?.type === 'select' && <div className={styles.rowActions}>
+      <Button disabled={busy || incomplete} onClick={create}>{t('reviewCreateBucket')}</Button>
+      <span>{consent.hint?.[lang]}</span>
+    </div>}
     <div className={styles.rowActions}>
       <Button variant="primary" busy={busy} disabled={incomplete} onClick={submit}>
         {t(busy ? 'reviewChecking' : recheck ? 'reviewAgain' : 'reviewSave')}
@@ -141,7 +148,7 @@ function ReviewField({ field, value, busy, change, lang, t, saved }: {
   const label = field.label[lang]
   const choose = useCallback((next: string) => { change(field.key, next) }, [change, field.key])
   const edit = useCallback((event: ChangeEvent<HTMLInputElement>) => { choose(event.target.value) }, [choose])
-  return <Field label={label}>
+  return <Field label={label} hint={field.type === 'select' ? field.hint?.[lang] : undefined}>
     {field.type === 'select' ? <Select aria-label={label} value={value} disabled={busy} onChange={choose}
       options={field.options.map(item => ({ label: item.label[lang], value: item.value }))} />
       : field.type === 'secret' ? <SecretInput t={t} value={value} disabled={busy} onChange={edit}

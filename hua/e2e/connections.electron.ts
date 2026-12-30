@@ -232,6 +232,7 @@ test('火山方舟视频连接的素材备案说明、空密钥和更多设置',
     await expect(settings.getByLabel('地域', { exact: true })).toHaveValue('cn-beijing')
     await expect(settings.getByLabel('与视频 API Key 一致的项目')).toHaveValue('default')
     await expect(settings.getByLabel(/私有中转桶/)).toHaveValue('auto')
+    await expect(settings.getByLabel('中转桶', { exact: true })).toContainText('仅使用已有桶')
     await expect(settings.getByText(/新建私有桶将产生存储和流量费用/)).toBeVisible()
     await expect(settings.getByRole('button', { name: '检查并保存' })).toBeDisabled()
     await settings.getByText('素材备案 · 未配置').evaluate(el => { el.scrollIntoView({ block: 'start' }) })

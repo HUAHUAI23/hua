@@ -119,10 +119,11 @@ export class MediaReviewService implements TaskMediaReview {
    * @param id 待配置的连接。
    * @param adapterId 适用于该连接的适配器。
    * @param values 按声明输入的完整设置。省略时仅复查同一连接和适配器已保存的设置。
+   * @param createBucket 本次检查已确认新建私有桶的费用。
    * @returns 通过检查后保存的安全视图。
    */
-  configure(id: ConnectionId, adapterId: string, values?: Readonly<Record<string, string>>): Promise<ReviewSettings> {
-    return this.#bindings.configure(id, adapterId, values)
+  configure(id: ConnectionId, adapterId: string, values?: Readonly<Record<string, string>>, createBucket?: boolean): Promise<ReviewSettings> {
+    return this.#bindings.configure(id, adapterId, values, createBucket)
   }
 
   /**
@@ -356,13 +357,14 @@ export class ReviewController extends TypertRemoteService {
 
   /** @param input 连接、适配器与完整字段，省略字段时复查原配置。@returns 安全的检查结果。 */
   @Remote('configure')
-  async configure(input: { id: string; adapterId: string; values?: Record<string, string> }): Promise<ReviewSettings> {
-    return this.ctx.mediaReview.configure(ConnectionIdSchema.parse(input.id), input.adapterId, input.values)
+  async configure(input: { id: string; adapterId: string; values?: Record<string, string>; createBucket?: boolean }): Promise<ReviewSettings> {
+    return this.ctx.mediaReview.configure(ConnectionIdSchema.parse(input.id), input.adapterId, input.values, input.createBucket === true)
   }
 }
 
 declare module '@deepseek-ai/dsh-typert-protocol' {
   interface RemoteErrorDetailsMap {
+    HUA_MEDIA_REVIEW_BUCKET_MISSING: {}
     HUA_MEDIA_REVIEW_AUTH_FAILED: {}
     HUA_MEDIA_REVIEW_PERMISSION_DENIED: {}
     HUA_MEDIA_REVIEW_SPACE_UNAVAILABLE: {}

@@ -659,3 +659,19 @@ it('preflights only configured eligible video routes and invalidates prior setti
     await ctx.fiber.dispose()
   }
 })
+
+it('requires fresh consent when a private relay bucket disappears on recheck', async () => {
+  const { service, id } = fixture()
+  const setup = vi.fn<ReviewAdapter['setup']>(async ({ settings }) => {
+    if (settings.consent !== 'yes') throw new ReviewError('bucket_missing')
+    return 'space'
+  })
+  service.register({ ...adapter, setup, settings: [
+    { type: 'select', key: 'consent', label, default: 'no', createBucket: 'yes',
+      options: [{ value: 'no', label }, { value: 'yes', label }] },
+  ] })
+  await expect(service.configure(id, adapter.id, {})).rejects.toMatchObject({ failure: 'bucket_missing' })
+  await expect(service.configure(id, adapter.id, {}, true)).resolves.toMatchObject({ values: { consent: 'no' } })
+  await expect(service.configure(id, adapter.id)).rejects.toMatchObject({ failure: 'bucket_missing' })
+  await expect(service.configure(id, adapter.id, undefined, true)).resolves.toMatchObject({ available: true, values: { consent: 'no' } })
+})

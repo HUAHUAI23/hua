@@ -99,7 +99,8 @@ class S3 {
     const url = this.origin.replace('https://', 'https://' + name + '.') + '/'
     const prefix = 'hua-relay/' + suffix + '/'
     if (!all.Buckets || !all.Buckets.Bucket.some(item => item.Name === name)) {
-      if (!setup || selected !== 'auto' || this.context.settings.bucketConsent !== 'confirm') throw new ReviewError('permission_denied')
+      if (!setup || selected !== 'auto') throw new ReviewError('permission_denied')
+      if (this.context.settings.bucketConsent !== 'confirm') throw new ReviewError('bucket_missing')
       const region = this.credentials.region
       const xml = region === 'us-east-1' ? undefined
         : '<CreateBucketConfiguration xmlns="' + namespace + '"><LocationConstraint>' + region + '</LocationConstraint></CreateBucketConfiguration>'

@@ -83,7 +83,8 @@ export const adapter: ReviewAdapter = {
     { type: 'text', key: 'bucket', label: { zh: '私有中转桶（auto 自动查建）', en: 'Private relay bucket (auto to find or create)' }, default: 'auto' },
     {
       type: 'select', key: 'bucketConsent', default: 'deny',
-      label: { zh: '新建私有桶将产生存储和流量费用', en: 'Creating a bucket incurs storage and traffic fees' },
+      label: { zh: '中转桶', en: 'Relay bucket' }, createBucket: 'confirm',
+      hint: { zh: '新建私有桶将产生存储和流量费用', en: 'Creating a bucket incurs storage and traffic fees' },
       options: [
         { value: 'deny', label: { zh: '仅使用已有桶', en: 'Use an existing bucket only' } },
         { value: 'confirm', label: { zh: '我确认费用并允许创建', en: 'I accept the charges and allow creation' } },

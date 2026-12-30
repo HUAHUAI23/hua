@@ -6,7 +6,7 @@ import type { MediaObject, OpenedMedia } from '@hua/media-store'
 import type { HttpTransport } from '@hua/provider-callers'
 import { z } from 'zod'
 
-const failures = z.enum(['auth_failed', 'permission_denied', 'space_unavailable', 'rejected', 'source_unreachable', 'upload_timeout', 'transient'])
+const failures = z.enum(['bucket_missing', 'auth_failed', 'permission_denied', 'space_unavailable', 'rejected', 'source_unreachable', 'upload_timeout', 'transient'])
 export type ReviewFailure = z.infer<typeof failures>
 
 /** 插件只返回错误类别。限流表示请求被明确拒收，不占上传次数。 */
@@ -33,6 +33,7 @@ const setting = z.discriminatedUnion('type', [
   z.strictObject({ ...field, type: z.literal('text'), default: text.optional() }),
   z.strictObject({ ...field, type: z.literal('secret') }),
   z.strictObject({ ...field, type: z.literal('select'), default: text.optional(),
+    createBucket: text.optional(), hint: label.optional(),
     options: z.array(z.strictObject({ value: text, label })).min(1) }),
 ])
 const kind = z.enum(['image', 'video', 'audio'])
@@ -113,6 +114,9 @@ export function validateAdapter(input: ReviewAdapter): ReviewAdapter {
   for (const item of info.settings) {
     if (item.type !== 'select') continue
     const values = item.options.map(option => option.value)
+    if (item.createBucket && (!item.default || item.createBucket === item.default || !values.includes(item.createBucket))) {
+      throw new ReviewError('space_unavailable')
+    }
     if (!unique(values) || (item.default && !values.includes(item.default))) throw new ReviewError('space_unavailable')
   }
   return { ...info, appliesTo, setup, submit, find, inspect, ...(remove && { remove }) }

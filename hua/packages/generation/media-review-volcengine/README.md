@@ -6,7 +6,7 @@
 
 默认使用同地域的 [TOS S3 端点](https://docs.volcengine.com/docs/torch-object-storage/compatibility-with-the-amazon-s-3-protocol?lang=zh)，其他 S3 服务可通过 `createS3Relay(endpoint)` 指定可信虚拟主机域名。配置时会列出本账号的桶。`bucket` 可以指定已有的私有桶，或用 `auto` 按桶主和地域查找专用桶。自动建桶需要用户主动选择 `bucketConsent=confirm`，会产生存储和流量费用。请使用仅桶主有权访问、无额外桶策略且未启用版本控制的桶。
 
-中转需要列桶、读 ACL、策略、版本与生命周期、设置生命周期、上传、下载及删除权限。配置只追加当前账号中转前缀的[一天过期规则](https://docs.aws.amazon.com/AmazonS3/latest/API/API_PutBucketLifecycleConfiguration.html)，同名规则冲突会停止配置。每次上传前复核访问权限与过期规则，签名 GET 地址有效一小时。异步审核结束删除原件，中断或清理失败时由桶的生命周期清除。
+检查缺少自动命名的私有桶时，表单在费用提示旁提供「新建私有桶」。授权只用于本次检查，指定名称的桶必须已存在。中转需要列桶、读 ACL、策略、版本与生命周期、设置生命周期、上传、下载及删除权限。配置只追加当前账号中转前缀的[一天过期规则](https://docs.aws.amazon.com/AmazonS3/latest/API/API_PutBucketLifecycleConfiguration.html)，同名规则冲突会停止配置。每次上传前复核访问权限与过期规则，签名 GET 地址有效一小时。异步审核结束删除原件，中断或清理失败时由桶的生命周期清除。
 
 ## 真实账号验证
 
