@@ -119,7 +119,8 @@ test('知识库页面直接编辑工作区文件，外部改动自动更新，�
     expect(existsSync(root)).toBe(false)
     await shots(app.page, app.resizeWindow, 'knowledge-empty')
 
-    await button(/^(Paste text|粘贴文字)$/).click()
+    await button(/^(New|新建)$/).click()
+    await item(/^(Paste text|粘贴文字)$/).click()
     const paste = dialog(/^(Paste text|粘贴文字)$/)
     await paste.getByLabel(/^(Name|名称)$/).fill('灯塔')
     await paste.getByLabel(/^(Text|正文)$/).fill('港口的灯塔建于 1908 年。\n\n夜里每 12 秒闪一次，起雾时鸣笛。\n守塔人姓林，只在换班时下山。')

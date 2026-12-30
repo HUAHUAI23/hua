@@ -39,7 +39,7 @@ test('工作区隔离，同域画布共用角色，旧资产重启后归属稳�
     const write = async (title: string) => {
       await panel(/^(Writing|文字创作)$/u)
       await expect(app.page.getByRole('button', { name: /Filter by workspace|按工作区筛选/u })).toBeVisible()
-      await app.page.getByTestId('playbooks-new-script-card').click()
+      await app.page.getByTestId('playbooks-new-script-button').click()
       const modal = app.page.getByTestId('create-script-modal')
       await modal.getByTestId('create-script-title').fill(title)
       await modal.getByTestId('create-script-story').fill('风雪将至，林岚收到了来自海边的信。')
@@ -53,7 +53,7 @@ test('工作区隔离，同域画布共用角色，旧资产重启后归属稳�
       await app.openCanvas()
       await app.openAssetsBoard()
       const guide = app.page.getByTestId('hua-assets-empty')
-      await expect(guide.getByRole('button').first()).toHaveText(hasScript ? '让助手从剧本里提取' : '手动新建')
+      await expect(guide.getByRole('button')).toHaveText(hasScript ? '让助手从剧本里提取' : '手动新建')
       await expect(guide.getByRole('alert')).toHaveCount(0)
       await app.page.getByTestId('hua-assets-board').getByRole('button', { name: /^(Create manually|手动新建)$/u }).click()
       await app.page.getByPlaceholder(/Enter a clear name|输入清晰/u).fill('林岚')

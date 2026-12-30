@@ -57,7 +57,7 @@ test('移动工作区后恢复原画布、任务历史、角色和作品', async
     await expect(page.getByTestId('hua-asset-detail-panel')).toContainText('林岚')
     await expandSidebar(page)
     await button('文字创作').click()
-    await page.getByTestId('playbooks-new-script-card').click()
+    await page.getByTestId('playbooks-new-script-button').click()
     const modal = page.getByTestId('create-script-modal')
     await modal.getByTestId('create-script-title').fill('守塔人的清晨')
     await modal.getByTestId('create-script-story').fill('天还没亮，林岚在灯塔下捡到一封信。')

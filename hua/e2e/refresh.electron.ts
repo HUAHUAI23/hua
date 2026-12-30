@@ -147,7 +147,7 @@ test('macOS 各创作页收起导航后标题避开窗口按钮，搜索和下�
       await expect(page.getByTestId(id)).toBeVisible()
       await checkHeader()
     }
-    await page.getByTestId('playbooks-new-script-card').click()
+    await page.getByTestId('playbooks-new-script-button').click()
     const form = page.getByTestId('create-script-modal')
     await form.getByTestId('create-script-title').fill('The lighthouse')
     await form.getByTestId('create-script-story').fill('A keeper reads a letter from the sea.')

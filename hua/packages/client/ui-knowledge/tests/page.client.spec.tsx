@@ -133,7 +133,8 @@ it('follows the main workspace, ignoring a late directory and saving edits befor
 it('starts empty, pastes text into a new source and opens it', async () => {
   const { files } = mount()
   await screen.findByText('还没有资料')
-  fireEvent.click(screen.getByRole('button', { name: '粘贴文字' }))
+  fireEvent.click(screen.getByRole('button', { name: '新建' }))
+  fireEvent.click(await screen.findByRole('menuitem', { name: '粘贴文字' }))
   const dialog = await screen.findByRole('dialog', { name: '粘贴文字' })
   fireEvent.click(within(dialog).getByRole('button', { name: '创建' }))
   expect(await within(dialog).findByText('请填写名称。')).toBeTruthy()

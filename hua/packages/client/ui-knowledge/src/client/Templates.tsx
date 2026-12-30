@@ -1,7 +1,8 @@
 /** 全工作区的模板目录。只在明确保存时写入，切换或离开前保护未保存内容。 */
 import { useEffect, useRef, useState } from 'react'
 import type { PromptPreset, PromptPresetInput } from '@hua/prompt-presets/types'
-import { Button } from '@hua/ui-kit/client'
+import { IconListPenOutlineRegular, IconSearchOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { Button, EmptyState } from '@hua/ui-kit/client'
 import css from './knowledge.module.css'
 import styles from './templates.module.css'
 import { TemplateBody } from './TemplateBody.tsx'
@@ -159,9 +160,10 @@ export function Templates({ actions, t, guard }: Props) {
       </div>
       <p className={styles.hint}>{t('templatesHint')}</p>
     </aside>
-    {!draft || (!dirty && query && !matched.length) ? <div className={css.blank}>
-      <h2>{t(query ? 'emptyTemplates' : 'newTemplate')}</h2><p>{t('templatesHint')}</p>
-    </div> : <section className={styles.editor}>
+    {!draft || (!dirty && query && !matched.length) ? query
+      ? <EmptyState icon={<IconSearchOutlineRegular />} title={t('emptyTemplates')} description={t('templateSearchHint')} />
+      : <EmptyState icon={<IconListPenOutlineRegular />} title={t('templatesEmpty')} description={t('templatesEmptyHint')} />
+      : <section className={styles.editor}>
       <div className={styles.bar}>
         <h2>{t(current?.builtin ? 'builtIn' : mine ? 'myVersion' : current ? 'myTemplates' : 'newTemplate')}</h2>
         <div className={styles.actions}>

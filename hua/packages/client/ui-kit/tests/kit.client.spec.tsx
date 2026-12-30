@@ -4,7 +4,7 @@ import { useState } from 'react'
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
-  AdvancedSettings, Button, ConfirmDeleteDialog, Dialog, Field, FormDialog, isSaveShortcut, kitZh, PopoverPortal, ProjectTime, RadioCards, SecretInput, Select,
+  AdvancedSettings, Button, ConfirmDeleteDialog, Dialog, EmptyState, Field, FormDialog, isSaveShortcut, kitZh, PopoverPortal, ProjectTime, RadioCards, SecretInput, Select,
   Steps, TextArea, TextInput, type KitTranslate,
 } from '../src/client/index.ts'
 
@@ -25,6 +25,18 @@ it('formats gallery times by local calendar day across a year boundary', () => {
   } finally {
     vi.useRealTimers()
   }
+})
+
+it('names what an empty area will hold, how to add it, and offers the optional action', () => {
+  const run = vi.fn()
+  const { rerender } = render(<EmptyState icon={<svg />} title="归档的作品会放在这里" description="在作品的菜单里选择归档。" />)
+  expect(screen.getByRole('heading', { name: '归档的作品会放在这里' })).toBeTruthy()
+  expect(screen.getByText('在作品的菜单里选择归档。')).toBeTruthy()
+  expect(screen.queryByRole('button')).toBeNull()
+  rerender(<EmptyState inline testId="empty" icon={<svg />} title="画布会放在这里" description="新建画布以开始创作。"
+    action={<Button onClick={run}>新建画布</Button>} />)
+  fireEvent.click(within(screen.getByTestId('empty')).getByRole('button', { name: '新建画布' }))
+  expect(run).toHaveBeenCalledOnce()
 })
 
 it('recognizes Ctrl or Command with S across keyboard layouts, including held keys', () => {

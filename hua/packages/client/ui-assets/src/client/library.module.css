@@ -42,7 +42,7 @@
   background: var(--dsw-alias-bg-layer-1);
 }
 
-.heading input::placeholder, .empty p, .caption {
+.heading input::placeholder, .caption {
   color: var(--dsw-alias-label-secondary);
 }
 
@@ -97,20 +97,6 @@
   margin: 0 0 12px;
   font-size: 15px;
   font-weight: 600;
-}
-
-.empty {
-  display: grid;
-  justify-items: center;
-  align-content: center;
-  text-align: center;
-  min-height: 75%;
-}
-
-.empty p {
-  max-width: 400px;
-  line-height: 1.7;
-  margin: 0 0 16px;
 }
 
 .grid {

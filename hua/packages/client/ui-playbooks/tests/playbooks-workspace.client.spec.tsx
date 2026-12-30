@@ -73,6 +73,28 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
     await waitFor(() => { expect(screen.queryByText('Voyage')).toBeNull() })
   })
 
+  it.each([true, false])('空的「全部工作区」只在有当前工作区（%s）时提供新建作品', async hasCurrent => {
+    const { actions, openCanvas } = createFakeWorkbench([])
+    const project = newProjectId()
+    const directory = async () => ({
+      items: [], views: [], ...(hasCurrent && { currentProjectId: project }),
+      workspaces: [{ projectId: project, title: 'Harbor', registered: true }],
+    })
+    render(<PlaybooksWorkspace documentCopy={documentCopy} actions={{ ...actions, directory }}
+      queryClient={createPlaybooksQueryClient()} t={createTranslator()} />)
+    if (hasCurrent) await screen.findByTestId('playbooks-scripts-empty')
+    else await screen.findByTestId('playbooks-no-scope')
+    fireEvent.click(screen.getByRole('button', { name: /Filter by workspace Current workspace/ }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: en.allWorkspaces }))
+    const empty = within(await screen.findByTestId('playbooks-scripts-empty'))
+    expect(empty.getByText(hasCurrent ? en.activeEmptyHint : en.activeEmptyNoScopeHint)).toBeTruthy()
+    expect(empty.getAllByRole('button')).toHaveLength(1)
+    expect(screen.queryByTestId('playbooks-new-script-button') !== null).toBe(hasCurrent)
+    fireEvent.click(empty.getByRole('button', { name: hasCurrent ? en.newScript : en.backToCanvas }))
+    expect(screen.queryByTestId('create-script-modal') !== null).toBe(hasCurrent)
+    expect(openCanvas).toHaveBeenCalledTimes(hasCurrent ? 0 : 1)
+  })
+
   it('从作品菜单改名、归档、取消归档和确认删除保留原文', async () => {
     const id = newCanvasId()
     const scope = { kind: 'canvas', id } as const
@@ -173,9 +195,10 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
       />,
     )
 
-    // 空列表只有「新建作品」卡片，没有会话栏，也不绑定会话。
-    const grid = await screen.findByTestId('playbooks-script-grid')
-    expect(grid.children).toHaveLength(1)
+    // 空列表只有空状态和「新建作品」，没有会话栏，也不绑定会话。
+    const empty = await screen.findByTestId('playbooks-scripts-empty')
+    expect(within(empty).getByText(en.activeEmpty)).toBeTruthy()
+    expect(screen.queryByTestId('playbooks-script-grid')).toBeNull()
     expect(screen.queryByTestId('playbooks-conversation-pane')).toBeNull()
     expect(bench.retainSession).not.toHaveBeenCalled()
 
@@ -191,7 +214,7 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
     const bench = createFakeWorkbench([{ id: canvasId, title: '雾港' }])
     render(<PlaybooksWorkspace documentCopy={documentCopy} actions={bench.actions} queryClient={createPlaybooksQueryClient()} t={createTranslator('zh')} />)
 
-    fireEvent.click(await screen.findByTestId('playbooks-new-script-card'))
+    fireEvent.click(within(await screen.findByTestId('playbooks-scripts-empty')).getByRole('button'))
     const modal = within(await screen.findByTestId('create-script-modal'))
     await waitFor(() => { expect(modal.getByTestId('playbook-method-picker-trigger').textContent).toContain('短剧创作') })
     expect(modal.queryByRole('radiogroup')).toBeNull()
@@ -287,7 +310,7 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
       }],
     })
     render(<PlaybooksWorkspace documentCopy={documentCopy} actions={bench.actions} queryClient={createPlaybooksQueryClient()} t={createTranslator('zh')} />)
-    fireEvent.click(await screen.findByTestId('playbooks-new-script-card'))
+    fireEvent.click(within(await screen.findByTestId('playbooks-scripts-empty')).getByRole('button'))
     const modal = within(await screen.findByTestId('create-script-modal'))
     fireEvent.click(modal.getByTestId('playbook-method-picker-trigger'))
     fireEvent.click(await modal.findByRole('button', { name: /随笔写作/ }))
@@ -518,7 +541,7 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
     failScripts = false
     fireEvent.click(within(screen.getByTestId('playbooks-scripts-error')).getByRole('button', { name: 'Retry' }))
     await waitFor(() => {
-      expect(screen.getByTestId('playbooks-new-script-card')).toBeTruthy()
+      expect(screen.getByTestId('playbooks-scripts-empty')).toBeTruthy()
     })
 
     // 3. Create work failure -> safe localized alert, modal stays open
@@ -606,7 +629,7 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
       />,
     )
     await waitFor(() => {
-      expect(screen.getByTestId('playbooks-new-script-card')).toBeTruthy()
+      expect(screen.getByTestId('playbooks-scripts-empty')).toBeTruthy()
     })
     await act(async () => {
       bench.emitNavigate({ view: 'methods', methodId: target.id })
@@ -649,7 +672,7 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
     )
 
     await waitFor(() => {
-      expect(screen.getByTestId('playbooks-new-script-card')).toBeTruthy()
+      expect(screen.getByTestId('playbooks-scripts-empty')).toBeTruthy()
     })
 
     fireEvent.click(screen.getByTestId('playbooks-new-script-button'))
@@ -722,7 +745,7 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
     fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: en.methodDelete }))
     await waitFor(() => { expect(bench.playbooks.listMethods(scope).items).toHaveLength(1) })
     fireEvent.click(screen.getByTestId('playbooks-tab-scripts'))
-    fireEvent.click(await screen.findByTestId('playbooks-new-script-card'))
+    fireEvent.click(within(await screen.findByTestId('playbooks-scripts-empty')).getByRole('button'))
     await waitFor(() => { expect(screen.getByTestId('playbook-method-picker-trigger').textContent).toContain('Custom') })
   })
 
@@ -777,7 +800,7 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
       />,
     )
 
-    await screen.findByTestId('playbooks-new-script-card')
+    await screen.findByTestId('playbooks-scripts-empty')
     expect(screen.queryByTestId('mock-session-provider')).toBeNull()
     expect(bench.retainSession).not.toHaveBeenCalled()
 

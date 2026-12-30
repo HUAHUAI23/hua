@@ -1,7 +1,8 @@
 /** 方法库在确认导入前只读取文件，作品始终绑定创建时选中的方法。 */
 import { type ComponentProps, type ReactNode, useCallback, useMemo, useRef, useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { Button, Dialog, LibraryCard } from '@hua/ui-kit/client'
+import { IconSearchOutlineRegular, IconSkillOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { Button, Dialog, EmptyState, LibraryCard } from '@hua/ui-kit/client'
 import type { DocumentScope } from '@hua/documents/types'
 import { BUILTIN_METHOD_ID, builtinSnapshot, defaultMethod, exportMethod, type MethodDefinition, type MethodId, type MethodSnapshot, type MethodSummary, type StepRef } from '@hua/playbooks/types'
 import { filterMethods, mapPlaybookErrorKey } from './domain.ts'
@@ -179,12 +180,13 @@ export function MethodLibraryView({
     </div>
     {inspect.isError && <p className={styles.errorAlert} role="alert">{t('methodInvalidFile')}</p>}
     {!pending && failure}
-    {!visible.length && <p role="status">{t('methodPickerNoMatches')}</p>}
-    <div className={styles.methodGrid}>
+    {visible.length ? <div className={styles.methodGrid}>
       {visible.map(method => <MethodCard key={method.id} method={method} active={method.id === active} disabled={busy} t={t} onAction={act} />)}
       <LibraryCard name={t('newMethod')} description={t('methodBlank')} cover={<StageCover draft />}
         label={t('newMethod')} disabled={busy} onOpen={create} />
-    </div>
+    </div> : searchQuery.trim()
+      ? <EmptyState icon={<IconSearchOutlineRegular />} title={t('methodPickerNoMatches')} description={t('methodsSearchHint')} testId="methods-search-empty" />
+      : <EmptyState icon={<IconSkillOutlineRegular />} title={t('methodsEmpty')} description={t('methodsEmptyHint')} testId="methods-empty" />}
     {methods.hasNextPage && <div className={styles.loadMoreRow}><button type="button" className={styles.secondaryButton}
       disabled={methods.isFetchingNextPage} onClick={() => { void methods.fetchNextPage() }}>
       {t(methods.isFetchingNextPage ? 'loadingMore' : 'loadMore')}

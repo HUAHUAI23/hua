@@ -7,7 +7,10 @@ import type { PropsRenderSlots, SessionProviderComponent } from '@deepseek-ai/ds
 import type { DocumentScope } from '@hua/documents/types'
 import type { CanvasListValue } from '@hua/canvas-yjs/types'
 import type { MethodId, MethodSummary, Position, ScriptId, ScriptSummary, ScriptView } from '@hua/playbooks/types'
-import { Menu, IconChevronDownOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import {
+  Menu, IconArchiveOutlineRegular, IconChevronDownOutlineRegular, IconFolderOpenOutlineRegular,
+  IconListPenOutlineRegular, IconSearchOutlineRegular,
+} from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { CreateScriptModal, emptyScriptDraft, type ScriptDraft } from './CreateScriptModal.tsx'
 import {
   filterScripts,
@@ -16,7 +19,7 @@ import {
   resolveCanvasPlaybookScope,
 } from './domain.ts'
 import type { TranslateFn as DocumentCopy } from '@hua/ui-documents/client'
-import { ProjectCard, ProjectGrid, Select } from '@hua/ui-kit/client'
+import { Button, EmptyState, ProjectCard, ProjectGrid, Select } from '@hua/ui-kit/client'
 import type { ConversationDock } from './conversationDock.tsx'
 import { formatMessage, type TranslateFn } from './locales.ts'
 import { MethodLibraryView } from './MethodLibraryView.tsx'
@@ -295,6 +298,8 @@ function PlaybooksWorkspaceInner({
 
   const createFromSearch = useCallback(() => { openCreateModal(searchQuery.trim()) }, [openCreateModal, searchQuery])
 
+  const clearSearch = useCallback(() => { setSearchQuery('') }, [])
+  const openCanvas = useCallback(() => { actions.openCanvas() }, [actions])
   const openScriptSummary = useCallback((script: ScriptSummary) => {
     setRestored(undefined)
     setWorkspace({ ...(!projects && activeCanvas && { canvasId: activeCanvas.id }), scope: script.scope })
@@ -474,17 +479,10 @@ function PlaybooksWorkspaceInner({
           ) : scopeError && (!activeScope || view !== 'methods') ? (
             scopeError
           ) : !activeScope && !(all && projects && view === 'scripts') ? (
-            <div className={styles.stateBox} data-testid="playbooks-no-scope">
-              <p className={styles.stateTitle}>{workspace.canvasId || workspace.scope ? t('canvasUnavailable') : t('noScopeTitle')}</p>
-              <p className={styles.stateDesc}>{t('noScopeDescription')}</p>
-              <button
-                className={styles.primaryButton}
-                onClick={() => { actions.openCanvas() }}
-                type="button"
-              >
-                {t('backToCanvas')}
-              </button>
-            </div>
+            <EmptyState icon={<IconFolderOpenOutlineRegular />} title={workspace.canvasId || workspace.scope ? t('canvasUnavailable') : t('noScopeTitle')}
+              description={t('noScopeDescription')}
+              action={<Button variant="primary" onClick={openCanvas}>{t('backToCanvas')}</Button>}
+              testId="playbooks-no-scope" />
           ) : view === 'script' && openedScript && activeScope ? (
             <ScriptDetailShell
               key={JSON.stringify([activeScope.kind, activeScope.id, activeCanvas?.id, openedScript.id])}
@@ -544,30 +542,19 @@ function PlaybooksWorkspaceInner({
                 ))}
               </div>
               {archived && !searching && !visibleScripts.length && !scriptsQuery.hasNextPage ? (
-                <p className={styles.stateBox}>{t('archivedEmpty')}</p>
+                <EmptyState icon={<IconArchiveOutlineRegular />} title={t('archivedEmpty')} description={t('archivedEmptyHint')} testId="playbooks-archived-empty" />
               ) : searching && visibleScripts.length === 0 ? (
-                <div className={styles.stateBox} data-testid="playbooks-search-empty">
-                  <p className={styles.stateTitle}>{t('searchEmptyTitle')}</p>
-                  <p className={styles.stateDesc}>
-                    {formatMessage(t('searchEmptyDescription'), { query: searchQuery.trim() })}
-                  </p>
-                  <div className={styles.emptyActions}>
-                    <button
-                      className={styles.secondaryButton}
-                      onClick={() => { setSearchQuery('') }}
-                      type="button"
-                    >
-                      {t('clearSearch')}
-                    </button>
-                    <button
-                      className={styles.primaryButton}
-                      onClick={createFromSearch}
-                      type="button"
-                    >
-                      {formatMessage(t('createNamedScript'), { name: searchQuery.trim() })}
-                    </button>
-                  </div>
-                </div>
+                <EmptyState icon={<IconSearchOutlineRegular />} title={t('searchEmptyTitle')}
+                  description={formatMessage(t('searchEmptyDescription'), { query: searchQuery.trim() })}
+                  action={<Button onClick={clearSearch}>{t('clearSearch')}</Button>}
+                  testId="playbooks-search-empty" />
+              ) : !archived && !visibleScripts.length && !scriptsQuery.hasNextPage ? (
+                <EmptyState icon={<IconListPenOutlineRegular />} title={t('activeEmpty')}
+                  description={t(activeScope ? 'activeEmptyHint' : 'activeEmptyNoScopeHint')}
+                  action={activeScope
+                    ? <Button variant="primary" onClick={createFromSearch}>{t('newScript')}</Button>
+                    : <Button variant="primary" onClick={openCanvas}>{t('backToCanvas')}</Button>}
+                  testId="playbooks-scripts-empty" />
               ) : (
                 <ProjectGrid count={visibleScripts.length} testId="playbooks-script-grid" t={t}>
                   {!archived && activeScope && <ProjectCard

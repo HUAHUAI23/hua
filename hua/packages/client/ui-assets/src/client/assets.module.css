@@ -298,13 +298,6 @@
   color: var(--dsw-alias-label-secondary);
 }
 
-.stateTitle {
-  margin: 0;
-  font-size: 15px;
-  font-weight: 600;
-  color: var(--dsw-alias-label-primary);
-}
-
 .stateDescription {
   margin: 0;
   font-size: 13px;
@@ -1030,6 +1023,8 @@
 
 .drawerHeader h2 { margin: 0; font-size: 15px; font-weight: 600; }
 .drawerHeader > :first-child { margin-inline-end: auto; }
+/* 引导的另一条添加路径单独占一行，长文案不会挤走关闭按钮。 */
+.drawerAlternative { flex-basis: 100%; margin-inline-start: -12px; }
 .drawer .toolbar { flex-direction: column; align-items: stretch; padding: 12px 14px 0; gap: 8px; border: 0; }
 .drawer .filterGroup { gap: 2px; }
 .drawer .filterTab::before { content: none; }
@@ -1054,7 +1049,6 @@
 .drawer .content { padding: 14px; }
 .drawer .stateBox { border: 0; padding: 12px; margin: 0; height: 100%; }
 .drawer .stateDescription { max-width: 28ch; }
-.drawer .stateBox button { height: auto; min-height: 32px; padding-block: 6px; white-space: normal; }
 .drawer .detailPanel { border: 0; }
 .drawer .detailHeader { background: transparent; }
 .drawer .variantItem[data-selected='true'] {

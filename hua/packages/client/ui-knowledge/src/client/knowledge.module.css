@@ -253,13 +253,14 @@
   line-height: 1.7;
 }
 
-.choices {
+.emptyPage {
   display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 8px;
-  margin-top: 8px;
+  flex-direction: column;
+  min-height: 0;
+  overflow: auto;
 }
+
+.emptyPage footer { padding: 8px; }
 
 .feedback {
   position: absolute;

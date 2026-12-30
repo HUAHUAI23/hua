@@ -1,6 +1,7 @@
 /** 右侧编辑区：标题、保存状态和正文。 */
 import type { ReactNode } from 'react'
-import { Button, Notice } from '@hua/ui-kit/client'
+import { IconListPenOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { Button, EmptyState, Notice } from '@hua/ui-kit/client'
 import type { Draft, DraftState } from './draft.ts'
 import css from './knowledge.module.css'
 import { folderOf, ROOT, titleOf } from './text.ts'
@@ -23,7 +24,7 @@ export function Editor({ draft, state, menu, t, onConflict }: EditorProps) {
   const reopen = useHandler(() => { void draft.open(path) })
   const retry = useHandler(() => { void draft.flush() })
   if (path === undefined) {
-    return <div className={css.blank}><h2>{t('pickTitle')}</h2><p>{t('pickHint')}</p></div>
+    return <EmptyState icon={<IconListPenOutlineRegular />} title={t('pickTitle')} description={t('pickHint')} />
   }
   if (phase === 'loading') return <div className={css.blank} role="status"><p>{t('loading')}</p></div>
   if (phase === 'failed' || phase === 'missing') {

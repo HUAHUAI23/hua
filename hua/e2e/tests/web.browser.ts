@@ -171,7 +171,7 @@ async function startWriting(page: Page, story: string) {
   await waitForInitialSession(page)
   await useChinese(page)
   await page.getByRole('navigation', { name: '全局面板' }).getByRole('button', { name: '文字创作', exact: true }).click()
-  await page.getByTestId('playbooks-new-script-card').click()
+  await page.getByTestId('playbooks-new-script-button').click()
   const form = page.getByTestId('create-script-modal')
   await form.getByTestId('create-script-title').fill('雾港密信')
   await form.getByTestId('create-script-story').fill(story)
