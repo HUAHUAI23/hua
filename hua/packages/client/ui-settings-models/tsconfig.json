@@ -25,6 +25,7 @@
     { "path": "../../connections/connections" },
     { "path": "../../content/prompt-packs" },
     { "path": "../../generation/generation" },
+    { "path": "../../generation/media-review" },
     { "path": "../../generation/usage" }
   ]
 }

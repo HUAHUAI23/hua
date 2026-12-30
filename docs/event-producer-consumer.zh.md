@@ -70,6 +70,7 @@
 | `hua/chains/progress` | `emit` | [`hua/packages/content/chains/src/jobs.ts`](../hua/packages/content/chains/src/jobs.ts) | `chains` (`emit`) | `chains` |
 | `hua/chains/settled` | `emit` | [`hua/packages/content/chains/src/jobs.ts`](../hua/packages/content/chains/src/jobs.ts) | `chains` (`emit`) | `chains`, `playbooks`, `tool-chains` |
 | `hua/cloud/billing-changed` | `emit` | [`hua/packages/account/entitlement/src/index.ts`](../hua/packages/account/entitlement/src/index.ts) | `entitlement` (`emit`), `generation-cloud` (`emit`), `llm-cloud` (`emit`) | `entitlement` |
+| `hua/connections/review-changed` | `emit` | [`hua/packages/connections/connections/src/index.ts`](../hua/packages/connections/connections/src/index.ts) | `media-review` (`emit`) | `connections` |
 | `hua/connections/source-changed` | `emit` | [`hua/packages/connections/connections/src/index.ts`](../hua/packages/connections/connections/src/index.ts) | `connections` (`emit`) | `connections`, `llm-cloud` |
 | `hua/connections/vendor-changed` | `emit` | [`hua/packages/connections/connections/src/index.ts`](../hua/packages/connections/connections/src/index.ts) | `connections` (`emit`) | `connections`, `gen-tasks` |
 | `hua/documents/updated` | `emit` | [`hua/packages/content/documents/src/index.ts`](../hua/packages/content/documents/src/index.ts) | `documents` (`emit`) | - |

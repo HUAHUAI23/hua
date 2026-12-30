@@ -33,6 +33,7 @@
     "@hua/preset-general": "workspace:~",
     "@hua/connections": "workspace:~",
     "@hua/generation": "workspace:~",
+    "@hua/media-review": "workspace:~",
     "@hua/prompt-packs": "workspace:~",
     "@hua/ui-kit": "workspace:~",
     "@hua/usage": "workspace:~"

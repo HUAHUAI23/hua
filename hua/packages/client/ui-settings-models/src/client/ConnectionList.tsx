@@ -5,6 +5,7 @@ import type { ConnectionSettingsView, ConnectionVendorView } from '@hua/connecti
 import {
   IconChevronRightOutlineRegular, IconEllipsisOutlineRegular, Menu,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { MediaReview, type ReviewActions } from './MediaReview.tsx'
 import { Button } from '@hua/ui-kit/client'
 import { filterConnections, purposeLocaleKey } from './connection-form-domain.ts'
 import type { ConnectionTestState } from './connection-health-domain.ts'
@@ -16,6 +17,8 @@ type Translate = (key: ModelsSettingsLocaleKey) => string
 
 /** Actions a row can request; the owner runs them. */
 export interface ConnectionRowHandlers {
+  readonly reviewRevision?: number
+  readonly review?: ReviewActions | undefined
   readonly onTest: (id: string) => void
   readonly onManage: (connection: ConnectionSettingsView) => void
   readonly onToggle: (connection: ConnectionSettingsView) => void
@@ -80,7 +83,7 @@ interface RowProps extends ConnectionRowHandlers {
   readonly t: Translate
 }
 
-function ConnectionRow({ connection, vendors, vendorRevision, test, share, busy, t, onTest, onManage, onToggle, onDelete }: RowProps) {
+function ConnectionRow({ review, reviewRevision, connection, vendors, vendorRevision, test, share, busy, t, onTest, onManage, onToggle, onDelete }: RowProps) {
   const testing = test?.status === 'testing'
   const vendor = vendors.find(item => item.id === connection.vendor)
   const plugin = connection.kind !== 'llm' && (connection.pluginVendor || vendor?.canTest !== undefined)
@@ -128,6 +131,9 @@ function ConnectionRow({ connection, vendors, vendorRevision, test, share, busy,
         )}
         <RowMenu busy={busy} canToggle={!unavailable} connection={connection} onDelete={onDelete} onToggle={onToggle} t={t} />
       </div>
+      {review && !unavailable && connection.enabled && connection.kind === 'video' &&
+        <MediaReview key={JSON.stringify([connection.id, connection.baseUrl, connection.format, connection.vendor, connection.upstream, vendorRevision])}
+          connection={connection} revision={reviewRevision} actions={review} t={t} />}
       {status.detailKey ? (
         <p className={styles.rowDetail} data-tone={status.tone} role={status.tone === 'error' ? 'alert' : undefined}>{t(status.detailKey)}{test?.status === 'error' && test.diagnostic ? <bdi className={styles.connectionNote}>{test.diagnostic}</bdi> : null}</p>
       ) : null}

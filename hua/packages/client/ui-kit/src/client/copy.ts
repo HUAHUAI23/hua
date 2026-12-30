@@ -62,6 +62,10 @@ export type KitTranslate = (key: KitLocaleKey) => string
 
 /** Guidance shared by the task queue, generation cards and canvas. */
 export const generationEn = {
+  reviewProgress: 'Registering media', reviewImage: 'Image', reviewDenied: 'Registration rejected. Replace the image.',
+  reviewAccess: 'Check the provider permissions and media registration settings.',
+  reviewUpload: 'Registration upload timed out. Try a smaller file.',
+  reviewFailure: 'Media registration failed. Check the connection and retry.',
   requestPlanned: 'Run inputs before submission', requestPending: 'Input not ready', requestNoModel: 'No model selected',
   requestTitle: 'Submitted prompt and settings', requestCopy: 'Copy details', requestCopied: 'Copied',
   requestCopyFailed: 'Could not copy. Select the text to copy it manually.', requestEmpty: 'No prompt',
@@ -79,6 +83,10 @@ export const generationEn = {
 
 /** Chinese guidance for the same task states. */
 export const generationZh: Record<keyof typeof generationEn, string> = {
+  reviewProgress: '素材备案中', reviewImage: '图片', reviewDenied: '备案被拒，请更换图片',
+  reviewAccess: '请检查厂商权限和视频连接的素材备案设置',
+  reviewUpload: '备案上传超时，请减小文件后重试',
+  reviewFailure: '素材备案失败，请检查网络后重试',
   requestPlanned: '本次运行的待提交参数', requestPending: '素材未就绪', requestNoModel: '未选模型',
   requestTitle: '本次提交的提示词和参数', requestCopy: '复制详情', requestCopied: '已复制',
   requestCopyFailed: '复制失败，请选中文字手动复制', requestEmpty: '未填写提示词',
@@ -105,4 +113,15 @@ export function generationPause(task?: { status?: string; modelDisplay?: { unava
   if (task.status === 'submitting') return 'modelPendingReceipt'
   if (task.status === 'running') return task.cloudDisplay ? 'modelCloudAccepted' : 'modelAccepted'
   if (task.status === 'downloading' && task.cloudDisplay) return 'modelCloudDownload'
+}
+
+/** @param code 生成任务错误码。@param detail 备案原因和可选图片序号。@param t 当前语言。@returns 可展示的失败原因。 */
+export function reviewFailureText(code: string | undefined, detail: string | undefined, t: (key: keyof typeof generationEn) => string) {
+  if (code !== 'HUA_TASK_MEDIA_REVIEW_FAILED' && code !== 'HUA_MEDIA_REVIEW_UPLOAD_TIMEOUT') return
+  const match = /^HUA_MEDIA_REVIEW_([A-Z_]+)(?::([1-9][0-9]*))?$/.exec(detail ?? '')
+  if (code === 'HUA_MEDIA_REVIEW_UPLOAD_TIMEOUT' && !match) return
+  const reason = match?.[1]
+  const prefix = match?.[2] ? t('reviewImage') + ' ' + match[2] + ' · ' : ''
+  return prefix + t(reason === 'REJECTED' ? 'reviewDenied' : reason === 'UPLOAD_TIMEOUT' ? 'reviewUpload'
+    : reason === 'AUTH_FAILED' || reason === 'PERMISSION_DENIED' || reason === 'SPACE_UNAVAILABLE' ? 'reviewAccess' : 'reviewFailure')
 }

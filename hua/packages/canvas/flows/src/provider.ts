@@ -107,7 +107,10 @@ function nodeInputs(ctx: Context, snapshot: CanvasSnapshot, nodeId: NodeId, pend
   if (data.mediaSlots.referenceVideos?.length) validateLocalReferenceVideo(data.model, ctx.generation.spec(data.model).capabilities, ctx)
   const kind = data.nodeType === 'image_generation' ? 'image' : 'video'
   const source = ctx.connections.resolveSource(kind, data.model)
-  const draft = { model: data.model, params: { ...data.params, prompt: data.prompt } }
+  const draft = {
+    model: data.model, params: { ...data.params, prompt: data.prompt },
+    ...(kind === 'video' && snapshot.realPersonMode && { realPersonMode: true }),
+  }
   const inputs = planNodeMediaInputs(ctx, snapshot, nodeId, pending)
   return { source, draft, inputs }
 }
@@ -211,6 +214,7 @@ function reserveFlowApproval(
       mediaSlots: data.mediaSlots,
       dependencies: approvedDependencies(dependencies(nodeId), generating),
       draftParams,
+      ...(data.nodeType === 'video_generation' && snapshot.realPersonMode && { realPersonMode: true }),
       params,
     }
     const budget = {
@@ -280,6 +284,8 @@ function reservedRequest(
   const generating = new Set(run.nodes.map(node => node.nodeId))
   const dependencies = approvedDependencies(input.dependencies, generating)
   if (!isDeepStrictEqual(dependencies, expected.dependencies)) return undefined
+  if (input.request.draft.realPersonMode !== expected.realPersonMode
+    || (data.nodeType === 'video_generation' && !!snapshot.realPersonMode !== !!expected.realPersonMode)) return undefined
   if (input.request.draft.model !== expected.model || validated.model !== expected.model) return undefined
   const draftParams = stripUndefinedRecord(input.request.draft.params ?? {})
   const resolvedParams = stripUndefinedRecord(validated.params)

@@ -43,6 +43,7 @@ import styles from './settings-models.module.css'
 
 /** Host remote operations consumed by {@link ModelsSettingsSection}. */
 export interface ModelsSettingsActions extends ModelPriceActions {
+  readonly review?: import('./MediaReview.tsx').ReviewActions
   readonly listModels: () => Promise<readonly ModelInfo[]>
   readonly listConnections: () => Promise<readonly ConnectionSettingsView[]>
   readonly probeChat: (input: ChatProbeInput) => Promise<ChatProbeResult>
@@ -111,6 +112,7 @@ export function ModelsSettingsSection({ page, actions, priceFocus, modelFocus, t
   const [phase, setPhase] = useState<LoadPhase>('loading')
   const [models, setModels] = useState<readonly ModelInfo[]>([])
   const [connections, setConnections] = useState<readonly ConnectionSettingsView[]>([])
+  const [reviewRevision, setReviewRevision] = useState(0)
   const [vendorRevision, setVendorRevision] = useState(0)
   const [vendors, setVendors] = useState<readonly ConnectionVendorView[]>([])
   const [sources, setSources] = useState<CapabilitySourceMap>(DEFAULT_CAPABILITY_SOURCES)
@@ -160,6 +162,7 @@ export function ModelsSettingsSection({ page, actions, priceFocus, modelFocus, t
   useEffect(() => {
     let revision = billing?.get().vendorRevision
     const stop = assistant ? undefined : billing?.subscribe(() => {
+      setReviewRevision(billing.get().reviewRevision ?? 0)
       const next = billing.get().vendorRevision
       if (next === revision) return
       revision = next
@@ -311,6 +314,8 @@ export function ModelsSettingsSection({ page, actions, priceFocus, modelFocus, t
                 <ConnectionList
                   busyId={busyConnectionId}
                   connections={saved}
+                  review={actions.review}
+                  reviewRevision={reviewRevision}
                   onDelete={setDeleteTarget}
                   onManage={manage}
                   onTest={runTest}

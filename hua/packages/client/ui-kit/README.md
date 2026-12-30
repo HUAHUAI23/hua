@@ -117,3 +117,5 @@ Host 用 `submittedGeneration` 从流程预留输入或已绑定的任务记录�
 ## 知识库封面
 
 `KnowledgeCover` 接收库的 `cover` 字段和可选宽度，按 300∶380 显示。内置标识见 `knowledgeCovers`，自定义封面使用内嵌 WebP 图片。空值和未知标识使用山谷图案，不请求外部地址。
+
+`reviewFailureText` 为画布和任务栏将备案错误码和图片序号转换为本地化提示，不展示厂商原始响应。

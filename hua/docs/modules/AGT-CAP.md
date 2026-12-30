@@ -192,6 +192,8 @@
 | `compose.watch` | 纯显示状态 | — | 项目合成状态推送，项目任务发现见 T1 |
 | `compose.save` | 已有工具 | `export_movie` | 复制合成结果到允许目录，返回相对路径，系统文件选择仍由本人完成 |
 | `compose.exportMaterials` | 已有工具 | `export_cut_materials` | 导出已提交合成任务或当前清单的编号视频、配乐、字幕与清单素材包，系统目录选择由本人完成 |
+| `mediaReview.settings` | 纯显示状态 | — | 视频连接可用的备案表单与检查状态，不含密钥 |
+| `mediaReview.configure` | 本人操作 | — | 填写备案凭据、确认存储费用及复查已保存的配置 |
 | `generation.models` | 已有工具 | `list_models` | M1 · 生成设置中的可用模型 |
 | `pluginManager.listPlugins` | 底座工具 | `plugin_manager` | `list_plugins` 列出生成厂商插件的条目 ID 和启停状态 |
 | `pluginManager.setPluginEnabled` | 底座工具 | `plugin_manager` | `set_plugin` 按条目 ID 启停生成厂商插件，返回生效状态。两项操作均需完全访问权限或单次批准 |

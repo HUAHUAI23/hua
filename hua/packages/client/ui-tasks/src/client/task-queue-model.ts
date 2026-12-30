@@ -227,6 +227,8 @@ export function mapTaskStatusLocaleKey(status: GenTaskStatus): TasksLocaleKey {
  */
 export function mapTaskErrorLocaleKey(errorCode?: string): TasksLocaleKey {
   switch (errorCode) {
+    case 'HUA_TASK_MEDIA_REVIEW_FAILED':
+      return 'reviewFailure'
     case 'HUA_GEN_INVALID_CONFIG':
       return 'errorInvalidConfig'
     case 'HUA_GEN_MODEL_NOT_FOUND':

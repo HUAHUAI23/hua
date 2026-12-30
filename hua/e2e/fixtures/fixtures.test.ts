@@ -282,8 +282,7 @@ describe('M2 offline BYOK async provider replay', () => {
       assert.deepEqual(Buffer.from(await secondVideo.arrayBuffer()), await loadSampleShotMp4(2))
       await caller.cancel(cancelTask, { ...cancelContext, providerTaskId: started2.providerTaskId })
       const afterCancel = await caller.poll(cancelTask, { ...cancelContext, providerTaskId: started2.providerTaskId })
-      assert.equal(afterCancel.status, 'failed')
-      assert.equal(afterCancel.errorMessage, 'Ark task cancelled')
+      assert.deepEqual(afterCancel, { providerTaskId: started2.providerTaskId, status: 'cancelled' })
     } finally {
       await server.close()
     }

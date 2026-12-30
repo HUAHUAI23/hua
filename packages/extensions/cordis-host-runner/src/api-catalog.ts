@@ -6634,6 +6634,14 @@ export const EVENT_API: readonly EventApiEntry[] = [
     parameters: [{ name: 'event', description: '操作类型、业务引用与冻结或结算状态。' }],
   },
   {
+    name: 'hua/connections/review-changed',
+    mode: 'emit',
+    signature: '\'hua/connections/review-changed\'(): void',
+    summary: 'Video registration availability changed after configuration, adapter changes or loss of access.',
+    description: 'Video registration availability changed after configuration, adapter changes or loss of access.',
+    parameters: [],
+  },
+  {
     name: 'hua/connections/source-changed',
     mode: 'emit',
     signature: '\'hua/connections/source-changed\'(event: ConnectionSourceChangedEvent): void',

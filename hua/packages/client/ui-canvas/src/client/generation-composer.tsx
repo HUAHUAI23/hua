@@ -1,6 +1,6 @@
 /** Dynamic ModelSpec composer panel with Run and Cancel actions for video and image generation nodes. */
 
-import { generationPause, Submission } from '@hua/ui-kit/client'
+import { generationPause, reviewFailureText, Submission } from '@hua/ui-kit/client'
 import { downstreamNodes, extractErrorCode, RunEstimate, useNodeQuote, useRunPrice } from './run-price.tsx'
 import { useEditorDraft } from './editor-draft.ts'
 import { useAssetNames, usePromptAssets } from './asset-names.ts'
@@ -353,6 +353,7 @@ export function GenerationComposer(props: CanvasComposerProps) {
       : (runtime?.status !== undefined && !isSettledNodeRunStatus(runtime.status) && (!localRunActive || runtime.runId === localRunId))
         ? runtime.status
         : 'running'
+  const review = busyStatusLabel === 'queued' && runtime?.modelDisplay?.review
   const hasConnection = readiness?.hasConnection ?? true
   const paramsValid = readiness?.paramsValid ?? false
   const runStateReady = runStateSync === 'ready'
@@ -371,7 +372,7 @@ export function GenerationComposer(props: CanvasComposerProps) {
   const localOnly = stoppedLocally(runtime)
   const runtimeErrorMessage = runtime?.status === 'failed' || runtime?.error || runtime?.errorCode
     ? (runtime.errorCode
-      ? localizeGenerationError(runtime.errorCode, t, isVideo)
+      ? reviewFailureText(runtime.errorCode, runtime.error, t) ?? localizeGenerationError(runtime.errorCode, t, isVideo)
       : runtime.error || t(isVideo ? 'videoFailed' : 'taskError'))
     : undefined
 
@@ -648,7 +649,7 @@ export function GenerationComposer(props: CanvasComposerProps) {
         {busy && (
           <div className={css.runStatus}>
             <p className={css.inspectorStatus} role="status" data-testid="inspector-status">
-              {t(modelPaused ?? busyStatusLabel)}
+              {review ? `${t('reviewProgress')} ${review.ready}/${review.total}` : t(modelPaused ?? busyStatusLabel)}
             </p>
             <button
               type="button"

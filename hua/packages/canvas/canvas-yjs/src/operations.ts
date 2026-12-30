@@ -164,6 +164,10 @@ export function stageOperations(snapshot: CanvasSnapshot, ops: readonly CanvasOp
 
   for (const op of ops) {
     switch (op.op) {
+      case 'set_real_person_mode':
+        if (typeof op.enabled !== 'boolean') throw invalidOperation('Invalid real person mode')
+        writes.push({ kind: 'real_person_mode', enabled: op.enabled })
+        break
       case 'set_generation_default': {
         if (!['image', 'video'].includes(op.kind)) throw invalidOperation('Invalid generation kind')
         writes.push({ kind: 'generation_default', media: op.kind, choice: op.choice === null ? null : parseChoice(op.choice) })

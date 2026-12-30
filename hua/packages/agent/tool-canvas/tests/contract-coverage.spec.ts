@@ -38,6 +38,7 @@ import { deriveMergedObjectSpecFromZod, extractContractFields } from '../src/ind
  */
 export const EXCLUDED_CANVAS_OPS = {
   set_generation_default: '默认值由 @hua/tool-generate 的 canvas_set_default 写入，该包测试校验模型、参数和按类型清除。',
+  set_real_person_mode: '真人模式由画布设置写入，助手开关由素材备案任务 MRV-4（#1254）负责。画布编辑工具保留用户的选择。',
   ensure_section: '仅为旧画布兼容保留，不再为分集创建分区。',
   insert_section_nodes: '旧分区按普通分组操作。',
   replace_text_range: '预留的基于 baseSeq 的 UTF-16 文本区间操作（当前 Host stageOperations 未开放执行）；界面与 Agent 均通过 update_node 修改文本与提示词，由 Host 在 Y.Text 中原位写入并归入各自来源的撤销栈。',
@@ -247,6 +248,7 @@ describe('contract derivation & full operation/field coverage gate', () => {
 
   it('covers every CanvasOp and every editable field in NodeInit, NodePatch, NodeFrame and EdgeInit or states an explicit exclusion reason', async () => {
     const { ctx, canvasId, call } = await createCanvasToolHost('full-contract-coverage')
+    ctx.canvas.apply(canvasId, [{ op: 'set_real_person_mode', enabled: true }], { author: 'person', clientId: 'person-1' })
     const observedOps = new Set<CanvasOp['op']>()
     const observedFields = new Set<string>()
 
@@ -481,6 +483,7 @@ describe('contract derivation & full operation/field coverage gate', () => {
     })).isError).toBe(false)
 
     expect((await call('canvas_remove_nodes', { nodeIds: [docNodeId] })).isError).toBe(false)
+    expect(ctx.canvas.read(canvasId).realPersonMode).toBe(true)
 
     const allCanvasOps: readonly CanvasOp['op'][] = [
       ...(Object.keys(EXPECTED_OPEN_CANVAS_OPS) as OpenCanvasOp[]),

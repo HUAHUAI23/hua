@@ -38,6 +38,12 @@
   border: 0.5px solid var(--dsw-alias-border-l2);
 }
 .group h3 { margin: 0; font-size: 15px; font-weight: 600; }
+.reviewRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
 .controls {
   --ink: var(--dsw-alias-label-primary);
   --muted-ink: var(--dsw-alias-label-secondary);

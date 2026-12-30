@@ -12,6 +12,7 @@ import styles from './settings-models.module.css'
 type Translate = (key: ModelsSettingsLocaleKey) => string
 interface BillingView {
   readonly vendorRevision?: number
+  readonly reviewRevision?: number
   readonly sources: Readonly<Partial<Record<'llm' | 'image' | 'video' | 'audio', CapabilitySource>>>
   readonly cloud: { readonly disabled?: true; readonly summary: string; readonly blocked: string | undefined; readonly revision: number }
   readonly failed: boolean
@@ -135,6 +136,7 @@ export function registerBilling(ctx: Context, tests: ConnectionTests): void {
     openAccount: () => { ctx.emit('settings/open-section', 'account') },
   }
   ctx.provide('huaModelBilling', billing)
+  ctx.on('hua/models/connections-changed', () => { publish({ ...current, reviewRevision: (current.reviewRevision ?? 0) + 1 }) })
   ctx.inject(['huaCloudStatus'], scope => {
     const update = () => { publish({ ...current, cloud: scope.huaCloudStatus.get() }) }
     update()
@@ -154,8 +156,9 @@ export function registerBilling(ctx: Context, tests: ConnectionTests): void {
       for await (const frame of stream) {
         if (controller.signal.aborted) return
         const update = frame.value
-        if (update.kind === 'vendors') publish({ ...current, vendorRevision: (current.vendorRevision ?? 0) + 1 })
-        else publish({ ...current, sources: { ...current.sources, [update.kind]: update.source } })
+        if ('source' in update) publish({ ...current, sources: { ...current.sources, [update.kind]: update.source } })
+        else if (update.kind === 'vendors') publish({ ...current, vendorRevision: (current.vendorRevision ?? 0) + 1 })
+        else publish({ ...current, reviewRevision: (current.reviewRevision ?? 0) + 1 })
         frame.accept()
       }
     })().catch((_error: unknown) => {

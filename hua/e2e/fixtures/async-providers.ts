@@ -37,6 +37,8 @@ export interface RecordedVideoRequest {
 export interface AsyncProviderReplayOptions {
   readonly beforeImage?: () => Promise<void>
   readonly beforeImagePoll?: () => Promise<void>
+  /** Reject unregistered images before accepting a billable video. */
+  readonly requireRegisteredImage?: boolean
   readonly beforeVideo?: () => Promise<void>
   readonly beforeVideoPoll?: (taskId: string, pollAttempt: number) => Promise<void>
   /** Number of non-terminal poll replies before a video task succeeds (`queued`, then `running`). */
@@ -272,6 +274,10 @@ export async function startAsyncProviderReplay(
         }
         const rawToken = request.headers['x-hua-submission-token']
         const submissionToken = typeof rawToken === 'string' && rawToken.length > 0 ? rawToken : undefined
+        if (options.requireRegisteredImage && !JSON.stringify(body.content).includes('asset://')) {
+          sendJson(response, 400, { error: { code: 'InputImageSensitiveContentDetected.PrivacyInformation', message: 'Register the image' } })
+          return
+        }
         const returnLastFrame = body.return_last_frame === true
         const existingId = submissionToken ? videoTaskIdByToken.get(submissionToken) : undefined
         const duplicate = existingId !== undefined

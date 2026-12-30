@@ -331,6 +331,13 @@ export class CanvasImages extends TypertRemoteService {
     return modelParamsUi(spec)
   }
 
+  private reviewStatus(model: GenerationModelOption['key']): NonNullable<GenerationModelOption['reviewStatus']> {
+    const service = this.ctx.get('mediaReview')
+    const { connections } = this.ctx
+    if (!service || connections.sourceFor('video') !== 'byok') return 'missing'
+    return service.imageStatus(model, connections.selector.candidates({ kind: 'video', model, source: 'byok' }))
+  }
+
   /** Return all image and video generation models with ModelSpec UI metadata and connection status. */
   @Remote('generationModels')
   generationModels(): GenerationModelOption[] {
@@ -351,6 +358,7 @@ export class CanvasImages extends TypertRemoteService {
         ui: resolvedUi,
         capabilities: { ...spec.capabilities },
         source, hasConnection,
+        ...(kind === 'video' && { reviewStatus: this.reviewStatus(spec.key) }),
       }
     })
   }
@@ -607,6 +615,13 @@ export class CanvasImages extends TypertRemoteService {
       return active
     }
     const origin: CanvasOrigin = { author: 'person', clientId: this.ctx.invocation?.peer.id ?? 'local' }
+    if (request.reviewRetry !== undefined) {
+      const last = flows.nodeState(canvasId, nodeId)
+      if (!last || last.status !== 'failed' || last.runId !== request.reviewRetry
+        || node?.data.nodeType !== 'video_generation' || !node.data.model) throw new GenTaskError('HUA_TASK_STATE_CONFLICT')
+      if (this.reviewStatus(node.data.model) !== 'ready') throw new GenerationError('Review unavailable', 'HUA_GEN_CONNECTION_MISSING')
+      this.ctx.canvas.apply(canvasId, [{ op: 'set_real_person_mode', enabled: true }], origin)
+    }
     const run = flows.run(canvasId, { nodeId }, origin)
     return { id: run.id, createdAt: run.createdAt }
   }

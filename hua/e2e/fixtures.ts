@@ -464,7 +464,7 @@ esac
           // Playwright's first Main evaluation reads global performance. Wait until the
           // protocol handler has initialized Undici, before Host loads the saved login.
           await page.waitForURL('dsh-app://app/', { waitUntil: 'commit' })
-          if (options.models === 'product' || options.vendorOrigin) await stubSafeStorage(app)
+          if (options.models === 'product' || options.vendorOrigin || options.asyncProviders?.requireRegisteredImage) await stubSafeStorage(app)
           await app.evaluate(({ dialog }, expectHostExit) => {
             dialog.showMessageBox = async (first: unknown) => {
               if (expectHostExit && typeof first === 'object' && first !== null && 'type' in first && first.type === 'error') {

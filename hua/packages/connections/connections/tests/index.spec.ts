@@ -472,6 +472,8 @@ describe('connection health', () => {
     ctx.connections.setSourceFor('video', 'cloud')
     ctx.connections.setSourceFor('llm', 'cloud')
     expect(await change).toEqual({ kind: 'llm', source: 'cloud' })
+    ctx.emit('hua/connections/review-changed')
+    expect(await next()).toEqual({ kind: 'review' })
     const end = stream.next()
     abort.abort()
     expect(await end).toEqual({ done: true, value: undefined })

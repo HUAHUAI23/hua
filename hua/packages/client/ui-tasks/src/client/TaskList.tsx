@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
-import { Button, CloseButton, generationPause, Notice } from '@hua/ui-kit/client'
+import { Button, CloseButton, generationPause, Notice, reviewFailureText } from '@hua/ui-kit/client'
 import type { TaskQueueItem } from '../types.ts'
 import {
   filterTasks,
@@ -173,7 +173,10 @@ function TaskRow({ task, t, busy, store }: {
   const cancellable = modelPaused !== 'modelPendingReceipt' && isTaskCancellable(task.status)
     && (!cloud || (!cloud.pause && (cloud.phase === 'queued' || cloud.phase === 'running')))
   const retryable = isTaskRetryable(task.status) && !cloud?.pause && phase !== 'expired'
-  const status = cloud && !modelPaused ? t(`cloud_${cloud.phase}`)
+  const review = task.status === 'queued' && task.modelDisplay?.review
+  const failure = reviewFailureText(task.errorCode, task.errorDetail, t)
+  const status = review ? `${t('reviewProgress')} ${review.ready}/${review.total}`
+    : cloud && !modelPaused ? t(`cloud_${cloud.phase}`)
     : t(localOnly ? 'trackingStopped' : modelPaused ? 'statusPaused' : mapTaskStatusLocaleKey(task.status))
   const name = taskName(task) ?? t('unnamedModel')
   const model = task.modelName ?? (task.title === null ? null : t('unnamedModel'))
@@ -204,8 +207,8 @@ function TaskRow({ task, t, busy, store }: {
       {modelPaused && <p className={css.warning}>{t(modelPaused)}</p>}
       {task.status === 'unknown' && <p className={css.warning}>{t('unknownNotice')}</p>}
       {error && <p className={css.error} data-task-error>
-        {t(error)}
-        {!localOnly && task.source !== 'cloud' && task.errorDetail ? ` (${task.errorDetail})` : ''}
+        {failure ?? t(error)}
+        {!failure && !localOnly && task.source !== 'cloud' && task.errorDetail ? ` (${task.errorDetail})` : ''}
       </p>}
       {(cancellable || retryable) && <div className={css.actions}>
         {cancellable && <Button variant="ghost" busy={busy} data-action="cancel" onClick={cancel}>

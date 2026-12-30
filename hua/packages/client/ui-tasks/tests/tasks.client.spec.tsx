@@ -229,6 +229,19 @@ describe('sidebar entry', () => {
 })
 
 describe('task list', () => {
+  it.each(['en', 'zh'] as const)('localizes registration progress and the failed image in %s', async language => {
+    const copy = language === 'en' ? en : zh
+    const bench = setup([
+      makeItem({ status: 'queued', modelDisplay: { unavailable: false, revision: 1, review: { ready: 1, total: 2 } } }),
+      makeItem({ status: 'failed', errorCode: 'HUA_TASK_MEDIA_REVIEW_FAILED', errorDetail: 'HUA_MEDIA_REVIEW_REJECTED:2' }),
+    ])
+    const view = await mount(bench, { language })
+    fireEvent.click(entry()!)
+    expect(await view.findByText(copy.reviewProgress + ' 1/2')).toBeTruthy()
+    expect(view.getByText(copy.reviewImage + ' 2 · ' + copy.reviewDenied)).toBeTruthy()
+    expect(view.container.textContent).not.toContain('HUA_MEDIA_REVIEW')
+  })
+
   it('lists unfinished tasks before recent ones with place, cost and thumbnail', async () => {
     const running = makeItem({ title: '海边日落', progress: 64, cost: { currency: 'USD', amount: 0.5, actual: false }, initiatorAuthor: 'agent' })
     const mediaId = newMediaObjectId()

@@ -95,6 +95,7 @@ export interface GenerationModelOption {
   readonly capabilities?: ModelMediaCapabilities
   /** False when no enabled connection can serve this model. Defaults to true when omitted. */
   readonly hasConnection?: boolean
+  readonly reviewStatus?: 'ready' | 'missing' | 'unsupported'
 }
 
 /** Handle returned when a canvas flow run is accepted by ctx.flows.run. */
@@ -106,7 +107,7 @@ export interface CanvasFlowRunHandle {
 /** Flow execution bridge delegating to Host ctx.flows.run({ nodeId } | { groupId }), downstream reruns, download/save recovery, ctx.flows.cancel(runId), and selectOutput. */
 export interface CanvasFlowActions {
   estimate?(this: void, nodeId: NodeId, signal: AbortSignal): Promise<{ amount: number; currency: string }>
-  run(target: { readonly nodeId: NodeId }): Promise<CanvasFlowRunHandle> | CanvasFlowRunHandle
+  run(target: { readonly nodeId: NodeId; readonly reviewRetry?: string }): Promise<CanvasFlowRunHandle> | CanvasFlowRunHandle
   runDownstream?(target: { readonly nodeId: NodeId; readonly until?: NodeId }): Promise<CanvasFlowRunHandle> | CanvasFlowRunHandle
   runGroup?(target: CanvasGroupRunTarget): Promise<CanvasFlowRunHandle> | CanvasFlowRunHandle
   retryDownload?(target: { readonly nodeId: NodeId; readonly runId?: string }): Promise<CanvasFlowRunHandle> | CanvasFlowRunHandle
@@ -186,6 +187,8 @@ export interface UpdateCanvasNodeRequest {
 
 /** Request payload for triggering a Host flow run for a single canvas node. */
 export interface RunCanvasNodeRequest {
+  /** Retry only this failed run, after enabling registration on this canvas. */
+  readonly reviewRetry?: string
   readonly canvasId: CanvasId
   readonly nodeId: NodeId
 }

@@ -196,8 +196,9 @@ export class Scheduler {
       this.records.save(item, { failure, next_at: now + delayMs })
     } else {
       this.bindings.host.database.transaction(db => db.run(`UPDATE media_review_bindings SET failure=?,updated_at=?
-        WHERE connection_id=? AND adapter=? AND identity=? AND space=? AND secrets=?`,
-      [failure, now, binding.connection_id, binding.adapter, binding.identity, binding.space, binding.secrets]))
+        WHERE connection_id=? AND adapter=? AND identity=? AND space=? AND secrets=? AND settings=?`,
+      [failure, now, binding.connection_id, binding.adapter, binding.identity, binding.space, binding.secrets, binding.settings]))
+      this.bindings.host.changed?.()
       this.records.save(item, { failure, next_at: now })
     }
   }
