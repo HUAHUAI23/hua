@@ -22,7 +22,13 @@ timeout 20 gh run list --branch main --workflow hua-full-checks.yml --limit 100 
                | "main-red-after#\($ok.databaseId // "none") main 的 hua-full-checks 失败（最新 \($done[0].headSha[0:8])，上次通过 \($ok.headSha[0:8] // "不在最近 100 次内")），所有 PR 的 ci 会受影响"
           else empty end' 2>/dev/null
 
-prs=$(timeout 20 gh pr list --state open --json number,title,isDraft,files,commits,comments 2>/dev/null) || exit 0
+prs=$(timeout 20 gh pr list --state open --json number,title,isDraft,files,changedFiles,commits,comments 2>/dev/null) || exit 0
+# gh pr list 每个 PR 最多列出 100 个文件，超出时用分页接口补全，否则会漏掉排在后面的敏感路径。
+for n in $(jq -r '.[] | select(.changedFiles > (.files | length)) | .number' <<<"$prs"); do
+  paths=$(timeout 30 gh api --paginate "repos/{owner}/{repo}/pulls/$n/files?per_page=100" --jq '.[].filename' 2>/dev/null) || exit 0
+  prs=$(jq --argjson n "$n" --argjson paths "$(jq -R . <<<"$paths" | jq -s 'map({path: .})')" \
+    'map(if .number == $n then .files = $paths else . end)' <<<"$prs")
+done
 jq -r --argjson rules "$(printf '%s\n' "${rules[@]}" | jq -R . | jq -s .)" '
   .[] | select(.isDraft | not)
   | select(any(.files[].path; . as $f | any($rules[]; . as $r | $f | startswith($r))))
