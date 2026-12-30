@@ -336,7 +336,9 @@
 | MRV-2 | 火山官方素材备案与本地素材中转 [#1252](https://github.com/HUAHUAI23/hua/issues/1252) | 5 | MRV-1 |
 | MRV-3 | 备案设置、生成进度与被拦后的重试 [#1253](https://github.com/HUAHUAI23/hua/issues/1253) | 4 | MRV-2、CONN-PATH |
 | MRV-4 | 备案管理与助手能力 [#1254](https://github.com/HUAHUAI23/hua/issues/1254) | 3 | MRV-3 |
-| MRV-5 | 用插件适配其他厂商的素材备案 [#1255](https://github.com/HUAHUAI23/hua/issues/1255) | 3 | MRV-3 |
+| UPA-1 | 内置厂商改走公开插件接口 [#1256](https://github.com/HUAHUAI23/hua/issues/1256) | 6 | CONN-PATH |
+| UPA-2 | 插件可适配中转渠道、其他认证方式与配置项 [#1257](https://github.com/HUAHUAI23/hua/issues/1257) | 5 | UPA-1、MRV-3 |
+| MRV-5 | 用插件适配其他厂商的素材备案 [#1255](https://github.com/HUAHUAI23/hua/issues/1255) | 3 | UPA-2 |
 | IMG-1 | 图片裁切 [#1162](https://github.com/HUAHUAI23/hua/issues/1162) | 3 | REL-2、UF-2 |
 | IMG-2 | 图片标注 [#1180](https://github.com/HUAHUAI23/hua/issues/1180) | 3.5 | IMG-1 |
 | IMG-3 | 多图拼图 [#1181](https://github.com/HUAHUAI23/hua/issues/1181) | 2.5 | IMG-1 |
