@@ -356,8 +356,8 @@ function declarationPaste(ctx: RenderContext, rel: string, symbol: string): { do
 }
 
 function sourceLink(source: string): string {
-  const [file, line] = source.split(':')
-  return `[Source](../../${file}${line === undefined ? '' : `#L${line}`})`
+  const [file] = source.split(':')
+  return `[Source](../../${file})`
 }
 
 function unlink(text: string): string {

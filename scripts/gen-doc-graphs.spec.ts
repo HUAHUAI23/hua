@@ -11,7 +11,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import ts from 'typescript'
 import { afterAll, describe, expect, it } from 'vitest'
-import { collectPackageSources, EventRelationCollector, withMemoizedFileSystemProbes } from './gen-doc-graphs.ts'
+import { collectPackageSources, EventRelationCollector, sourceLink, withMemoizedFileSystemProbes } from './gen-doc-graphs.ts'
 import { TypeScriptProject } from './ts-project.ts'
 
 const FIXTURE: Record<string, string> = {
@@ -112,6 +112,14 @@ function dispatchersOf(pkgs: readonly string[], event: string): string[] {
   const relations = new EventRelationCollector(project, subset).collect()
   return [...(relations.get(event)?.dispatchers.keys() ?? [])]
 }
+
+describe('event declaration links', () => {
+  it('stay the same when blank lines shift the declaration', () => {
+    expect(sourceLink('packages/a/src/index.ts:13')).toBe(sourceLink('packages/a/src/index.ts:12'))
+    expect(sourceLink('packages/a/src/index.ts:12'))
+      .toBe('[`packages/a/src/index.ts`](../packages/a/src/index.ts)')
+  })
+})
 
 describe('event relation call-site indexing', () => {
   it('recovers a proven-local helper through the single-file fast path', () => {

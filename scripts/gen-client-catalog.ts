@@ -576,7 +576,8 @@ export function renderClientCatalog(entries: readonly SlotEntry[]): string {
     lines.push(`    occupants: ${list(entry.occupants, '    ')},`)
     lines.push(`    replaceRisk: ${quote(entry.replaceRisk)},`)
     lines.push(`    example: ${quote(entry.example)},`)
-    lines.push(`    source: ${quote(entry.source)},`)
+    // Diagnostics keep the line; the committed file does not, so edits above a declaration leave it unchanged.
+    lines.push(`    source: ${quote(entry.source.replace(/:\d+$/, ''))},`)
     lines.push('  },')
   }
   lines.push(']', '/* jscpd:ignore-end */', '')

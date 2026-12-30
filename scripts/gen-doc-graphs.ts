@@ -1199,8 +1199,15 @@ function repoLink(path: string, label: string, up = '..'): string {
   return `[${label}](${up}/${path})`
 }
 
-function sourceLink(source: string, up = '..'): string {
-  return repoLink(source.split(':')[0] ?? source, `\`${source}\``, up)
+/**
+ * Link a `file:line` source pointer by file only, so edits above a declaration leave the output unchanged.
+ * @param source - `file:line` pointer from the catalog projection.
+ * @param up - relative path from the generated document to the repository root.
+ * @returns a Markdown link labeled with the file path.
+ */
+export function sourceLink(source: string, up = '..'): string {
+  const file = source.split(':')[0] ?? source
+  return repoLink(file, `\`${file}\``, up)
 }
 
 function pkgLink(pkg: Pkg | undefined, fallback: string, up = '..'): string {
