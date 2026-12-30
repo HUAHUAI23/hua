@@ -44,7 +44,7 @@ import {
   accessEn, accessJa, accessEs, accessFr, accessDe, accessRu, accessPt, accessZh, en, ja, es, fr, de, ru, pt, PERMISSION_ACCESS_NS, zh,
 } from './locales.ts'
 import {
-  AUTO_REVIEW_PRESET, displayPermissionPreset, FULL_ACCESS_PRESET,
+  AUTO_REVIEW_PRESET, sessionPresetCopy, FULL_ACCESS_PRESET,
 } from './presentation.ts'
 import { PermissionPresetSettingsController } from './settings-store.ts'
 
@@ -86,17 +86,13 @@ function optionsOf(
   catalog: PermissionCatalog,
   currentValue: string,
   t: TranslateNS<typeof PERMISSION_ACCESS_NS>,
+  group: PermissionMenuGroup | undefined,
 ): SelectOption[] {
   return catalog.options
     .map(option => ({
       id: option.value,
-      label: option.value === AUTO_REVIEW_PRESET
-        ? t('auto.label')
-        : displayPermissionPreset(option.value, option.name, t),
+      ...sessionPresetCopy(option, t, group?.workspaceWrite),
       ...(option.value === AUTO_REVIEW_PRESET ? { badge: t('auto.badge') } : {}),
-      ...(option.value === AUTO_REVIEW_PRESET
-        ? { detail: t('auto.description') }
-        : option.description !== undefined ? { detail: option.description } : {}),
       ...(option.value === currentValue ? { active: true } : {}),
       ...(option.value === FULL_ACCESS_PRESET || option.value === AUTO_REVIEW_PRESET
         ? {
@@ -202,7 +198,7 @@ export function apply(ctx: ClientContext): void {
       options: async (session) => {
         const selection = selectionOf(sessionFor(session))
         if (selection === undefined) throw new Error('permission presets are not available on this host')
-        return optionsOf(await catalog.load(), selection.currentValue, t)
+        return optionsOf(await catalog.load(), selection.currentValue, t, ctx.get('permissionMenuGroup')?.(session.sessionId))
       },
       onSelect: (option, session) => submit(session.sessionId, option.id).then(() => undefined),
     },

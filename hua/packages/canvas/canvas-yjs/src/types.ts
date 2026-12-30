@@ -1,5 +1,5 @@
 /** Client-safe request and result values for the Canvas Remote namespace. */
-import type { CanvasIncomingEdge, CanvasMeta, CanvasOrigin } from '@hua/canvas/types'
+import type { CanvasDraft, CanvasIncomingEdge, CanvasMeta, CanvasOrigin } from '@hua/canvas/types'
 import type { CanvasNode, LocalUploadMedia } from '@hua/contracts'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { CanvasId, MediaObjectId, ProjectId } from '@hua/ids'
@@ -37,7 +37,7 @@ export interface CanvasListValue {
   /** Desktop profile used to identify generated workspace files. */
   readonly desktopProfileDir?: string
   readonly views: readonly CanvasView[]
-  readonly items: readonly CanvasMeta[]
+  readonly items: readonly (CanvasMeta & { readonly draft?: CanvasDraft })[]
 }
 
 /** Window layout saved separately from canvas content and undo history. */

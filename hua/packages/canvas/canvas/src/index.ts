@@ -19,6 +19,8 @@ import type {
   NodeInit,
   NodePatch,
   PlanGraph,
+  ScriptId,
+  DocumentIdSchema,
 } from '@hua/contracts'
 
 export type { InsertPlanResult } from '@hua/contracts'
@@ -181,10 +183,18 @@ export interface CanvasWorkspace {
   readonly keepHere?: boolean
 }
 
+/** 拆分时由 Host 核对的作品定稿。 */
+export interface CanvasDraft {
+  readonly scriptId: ScriptId
+  readonly documentId: ReturnType<typeof DocumentIdSchema.parse>
+  readonly version: number
+}
+
 /** 一次拆分只接收 Host 从原文截取的片段。再次提交须带用户选定的批次。 */
 export interface CanvasSplit {
   readonly projectId: ProjectId
   readonly sourceKey: string
+  readonly draft?: CanvasDraft
   readonly digest: string
   readonly parts: readonly { title: string; text: string }[]
   readonly decision?: { batchId: string; action: 'update' | 'copy' }

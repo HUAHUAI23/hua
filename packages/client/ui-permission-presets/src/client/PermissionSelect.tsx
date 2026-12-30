@@ -11,7 +11,6 @@ import type { MenuEntry } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type {
   HostObservable, InjectFace, PropsLocale, PropsRuntime,
 } from '@deepseek-ai/dsh-client-ui-slots/client'
-import type { PresetOption } from '@deepseek-ai/dsh-permission-presets/client'
 // Type-only: pulls the conversation-owned permission slot declaration and
 // the standard session projection hook into this package's Client face.
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
@@ -19,7 +18,7 @@ import type { PermissionCatalogState } from './catalog.ts'
 import { PERMISSION_ACCESS_NS } from './locales.ts'
 import {
   AUTO_REVIEW_PRESET as AUTO_REVIEW,
-  displayPermissionPreset,
+  sessionPresetCopy, type WritePresetCopy,
   FULL_ACCESS_PRESET as FULL_ACCESS,
 } from './presentation.ts'
 import css from './PermissionSelect.module.css'
@@ -39,29 +38,14 @@ function permissionGlyph(value: string, surface: 'menu' | 'trigger'): ReactNode 
   return permissionGlyphs.get(value)?.[surface]
 }
 
-function permissionLabel(
-  value: string,
-  name: string,
-  t: PermissionSelectProps['t'],
-): string {
-  if (value === AUTO_REVIEW) return t('auto.label')
-  return displayPermissionPreset(value, name, key => t(key))
-}
-
 function optionBadge(value: string, t: PermissionSelectProps['t']): string | undefined {
   return value === AUTO_REVIEW ? t('auto.badge') : undefined
 }
 
-/** Resolve locale-owned copy for the shipped Auto option; preserve host copy for other presets. */
-function optionDescription(
-  option: PresetOption,
-  t: PermissionSelectProps['t'],
-): string | undefined {
-  return option.value === AUTO_REVIEW ? t('auto.description') : option.description
-}
-
 /* Additional permissions use their own writer, independent of the sandbox preset command. */
 export interface PermissionMenuGroup {
+  /** Optional wording for the session's built-in write preset. */
+  readonly workspaceWrite?: WritePresetCopy
   readonly options: readonly { id: string; label: string }[]
   readonly failure: string
   read(): Promise<string>
@@ -157,14 +141,12 @@ export function PermissionSelect({
   const currentValue = pick !== null && catalog.options.some(option => option.value === pick)
     ? pick : selection.currentValue
   const current = catalog.options.find(option => option.value === currentValue)
-  const currentLabel = current === undefined
-    ? permissionLabel(currentValue, currentValue, t)
-    : permissionLabel(current.value, current.name, t)
+  const currentCopy = sessionPresetCopy(current ?? { value: currentValue, name: currentValue }, t, group?.workspaceWrite)
   const busy = pick !== null || confirmation !== null
 
   const items: MenuEntry[] = catalog.options.map((option) => {
     const icon = permissionGlyph(option.value, 'menu')
-    const label = permissionLabel(option.value, option.name, t)
+    const { label } = sessionPresetCopy(option, t, group?.workspaceWrite)
     const badge = optionBadge(option.value, t)
     return {
       id: option.value,
@@ -212,15 +194,15 @@ export function PermissionSelect({
           <button
             type="button"
             className={css.trigger}
-            aria-label={t('mode', { name: currentLabel })}
-            title={current === undefined ? undefined : optionDescription(current, t)}
+            aria-label={t('mode', { name: currentCopy.label })}
+            title={current === undefined ? undefined : currentCopy.detail}
             disabled={locked || busy}
             onClick={() => { setOpen(!open) }}
           >
             {permissionGlyph(currentValue, 'trigger') !== undefined && (
               <span className={css.triggerIcon} aria-hidden>{permissionGlyph(currentValue, 'trigger')}</span>
             )}
-            <span className={css.triggerLabel}>{currentLabel}</span>
+            <span className={css.triggerLabel}>{currentCopy.label}</span>
             <span className={clsx(css.chevron, open && css.chevronOpen)} aria-hidden>
               <IconChevronDownOutlineRegular />
             </span>

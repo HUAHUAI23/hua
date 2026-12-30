@@ -100,7 +100,7 @@ export function splitTool(ctx: Context) {
       const { session } = requireAgent(exec.agent)
       const projectId = productionProject(ctx, session)
       if (!projectId || !ctx.canvas.splitText) invalid('请在已登记工作区的对话中拆分。')
-      const { text, sourceKey, ...receipt } = await readSource(ctx, exec, projectId, args.source)
+      const { text, sourceKey, draft, ...receipt } = await readSource(ctx, exec, projectId, args.source)
       exec.signal.throwIfAborted()
       if (args.digest !== undefined && args.digest !== receipt.digest) invalid('原文已变化，请重新读取后定位。')
       if (!args.parts) {
@@ -113,7 +113,7 @@ export function splitTool(ctx: Context) {
       if (args.offset !== undefined) invalid('提交分段时请省略预览起点。')
       const { parts, gaps } = sliceParts(text, args.parts)
       try {
-        const batch = ctx.canvas.splitText({ projectId, sourceKey, digest: receipt.digest, parts,
+        const batch = ctx.canvas.splitText({ projectId, sourceKey, digest: receipt.digest, parts, ...(draft && { draft }),
           ...(args.decision && { decision: args.decision }) }, { author: 'agent', sessionId: session.id, callId: exec.rootCallId })
         return { ...receipt, ...batch, gaps }
       } catch (error) {

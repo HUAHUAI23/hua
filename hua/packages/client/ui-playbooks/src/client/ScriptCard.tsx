@@ -12,7 +12,6 @@ import type { PlaybooksActions } from './queries.ts'
 export interface ScriptCardProps {
   readonly actions: PlaybooksActions
   readonly script: ScriptSummary
-  readonly workspaceTitle?: string | undefined
   readonly onOpen: (script: ScriptSummary) => void
   readonly t: TranslateFn
 }
@@ -21,14 +20,13 @@ export interface ScriptCardProps {
  * @param props - Summary and open callback.
  * @returns One card of the script grid.
  */
-export function ScriptCard({ actions, script, onOpen, t, workspaceTitle }: ScriptCardProps) {
+export function ScriptCard({ actions, script, onOpen, t }: ScriptCardProps) {
   const open = useCallback(() => { onOpen(script) }, [onOpen, script])
   return <ProjectCard name={script.title} title={[script.title, script.excerpt].filter(Boolean).join(' · ')}
     aria-label={formatMessage(t('openScriptLabel'), { title: script.title })}
     data-testid={`playbook-script-card-${script.id}`} onClick={open}
     cover={<PlaybookBookCover completedStages={computeBookCompletedStages(script.progress)} t={t} />}
     meta={<>
-      {workspaceTitle && <><span title={workspaceTitle}>{workspaceTitle}</span> · </>}
       {script.episodeCount !== null && <>{formatMessage(t('episodeTotal'), { count: script.episodeCount })} · </>}
       <ProjectTime updatedAt={script.updatedAt} t={t} />
     </>}

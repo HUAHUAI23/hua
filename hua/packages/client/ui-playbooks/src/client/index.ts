@@ -9,6 +9,7 @@ import type {} from '@hua/documents/remote'
 import type {} from '@hua/story-assets/remote'
 import type {} from '@hua/ui-documents/client'
 import type {} from '@hua/ui-layout/client'
+import type {} from '@deepseek-ai/dsh-client-ui-workspace/client'
 import type {} from '@hua/ui-layout-host/remote'
 import type { EnsureCanvasMainSessionRequest } from '@hua/ui-layout-host/types'
 import writingRemote from '@hua/ui-playbooks/remote'
@@ -188,7 +189,7 @@ const DOCUMENTS_PANEL_ID = 'hua-documents' as MainPanelId
 const NS = 'huaPlaybooks'
 
 /** Required Client services; canvas, layout, documents and chains remotes are mounted by their owning plugins. */
-export const inject = ['slots', 'locale', 'remote', 'layout', 'sessions', 'remote.canvas', 'remote.canvasLayout', 'remote.documents']
+export const inject = ['slots', 'locale', 'remote', 'layout', 'sessions', 'uiWorkspace', 'remote.canvas', 'remote.canvasLayout', 'remote.documents']
 
 function isClientSessions(value: object): value is ISessions {
   return 'retain' in value && typeof (value as { readonly retain?: unknown }).retain === 'function'
@@ -272,6 +273,7 @@ function registerPlaybooks(ctx: Context): void {
 
   ctx.on('hua/canvas/changed', id => {
     refreshQueries(playbooksKeys.clips(id))
+    refreshQueries(playbooksKeys.canvases())
   })
 
 
@@ -296,7 +298,14 @@ function registerPlaybooks(ctx: Context): void {
       validate: input => ctx.remote.compose.validate(input).then(unwrap),
       create: (input, key) => ctx.remote.compose.create(input, key).then(unwrap),
     },
-    listCanvases: async () => (await ctx.remote.canvas.list(undefined).then(unwrap)).items,
+    async listCanvases() {
+      const { items, workspaces } = unwrap(await ctx.remote.canvas.list(undefined))
+      const titles = new Map(workspaces?.map(item => [item.projectId, item.title]))
+      return items.map(item => {
+        const workspaceTitle = item.projectId && titles.get(item.projectId)
+        return workspaceTitle ? { ...item, workspaceTitle } : item
+      })
+    },
     listScripts: (scope, page) => ctx.remote.playbooks.list(scope, page).then(unwrap),
     readScript: (id, focus) => ctx.remote.playbooks.read(id, focus).then(unwrap),
     createScript: (scope, input) => ctx.remote.playbooks.create(scope, input).then(unwrap),
@@ -349,6 +358,20 @@ function registerPlaybooks(ctx: Context): void {
     reconcile: id => ctx.remote.playbooks.reconcile(id).then(unwrap),
     decide: (edit, id, action) => ctx.remote.playbooks.decide(edit, id, action).then(unwrap),
     exportWork: (id, options) => ctx.remote.playbooks.exportWork(id, options).then(unwrap),
+    async startProduction(workspaceId, title, message, summary, signal) {
+      const sessions = ctx.get('sessions')
+      const conversation = ctx.get('conversation')
+      if (!conversation || !sessions || !isClientSessions(sessions)) throw new Error('HUA_PLY_STORAGE_FAILED')
+      const sessionId = await sessions.create({ workspaceId })
+      signal.throwIfAborted()
+      await sessions.using(sessionId, { source: 'huaPlaybooks', signal }, async ({ binding }) => {
+        signal.throwIfAborted()
+        unwrap(await binding.session.rename(title))
+        signal.throwIfAborted()
+        if (!conversation.input.for(binding.ctx).insertQuote(message, summary)) throw new Error('HUA_PLY_STORAGE_FAILED')
+        ctx.uiWorkspace.openSession(sessionId)
+      })
+    },
     handoff: (id, episode) => ctx.remote.playbooks.handoff(id, episode).then(unwrap),
     watchChain: (session, id, signal) => ctx.remote.chains.watch(session, id, signal),
     previewReopen: target => ctx.remote.playbooks.previewReopen(target).then(unwrap),
@@ -384,8 +407,9 @@ function registerPlaybooks(ctx: Context): void {
         facets: { conversation: true },
       })
     },
-    openCanvas: () => {
-      ctx.layout.selectPanel(CANVAS_PANEL_ID)
+    openCanvas: canvasId => {
+      if (canvasId) ctx.emit('hua/canvas/navigate', { canvasId })
+      else ctx.layout.selectPanel(CANVAS_PANEL_ID)
     },
     openDocuments: (scope, documentId) => {
       if (scope) ctx.emit('hua/documents/navigate', documentId ? { scope, documentId } : { scope })
@@ -420,7 +444,14 @@ function registerPlaybooks(ctx: Context): void {
     children: { 'hua.playbooks.conversation': { kind: 'single', scope: 'session-maybe' } },
     locale: NS,
     inject: () => ({ actions, queryClient, place, dock, documentCopy: ctx.locale.bind('huaDocuments') }),
-  }, PlaybooksWorkspace))
+  }, function WritingPanel({ useWorkspaces, useSessions, renderFactorySlot, ...props }) {
+    const items = useWorkspaces(state => state.items)
+    const current = useSessions(state => Object.values(state.byId).find(item => (item.retainedBy.mainView ?? 0) > 0)?.id)
+    const selected = current && items.find(item => item.sessionIds.includes(current))
+    return createElement(PlaybooksWorkspace, {
+      ...props, destinations: { items, renderFactorySlot, ...(selected && { current: selected.workspaceId }) },
+    })
+  }))
 
   ctx.slots.inject('hua.playbooks.conversation', () => ctx.slots.register({
     name: 'hua.playbooks.conversation',

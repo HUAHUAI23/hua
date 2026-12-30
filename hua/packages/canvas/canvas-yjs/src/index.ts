@@ -8,7 +8,7 @@ import type {} from '@deepseek-ai/dsh-api-workspace-controller'
 import type { Workspace } from '@deepseek-ai/dsh-workspace'
 import type {} from '@deepseek-ai/dsh-session-persistence'
 import { SplitFiles } from './split-storage.ts'
-import { split, undoSplit } from './splits.ts'
+import { split, splitDrafts, undoSplit } from './splits.ts'
 import type { CanvasSplit, CanvasSplitResult } from '@hua/canvas'
 import { syncWorkspaces } from './workspaces.ts'
 import { CANVAS_MIGRATIONS } from './migrations.ts'
@@ -492,7 +492,11 @@ export class CanvasRemoteController extends TypertRemoteService {
   async list(sessionId?: SessionId): Promise<CanvasListValue> {
     const workspaces = this.ctx.canvas.workspaces?.() ?? []
     const currentProjectId = await this.currentProject(sessionId, workspaces)
-    const items = this.ctx.canvas.list()
+    const drafts = this.ctx.huaDb.read(splitDrafts)
+    const items = this.ctx.canvas.list().map(item => {
+      const draft = drafts.get(item.id)
+      return draft ? { ...item, draft } : item
+    })
     const rows = this.ctx.huaDb.read(db => db.all('SELECT canvas_id, width, mode FROM canvas_view_state'))
     const byId = new Map(rows.map(row => [row.canvas_id, row]))
     const views: CanvasView[] = []

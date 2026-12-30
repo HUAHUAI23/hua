@@ -262,6 +262,7 @@ export function createFakeWorkbench(canvases: readonly PlaybookCanvasSummary[]) 
     reconcile: async id => playbooks.reconcile(id),
     decide: async (edit, id, action) => playbooks.decide(edit, id, action),
     exportWork: async (id, options) => playbooks.exportWork(id, options),
+    startProduction: async () => {},
     handoff: async (id, episode) => playbooks.handoff(id, episode),
     watchChain: async function* (_, id, signal) {
       for (;;) {
