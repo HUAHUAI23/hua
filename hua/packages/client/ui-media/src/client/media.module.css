@@ -145,10 +145,7 @@
   grid-template: minmax(0, 1fr) / minmax(0, 1fr);
   place-items: center;
   min-height: 0;
-  border-radius: var(--dsw-radius-lg);
   overflow: hidden;
-  background: var(--dsw-alias-bg-base);
-  border: 0.5px solid var(--dsw-alias-border-l3);
 }
 
 .video {
@@ -304,8 +301,9 @@
   }
 }
 
+img.thumbnailImage { display: block; }
+
 .thumbnailImage {
-  display: block;
   width: 100%;
   height: 100%;
   object-fit: cover;

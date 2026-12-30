@@ -14,7 +14,9 @@ Web 插件在 `tool.call.toolview` 注册 `canvas_add_nodes`、`canvas_update_no
 
 `failed` 态提供稳定 i18n 错误摘要与重试入口；`unknown` 态需用户核实任务记录并勾选确认后才允许重试；事件流或缩略图暂不可用时保留当前状态，提供重试入口。视频封面自动重试，失败后使用原件首帧，播放不受封面加载影响。媒体编号不出现在卡片文案中。
 
-成片卡按提交、查询、取消分别读取 `hua.compose.final-cut.v1`、`hua.compose.status.v1`、`hua.compose.cancel.v1`，展示记录时的阶段进度、时长、结果媒体 ID 或错误位置。提交卡还显示镜头数和输出规格。展开任务详情可查看任务 ID 与提交时的 Job ID。渲染和冷恢复不访问任务、模型或媒体服务。
+审批卡的视频缩略图自动重试，失败后显示原件首帧。
+
+成片卡按提交、查询、取消分别读取 `hua.compose.final-cut.v1`、`hua.compose.status.v1`、`hua.compose.cancel.v1`，展示记录时的阶段进度、时长或错误位置。提交卡还显示镜头数和输出规格。卡片不显示媒体、任务和 Job 的内部编号。渲染和冷恢复不访问任务、模型或媒体服务。
 
 流程运行进度卡（`hua.flow.run.v1`，对应 `flow_run`）通过 `CardTasksRemote` 的 `getFlowRun` / `watchFlowRun` / `cancelFlowRun` 读取并订阅持久流程运行快照。同一 `runId` 仅渲染一张卡，按时间戳与状态单调推进合并乱序和重复事件；展示完成/失败/跳过计数、各节点状态与错误摘要，提供定位到画布节点（或流程组）与运行中取消入口。
 

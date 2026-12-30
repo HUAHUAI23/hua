@@ -1682,7 +1682,7 @@ button.nodeRefChip { cursor: pointer; }
   border-radius: var(--dsw-radius-md);
   background: var(--node-fill);
 }
-.outputStrip img { width: 100%; height: 100%; object-fit: cover; }
+.outputStrip img, .outputStrip [data-video-poster] { width: 100%; height: 100%; object-fit: cover; }
 @media (hover: hover) {
   .outputStrip button:hover { border-color: var(--node-hover); }
 }
@@ -2005,7 +2005,7 @@ textarea.editorText {
 .slotList[data-compact=true] .addSlot, .frameSlot .addSlot { aspect-ratio: auto; height: 40px; gap: 0; }
 .slotList[data-compact=true] .addSlot svg, .frameSlot .addSlot svg { width: 14px; height: 14px; }
 .slotItem[draggable=true] { cursor: grab; }
-.slotItem img { position: absolute; inset: 0; object-fit: cover; width: 100%; height: 100%; border-radius: inherit; }
+.slotItem > img, .slotItem > [data-video-poster] { position: absolute; inset: 0; object-fit: cover; width: 100%; height: 100%; border-radius: inherit; }
 .slotItem span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .slotItem b { position: absolute; top: 4px; left: 4px; height: 14px; min-width: 14px; opacity: .8; }
 .composer .slotItem button {
@@ -2032,7 +2032,8 @@ textarea.editorText {
 .assetPicker header { display: flex; align-items: center; justify-content: space-between; margin: 0 -20px 16px; padding: 12px 20px; border-bottom: 0.5px solid var(--node-border); font-size: 16px; font-weight: 600; }
 .assetPicker > div { display: grid; grid-template-columns: repeat(auto-fill, minmax(100px, 1fr)); }
 .assetPicker > div button { overflow: hidden; text-overflow: ellipsis; }
-.assetPicker img { display: block; width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: var(--dsw-radius-md); }
+.assetPicker img { display: block; }
+.assetPicker button > img, .assetPicker [data-video-poster] { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: var(--dsw-radius-md); }
 .composeToolbar {
   position: sticky;
   bottom: 0;

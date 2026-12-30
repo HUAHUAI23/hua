@@ -181,7 +181,7 @@ export class ComposeController extends TypertRemoteService {
   /**
    * @param target - 已成功的合成任务。
    * @param signal - 断开时取消未完成的复制。
-   * @returns 用户确认后的保存结果。
+   * @returns 用户取消，或实际保存的文件名，不含目录。
    */
   @Remote
   async save(target: ComposeTarget, signal: AbortSignal): Promise<ComposeSaveResult> {

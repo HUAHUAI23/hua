@@ -106,7 +106,7 @@ fireEvent.click(screen.getByRole('menuitem', { name: '剧本' }))
 
 `ProjectGrid` 只在有可见项目时显示最近更新的数量，不计新建和示例。可选提示显示在卡片下方。列表里的 `ProjectCard` 使用 16:10 封面、单行标题和一行辅助信息。`ProjectTime` 按本地日历显示更新时间。`ProjectMenu` 在悬停、键盘聚焦和触屏下提供更多操作。
 
-`useVideoPoster` 在首次失败后的 1、3、10 秒间隔重试同一地址。画布和对话各自展示加载状态，重试用尽后使用原件首帧。
+`useVideoPoster` 在首次失败后的 1、3、10 秒间隔重试同一地址。小尺寸预览用 `VideoPoster` 展示加载状态，重试用尽后使用原件首帧。尾帧和混合媒体的缩略图回退到来源或版本文字。
 
 ## 知识库封面
 

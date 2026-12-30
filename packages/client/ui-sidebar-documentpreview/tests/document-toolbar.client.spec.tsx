@@ -298,7 +298,11 @@ describe('document toolbar', () => {
         ...base,
         useTabInfo: () => ({ ...info, tab: { ...info.tab, contentId: address, navigation: { ...info.tab.navigation, address } } }),
       }
+      h.setVersion(undefined)
       const view = render(<TextPreview {...props} />)
+      expect(view.container.querySelector('[data-textpreview-state="loading"]')).not.toBeNull()
+      h.setVersion('v1')
+      view.rerender(<TextPreview {...props} />)
       await settle()
       const kind = ['mp4', 'WEBM', 'mov', 'm4v'].includes(suffix) ? 'video' : 'audio'
       const player = view.container.querySelector<HTMLMediaElement>(kind + '[controls]')!

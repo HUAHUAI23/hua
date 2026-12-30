@@ -1,5 +1,5 @@
 /** Media attachments for a single generation draft. Graph connections retain their Host-owned edge. */
-import { CloseButton, useVideoPoster } from '@hua/ui-kit/client'
+import { CloseButton, VideoPoster } from '@hua/ui-kit/client'
 import { useCallback, useEffect, useRef, useState, type HTMLAttributes, type ReactNode } from 'react'
 import { IconCloseOutlineRegular, IconFolderOpenOutlineRegular, IconPlusOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { imageAnnotation, uploadInput, LocalUploadMediaSchema, type CanvasNode, type MediaSlotItem, type MediaSlotName } from '@hua/contracts'
@@ -11,12 +11,6 @@ import { resolveContinuationPreview, videoSourceName } from './continuation.ts'
 import type { CanvasComposerProps, MediaChoice } from './node-registry.ts'
 import { resolveEffectiveMediaId } from './version-gallery-model.ts'
 import css from './surface.module.css'
-
-function TailFrame({ src, alt, name }: { src: string; alt: string; name: string }) {
-  const frame = useVideoPoster(src)
-  return frame.status === 'fallback' ? <span>{name}</span>
-    : <img key={frame.key} src={src} draggable={false} alt={alt} onLoad={frame.onLoad} onError={frame.onError} />
-}
 
 type MediaData = Extract<CanvasNode['data'], { nodeType: 'image_generation' | 'video_generation' }>
 
@@ -243,6 +237,12 @@ export function useMediaSlots(
     </>
   }
 
+  function thumbnail(id: MediaObjectId, kind: SlotMediaKind, alt = '') {
+    if (kind === 'audio') return null
+    if (kind === 'video') return <VideoPoster src={urlFor(id, 'poster')} original={urlFor(id)} alt={alt} />
+    return <img src={urlFor(id, 'thumb')} draggable={false} alt={alt} />
+  }
+
   function renderItems(slot: MediaSlotName): ReactNode {
     const items = orderedSlotItems(slots[slot])
     const kind = kindOf(slot)
@@ -277,7 +277,7 @@ export function useMediaSlots(
             next.splice(index, 0, ...next.splice(from, 1))
             save(slot, next)
           }}>
-          {id && kind !== 'audio' ? <img src={urlFor(id, kind === 'video' ? 'poster' : 'thumb')} draggable={false} alt={label} />
+          {id && kind !== 'audio' ? thumbnail(id, kind, label)
             : <span>{upstream?.data.title ?? label}</span>}
           {items.length > 1 && <b>{index + 1}</b>}
           <button type="button" aria-label={t('remove')} title={t('remove')} disabled={!removable}
@@ -321,7 +321,7 @@ export function useMediaSlots(
       role="group" aria-label={label}>
       <div className={css.slotEntry}>
         <div className={css.slotItem} title={label}>
-          {preview.mediaId ? <TailFrame src={urlFor(preview.mediaId, 'tail_frame')} name={name} alt={t('continuationTailFrame')} />
+          {preview.mediaId ? <VideoPoster src={urlFor(preview.mediaId, 'tail_frame')} alt={t('continuationTailFrame')} fallback={name} />
             : <span>{name}</span>}
           <button type="button" aria-label={t('remove')} title={t('remove')} disabled={disabled || !disconnect}
             onClick={() => { void disconnect?.(preview.edgeId) }}><IconCloseOutlineRegular size={12} /></button>
@@ -386,7 +386,7 @@ export function useMediaSlots(
         add(picking, choice.id)
         dialog.current?.close()
       }}>
-        {picking && kindOf(picking) !== 'audio' && <img src={urlFor(choice.id, kindOf(picking) === 'video' ? 'poster' : 'thumb')} alt="" />}
+        {picking && thumbnail(choice.id, kindOf(picking))}
         {choice.title}
       </button>)}</div>
     </dialog>

@@ -1,5 +1,5 @@
 /** Screen-sized node actions adapted from mina's media and structural toolbars. */
-import { createContext, useCallback, useContext, useLayoutEffect, useRef, type ReactNode } from 'react'
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { NodeToolbar, Position, useViewport } from '@xyflow/react'
 import {
@@ -7,7 +7,7 @@ import {
   IconFullscreenOutlineRegular, IconPlayOutlineRegular, IconRefreshOutlineRegular,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { CanvasNode } from '@hua/contracts'
-import { mediaFileName } from '@hua/media-store/library-types'
+import { extensions, mediaFileName } from '@hua/media-store/library-types'
 import type { NodeId } from '@hua/ids'
 import type { CanvasGroupKind } from '../types.ts'
 import type { CanvasNodeUiProps, CanvasTranslate } from './node-registry.ts'
@@ -34,6 +34,33 @@ function Action({ label, disabled, click, children, showLabel }: {
     <button type="button" aria-label={label} disabled={disabled} data-labeled={showLabel}
       onPointerDown={event => { event.stopPropagation() }}
       onClick={event => { event.stopPropagation(); click() }}>{children}{showLabel && <span>{label}</span>}</button>
+  </Tooltip>
+}
+
+function Download({ url, title, t }: { url: string; title: string; t: CanvasTranslate }) {
+  const [mime, setMime] = useState<string | null>()
+  const [attempt, setAttempt] = useState(0)
+  useEffect(() => {
+    const controller = new AbortController()
+    const { signal } = controller
+    void fetch(url, { method: 'HEAD', signal }).then(response => {
+      const type = response.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase()
+      if (!signal.aborted) setMime(response.ok && type && Object.hasOwn(extensions, type) ? type : null)
+    }, () => { if (!signal.aborted) setMime(null) })
+    return () => { controller.abort() }
+  }, [url, attempt])
+
+  const retry = useCallback(() => { setMime(undefined); setAttempt(value => value + 1) }, [])
+  const icon = <Glyph path="M12 3v12m-5-5 5 5 5-5M5 21h14" />
+  if (!mime) return <Action label={t(mime === null ? 'retryDownload' : 'downloadMedia')} disabled={mime === undefined}
+    click={retry}>
+    {mime === null ? <IconRefreshOutlineRegular size={15} /> : icon}
+  </Action>
+  return <Tooltip label={t('downloadMedia')} side="top" portal>
+    <a aria-label={t('downloadMedia')} href={url} download={mediaFileName(title, mime)}
+      onPointerDown={event => { event.stopPropagation() }} onClick={event => { event.stopPropagation() }}>
+      {icon}
+    </a>
   </Tooltip>
 }
 
@@ -200,12 +227,7 @@ export function CanvasNodeToolbar({ node, t, urlFor, disabled, runSlot, detach, 
         <Action label={t(saved ? 'savedAsset' : 'saveAsset')} disabled={!canSave || saved || disabled} click={save}>
           <AssetIcon saved={saved} />
         </Action>
-        {media.mediaId && <Tooltip label={t('downloadMedia')} side="top" portal>
-          <a aria-label={t('downloadMedia')} href={urlFor(media.mediaId, 'original')} download={mediaFileName(data.title, upload ? data.media?.mimeType : undefined)}
-            onPointerDown={event => { event.stopPropagation() }} onClick={event => { event.stopPropagation() }}>
-            <Glyph path="M12 3v12m-5-5 5 5 5-5M5 21h14" />
-          </a>
-        </Tooltip>}
+        {media.mediaId && <Download key={media.mediaId} url={urlFor(media.mediaId, 'original')} title={data.title} t={t} />}
         {upload && <Action label={t('replaceMedia')} disabled={disabled} click={replace}><IconRefreshOutlineRegular size={15} /></Action>}
       </>}
       {!group && node.frame.parentId && <Action label={t('detachNode')} disabled={disabled} click={detach}>

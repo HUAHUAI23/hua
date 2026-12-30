@@ -13,6 +13,7 @@ import { basename, dirname, extname, isAbsolute, join } from 'node:path'
 import { pipeline } from 'node:stream/promises'
 import { promisify } from 'node:util'
 import { ComposeError, type ComposeTaskId } from './contract.ts'
+import type { ComposeSaveResult } from './types.ts'
 import type { EditList } from './edl.ts'
 
 const run = promisify(execFile)
@@ -660,12 +661,12 @@ export async function exportComposeMaterialsWithDialog(
  * @param choose - 返回用户确认的路径，取消时返回空串。
  * @param ctx - 复制成片期间注册重启检查的 Host 上下文。
  * @param name - 对话框中建议的文件名。
- * @returns 对话框取消或独占写入成功。
+ * @returns 对话框取消或独占写入后的实际文件名，不含目录。
  */
-export async function exportMovie(source: string, bytes: number, signal: AbortSignal, choose = chooseTarget, ctx?: Context, name = '成片.mp4'): Promise<'saved' | 'cancelled'> {
+export async function exportMovie(source: string, bytes: number, signal: AbortSignal, choose = chooseTarget, ctx?: Context, name = '成片.mp4'): Promise<ComposeSaveResult> {
   try {
     const target = await choose(signal, name)
-    if (!target) return 'cancelled'
+    if (!target) return { kind: 'cancelled' }
     if (!isAbsolute(target)) throw new ComposeError('HUA_COMPOSE_EXPORT_FAILED')
     await using _transfer = ctx && beginTransfer(ctx)
     const temporary = join(dirname(target), `.hua-${randomUUID()}.tmp`)
@@ -674,12 +675,11 @@ export async function exportMovie(source: string, bytes: number, signal: AbortSi
       await pipeline(createReadStream(source), file.createWriteStream(), { signal })
       if ((await stat(temporary)).size !== bytes) throw new ComposeError('HUA_COMPOSE_EXPORT_FAILED')
       signal.throwIfAborted()
-      await publishMovie(temporary, target, signal)
+      return { kind: 'saved', fileName: await publishMovie(temporary, target, signal) }
     } finally {
       await file.close()
       await rm(temporary, { force: true })
     }
-    return 'saved'
   } catch (cause) {
     throw new ComposeError('HUA_COMPOSE_EXPORT_FAILED', { cause })
   }

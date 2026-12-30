@@ -220,8 +220,18 @@ describe('SpendApprovalCard', () => {
     expect(view.container.textContent).not.toContain('flow_run')
     const image = view.container.querySelector('img')!
     expect(image.src).toContain(`${thumbnail.mediaId}?v=poster`)
-    fireEvent.error(image)
-    expect(view.container.querySelector('img')).toBeNull()
+    vi.useFakeTimers()
+    try {
+      fireEvent.error(image)
+      expect(view.container.querySelector('img')).toBeNull()
+      act(() => { vi.advanceTimersByTime(1000) })
+      const retried = view.container.querySelector('img')!
+      expect(retried.src).toBe(image.src)
+      fireEvent.load(retried)
+      expect(view.container.querySelector('[data-video-poster="ready"]')).toBeTruthy()
+    } finally {
+      vi.useRealTimers()
+    }
     await act(async () => { fireEvent.click(view.getByText('Shot (2)')) })
     expect(locate).toHaveBeenCalledExactlyOnceWith(canvasId, second)
     expect(view.getByText(t('unavailable'))).toBeTruthy()

@@ -1,6 +1,6 @@
 /** 任务订阅与清单编辑独立，卸载时只关闭订阅。 */
 import { useEffect, useState } from 'react'
-import type { ComposeProgress, ComposeProject } from '@hua/compose/types'
+import type { ComposeProgress, ComposeProject, ComposeSaveResult } from '@hua/compose/types'
 import type { ComposeActions } from './queries.ts'
 import type { TranslateFn } from './locales.ts'
 import css from './compose.module.css'
@@ -53,16 +53,16 @@ function Preview({ task, actions, owner, jianyingConnected, allowMaterialsExport
   allowMaterialsExport: boolean
 }) {
   const [missing, setMissing] = useState(false)
-  const [saveState, setSaveState] = useState<'saving' | 'saved' | 'failed' | 'cancelled'>('cancelled')
+  const [saveState, setSaveState] = useState<ComposeSaveResult | { kind: 'saving' | 'failed' }>({ kind: 'cancelled' })
   const [materialsState, setMaterialsState] = useState<'idle' | 'saving' | 'saved' | 'failed'>('idle')
   const [connected, setConnected] = useState(jianyingConnected)
   useEffect(() => { setConnected(jianyingConnected) }, [jianyingConnected])
   async function save() {
-    setSaveState('saving')
+    setSaveState({ kind: 'saving' })
     try {
       setSaveState(await actions.save({ ...owner, taskId: task.taskId }))
     } catch {
-      setSaveState('failed')
+      setSaveState({ kind: 'failed' })
     }
   }
   async function exportMaterials() {
@@ -93,13 +93,13 @@ function Preview({ task, actions, owner, jianyingConnected, allowMaterialsExport
         {t(materialsState === 'saving' ? 'composeExportingMaterials' : 'composeExportMaterials')}
       </button>}
       {desktop
-        ? <button type="button" className={styles.secondaryButton} disabled={saveState === 'saving'}
-            onClick={() => { void save() }}>{t(saveState === 'saving' ? 'composeSaving' : 'composeSave')}</button>
+        ? <button type="button" className={styles.secondaryButton} disabled={saveState.kind === 'saving'}
+            onClick={() => { void save() }}>{t(saveState.kind === 'saving' ? 'composeSaving' : 'composeSave')}</button>
         : <a className={styles.secondaryButton} href={task.previewUrl} download={task.fileName ?? t('composePreview') + '.mp4'}>{t('composeDownload')}</a>}
       {materialsState === 'failed' && <span role="alert">{t('composeMaterialsFailed')}</span>}
       {materialsState === 'saved' && <span role="status">{t('composeMaterialsSaved')}</span>}
-      {saveState === 'failed' && <span role="alert">{t('composeSaveFailed')}</span>}
-      {saveState === 'saved' && <span role="status">{t('composeSaved')}</span>}
+      {saveState.kind === 'failed' && <span role="alert">{t('composeSaveFailed')}</span>}
+      {saveState.kind === 'saved' && <span role="status">{t('composeSaved')} {saveState.fileName}</span>}
     </div>
     {desktop && allowMaterialsExport && !connected && <p className={css.note}>{t('composeMaterialsHint')}</p>}
   </div>

@@ -288,7 +288,7 @@ export function TextPreview({
   // A known binary suffix with no matching renderer never reads: no plain-text
   // fallback, no viewer control, only the path, the unsupported line, and the
   // contributions that hand the file to the Host.
-  if (selected === undefined && (unviewable || (type && meta.status !== 'none'))) {
+  if (selected === undefined && (type ? meta.status !== 'loading' && meta.status !== 'none' : unviewable)) {
     const { name: unsupportedName } = pathPartsOf(displayPath)
     return (
       <PreviewFrame {...frame} handoff={handoff} data-textpreview-state="unsupported" data-textpreview-url={tab.contentId}>
