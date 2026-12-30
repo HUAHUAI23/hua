@@ -224,6 +224,16 @@ describe('renderFootnoteSection edge shapes', () => {
   })
 })
 
+it('exposes source offsets for settled text only when requested', () => {
+  const text = '## A &amp; B'
+  const { container, rerender } = render(<MarkdownText text={text} />)
+  expect(container.querySelector('[data-source-start]')).toBeNull()
+  rerender(<MarkdownText text={text} sourcePositions />)
+  expect(container.querySelector('[data-source-start="3"][data-source-end="12"]')?.textContent).toBe('A & B')
+  rerender(<MarkdownText text={text} sourcePositions streaming />)
+  expect(container.querySelector('[data-source-start]')).toBeNull()
+})
+
 describe('MarkdownText under StrictMode', () => {
   it('streams identically when React double-invokes render work', () => {
     const doc = 'one\n\ntwo\n\nthree\n\nfour\n\nfive'

@@ -1,4 +1,5 @@
 /** 只投影当次定位、版本与诊断。正文和候选分别由 DOC 和 CHN 分页读取。 */
+import { createHash } from 'node:crypto'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { InferArgs } from '@deepseek-ai/dsh-tools'
 import type { DocumentScope } from '@hua/documents'
@@ -6,6 +7,14 @@ import {
   BUILTIN_METHOD_ID, builtinSnapshot, previewStep, PlaybookError, type AutoWriteView, type Checkpoint, type MethodId, type ScriptId, type MethodSnapshot, type Playbooks, type RunView, type ScriptView,
 } from '@hua/playbooks'
 import { focus, integer, position, text } from './input.ts'
+
+/** 未完成稿单独保存时作品修订号不变，每页都携带同一份全文的标识。
+ * @param content - 当前运行保留的完整正文。
+ * @returns 供选段改写核对的正文标识。
+ */
+export function unfinishedVersion(content: string) {
+  return createHash('sha256').update(content, 'utf16le').digest('hex')
+}
 
 /** 助手访问内置原文时可指定与界面相同的语言。 */
 export const builtinLanguage = {
@@ -214,7 +223,8 @@ export function lookup(service: Playbooks, scope: DocumentScope, args: InferArgs
   if (view === 'unfinished') {
     const { runId, text: content } = work.unfinished ?? invalid()
     const end = offset + TEXT_PAGE
-    return { ...key, runId, text: content.slice(offset, end), ...(end < content.length && { next: { offset: end } }) }
+    const draft = { runId, expectedRevision: work.revision, textVersion: unfinishedVersion(content) }
+    return { ...key, runId, draft, text: content.slice(offset, end), ...(end < content.length && { next: { offset: end } }) }
   }
   if (view === 'candidates') return { ...key, ...page((work.candidateVersions ?? []).map(item => ({ ...item })), offset, limit) }
   if (view === 'materials') return { ...key, ...page((work.supplements ?? []).map(item => ({ ...item })), offset, limit) }

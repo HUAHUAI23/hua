@@ -82,7 +82,7 @@ export function UnfinishedManuscript({ unfinished, title, fontSize, onLeave, t, 
         <SelectionEditor identity={'unfinished:' + unfinished.runId} title={title} source={unfinished.text} free={false}
           place={place} conversation={conversation} t={t} disabled={disabled} apply={apply}>
           <div className={styles.liveText} tabIndex={-1} data-manuscript-markdown="">
-            <MarkdownText labels={labels} text={unfinished.text} />
+            <MarkdownText labels={labels} sourcePositions text={unfinished.text} />
           </div>
         </SelectionEditor>
       </div>

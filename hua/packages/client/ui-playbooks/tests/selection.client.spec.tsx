@@ -2,6 +2,7 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { EMPTY_CHAT_SNAPSHOT, type ChatSnapshot } from '@deepseek-ai/dsh-client-ui-chat/client'
+import { MarkdownText } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { createPlaceStore } from '../src/client/place.ts'
 import { SelectionEditor } from '../src/client/SelectionEditor.tsx'
 import { markdownRange, selectedPassage } from '../src/client/selection.ts'
@@ -18,17 +19,34 @@ it.each([true, false])('按文字节点定位第二个加粗段落，保留两�
   expect(markdownRange('**雾港**', free, { ...point, offset: 0 }, { ...point, offset: 2 })).toBeUndefined()
 })
 
-it('只读正文从第二个同名标题跨段落定位，保留段落间的标题符号', () => {
-  const source = '# 雾港\n\n## 雾港\n\n灯塔\n\n## 夜航\n\n靠岸。'
-  const { container } = render(<div data-manuscript-markdown=""><h1>雾港</h1><h2>雾港</h2><p>灯塔</p><h2>夜航</h2><p>靠岸。</p></div>)
+function selectMarkdown(source: string, first: string, last = first, start = 0, end?: number) {
+  const labels = { code: { copyLabel: zh.copyText, copiedLabel: zh.copiedText }, footnotes: zh.footnotes }
+  const { container } = render(<div data-manuscript-markdown=""><MarkdownText labels={labels} sourcePositions text={source} /></div>)
   const range = document.createRange()
-  range.setStart(container.querySelector('h2')!.firstChild!, 0)
-  range.setEnd(container.querySelector('p:last-child')!.firstChild!, 2)
+  range.selectNodeContents(container.querySelector(first)!)
+  if (start) range.setStart(container.querySelector(first)!.querySelector('span')!.firstChild!, start)
+  if (end !== undefined) range.setEnd(container.querySelector(last)!.querySelector('span')!.firstChild!, end)
+  else range.setEndAfter(container.querySelector(last)!)
   range.getBoundingClientRect = () => new DOMRect()
   window.getSelection()!.removeAllRanges()
   window.getSelection()!.addRange(range)
-  const selected = selectedPassage(container, source, false)!
-  expect(source.slice(selected.start, selected.end)).toBe('雾港\n\n灯塔\n\n## 夜航\n\n靠岸')
+  return selectedPassage(container, source, false)!
+}
+
+it.each(['> 林岚出场。\n> 船靠岸。', '- 林岚出场。\n  船靠岸。'])('无关续行不影响同名标题或跨段选区 %s', block => {
+  const source = `# 雾港\n\n## 雾港\n\n灯塔\n\n## 夜航\n\n靠岸。\n\n${block}`
+  expect(selectMarkdown(source, 'h2')).toMatchObject({ start: 9, end: 11 })
+  const selected = selectMarkdown(source, 'h2', 'h2:last-of-type + p', 1, 2)
+  expect(source.slice(selected.start, selected.end)).toBe('港\n\n灯塔\n\n## 夜航\n\n靠岸')
+})
+
+it('实体解码后仍修改可见标题，无法对应的局部选区和跨隐藏定义的选区只可提问', () => {
+  const source = '## A &amp; B\n\n[资料]: /doc "A & B"\n\nA & B'
+  const selected = selectMarkdown(source, 'h2')
+  expect(source.slice(0, selected.start) + '海港' + source.slice(selected.end)).toBe('## 海港\n\n[资料]: /doc "A & B"\n\nA & B')
+  expect(selectMarkdown(source, 'h2', 'h2', 2, 3)).toMatchObject({ quote: '&' })
+  expect(selectMarkdown(source, 'h2', 'p')).toHaveProperty('quote')
+  expect(selectMarkdown(source, 'p')).toMatchObject({ start: source.lastIndexOf('A & B'), end: source.length })
 })
 
 it.each([zh, en])('稿件锁定且会话未就绪时仍提供选段工具条（$selectionTitle）', locale => {

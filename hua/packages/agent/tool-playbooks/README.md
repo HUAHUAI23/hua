@@ -29,7 +29,9 @@ Host 构造工作台时，在同步的 `canAccess` 中对照 `getPlaybookToolInv
 
 方法库支持 `playbook_copy`、`playbook_rename_method`、`playbook_delete_method` 和 `playbook_activate`。重命名返回新 ID，默认选择跟随新 ID。激活时传 null 恢复内置方法。删除和 `playbook_import` 经用户确认后才写入；导入前展示名称、阶段数和模块数。`playbook_export` 按 offset 返回可拼接的 JSON，含完整方法指导，只在用户要求导出时使用。
 
-稿件工具按作品、位置与当前 `draft`（文档 ID、版本）核对作用域。`playbook_revisions` 每页 10 项，指定版本后返回该次修改的序号和前后各 120 字的摘要。`playbook_rewrite_selection` 按原文精确匹配，重复时需指定 UTF-16 起点。`playbook_undo_change` 和 `playbook_redo_change` 支持整次或按序号处理。发生重叠时先返回冲突，请作者逐处选择。展示差异并单次批准后再次核对版本，追加 DOC 稿件，不自动采纳。
+`playbook_rewrite_selection` 改未完成稿时传回 `playbook_read` 的 `unfinished` 视图返回的 `draft`，含运行 ID、作品修订号和全文标识。跨页选区须来自同一份正文。作者单次确认后，`replaceUnfinished` 在事务内复核运行和完整原文，只更新停下的正文，保留原候选，不保存 DOC、不启动写作。过期时重新读取并请作者确认。
+
+文档稿件工具按作品、位置与当前 `draft`（文档 ID、版本）核对作用域。`playbook_revisions` 每页 10 项，指定版本后返回该次修改的序号和前后各 120 字的摘要。`playbook_rewrite_selection` 按原文精确匹配，重复时需指定 UTF-16 起点。`playbook_undo_change` 和 `playbook_redo_change` 支持整次或按序号处理。发生重叠时先返回冲突，请作者逐处选择。展示差异并单次批准后再次核对版本，追加 DOC 稿件，不自动采纳。
 
 从 `playbook_read` 的 `history` 取得检查点 ID。`playbook_continue` 从该结果继续，`playbook_redo_step` 将这一步置为待写。工具展示稿件、版本和受影响的后续步骤，作者单次批准后复核预览，返回新稿件版本、检查点、修订和写作位置。两者均不启动模型。
 

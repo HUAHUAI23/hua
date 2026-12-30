@@ -12,7 +12,7 @@ import type { BasisRef, DocumentScope } from '@hua/documents'
 import { autoWriteAmount, admitMaterialAttachment, BUILTIN_METHOD_ID, MAX_EPISODES, defaultMethod, exportMethod, previewMethodImport, PlaybookError, type AutoWriteId, type AutoWriteRequest, type CheckpointId, type ReopenManuscript, type ReopenTarget, type MethodId, type PlaybookErrorCode, type RequestId, type ScriptChange, type RunId, type ScriptId, type StageId } from '@hua/playbooks'
 import { checkKeys, create, definition, basis, document, episode, focus, integer, position, publish, text } from './input.ts'
 import { autoWriting, builtinLanguage, libraryMethod, lookup, preview, read, receipt, running, scoped } from './read.ts'
-import { listRevisions, prepareRevision, reverse, revisions, rewrite } from './draft.ts'
+import { listRevisions, prepareRevision, prepareRewrite, reverse, revisions, rewrite } from './draft.ts'
 import { exportWork, planExport } from './export-work.ts'
 import { binding, withAccess, type PlaybookToolAccess } from './access.ts'
 
@@ -73,7 +73,7 @@ async function authorize(ctx: Context, exec: ToolExecution, access: PlaybookTool
   const answer = await approval.request({
     agent: exec.agent, toolName: exec.name, callId: exec.callId, signal: exec.signal,
     reason: `请确认本次工作台操作，付费授权不包含此决定。${reason}`,
-  }, exec.name === 'playbook_export_work' || exec.name === 'playbook_episode_count' ? 'confirmation' : 'permission')
+  }, exec.name === 'playbook_export_work' || exec.name === 'playbook_episode_count' || exec.name === 'playbook_rewrite_selection' ? 'confirmation' : 'permission')
   if (answer !== 'allowed-once' || !isDeepStrictEqual(access, binding(ctx, exec))) {
     throw new PlaybookError('HUA_PLY_APPROVAL_REQUIRED')
   }
@@ -200,7 +200,7 @@ function register(ctx: Context): void {
     ctx.effect(() => ctx.huaTools.register(entry), tool)
   }
 
-  instant('playbook_read', '用 models 查看步骤可选模型。读方法（含内置 builtin）或作品列表、方法步骤、作品当前状态与创作备注（script），或按位置读检查点历史、分集、作品资料（materials）与过期依据。按用户要求传 prompt 和 position 预览步骤发送内容。续页传回 next 中的字段。candidates 按位置列出可取回的历史候选，正文用 doc_read。', 'read', read,
+  instant('playbook_read', '用 models 查看步骤可选模型。读方法（含内置 builtin）或作品列表、方法步骤、作品当前状态与创作备注（script），或按位置读检查点历史、分集、作品资料（materials）与过期依据。按用户要求传 prompt 和 position 预览步骤发送内容。续页传回 next 中的字段。unfinished 按位置分页读取未完成稿，改写时传回同一份 draft。candidates 按位置列出可取回的历史候选，正文用 doc_read。', 'read', read,
     (args, scope) => lookup(ctx.playbooks, scope, args))
 
   instant('playbook_publish', '发布新的不可变写作方法，返回方法 ID 和阶段摘要。步骤只能引用先前的输出。', 'draft', publish,
@@ -581,8 +581,8 @@ function register(ctx: Context): void {
 
   instant('playbook_revisions', '查看指定步骤稿件的修改记录，按版本查看逐处修改的序号和摘要。draft 传当前稿版本，全文用 doc_read。', 'read',
     revisions, (args, scope) => listRevisions(ctx, scope, args))
-  instant('playbook_rewrite_selection', '仅改写作者选中的原文。展示差异并经确认后保存新版本，返回文档 ID 和版本。', 'draft',
-    rewrite, (args, scope) => prepareRevision(ctx, scope, args))
+  instant('playbook_rewrite_selection', '仅改写作者选中的原文，展示差异并经作者确认后保存。文档传当前 draft 文档 ID 和版本，保存为新版本。未完成稿传 playbook_read 的 unfinished 视图返回的 draft，仅保存到该次运行，不采纳、不续写、不计费。', 'draft',
+    rewrite, (args, scope) => prepareRewrite(ctx, scope, args))
   instant('playbook_undo_change', '撤销稿件某一版的全部或指定修改，保留后续编辑。重叠时返回冲突供作者逐处决定，确认后返回新版本。', 'draft',
     reverse, (args, scope) => prepareRevision(ctx, scope, args, 'undo'))
   instant('playbook_redo_change', '重做稿件某一版的全部或指定修改，保留后续编辑。重叠时返回冲突供作者逐处决定，确认后返回新版本。', 'draft',

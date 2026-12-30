@@ -65,8 +65,7 @@ export function markdownRange(source: string, free: boolean, start: Point, end: 
 
 interface Point { index: number, text: string, offset: number }
 
-// 只读 Markdown 没有 Slate 叶节点。逐个对齐可见文字，保留端点之间的换行和标题标记。
-// 两个方向定位不一致时只允许提问，避免把同名文字替换到别处。
+// 实体解码、转义和续行缩进会改变节点内部的偏移，整段仍可用解析器标出的两端。
 function renderedPassage(root: HTMLElement, range: Range, source: string): Passage | undefined {
   const before = document.createRange()
   before.selectNodeContents(root)
@@ -74,27 +73,28 @@ function renderedPassage(root: HTMLElement, range: Range, source: string): Passa
   const start = before.toString().length
   const end = start + range.toString().length
   const nodes = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
-  const pieces = []
   let offset = 0
-  let cursor = 0
-  for (let node = nodes.nextNode(); node; node = nodes.nextNode()) {
+  let left, right
+  for (let node = nodes.nextNode(); node && offset < end; node = nodes.nextNode()) {
     const text = node.textContent ?? ''
     const from = offset
     offset += text.length
-    if (!text.trim()) continue
-    const index = source.indexOf(text, cursor)
-    if (index < 0) return
-    pieces.push({ from, to: offset, text, index })
-    cursor = index + text.length
-  }
-  cursor = source.length
-  let left, right
-  for (const piece of pieces.reverse()) {
-    cursor = source.lastIndexOf(piece.text, cursor - piece.text.length)
-    if (piece.to <= start || piece.from >= end) continue
-    if (cursor !== piece.index) return
-    left = cursor + Math.max(0, start - piece.from)
-    right ??= cursor + Math.min(piece.text.length, end - piece.from)
+    if (offset <= start) continue
+    const span = node.parentElement
+    if (!span?.hasAttribute('data-source-start') || !span.hasAttribute('data-source-end')) {
+      if (text.trim()) return
+      continue
+    }
+    const first = Number(span.dataset.sourceStart)
+    const last = Number(span.dataset.sourceEnd)
+    if (first < 0 || last > source.length || last <= first) return
+    // 跨段只允许排版标记，不能连同隐藏的链接定义、目标地址或移位的脚注一起替换。
+    if (right !== undefined && (first < right || /[^\s#>*_~+.-]/u.test(source.slice(right, first)))) return
+    const skip = Math.max(0, start - from)
+    const trim = Math.max(0, offset - end)
+    if ((skip || trim) && source.slice(first, last) !== text) return
+    left ??= first + skip
+    right = last - trim
   }
   if (left !== undefined && right !== undefined && right > left) return { start: left, end: right }
 }
