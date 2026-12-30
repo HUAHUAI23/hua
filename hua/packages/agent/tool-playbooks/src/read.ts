@@ -4,7 +4,7 @@ import { brandString } from '@deepseek-ai/dsh-brand'
 import type { InferArgs } from '@deepseek-ai/dsh-tools'
 import type { DocumentScope } from '@hua/documents'
 import {
-  BUILTIN_METHOD_ID, builtinSnapshot, previewStep, PlaybookError, type AutoWriteView, type Checkpoint, type MethodId, type ScriptId, type MethodSnapshot, type Playbooks, type RunView, type ScriptView,
+  BUILTIN_METHOD_ID, writingReasons, builtinSnapshot, previewStep, PlaybookError, type AutoWriteView, type Checkpoint, type MethodId, type ScriptId, type MethodSnapshot, type Playbooks, type RunView, type ScriptView,
 } from '@hua/playbooks'
 import { focus, integer, position, text } from './input.ts'
 
@@ -96,6 +96,7 @@ export function running(run: RunView) {
     scriptId: run.scriptId, position: { ...run.position }, runId: run.id, status: run.state,
     ...(run.jobId && { jobId: run.jobId }), ...(run.chainRunId && { chainRunId: run.chainRunId }),
     ...run.progress,
+    ...(run.reason && { reason: writingReasons[run.reason] }),
     ...(run.errorCode && { errorCode: run.errorCode }), ...(run.chainErrorCode && { causeCode: run.chainErrorCode }),
     ...(run.usage && { usage: run.usage.metrics.unpriced
       ? { ...run.usage.metrics } : { amount: run.usage.amount, currency: run.usage.currency } }),
@@ -139,6 +140,7 @@ function summary(work: ScriptView) {
     ...(latest && receipt(latest)),
     ...(here ? running(active) : active && { activeRunId: active.id }),
     ...(work.autoWrite && { autoWrite: autoWriting(work.autoWrite) }),
+    ...(work.stoppedRun?.reason && { stopped: { runId: work.stoppedRun.runId, reason: writingReasons[work.stoppedRun.reason] } }),
     ...(work.unfinished && { unfinished: {
       runId: work.unfinished.runId, status: work.unfinished.state, characters: work.unfinished.text.length, continuable: work.unfinished.continuable,
       ...(here && active.state === 'awaiting_checkpoint' && { candidateRunId: active.id }),

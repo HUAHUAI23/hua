@@ -104,7 +104,7 @@ const rowSchema = z.strictObject({
 })
 
 const unfinishedSchema = z.object({
-  id: runIdSchema, updated_at: z.int(), partial_text: z.string().min(1),
+  id: runIdSchema, updated_at: z.int(), partial_text: z.string().nullable(), chain_run_id: chainRunIdSchema.nullable(),
   state: z.enum(['failed', 'cancelled', 'interrupted', 'unknown']),
 })
 
@@ -141,6 +141,7 @@ export interface RunRuntimeMeta {
   readonly step?: Step
   readonly jobId?: ChainRun['jobId']
   readonly usage?: CostEstimate
+  readonly reason?: RunView['reason']
   readonly chainErrorCode?: ChainErrorCode
 }
 
@@ -197,6 +198,7 @@ export function toRunView(stored: StoredScriptRun, meta?: RunRuntimeMeta): RunVi
     ...(meta?.jobId !== undefined ? { jobId: meta.jobId } : {}),
     ...(meta?.usage ? { usage: meta.usage } : {}),
     ...(stored.errorCode ? { errorCode: stored.errorCode } : {}),
+    ...(meta?.reason && { reason: meta.reason }),
     ...(meta?.chainErrorCode ? { chainErrorCode: meta.chainErrorCode } : {}),
   })
 }
@@ -402,7 +404,7 @@ export function runLocation(keys: readonly number[], { stageId, stepId, episode 
  * @returns 该位置最近一次写作停下时保留的运行。之后又写好或采用了稿件时为 undefined。
  */
 export function unfinishedRun(db: SqliteSession, scriptId: ScriptId, position: RunLocation) {
-  const row = db.get(`SELECT id, state, partial_text, updated_at FROM script_runs
+  const row = db.get(`SELECT id, state, partial_text, updated_at, chain_run_id FROM script_runs
     WHERE script_id=? AND json_extract(position_json,'$.stageId')=?
     AND json_extract(position_json,'$.stepId')=? AND json_extract(position_json,'$.episodeKey') IS ?
     ORDER BY created_at DESC, id DESC LIMIT 1`, [scriptId, position.stageId, position.stepId, position.episodeKey])
@@ -413,7 +415,7 @@ export function unfinishedRun(db: SqliteSession, scriptId: ScriptId, position: R
   const adopted = db.get(`SELECT 1 FROM script_runs WHERE script_id=? AND state='adopted' AND updated_at>=?
     AND json_extract(position_json,'$.stageId')=? AND json_extract(position_json,'$.stepId')=?
     AND json_extract(position_json,'$.episodeKey') IS ?`, [scriptId, updated_at, position.stageId, position.stepId, position.episodeKey])
-  return adopted ? undefined : { runId, state, text }
+  return adopted ? undefined : { runId, state, text, chainRunId: found.data.chain_run_id }
 }
 
 /** @param db - 当前读事务。

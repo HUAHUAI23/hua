@@ -4,6 +4,7 @@ import { brandString } from '@deepseek-ai/dsh-brand'
 import {
   ChainError, splitWrittenText, type ChainOutcome, type ChainPreviewEvent, type ChainRun, type Chains, type ChainSettledEvent, type DocumentReceipt, type PlaybookChains, type WrittenOpening,
 } from '@hua/chains'
+import { writingReason } from '@hua/chains/types'
 import type { DocumentScope } from '@hua/documents'
 import type { TaskInitiator } from '@hua/contracts'
 import { uuidv7 } from '@hua/ids'
@@ -109,7 +110,24 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
     live.dispose()
   }, 'playbook live writing')
 
+  function stoppedMeta(id: RunId, chainId: StoredScriptRun['chainRunId']) {
+    const cached = runMeta.get(id)
+    if (cached?.reason || !chainId) return cached
+    try {
+      const outcome = options.chains.outcome(chainId)
+      if (outcome && 'errorCode' in outcome) {
+        const meta = { ...cached, chainErrorCode: outcome.errorCode, reason: writingReason(outcome.errorCode, outcome.diagnostics.at(-1)?.code) }
+        rememberMeta(id, meta)
+        return meta
+      }
+    } catch (cause) {
+      options.logger?.warn('无法读取写作诊断', { runId: id, code: mapRunError(cause).code })
+    }
+    return cached
+  }
+
   function runView(run: StoredScriptRun, meta = runMeta.get(run.id)): RunView {
+    if (run.state === 'failed' || run.state === 'unknown' || run.state === 'interrupted') meta = stoppedMeta(run.id, run.chainRunId) ?? meta
     const progress = live.progress(run)
     const view = { ...toRunView(run, meta), ...(progress && { progress }) }
     // SQLite 保留写入未决标记。只有本次采纳尚未返回时才向调用方显示 applying。
@@ -426,7 +444,7 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
     const step = runMeta.get(run.id)?.step
     const meta = {
       ...(step && { step }), jobId: chain.jobId, usage: outcome.usage,
-      ...('errorCode' in outcome ? { chainErrorCode: outcome.errorCode } : {}),
+      ...('errorCode' in outcome ? { chainErrorCode: outcome.errorCode, reason: writingReason(outcome.errorCode, outcome.diagnostics.at(-1)?.code) } : {}),
     }
     rememberMeta(run.id, meta)
     // CHN 只列出已应用的回执。生成终态和空回执都不能排除正在进行的 DOC 写入。
@@ -1128,11 +1146,14 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
       const { versions, unfinished } = storage(() => database.read(db => ({
         versions: candidateVersions(db, id, location), unfinished: unfinishedRun(db, id, location),
       })))
+      const stopped = unfinished && unfinished.state !== 'cancelled' ? stoppedMeta(unfinished.runId, unfinished.chainRunId) : undefined
+      const reason = stopped?.reason ?? (stopped?.chainErrorCode && writingReason(stopped.chainErrorCode))
       return {
         ...view,
         ...(versions.length && { candidateVersions: versions }),
-        ...(unfinished && { unfinished: {
-          ...unfinished, continuable: isStopped(unfinished.state) && splitWrittenText(unfinished.text) !== undefined,
+        ...(unfinished && { stoppedRun: { runId: unfinished.runId, state: unfinished.state, ...(reason && { reason }) } }),
+        ...(unfinished?.text && { unfinished: {
+          runId: unfinished.runId, state: unfinished.state, text: unfinished.text, continuable: isStopped(unfinished.state) && splitWrittenText(unfinished.text) !== undefined,
         } }),
       }
     },
@@ -1427,7 +1448,8 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
         work.checkQuote(currentSlot, quote)
         if (step.continueFrom) {
           const current = unfinishedRun(db, work.id, runLocation(work.episodeKeys, step))
-          if (current?.runId !== step.continueFrom || splitWrittenText(current.text)?.text !== request.intent.step?.written?.text) {
+          if (current?.runId !== step.continueFrom || current.text === null
+            || splitWrittenText(current.text)?.text !== request.intent.step?.written?.text) {
             throw new PlaybookError('HUA_PLY_STALE_INPUT', { positions: [currentSlot.position] })
           }
         }

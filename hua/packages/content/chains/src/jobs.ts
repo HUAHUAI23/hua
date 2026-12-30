@@ -11,6 +11,7 @@ import type { SessionId } from '@deepseek-ai/dsh-session'
 import { formatChatModelKey } from '@hua/connections'
 import type { ChainDefinition } from './contract.ts'
 import { ChainError, type ChainErrorCode } from './errors.ts'
+import { writingReason, writingReasons } from './writing/reasons.ts'
 import { classifyChainFailure } from './failure.ts'
 import { chainDefinitions, type ChainExecution, type ChainRegistry } from './registry.ts'
 import type { ChainRunId, ChainScope } from './requests.ts'
@@ -80,7 +81,11 @@ interface ActiveJob {
   readonly finish: (outcome: JobOutcome) => void
 }
 
-function jobOutcome({ id, status }: ChainRun): JobOutcome {
+function jobOutcome({ id, status, application }: ChainRun, result?: ChainCompletion | 'cancelled' | 'interrupted'): JobOutcome {
+  if (application === 'playbook' && typeof result === 'object' && 'errorCode' in result && status === result.status) {
+    const reason = writingReason(result.errorCode, result.diagnostics.at(-1)?.code)
+    return { status: 'failed', detail: reason + ' ' + writingReasons[reason] }
+  }
   return {
     status: status === 'succeeded' ? 'completed' : status === 'cancelled' ? 'killed' : 'failed',
     detail: `${id} ${status}`,
@@ -305,7 +310,7 @@ export class ChainJobs {
 
   #settle(id: ChainRunId, result: ChainCompletion | 'cancelled' | 'interrupted', version?: string): ChainRun {
     const { changed, entry: { run } } = this.#store.trySettle(id, result, version)
-    this.#release(id, jobOutcome(run))
+    this.#release(id, jobOutcome(run, changed ? result : undefined))
     if (changed && run.status !== 'running') {
       const resultKind = run.status === 'succeeded' && chainDefinitions.find(item => item.key === run.chain)?.resultKind
       const errorCode = result === 'interrupted' ? 'HUA_CHAIN_INTERRUPTED'

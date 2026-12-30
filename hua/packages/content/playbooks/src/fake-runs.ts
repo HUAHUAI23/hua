@@ -4,6 +4,7 @@ import { brandString } from '@deepseek-ai/dsh-brand'
 import {
   ChainError, type ChainRun, type Chains, type DocumentReceipt, type PlaybookChains,
 } from '@hua/chains'
+import { writingReason } from '@hua/chains/types'
 import type { TaskInitiator } from '@hua/contracts'
 import type { DocumentScope } from '@hua/documents'
 import { uuidv7 } from '@hua/ids'
@@ -45,7 +46,7 @@ interface Entry {
 }
 
 type ChainIds = Pick<RunView, 'chainRunId' | 'jobId'>
-type RunUpdate = ChainIds & Pick<RunView, 'usage' | 'chainErrorCode' | 'errorCode'>
+type RunUpdate = ChainIds & Pick<RunView, 'usage' | 'chainErrorCode' | 'errorCode' | 'reason'>
 
 /**
  * @param options - 工作台独占的写入口与链查询服务。
@@ -146,7 +147,7 @@ export function createRuns(
   }
 
   function transition(entry: Entry, state: RunState, fields: RunUpdate = {}) {
-    const { errorCode: _oldError, chainErrorCode: _oldCause, ...prior } = entry.view
+    const { errorCode: _oldError, chainErrorCode: _oldCause, reason: _oldReason, ...prior } = entry.view
     const next = { ...prior, state, ...fields }
     const changed = !isDeepStrictEqual(entry.view, next) || entry.script.active === null
     entry.view = next
@@ -274,7 +275,7 @@ export function createRuns(
     }
     if (status !== 'succeeded') {
       const errorCode = status === 'unknown' ? 'HUA_PLY_OUTCOME_UNKNOWN' : 'HUA_PLY_CHAIN_FAILED'
-      const ended = transition(entry, status, { ...ids, usage, errorCode, chainErrorCode: outcome.errorCode })
+      const ended = transition(entry, status, { ...ids, usage, errorCode, chainErrorCode: outcome.errorCode, reason: writingReason(outcome.errorCode, outcome.diagnostics.at(-1)?.code) })
       afterStepSettled(entry, cancel)
       return ended
     }
@@ -660,7 +661,11 @@ export function createRuns(
       const versions = [...runs.values()].reverse().flatMap(entry =>
         entry.archived && entry.script === script && entry.view.chainRunId && samePosition(entry.view.position, view.focus)
           ? [{ runId: entry.view.id, chainRunId: entry.view.chainRunId, revision: entry.quote.step.expectedRevision }] : [])
-      return versions.length ? { ...view, candidateVersions: versions } : view
+      const last = [...runs.values()].findLast(entry => entry.script === script && samePosition(entry.view.position, view.focus))?.view
+      const state = last?.state
+      const stoppedRun: import('./types.ts').ScriptView['stoppedRun'] = last && (state === 'failed' || state === 'cancelled' || state === 'interrupted' || state === 'unknown')
+        ? { runId: last.id, state, ...(last.reason && { reason: last.reason }) } : undefined
+      return { ...view, ...(versions.length && { candidateVersions: versions }), ...(stoppedRun && { stoppedRun }) }
     },
     estimate: (script: ScriptState, step: Step) => structuredClone(estimate(script, step).quote),
     estimateAuto,

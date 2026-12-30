@@ -538,6 +538,26 @@ describe('持久单步写作运行与候选决策', () => {
       }
     })
 
+    it.each([
+      ['EMPTY_RESPONSE', 'writeEmpty'], ['ACCOUNT_QUOTA', 'writeQuota'], ['HTTP_429', 'writeLimit'],
+      ['STREAM_CLOSED', 'writeOffline'], ['TIMEOUT', 'writeTimeout'], ['HTTP_401', 'writeAuth'],
+      ['untrusted vendor code', 'writeService'],
+    ])('没有正文时仍可按运行找回 %s 的受控原因，重启不再派发', async (code, reason) => {
+      const { runner, work, execute, makeRunner } = setup({ method: v2 })
+      execute.mockResolvedValueOnce({
+        status: 'failed', errorCode: 'HUA_CHAIN_MODEL_UNAVAILABLE', usage: defaultCost, diagnostics: [{ code, message: 'private' }],
+      })
+      const step = stepOf(work)
+      const run = runner.run(step, runner.estimate(step).id, reqId())
+      await vi.waitFor(() => { expect(runner.reconcile(run.id).reason).toBe(reason) })
+      const reopened = makeRunner(undefined, true)
+      expect(reopened.read(work.id).stoppedRun).toEqual({ runId: run.id, state: 'failed', reason })
+      expect(reopened.read(work.id)).not.toHaveProperty('unfinished')
+      expect(reopened.read(work.id, { ...work.focus, episode: 2 })).not.toHaveProperty('stoppedRun')
+      expect(reopened.reconcile(run.id).reason).toBe(reason)
+      expect(execute).toHaveBeenCalledTimes(1)
+    })
+
     it('异常退出后仍有最近一次合并保存的正文', () => {
       vi.useFakeTimers()
       onTestFinished(() => { vi.useRealTimers() })

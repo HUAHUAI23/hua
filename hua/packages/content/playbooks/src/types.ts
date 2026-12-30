@@ -1,6 +1,8 @@
 /** 工作台的不可变方法、作品进度、单步授权和稿件历史。 */
 import { defaultMethod } from './default-method.generated.ts'
 export * from './revisions.ts'
+import type { WritingReason } from '@hua/chains/types'
+export { writingReasons } from '@hua/chains/types'
 export { previewSections, previewStep, type PreviewSection } from './guidance.ts'
 export { defaultMethod }
 import { brandString, type Branded } from '@deepseek-ai/dsh-brand'
@@ -334,6 +336,8 @@ export interface RunView {
   readonly usage?: CostEstimate
   readonly errorCode?: PlaybookErrorCode
   readonly chainErrorCode?: ChainErrorCode
+  /** 失败时可向作者说明的受控原因。 */
+  readonly reason?: WritingReason
   /** 仅在写作期间提供。 */
   readonly progress?: RunProgress
 }
@@ -529,6 +533,8 @@ export interface ScriptView extends ScriptSummary {
   readonly activeRun: RunView | null
   /** 当前正在进行或已暂停的分集连写，完成或停止后省略。 */
   readonly autoWrite?: AutoWriteView
+  /** 当前位置最近停下的运行，包括未写出正文的失败。 */
+  readonly stoppedRun?: { readonly runId: RunId; readonly state: UnfinishedWriting['state']; readonly reason?: WritingReason }
   /** 当前位置最近一次写作没有完成时保留的正文。 */
   readonly unfinished?: UnfinishedWriting
   readonly waiting: readonly Position[]
