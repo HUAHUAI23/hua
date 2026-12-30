@@ -1,3 +1,6 @@
+import { execFileSync } from 'node:child_process'
+import { tmpdir } from 'node:os'
+import { ScratchSpace } from '../../lib/process/scratch'
 import { describe, expect, test } from 'bun:test'
 import type { MediaObservation } from '@mina/contracts/modules/production/edit-protocol'
 import { MediaViewingService, type ViewingModel } from './media-viewing.service'
@@ -36,4 +39,26 @@ describe('viewing cache', () => {
     expect(asked[0]?.whole).toBeUndefined()
     expect(asked[0]).toMatchObject({ rangeFromMs: 1_000, rangeToMs: 2_000 })
   })
+})
+
+test('audio-only bin material supports bounded listening and measured fallback', async () => {
+  const bytes = execFileSync('ffmpeg', ['-loglevel','error','-f','lavfi','-i','sine=frequency=440:duration=2','-f','mp3','pipe:1'])
+  const service = new MediaViewingService({ scratch: new ScratchSpace(tmpdir(), 8 * 1024 ** 2, true),
+    repository: {} as never, media: {
+      getReadyMediaObject: async () => ({ kind: 'audio', byteSize: bytes.length }),
+      readObjectStream: async () => new Response(bytes).body,
+    } as never })
+  const model: ViewingModel = { key: 'a', video: false, vision: false, rejectVideo() {}, observe: async () => { throw new Error('no picture') } }
+  const fallback = await service.watch('a', 'tone', [500, 1000], model)
+  expect(fallback.method).toBe('waveform')
+  expect(fallback.result.summary).toContain('Normalized peaks')
+  model.listen = async (clip, at) => ({ summary: 'test ' + at, tokens: clip.length })
+  const heard = await service.watch('a', 'tone', [500, 1000], model)
+  expect(heard.method).toBe('audio')
+  expect(heard.result.summary).toContain('test 500')
+  expect(heard.tokens).toBeGreaterThan(0)
+  model.listen = async () => { throw new Error('quota exceeded') }
+  await expect(service.watch('a', 'tone', [500, 1000], model)).rejects.toThrow('quota exceeded')
+  model.listen = async () => { throw new Error('unsupported') }
+  expect((await service.watch('a', 'tone', [500, 1000], model)).method).toBe('waveform')
 })

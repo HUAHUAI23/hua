@@ -34,7 +34,7 @@ import { isMediaGenerationNode } from '../../../workflow-canvas/domain/canvas-no
 import { useCanvasStore } from '../../../workflow-canvas/store/canvas-store'
 import { useReference } from '../api/references-client'
 import { useGenerationSettingsEditor } from '../generation-settings'
-import type { ProductionShot, ProductionView } from '../production-view'
+import { videoSelection, type ProductionShot, type ProductionView } from '../production-view'
 import { RealPersonFix } from '../real-person'
 import { useShotCanvas } from '../use-shot-canvas'
 import { useDocumentBody } from './DocumentPanels'
@@ -47,7 +47,16 @@ const videoResource = (mediaObjectId: string): NodeOutputResource => ({ id: medi
 /** A shot's state in one word, and how much it asks for a look. */
 export const shotState = (m: WebMessages, shot: ProductionShot | undefined): { tone: Tone; label: string } => {
   if (!shot || shot.status === 'not_compiled') return { tone: 'idle', label: m.agent_production_shot_not_compiled() }
-  if (shot.status === 'running') return { tone: 'working', label: shot.waitingFor ? m.agent_production_shot_waiting() : m.agent_production_shot_running() }
+  if (shot.status === 'running') {
+    if (shot.waitingFor) return { tone: 'working', label: shot.waitingForIndex
+      ? m.agent_production_shot_waiting_index({ index: shot.waitingForIndex }) : m.agent_production_shot_waiting() }
+    const phases = {
+      preparing: m.agent_production_shot_preparing, queued: m.agent_production_shot_queued,
+      submitting: m.agent_production_shot_submitting, submitted: m.agent_production_shot_submitted,
+      receiving: m.agent_production_shot_receiving, reconciling: m.agent_production_shot_reconciling,
+    }
+    return { tone: 'working', label: shot.phase ? phases[shot.phase]() : m.agent_production_shot_running() }
+  }
   if (shot.status === 'failed') return shot.rejection === 'real_person'
     ? { tone: 'attention', label: m.agent_production_shot_real_person() }
     : shot.rejection === 'continued_tail' ? { tone: 'attention', label: m.agent_production_shot_tail_rejected_short() }
@@ -134,9 +143,13 @@ function StaleShots({ view, onEstimate, onAct }: Pick<WorkspacePanelProps, 'onEs
   const m = useMessages()
   const stale = view.overview.shots.filter(shot => shot.stale && shot.status !== 'running')
   if (!stale.length) return null
+  const waiting = [...new Set(stale.flatMap(shot => shot.waitingImages ?? []))]
+  const gaps = [...new Set(stale.flatMap(shot => shot.visualGaps ?? []))]
   return <span className="ml-auto flex items-center gap-2">
     <StatusDot tone="attention" label={m.agent_production_shots_stale({ count: stale.length })} />
-    <DirectAction action={{ tool: 'compile_shots', args: { scope: 'stale' } }} label={m.agent_production_shots_update()} icon={<RefreshCw />}
+    {waiting.length ? <span className="text-xs text-warning">{m.agent_visual_waiting({ names: waiting.join(' · ') })}</span> : null}
+    <DirectAction action={{ tool: 'compile_shots', args: { scope: 'stale', ...(gaps.length ? { visualImpact: 'independent' } : {}) } }} label={m.agent_production_shots_update()} icon={<RefreshCw />}
+      disabled={Boolean(waiting.length)} confirm={gaps.length ? m.agent_visual_compile_existing({ names: gaps.join(' · ') }) : undefined}
       onEstimate={onEstimate} onAct={onAct} variant="ghost" />
   </span>
 }
@@ -316,7 +329,11 @@ function ShotDialog({ session, opened, view, order, onSelect, onClose, onOpenSho
   const index = shot?.index ?? position + 1
   const label = `#${index}${shot?.title ? ` ${shot.title}` : ''}`
   const selection = [{ kind: 'shot', id: opened.shotId, label }]
-  const compileArgs = { scope: 'all', shots: [opened.shotId], ...(shot?.promptEdited ? { replaceEdited: true } : {}) }
+  const video = videoSelection(view, [opened.shotId])
+  const compileArgs = { scope: 'all', shots: [opened.shotId], ...(shot?.visualGaps?.length ? { visualImpact: 'independent' } : {}),
+    ...(shot?.promptEdited ? { replaceEdited: true, ...(shot.inputDigest ? { expectedInput: shot.inputDigest } : {}) } : {}) }
+  const confirmCompile = [shot?.promptEdited && m.agent_production_shot_replace_edited(),
+    shot?.visualGaps?.length && m.agent_visual_compile_existing({ names: shot.visualGaps.join(' · ') })].filter(Boolean).join(' ')
   return <Dialog open onOpenChange={value => { if (!value) onClose() }}>
     <DialogContent className="flex max-h-[min(860px,calc(100dvh-2rem))] w-[calc(100vw-2rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-5xl"
       onKeyDown={event => {
@@ -358,10 +375,11 @@ function ShotDialog({ session, opened, view, order, onSelect, onClose, onOpenSho
             // The frame this shot opens on is the continued shot's: render that one again (this one follows it), or cut here.
             const previous = view.overview.shots.find(entry => entry.id === shot.continues?.shot)
             const previousIndex = String(previous?.index ?? shot.continues.shot)
+            const pair = videoSelection(view, [shot.continues.shot, shot.id])
             return <div className="grid justify-items-center gap-2 text-center">
               <p className="m-0 text-xs break-words text-warning">{shot.error ?? m.agent_production_shot_tail_rejected({ index: previousIndex })}</p>
               <div className="flex flex-wrap justify-center gap-1.5">
-                <DirectAction action={{ tool: 'generate_shot_videos', args: { shots: [shot.continues.shot, shot.id] } }} label={m.agent_production_shot_tail_rerender({ index: previousIndex })}
+                <DirectAction action={{ tool: 'generate_shot_videos', args: pair.args }} disabled={Boolean(pair.waiting.length)} label={m.agent_production_shot_tail_rerender({ index: previousIndex })}
                   icon={<Play />} onEstimate={onEstimate} onAct={onAct} variant="default" />
                 <Button size="sm" variant="outline" onClick={() => void onAsk({ text: m.agent_production_shot_make_cut_request({ index: String(shot.index), previous: previousIndex }), selection })}>
                   <Scissors />{m.agent_production_shot_make_cut()}
@@ -371,12 +389,14 @@ function ShotDialog({ session, opened, view, order, onSelect, onClose, onOpenSho
           })() : shot?.status === 'failed' && shot.error ? <p className="m-0 text-xs break-words text-destructive">{shot.error}</p> : null}
           <ContinuesNote shot={shot} view={view} className="justify-center" />
           {shot?.stale ? <p className="m-0 text-xs text-warning">{m.agent_production_shot_stale_because({ reasons: (shot.staleReasons ?? []).map(reason => staleText(m, reason)).join('、') || m.agent_production_shot_stale() })}</p> : null}
+          {shot?.waitingImages?.length || video.waiting.length ? <p className="m-0 text-xs text-warning">{m.agent_visual_waiting({ names: [...new Set([...(shot?.waitingImages ?? []), ...video.waiting])].join(' · ') })}</p>
+            : shot?.visualGaps?.length ? <p className="m-0 text-xs text-muted-foreground">{m.agent_visual_needed({ names: shot.visualGaps.join(' · ') })}</p> : null}
           <div className="flex flex-wrap justify-center gap-1.5">
             <DirectAction action={{ tool: 'compile_shots', args: compileArgs }} label={shot?.status === 'not_compiled' || !shot ? m.agent_production_shot_compile() : m.agent_production_shot_recompile()}
-              icon={<RefreshCw />} onEstimate={onEstimate} onAct={onAct} variant="outline" confirm={shot?.promptEdited ? m.agent_production_shot_replace_edited() : undefined} />
-            {shot && shot.status !== 'not_compiled' ? <DirectAction action={{ tool: 'generate_shot_videos', args: { shots: [opened.shotId] } }}
+              icon={<RefreshCw />} onEstimate={onEstimate} onAct={onAct} variant="outline" disabled={Boolean(shot?.waitingImages?.length)} confirm={confirmCompile || undefined} />
+            {shot && shot.status !== 'not_compiled' ? <DirectAction action={{ tool: 'generate_shot_videos', args: video.args }}
               label={shot.videoMediaObjectId ? m.agent_production_shot_regenerate() : m.agent_production_shot_generate()} icon={<Play />}
-              onEstimate={onEstimate} onAct={onAct} variant="default" disabled={shot.status === 'running'} triggerRef={renderRef} /> : null}
+              onEstimate={onEstimate} onAct={onAct} variant="default" disabled={shot.status === 'running' || Boolean(video.waiting.length)} triggerRef={renderRef} /> : null}
           </div>
         </div>
         <div className="grid min-h-0 content-start gap-8 lg:overflow-y-auto lg:pr-1">

@@ -95,7 +95,7 @@ describe('asset plan projection on the server', () => {
     const first = projectAssetPlanItems({ nodes: [], edges: [] }, input([item('base'), item('night')]))
     const moved = first.nodes.map(node => node.id === nodeId('base') ? { ...node, position: { x: 900, y: 700 } } : node)
     const revised = [item('base'), item('night')].map(entry => ({ ...entry, nodes: entry.nodes.map(node => ({ ...node, prompt: `${node.prompt}, blue coat`, title: `${node.title} v2` })) }))
-    const second = projectAssetPlanItems({ nodes: moved, edges: first.edges }, { ...input(revised), planId: 'plan_2', refreshVariantIds: ['base', 'unknown'] })
+    const second = projectAssetPlanItems({ nodes: moved, edges: first.edges }, { ...input(revised), planId: 'plan_2', refreshItemKeys: ['item_base', 'unknown'] })
     expect(second.refreshedNodeIds).toEqual([nodeId('base')])
     expect(second.insertedNodeIds).toEqual([])
     const base = second.nodes.find(node => node.id === nodeId('base'))!
@@ -111,4 +111,29 @@ describe('asset plan projection on the server', () => {
       input([item('base'), item('rain', { dependsOn: 'base' }), item('broken', { status: 'failed' }), shot], { itemKeys: ['item_rain'] }))
     expect(result.nodeIds).toEqual([nodeId('base'), nodeId('rain')])
   })
+})
+
+test('refresh replaces files and input edges together, retaining position and consumers', () => {
+  const first = projectAssetPlanItems({ nodes: [], edges: [] }, input([item('a'), item('b', { dependsOn: 'a' }), item('c', { dependsOn: 'b' })]))
+  const next = item('b')
+  next.nodes[0]!.mediaSlots = [{ key: 'new', slot: 'inputImages', required: true, order: 0, source: { type: 'media_object', mediaObjectId: 'photo_B' } }]
+  const second = projectAssetPlanItems(first, { ...input([next]), planId: 'new', refreshItemKeys: [next.key] })
+  expect(second.edges.map(e => e.target)).toEqual([nodeId('c')])
+  expect(second.nodes.find(n => n.id === nodeId('b'))).toMatchObject({
+    position: first.nodes.find(n => n.id === nodeId('b'))!.position,
+    data: { mediaSlots: { inputImages: [{ source: { mediaObjectId: 'photo_B' } }] }, config: { planItemRef: { planId: 'new' } } },
+  })
+  expect(projectAssetPlanItems(second, { ...input([item('a'), item('b', { dependsOn: 'a' })]), refreshItemKeys: ['item_b'] })
+    .edges.filter(e => e.target === nodeId('b'))).toHaveLength(1)
+})
+
+test('execution refuses a modified input on a previously placed plan, opening the plan preserves it', () => {
+  const input = { planId: 'p', items: [item('hero')], episodeId: 'ep', sectionTitle: 'Images' }
+  const canvas = projectAssetPlanItems({ nodes: [], edges: [] }, input)
+  const node = canvas.nodes.find(n => n.id === canvas.nodeIds[0])!
+  if (node.data.nodeType !== 'image_generation') throw new Error('expected image')
+  node.data.mediaSlots = { inputImages: [{ id: 'custom', slot: 'inputImages', order: 0, required: true,
+    source: { type: 'media_object', mediaObjectId: 'custom' } }] }
+  expect(projectAssetPlanItems(canvas, input).refreshedNodeIds).toEqual([])
+  expect(() => projectAssetPlanItems(canvas, { ...input, executePlan: true })).toThrow('planned inputs changed')
 })

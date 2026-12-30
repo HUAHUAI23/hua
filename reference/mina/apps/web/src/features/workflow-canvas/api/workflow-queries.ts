@@ -10,6 +10,7 @@ import type {
   WorkflowRunResponse,
 } from '@mina/contracts/modules/workflows'
 import type { TaskResponse } from '@mina/contracts/modules/tasks'
+import { manualRun } from '../domain/manual-run'
 import {
   WorkflowNodeTaskHistoryResponseSchema,
   WorkflowMediaGalleryManifestSchema,
@@ -52,6 +53,9 @@ export const createWorkflowRun = async (
   })
   return readJson(response, WorkflowRunResponseSchema)
 }
+
+export const runCanvasNode = (workflowId: string, selectedNodeId: string) =>
+  manualRun(workflowId, selectedNodeId, idempotencyKey => createWorkflowRun(workflowId, { selectedNodeId, idempotencyKey }))
 
 export const getTask = async (taskId: string): Promise<TaskResponse> => {
   const response = await apiClient.api.tasks[':id'].$get({ param: { id: taskId } })

@@ -104,7 +104,7 @@ describe('asset image target selection', () => {
   })
 })
 
-test('each used state and requested view is covered independently; a missing blackboard view reuses its live anchor', () => {
+test('a recorded shot angle does not request another image', () => {
   const school = asset()
   school.assetType = 'scene'; school.refKey = 'scene_class'; school.name = '教室'
   const base = school.variants[0]!
@@ -115,7 +115,7 @@ test('each used state and requested view is covered independently; a missing bla
     canvasIdentityKeys: new Set([planItemIdentityKey({ kind: 'asset_variant', variantId: base.id })]),
     episodeUsagesByAssetId: new Map([[school.id, [{ variantId: base.id, renderKeys: ['blackboard'] }]]]),
   })
-  expect(targets.map(target => [target.variant.id, target.reference.renderKey])).toEqual([[base.id, 'blackboard']])
+  expect(targets).toEqual([])
 })
 
 test('two actual usages are selected even when the episode default points to only one', () => {
@@ -147,7 +147,7 @@ test('distinct spatial views remain separate, and clarifying purpose does not in
     { renderKey: 'rear_exit', title: '后巷', description: '后门连接狭窄小巷', purpose: '追逐中从后门逃离，主图不可见的出口和路径' },
   ] }
   expect(select({ assets: [building], usedAssetRefs: new Set([building.refKey]) }).map(target => target.reference.renderKey))
-    .toEqual(['space_anchor', 'rear_exit'])
+    .toEqual(['space_anchor'])
   const revision = assetReferenceRevision(building, base, 'space_anchor')
   building.images.push({ id: 'building_front', storyAssetId: building.id, variantId: base.id, refKey: 'img_front', mediaObjectId: 'front_media',
     isPrimary: true, sortOrder: 0, createdAt: timestamp, updatedAt: timestamp,
@@ -155,7 +155,10 @@ test('distinct spatial views remain separate, and clarifying purpose does not in
   base.productionContext.references![0]!.purpose = '第 1 镜角色从正门进入；第 4 镜再次经过门口'
   expect(assetReferenceRevision(building, base, 'space_anchor')).toBe(revision)
   expect(select({ assets: [building], usedAssetRefs: new Set([building.refKey]) }).map(target => target.reference.renderKey))
-    .toEqual(['rear_exit'])
+    .toEqual([])
+  expect(select({ assets: [building], usedAssetRefs: new Set([building.refKey]),
+    requestedRenderKeys: new Map([[base.id, ['rear_exit']]]) }).map(target => [target.reference.renderKey, target.reason]))
+    .toEqual([['rear_exit', 'requested_reference']])
 })
 
 test('an explicit remake receives a distinct revision while ordinary fills reuse images', () => {
@@ -199,8 +202,8 @@ describe('design 34 scenario: "按我给的资产来" (the person\'s own picture
   }
   const usingInjured = { episodeUsagesByAssetId: new Map([['asset_hero', [{ variantId: 'variant_injured' }]]]), styleRevision: 'style_new' }
 
-  test('a rendered picture made before the description and style changed is planned again; the person\'s picture is not', () => {
-    expect(select({ assets: [withOwnPicture(false)], ...usingInjured }).map(target => target.variant.id)).toEqual(['variant_base', 'variant_injured'])
+  test('derived states reuse either a generated image or an upload despite a changed description', () => {
+    expect(select({ assets: [withOwnPicture(false)], ...usingInjured }).map(target => target.variant.id)).toEqual(['variant_injured'])
     const decisions: string[] = []
     const targets = select({ assets: [withOwnPicture(true)], ...usingInjured, onDecision: decision => decisions.push(`${decision.variantRef}:${decision.reason}`) })
     // Only the derived state is drawn, and it starts from the person's picture: the base is not redrawn from text.
@@ -234,10 +237,9 @@ describe('design 35 scenario: a style change alone does not redraw an image', ()
       .map(target => [target.variant.id, target.reason])).toEqual([['variant_base', 'explicit_remake']])
   })
 
-  test('an image made before the description changed is planned again, and says so', () => {
+  test('a description change alone does not authorize replacing an existing primary', () => {
     const hero = madeUnderEarlierStyle()
     hero.description = 'Hero, without the backpack'
-    expect(select({ assets: [hero], touchedVariantRefs: new Set(['var_hero-base']), styleRevision: 'style_new' })
-      .map(target => [target.variant.id, target.reason])).toEqual([['variant_base', 'existing_image_outdated']])
+    expect(select({ assets: [hero], touchedVariantRefs: new Set(['var_hero-base']), styleRevision: 'style_new' })).toEqual([])
   })
 })

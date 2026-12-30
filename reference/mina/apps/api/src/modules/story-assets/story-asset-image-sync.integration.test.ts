@@ -22,7 +22,7 @@ import type { WorkflowDefinitionRepository } from '../workflows/repositories/wor
 import { DrizzleTaskRepository } from '../tasks/tasks.drizzle-repository'
 import { taskIdForCreateInput } from '../tasks/task-identity'
 import { taskResourceFromOutput } from '../tasks/resources'
-import { StoryAssetImageSyncFailure, StoryAssetImageSyncStore } from './story-asset-image-sync.store'
+import { MAX_SYNC_FAILURES, StoryAssetImageSyncFailure, StoryAssetImageSyncStore } from './story-asset-image-sync.store'
 import { StoryAssetImageSyncService } from './story-asset-image-sync.service'
 import { NoopStoryAssetWorkflowEventPublisher } from './story-asset-workflow-event-publisher'
 
@@ -96,7 +96,7 @@ describe.skipIf(!url)('silent story asset image synchronization', () => {
   const sync = async () => new StoryAssetImageSyncService(store, new NoopStoryAssetWorkflowEventPublisher()).advance()
   const job = async (id: string) => (await client`SELECT * FROM story_asset_image_sync_jobs WHERE run_id=${id}`)[0]
 
-  test('reruns update one automatic association, retaining previous files and task history', async () => {
+  test('reruns preserve immutable image refs, previous files and task history', async () => {
     await submit('first'); const first = await complete('first'); await first.finish()
     await store.promoteCompletedTasks()
     const replicas = await Promise.all([store.syncNext(), new StoryAssetImageSyncStore(db).syncNext()])
@@ -104,9 +104,9 @@ describe.skipIf(!url)('silent story asset image synchronization', () => {
     const original = (await primary())!
     await submit('second'); const second = await complete('second'); await second.finish(); await sync()
     const images = (await assets.findAssetById('owner', 'hero'))!.images
-    expect(images).toHaveLength(1)
-    expect(images[0]!.id).toBe(original.id)
-    expect(images[0]!.mediaObjectId).toBe(second.mediaId)
+    expect(images).toHaveLength(2)
+    expect(images.find(i => i.refKey === original.refKey)).toMatchObject({ id: original.id, mediaObjectId: first.mediaId, isPrimary: false })
+    expect(images.find(i => i.isPrimary)).toMatchObject({ mediaObjectId: second.mediaId })
     expect(await client`SELECT id FROM media_objects WHERE status='ready'`).toHaveLength(2)
     expect(await client`SELECT id FROM task_resources WHERE direction='output'`).toHaveLength(2)
     expect((await runs.getSnapshot('first'))!.nodes[0]!.data.config).toHaveProperty('assetBinding')
@@ -195,7 +195,12 @@ describe.skipIf(!url)('silent story asset image synchronization', () => {
     expect(await job('blocked')).toMatchObject({ status: 'skipped', reason: 'sync_conflict' })
     const [candidate] = await store.candidates('owner', ['base'])
     expect(candidate).toMatchObject({ mediaObjectId: blocked.mediaId, reason: 'sync_conflict' })
-    expect(await store.adopt('owner', candidate!.id)).toBeTruthy()
+    await expect(store.adopt('owner', candidate!.id, write => db.transaction(async tx => {
+      await write(tx)
+      throw new Error('revoked adoption')
+    }))).rejects.toThrow('revoked adoption')
+    expect((await store.candidates('owner', ['base'])).some(c => c.id === candidate!.id)).toBe(true)
+    expect(await store.adopt('owner', candidate!.id, write => db.transaction(write))).toBeTruthy()
     expect((await primary())?.mediaObjectId).toBe(blocked.mediaId)
   })
   test('every job that reaches its end is announced after commit, and its state can be read', async () => {
@@ -243,6 +248,46 @@ describe.skipIf(!url)('silent story asset image synchronization', () => {
     expect((await job('pending'))?.reason).toBe('manual_selection')
     expect((await primary())?.mediaObjectId).toBe(seed.mediaId)
   })
+  test('deleting or moving a primary selects its successor under the same lock', async () => {
+    for (const id of ['v1', 'v2', 'v3']) {
+      await submit(id); const result = await complete(id); await result.finish(); await sync()
+    }
+    const args = { accountId: 'owner', storyAssetId: 'hero', timestamp: new Date().toISOString() }
+    const original = (await primary())!
+    await assets.softDeleteImage({ ...args, imageId: original.id })
+    const next = (await primary())!
+    expect(next.id).not.toBe(original.id)
+    await client`INSERT INTO story_asset_variants(id,story_asset_id,account_id,ref_key,state_key,title,is_default)
+      VALUES('alt','hero','owner','var_hero-alt','alt','Alt',false)`
+    await assets.updateImage({ ...args, imageId: next.id, variantId: 'alt', isPrimary: true })
+    const asset = (await assets.findAssetById('owner', 'hero'))!
+    expect(asset.images.filter(i => i.isPrimary).map(i => i.variantId).sort()).toEqual(['alt','base'])
+    expect(await assets.updateImage({ ...args, imageId: next.id, expectedVariantId: 'base', isPrimary: false })).toBeUndefined()
+  })
+
+  test('a chat adoption checks the prior selection and rolls back with a revoked call. A late render cannot replace it', async () => {
+    const service = new StoryAssetsService(assets, { getReadyMediaObject: async () => ({ kind: 'image' }) } as unknown as MediaObjectService,
+      {} as ProjectRepository, {} as WorkflowDefinitionRepository)
+    for (const id of ['first', 'second']) await client`INSERT INTO media_objects(id,account_id,kind,status,bucket,storage_key,url,origin,purpose,retention)
+      VALUES(${id},'owner','image','ready','test',${id},${'/api/media-objects/' + id + '/content'},'user_upload','chat_attachment','persistent')`
+    const adopt = (mediaObjectId: string, commit: import('../../db/client').CommitWrite) =>
+      service.bindImage('owner', 'hero', { mediaObjectId, variantId: 'base', isPrimary: true }, commit)
+    await expect(adopt('first', write => db.transaction(async tx => {
+      await write(tx)
+      throw new Error('lost lease')
+    }))).rejects.toThrow('lost lease')
+    expect((await assets.findAssetById('owner', 'hero'))?.images).toHaveLength(0)
+    await submit('pending')
+    const pending = await complete('pending')
+    await expect(adopt('first', async write => {
+      await adopt('second', perform => db.transaction(perform))
+      return db.transaction(write)
+    })).rejects.toMatchObject({ code: 'STORY_ASSET_VARIANT_STATE_CONFLICT' })
+    await pending.finish()
+    await sync()
+    expect((await job('pending'))?.reason).toBe('manual_selection')
+    expect((await assets.findAssetById('owner', 'hero'))?.images).toMatchObject([{ mediaObjectId: 'second', isPrimary: true, supplied: true }])
+  })
   test('explicitly adding an existing generated image through asset management retains it without duplicates', async () => {
     await submit('seed'); const seed = await complete('seed'); await seed.finish(); await sync()
     const service = new StoryAssetsService(assets, { getReadyMediaObject: async () => ({ kind: 'image' }) } as unknown as MediaObjectService,
@@ -260,7 +305,7 @@ describe.skipIf(!url)('silent story asset image synchronization', () => {
     await client`INSERT INTO story_asset_images(id,story_asset_id,variant_id,account_id,media_object_id,ref_key,is_primary)
       VALUES('manual-image','hero','base','owner','upload','img_manual',false)`
     await submit('next'); const next = await complete('next'); await next.finish(); await sync()
-    expect((await assets.findAssetById('owner', 'hero'))!.images).toHaveLength(2)
+    expect((await assets.findAssetById('owner', 'hero'))!.images).toHaveLength(3)
     expect((await primary())?.mediaObjectId).toBe(next.mediaId)
     const primaryId = (await primary())!.id
     await assets.updateImage({ accountId: 'owner', storyAssetId: 'hero', imageId: primaryId, profile: { tags: ['user-kept'], renderKey: 'identity_anchor' }, timestamp: new Date().toISOString() })
@@ -304,6 +349,121 @@ describe.skipIf(!url)('silent story asset image synchronization', () => {
     expect((await primary())?.mediaObjectId).toBe(seed.mediaId)
     expect((await job('failed'))?.reason).toBe('generation_failed')
   })
+  test('a stale plan or changed selection is refused before any workflow or task can start', async () => {
+    const request = { operation: 'regenerate', resultPolicy: 'primary', previousImage: null } as const
+    await expect(submit('stale', { ...target, request, profile: { ...target.profile!, sourceRevision: 'obsolete' } }))
+      .rejects.toMatchObject({ code: 'WORKFLOW_ASSET_INPUT_CHANGED' })
+    await submit('seed'); const seed = await complete('seed'); await seed.finish(); await sync()
+    await expect(submit('changed', { ...target, request })).rejects.toMatchObject({ code: 'WORKFLOW_ASSET_INPUT_CHANGED' })
+    await client`update story_assets set deleted_at=now() where id='hero'`
+    await expect(submit('deleted', { ...target, request })).rejects.toMatchObject({ code: 'WORKFLOW_ASSET_INPUT_CHANGED' })
+    expect(await client`select id from workflow_runs`).toHaveLength(1)
+  })
+  test('a double upload of the same first picture is idempotent and deletion invalidates the edit base', async () => {
+    const service = new StoryAssetsService(assets, { getReadyMediaObject: async () => ({ kind: 'image' }) } as unknown as MediaObjectService,
+      {} as ProjectRepository, {} as WorkflowDefinitionRepository)
+    await client`INSERT INTO media_objects(id,account_id,kind,status,bucket,storage_key,url,origin,purpose,retention)
+      VALUES('upload','owner','image','ready','test','upload','/api/media-objects/upload/content','upload','asset','persistent')`
+    const upload = () => service.bindImage('owner', 'hero', { mediaObjectId: 'upload', variantId: 'base', isPrimary: true })
+    const [a, b] = await Promise.all([upload(), upload()])
+    expect(a.images).toHaveLength(1)
+    expect(a.images[0]!.id).toBe(b.images[0]!.id)
+    const value = input('old-base', { ...target, request: { operation: 'edit', resultPolicy: 'candidate', sourceImage: a.images[0]!.refKey } })
+    const { data } = value.snapshotNodes[0]!
+    if (data.nodeType !== 'image_generation') throw new Error('expected image')
+    data.mediaSlots = { inputImages: [{ id: 'slot', slot: 'inputImages', order: 0, required: true,
+      source: { type: 'media_object', mediaObjectId: 'upload' } }] }
+    await assets.softDeleteImage({ accountId: 'owner', storyAssetId: 'hero', imageId: a.images[0]!.id, timestamp: new Date().toISOString() })
+    await expect(runs.createRunWithSnapshot(value)).rejects.toMatchObject({ code: 'WORKFLOW_ASSET_INPUT_CHANGED' })
+  })
+  test('an invalid input file prevents starting any part of the render', async () => {
+    const value = input('missing-media', { ...target, request: { operation: 'create', resultPolicy: 'primary' } })
+    const { data } = value.snapshotNodes[0]!
+    if (data.nodeType !== 'image_generation') throw new Error('expected image')
+    data.mediaSlots = { inputImages: [{ id: 'slot', slot: 'inputImages', order: 0, required: true,
+      source: { type: 'media_object', mediaObjectId: 'removed' } }] }
+    await expect(runs.createRunWithSnapshot(value)).rejects.toMatchObject({ code: 'WORKFLOW_ASSET_INPUT_CHANGED' })
+    expect(await client`select id from workflow_runs`).toHaveLength(0)
+  })
+  test('a failed sibling cannot turn a partially attached plan item into a new batch', async () => {
+    await submit('first'); const first = await complete('first'); await first.finish(); await sync()
+    await submit('second')
+    await client`update story_asset_image_sync_jobs set plan_id='plan', identity_key='asset_variant:base', node_id=run_id`
+    const receipt = async () => (await store.planReceipts('owner', 'plan')).get('asset_variant:base')
+    expect(await receipt()).toBe('pending')
+    await client`update story_asset_image_sync_jobs set status='skipped',reason='generation_failed' where run_id='second'`
+    expect(await receipt()).toBe('partial')
+  })
+  test('requeue keeps a newer manual selection, and a partial adoption ends retry for the entire task', async () => {
+    await submit('seed'); const seed = await complete('seed'); await seed.finish(); await sync()
+    const original = (await primary())!
+    const submitted = await submit('failed-sync', { ...target, replacePrimary: true })
+    const output = await complete('failed-sync'); await output.finish(); await store.promoteCompletedTasks()
+    const id = Number(submitted!.id)
+    for (let i = 0; i < MAX_SYNC_FAILURES; i++) await store.deferFailure(id)
+    await assets.setPrimaryImage({ accountId: 'owner', storyAssetId: 'hero', variantId: 'base', imageId: original.id, timestamp: new Date().toISOString() })
+    expect(await store.retrySync('owner', 'hero', id)).toBe(true)
+    await sync()
+    expect((await primary())?.id).toBe(original.id)
+    expect((await job('failed-sync'))?.reason).toBe('manual_selection')
+    const next = await submit('multi'); const multi = await complete('multi')
+    await multi.finish(); await addSecondOutput(multi); await store.promoteCompletedTasks()
+    for (let i = 0; i < MAX_SYNC_FAILURES; i++) await store.deferFailure(Number(next!.id))
+    expect(await store.adopt('owner', String(next!.id) + '.1')).toBeDefined()
+    expect(await store.retrySync('owner', 'hero', Number(next!.id))).toBe(false)
+    expect((await primary())?.mediaObjectId).toBe('extra')
+  })
+  test('exhausted sync can recover the original file without creating or paying for a new task', async () => {
+    const submitted = await submit('exhaust'); const result = await complete('exhaust')
+    await result.finish(); await store.promoteCompletedTasks()
+    for (let i = 0; i < MAX_SYNC_FAILURES; i++) await store.deferFailure(Number(submitted!.id))
+    expect(await job('exhaust')).toMatchObject({ status: 'skipped', reason: 'sync_failed' })
+    expect(await store.candidates('owner', ['base'])).toMatchObject([{ reason: 'sync_failed', mediaObjectId: result.mediaId }])
+    expect(await store.retrySync('other', 'hero', Number(submitted!.id))).toBe(false)
+    expect(await store.retrySync('owner', 'hero', Number(submitted!.id))).toBe(true)
+    expect(await store.retrySync('owner', 'hero', Number(submitted!.id))).toBe(false)
+    await sync()
+    expect((await primary())?.mediaObjectId).toBe(result.mediaId)
+    expect(await client`select id from tasks`).toHaveLength(1)
+  })
+  test('candidate and additions never compete with each other or alter an automatic primary', async () => {
+    await submit('seed'); const seed = await complete('seed'); await seed.finish(); await sync()
+    const original = (await primary())!
+    const candidate = input('candidate', { ...target, request: { operation: 'edit', resultPolicy: 'candidate' } })
+    const data = candidate.snapshotNodes[0]!.data
+    if (data.nodeType !== 'image_generation') throw new Error('expected image')
+    data.config.planItemRef = { planId: 'plan', identityKey: 'asset_variant:base' }
+    await runs.createRunWithSnapshot(candidate)
+    const result = await complete('candidate')
+    expect((await store.planReceipts('owner', 'plan')).get('asset_variant:base')).toBe('pending')
+    const extra = { ...target, request: { operation: 'create', resultPolicy: 'additional' } as const }
+    await submit('one', extra); const one = await complete('one')
+    await submit('two', extra); const two = await complete('two')
+    await two.finish(); await sync(); await result.finish(); await sync(); await one.finish(); await sync()
+    expect((await primary())?.refKey).toBe(original.refKey)
+    expect((await assets.findAssetById('owner','hero'))!.images.map(i => i.mediaObjectId).sort()).toEqual([seed.mediaId, one.mediaId, two.mediaId].sort())
+    const candidates = await store.candidates('owner', ['base'])
+    expect(candidates).toMatchObject([{ mediaObjectId: result.mediaId, reason: 'candidate' }])
+    expect((await store.planReceipts('owner', 'plan')).get('asset_variant:base')).toBe('candidate')
+    await store.adopt('owner', candidates[0]!.id)
+    expect((await primary())?.mediaObjectId).toBe(result.mediaId)
+    expect((await store.planReceipts('owner', 'plan')).get('asset_variant:base')).toBe('bound')
+    expect((await assets.findAssetById('owner','hero'))!.images).toHaveLength(4)
+    const [card] = await assets.listAssets({ accountId: 'owner', scope: (await assets.findAssetById('owner','hero'))!.scope, coversOnly: true })
+    expect(card?.imageCount).toBe(4)
+    expect(card?.images.map(image => image.mediaObjectId)).toEqual([result.mediaId])
+  })
+  test('dismissal is scoped to the waiting output and preserves the original task', async () => {
+    await submit('option', { ...target, request: { operation: 'edit', resultPolicy: 'candidate' } })
+    const result = await complete('option')
+    await result.finish(); await sync()
+    const [candidate] = await store.candidates('owner', ['base'])
+    expect(await store.dismiss('other', 'hero', candidate!.id)).toBeUndefined()
+    expect(await store.dismiss('owner', 'hero', candidate!.id)).toBeTruthy()
+    expect(await store.adopt('owner', candidate!.id)).toBeUndefined()
+    expect(await store.candidates('owner', ['base'])).toEqual([])
+    expect(await client`select id from media_objects where id=${result.mediaId} and status='ready'`).toHaveLength(1)
+  })
   test('non-default states update their own automatic current image', async () => {
     await client`INSERT INTO story_asset_variants(id,story_asset_id,account_id,ref_key,state_key,title,is_default,inherits_from_variant_id)
       VALUES('costume','hero','owner','var_hero-costume','costume','Wedding',false,'base')`
@@ -312,7 +472,7 @@ describe.skipIf(!url)('silent story asset image synchronization', () => {
     await submit('first', binding); const first = await complete('first'); await first.finish(); await sync()
     await submit('next', binding); const next = await complete('next'); await next.finish(); await sync()
     expect((await primary())?.mediaObjectId).toBe(next.mediaId)
-    expect((await assets.findAssetById('owner', 'hero'))!.images).toHaveLength(1)
+    expect((await assets.findAssetById('owner', 'hero'))!.images).toHaveLength(2)
   })
   test('ordering spans different episode canvases sharing the same project asset', async () => {
     await client`INSERT INTO projects(id,account_id,name) VALUES('project','owner','Project')`
@@ -323,9 +483,9 @@ describe.skipIf(!url)('silent story asset image synchronization', () => {
     await two.finish(); await sync(); await one.finish(); await sync()
     expect((await primary())?.mediaObjectId).toBe(two.mediaId)
   })
-  test('an additional reference updates one automatic association without changing the main image', async () => {
+  test('additional pictures preserve each previous version without changing the main image', async () => {
     await client`UPDATE story_asset_variants SET production_context=${JSON.stringify({ references: [
-      { renderKey: 'side_view', title: 'Side', description: 'Side view', viewAngle: 'profile' },
+      { renderKey: 'side_view', title: 'Side', description: 'Side view' },
     ] })}::jsonb WHERE id='base'`
     const hero = (await assets.findAssetById('owner', 'hero'))!
     const binding = { ...target, isPrimary: false, profile: { ...target.profile!, renderKey: 'side_view',
@@ -333,19 +493,19 @@ describe.skipIf(!url)('silent story asset image synchronization', () => {
     await submit('side-one', binding); const first = await complete('side-one'); await first.finish(); await sync()
     await submit('side-two', binding); const second = await complete('side-two'); await second.finish(); await sync()
     const images = (await assets.findAssetById('owner', 'hero'))!.images
-    expect(images).toHaveLength(1); expect(images[0]!.mediaObjectId).toBe(second.mediaId)
+    expect(images).toHaveLength(2); expect(images.map(i => i.mediaObjectId)).toContain(second.mediaId)
     expect(images[0]!.isPrimary).toBe(false)
     await assets.updateImage({ accountId: 'owner', storyAssetId: 'hero', imageId: images[0]!.id,
       profile: { ...binding.profile, description: 'Manually retained' }, timestamp: new Date().toISOString() })
     await submit('side-three', binding); const third = await complete('side-three'); await third.finish(); await sync()
-    expect((await assets.findAssetById('owner', 'hero'))!.images[0]!.mediaObjectId).toBe(second.mediaId)
-    expect((await job('side-three'))?.reason).toBe('manual_selection')
+    expect((await assets.findAssetById('owner', 'hero'))!.images).toHaveLength(3)
+    expect((await job('side-three'))?.status).toBe('done')
     await submit('anchor'); const anchor = await complete('anchor'); await anchor.finish(); await sync()
     expect((await primary())?.mediaObjectId).toBe(anchor.mediaId)
   })
   test('secondary anchor outputs cannot demote the automatic primary', async () => {
     await submit('main'); const main = await complete('main'); await main.finish(); await sync()
-    expect(await submit('secondary', { ...target, isPrimary: false })).toBeUndefined()
+    expect(await submit('secondary', { ...target, isPrimary: false })).toBeDefined()
     const secondary = await complete('secondary'); await secondary.finish(); await sync()
     expect((await primary())?.mediaObjectId).toBe(main.mediaId)
   })
@@ -365,21 +525,41 @@ describe.skipIf(!url)('silent story asset image synchronization', () => {
     expect((await primary())?.mediaObjectId).toBe(seed.mediaId)
     expect((await tasks.findById(output.taskId))?.status).toBe('succeeded')
     const id = Number((await job('retry'))!.id)
-    for (let attempt = 0; attempt < 10; attempt++) await store.deferFailure(id)
-    expect((await job('retry'))?.attempts).toBe(10)
+    for (let attempt = 0; attempt < 3; attempt++) await store.deferFailure(id)
+    expect((await job('retry'))?.attempts).toBe(3)
     await client`UPDATE story_asset_image_sync_jobs SET available_at=now() WHERE id=${id}`
     await sync()
     expect((await primary())?.mediaObjectId).toBe(output.mediaId)
     expect(await client`SELECT id FROM tasks`).toHaveLength(2)
   })
-  test('only the first stable output becomes the current asset result; every output stays in history', async () => {
-    await submit('multiple'); const output = await complete('multiple'); await output.finish()
+  async function addSecondOutput(output: { taskId: string }) {
     await client`INSERT INTO media_objects(id,account_id,kind,status,bucket,storage_key,url,origin,purpose,retention)
       VALUES('extra','owner','image','ready','test','extra','/api/media-objects/extra/content','generated','workflow_output','persistent')`
     const second = { id: `${output.taskId}:image:1`, kind: 'image', role: 'generated_image', index: 1, mediaObjectId: 'extra', url: '/api/media-objects/extra/content' }
     await client`UPDATE tasks SET output=jsonb_set(output,'{resources}',(output->'resources') || ${JSON.stringify([second])}::jsonb) WHERE id=${output.taskId}`
+  }
+  test('each candidate in a batch can be adopted independently and only once', async () => {
+    await submit('multiple', { ...target, request: { operation: 'edit', resultPolicy: 'candidate' } })
+    const output = await complete('multiple'); await output.finish()
+    await addSecondOutput(output)
     await sync()
-    expect((await assets.findAssetById('owner', 'hero'))!.images).toHaveLength(1)
+    const candidates = await store.candidates('owner', ['base'])
+    expect(candidates.map(item => item.mediaObjectId)).toEqual([output.mediaId, 'extra'])
+    const second = candidates[1]!.id
+    expect(await store.adopt('owner', second)).toBeTruthy()
+    expect((await primary())?.mediaObjectId).toBe('extra')
+    expect(await store.adopt('owner', second)).toBeUndefined()
+    expect(await store.candidates('owner', ['base'])).toEqual([candidates[0]!])
+    expect(await store.adopt('owner', candidates[0]!.id)).toBeTruthy()
+    expect((await primary())?.mediaObjectId).toBe(output.mediaId)
+    expect(await store.candidates('owner', ['base'])).toEqual([])
+    expect((await assets.findAssetById('owner', 'hero'))!.images).toHaveLength(2)
+  })
+  test('only the first stable output becomes the current asset result; every output stays in history', async () => {
+    await submit('multiple'); const output = await complete('multiple'); await output.finish()
+    await addSecondOutput(output)
+    await sync()
+    expect((await assets.findAssetById('owner', 'hero'))!.images).toHaveLength(2)
     expect((await primary())?.mediaObjectId).toBe(output.mediaId)
     expect((await tasks.findById(output.taskId))?.output?.resources).toHaveLength(2)
   })
@@ -412,8 +592,11 @@ describe.skipIf(!url)('silent story asset image synchronization', () => {
     await submit('middle'); const middle = await complete('middle'); await middle.finish(); await sync()
     await submit('latest'); const latest = await complete('latest'); await latest.finish(); await sync()
     await client`UPDATE story_asset_image_sync_jobs SET updated_at=now()-interval '10 days'`
+    await client`UPDATE story_asset_image_sync_jobs SET plan_id='prior', identity_key='item' WHERE run_id='middle'`
     expect(await store.cleanup(new Date(Date.now() - 7 * 86400000))).toBe(1)
     expect(await job('middle')).toBeUndefined()
+    expect((await store.planReceipts('owner', 'prior')).get('item')).toBe('bound')
+    expect((await store.planReceipts('other', 'prior')).size).toBe(0)
     expect((await job('older'))?.status).toBe('waiting')
     expect((await job('latest'))?.status).toBe('done')
     await older.finish(); await sync()
@@ -438,7 +621,11 @@ describe.skipIf(!url)('silent story asset image synchronization', () => {
     await submit('schema')
     await client.unsafe('CREATE TABLE asset_publications(id text)')
     await client.unsafe('CREATE TABLE task_completion_events(task_id text)')
-    await upgradeStoryAssetImageSync(client); await upgradeStoryAssetImageSync(client)
+    await upgradeStoryAssetImageSync(client)
+    expect((await client`SELECT to_regclass('asset_publications') AS old, to_regclass('task_completion_events') AS events`)[0])
+      .toMatchObject({ old: 'asset_publications', events: 'task_completion_events' })
+    await upgradeStoryAssetImageSync(client, { dropLegacyTables: true })
+    await upgradeStoryAssetImageSync(client, { dropLegacyTables: true })
     expect((await job('schema'))?.status).toBe('pending')
     expect((await client`SELECT to_regclass('asset_publications') AS old, to_regclass('task_completion_events') AS events`)[0]).toMatchObject({ old: null, events: null })
   })

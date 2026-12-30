@@ -198,6 +198,23 @@ describe.skipIf(!hasFfmpeg)('media composition with ffmpeg', () => {
   })
   afterAll(() => { rmSync(dir, { recursive: true, force: true }) })
 
+  test('split audio, repeated clips and muted layers share storage without changing the cut', async () => {
+    const file = join(dir, 'a.mp4')
+    let downloads = 0
+    const { repository, service } = setup({ file, limits: { maxInputBytes: readFileSync(file).length },
+      stream: async () => { downloads++; return new Blob([readFileSync(file)]).stream() } })
+    repository.add('shared', [{ mediaObjectId: 'm' }, { mediaObjectId: 'm' }])
+    const row = repository.rows.get('shared')!
+    row.timeline.audioRegions = [false, false, true].map((mute, index) => ({
+      id: String(index), trackId: 'a', mediaObjectId: mute ? 'silent' : 'm', mute, gainDb: 0,
+      sourceInMs: 0, sourceOutMs: 400, startMs: index * 500, fadeInMs: 0, fadeOutMs: 0,
+    }))
+    await service.prepare('a1', undefined, { ownerRef: row.ownerRef, timeline: row.timeline })
+    await service.advance()
+    expect(repository.rows.get('shared')?.status).toBe('succeeded')
+    expect(downloads).toBe(1)
+  }, 60_000)
+
   test('clips are read, joined and stored from disk, and each step is logged', async () => {
     const { repository, service, stored, settled, logger } = setup({ file: join(dir, 'a.mp4') })
     repository.add('c7', [{ mediaObjectId: 'm1' }, { mediaObjectId: 'm2' }])

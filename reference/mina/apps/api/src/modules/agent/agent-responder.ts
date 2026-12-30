@@ -7,6 +7,8 @@ import type {
   StreamAssistantMessageDelta,
 } from '../chat/assistant-responder'
 import { applicationFailure } from '../chat/chat-error-classifier'
+import { digestSource, sourceRoom } from './core/context/source-evidence'
+import { latestUserMessage } from './core/runtime/messages'
 import { chainRegistry } from './chains'
 import { routeStoryboardRequest } from './chains/shared/storyboard-routing'
 import { createStoryboardWritingExecutor } from './chains/writing/storyboard/chain'
@@ -116,6 +118,33 @@ export class AgentResponder implements AssistantChatResponder {
       } : {}),
     }
     if (executionDeps.knowledgeRuntime) executionDeps.knowledgeRuntime = knowledgeRuntimeForRun(executionDeps.knowledgeRuntime, executionDeps, input, this.knowledgeModels, this.knowledgeEmbeddings)
+    const caller = input.run?.callerContext
+    if (caller && input.run) {
+      const room = sourceRoom(executionDeps)
+      if (caller.personWords && caller.personWords.length > room) {
+        const { personWords, ...rest } = caller
+        const analysis = await digestSource(executionDeps, input, personWords, room)
+        input = { ...input, run: { ...input.run, callerContext: { ...rest, brief: [rest.brief, analysis].filter(Boolean).join('\n') } } }
+      }
+      const latest = latestUserMessage(input.history)
+      const files = latest?.parts.filter(part => part.type === 'file') ?? []
+      if (latest && files.length) {
+        const parts: typeof latest.parts = []
+        for (const part of latest.parts) {
+          if (part.type === 'file' && (part.extractedRef || part.extracted)) {
+            const content = await executionDeps.attachmentReader.toUserContent(input.accountId, [part])
+            const text = typeof content === 'string' ? content : content.find(p => p.type === 'text')?.text
+            const allowance = Math.floor(room / files.length)
+            if (text && text.length > allowance) {
+              parts.push({ type: 'text' as const, text: await digestSource(executionDeps, input, text, allowance, {}, caller.sourceScope, true) })
+              continue
+            }
+          }
+          parts.push(part)
+        }
+        input = { ...input, history: input.history.map(message => message === latest ? { ...message, parts } : message) }
+      }
+    }
     // A review run again reads the result as it is now and generates nothing.
     if (input.run?.runIntent?.mode === 'review_again') return reviewAgain(executionDeps, input)
     // An explicit edit of an asset image says exactly what to do: no classifier reads it again.

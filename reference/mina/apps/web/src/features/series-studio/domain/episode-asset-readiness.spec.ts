@@ -42,14 +42,14 @@ test('one state image cannot satisfy another used costume, and planned extra vie
   expect(assetStateSuggestedReferences(item.asset, base).map(ref => ref.renderKey)).toEqual(['blackboard'])
 })
 
-test('the state primary is the image a state stands for, and an outdated primary falls back to a current image', () => {
+test('the state primary is the image a state stands for, and an outdated primary stays selected until explicitly replaced', () => {
   const item = structuredClone(asset)
   const base = item.asset.variants[0]!
   const source = item.asset.images[0]!
   item.asset.images.push({ ...source, id: 'side', refKey: 'img_side', mediaObjectId: 'side_media', isPrimary: false, profile: { tags: [] } })
   expect(assetStateDefaultImage(item.asset, base)?.id).toBe(source.id)
   source.profile = { sourceRevision: 'old-state', tags: [] }
-  expect(assetStateDefaultImage(item.asset, base)?.id).toBe('side')
+  expect(assetStateDefaultImage(item.asset, base)?.id).toBe(source.id)
   expect(episodeAssetReadiness([item]).withImageCount).toBe(1)
 })
 

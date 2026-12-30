@@ -37,6 +37,7 @@ import { Route as MarketListingIdRouteImport } from './routes/market.$listingId'
 import { Route as JoinTokenRouteImport } from './routes/join.$token'
 import { Route as ImpersonateTokenRouteImport } from './routes/impersonate.$token'
 import { Route as ICodeRouteImport } from './routes/i.$code'
+import { Route as EditroomRoomIdRouteImport } from './routes/editroom.$roomId'
 import { Route as ChatPresetsRouteImport } from './routes/chat_.presets'
 import { Route as ChatConversationIdRouteImport } from './routes/chat.$conversationId'
 import { Route as CanvasWorkflowIdRouteImport } from './routes/canvas.$workflowId'
@@ -247,6 +248,11 @@ const ImpersonateTokenRoute = ImpersonateTokenRouteImport.update({
 const ICodeRoute = ICodeRouteImport.update({
   id: '/i/$code',
   path: '/i/$code',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const EditroomRoomIdRoute = EditroomRoomIdRouteImport.update({
+  id: '/editroom/$roomId',
+  path: '/editroom/$roomId',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ChatPresetsRoute = ChatPresetsRouteImport.update({
@@ -668,6 +674,7 @@ export interface FileRoutesByFullPath {
   '/canvas/$workflowId': typeof CanvasWorkflowIdRoute
   '/chat/$conversationId': typeof ChatConversationIdRoute
   '/chat/presets': typeof ChatPresetsRoute
+  '/editroom/$roomId': typeof EditroomRoomIdRoute
   '/i/$code': typeof ICodeRoute
   '/impersonate/$token': typeof ImpersonateTokenRoute
   '/join/$token': typeof JoinTokenRoute
@@ -761,6 +768,7 @@ export interface FileRoutesByTo {
   '/canvas/$workflowId': typeof CanvasWorkflowIdRoute
   '/chat/$conversationId': typeof ChatConversationIdRoute
   '/chat/presets': typeof ChatPresetsRoute
+  '/editroom/$roomId': typeof EditroomRoomIdRoute
   '/i/$code': typeof ICodeRoute
   '/impersonate/$token': typeof ImpersonateTokenRoute
   '/join/$token': typeof JoinTokenRoute
@@ -863,6 +871,7 @@ export interface FileRoutesById {
   '/canvas/$workflowId': typeof CanvasWorkflowIdRoute
   '/chat/$conversationId': typeof ChatConversationIdRoute
   '/chat_/presets': typeof ChatPresetsRoute
+  '/editroom/$roomId': typeof EditroomRoomIdRoute
   '/i/$code': typeof ICodeRoute
   '/impersonate/$token': typeof ImpersonateTokenRoute
   '/join/$token': typeof JoinTokenRoute
@@ -966,6 +975,7 @@ export interface FileRouteTypes {
     | '/canvas/$workflowId'
     | '/chat/$conversationId'
     | '/chat/presets'
+    | '/editroom/$roomId'
     | '/i/$code'
     | '/impersonate/$token'
     | '/join/$token'
@@ -1059,6 +1069,7 @@ export interface FileRouteTypes {
     | '/canvas/$workflowId'
     | '/chat/$conversationId'
     | '/chat/presets'
+    | '/editroom/$roomId'
     | '/i/$code'
     | '/impersonate/$token'
     | '/join/$token'
@@ -1160,6 +1171,7 @@ export interface FileRouteTypes {
     | '/canvas/$workflowId'
     | '/chat/$conversationId'
     | '/chat_/presets'
+    | '/editroom/$roomId'
     | '/i/$code'
     | '/impersonate/$token'
     | '/join/$token'
@@ -1218,6 +1230,7 @@ export interface RootRouteChildren {
   StudioRoute: typeof StudioRouteWithChildren
   AgentsAgentKeyRoute: typeof AgentsAgentKeyRoute
   ChatPresetsRoute: typeof ChatPresetsRoute
+  EditroomRoomIdRoute: typeof EditroomRoomIdRoute
   ICodeRoute: typeof ICodeRoute
   ImpersonateTokenRoute: typeof ImpersonateTokenRoute
   JoinTokenRoute: typeof JoinTokenRoute
@@ -1427,6 +1440,13 @@ declare module '@tanstack/react-router' {
       path: '/i/$code'
       fullPath: '/i/$code'
       preLoaderRoute: typeof ICodeRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/editroom/$roomId': {
+      id: '/editroom/$roomId'
+      path: '/editroom/$roomId'
+      fullPath: '/editroom/$roomId'
+      preLoaderRoute: typeof EditroomRoomIdRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/chat_/presets': {
@@ -2165,6 +2185,7 @@ const rootRouteChildren: RootRouteChildren = {
   StudioRoute: StudioRouteWithChildren,
   AgentsAgentKeyRoute: AgentsAgentKeyRoute,
   ChatPresetsRoute: ChatPresetsRoute,
+  EditroomRoomIdRoute: EditroomRoomIdRoute,
   ICodeRoute: ICodeRoute,
   ImpersonateTokenRoute: ImpersonateTokenRoute,
   JoinTokenRoute: JoinTokenRoute,

@@ -1,6 +1,6 @@
 import { z } from 'zod'
 
-import { CreateChatMessagePartSchema } from '../chat/chat.schemas'
+import { CHAT_MESSAGE_TEXT_MAX_CHARS, CreateChatFilePartSchema, CreateChatImagePartSchema, CreateChatTextPartSchema } from '../chat/chat.schemas'
 import { ViewingDetailSchema } from '../media/viewing-detail'
 
 /**
@@ -8,6 +8,7 @@ import { ViewingDetailSchema } from '../media/viewing-detail'
  * tools, gates, jobs and artifacts only as names and opaque payloads; what they mean belongs to
  * the capability pack that declared them.
  */
+export const AGENT_GOAL_MAX_CHARS = 4_000
 const isoDateTime = z.string().datetime()
 const id = z.string().min(1).max(200)
 const cursor = z.string().trim().min(1).max(2_000)
@@ -37,11 +38,10 @@ export const AgentBriefItemSchema = z.object({
   label: z.string().trim().min(1).max(60), value: z.string().trim().max(600),
   /** The person's own words this fact rests on, as they wrote them. */
   quote: z.string().trim().min(1).max(300).optional(),
-  /**
-   * Whose this fact is, set by the platform, never by the agent: `person` when the quote is found in
-   * what the person said (or the person wrote the brief), `reference` for what the agent recorded as
-   * seen in the reference video, `agent` for the agent's own reading.
-   */
+  /** Original source and editor are independent. Older briefs may have only the legacy label. */
+  quoteSource: z.object({ kind: z.enum(['message', 'decision']), id: z.string().min(1).max(300) }).optional(),
+  author: z.enum(['agent', 'person']).optional(),
+  confirmedBy: z.object({ userId: z.string().min(1).max(300), at: isoDateTime }).optional(),
   from: z.enum(['person', 'reference', 'agent']).optional(),
 })
 
@@ -109,6 +109,25 @@ export const AgentArtifactRefSchema = z.object({
   refs: z.array(z.string().min(1).max(200)).max(30).optional(),
 })
 
+export const AgentDeliveryCheckSchema = z.object({
+  declared: AgentArtifactRefSchema,
+  actual: AgentArtifactRefSchema.optional(),
+  state: z.enum(['current', 'stale', 'missing', 'unsupported', 'unavailable']),
+  basis: z.string().max(600),
+  checkedAt: isoDateTime,
+})
+export const AgentDeliverySchema = z.object({
+  summary: z.string().max(2_000),
+  artifactRefs: z.array(z.string().max(300)).max(100),
+  checks: z.array(AgentDeliveryCheckSchema).max(100),
+  verified: z.boolean(),
+  unmet: z.array(z.string().max(600)).max(32),
+  evidence: z.array(z.string().max(600)).max(32).optional(),
+  timestamp: isoDateTime,
+})
+export type AgentDeliveryCheck = z.infer<typeof AgentDeliveryCheckSchema>
+export type AgentDelivery = z.infer<typeof AgentDeliverySchema>
+
 export const AgentArtifactSummarySchema = z.object({
   pack: z.string().min(1).max(60),
   kind: z.string().min(1).max(60),
@@ -125,24 +144,91 @@ export const AgentArtifactSummarySchema = z.object({
 export const AgentGateKindSchema = z.enum(['approval', 'review', 'question'])
 export const AgentGateStatusSchema = z.enum(['open', 'approved', 'rejected', 'answered', 'superseded'])
 
+/** Independent of the general session revision, which also changes during ordinary accounting. */
+export const AgentControlVersionSchema = z.object({
+  permissionRevision: z.number().int().positive(),
+  objectiveId: id.optional(), objectiveRevision: z.number().int().positive().optional(), controlRevision: z.number().int().positive().optional(),
+})
+export type AgentControlVersion = z.infer<typeof AgentControlVersionSchema>
+
+export const AgentPlanRefSchema = z.object({ planId: id, planHash: z.string().regex(/^[0-9a-f]{64}$/) })
+export type AgentPlanRef = z.infer<typeof AgentPlanRefSchema>
+export const AgentPlanQuoteSchema = z.object({
+  pricing: z.enum(['platform', 'byok', 'free', 'mixed', 'unavailable']),
+  credits: z.number().nonnegative().optional(), overBudgetBy: z.number().nonnegative(),
+  increases: z.object({ session: z.number().nonnegative(), objective: z.number().nonnegative() }).optional(),
+  units: AgentCostEstimateSchema.shape.units, automatic: z.number().int().nonnegative(), total: z.number().int().nonnegative(),
+})
+export type AgentPlanQuote = z.infer<typeof AgentPlanQuoteSchema>
+export const AgentGenerationScopeSchema = z.object({
+  kind: z.enum(['image', 'video']), count: z.number().int().positive(),
+  platformItems: z.number().int().nonnegative(), redraw: z.boolean(),
+})
+export type AgentGenerationScope = z.infer<typeof AgentGenerationScopeSchema>
+export const AgentExecutionSummarySchema = AgentPlanRefSchema.extend({
+  generation: AgentGenerationScopeSchema.extend({
+    gateId: id, change: z.enum(['scope', 'source', 'cost', 'inputs']).optional(),
+  }).optional(),
+  scopeSummary: z.string().max(2_000).optional(),
+  tool: z.string().min(1).max(120), expiresAt: isoDateTime, quote: AgentPlanQuoteSchema, confirmationRequired: z.boolean(),
+  status: z.enum(['proposed', 'committed', 'superseded', 'expired', 'rejected']), clientRequestId: id.optional(),
+  accepted: z.number().int().nonnegative(), pending: z.number().int().nonnegative(), settled: z.number().int().nonnegative(),
+  totals: z.object({ spent: z.number().nonnegative(), reserved: z.number().nonnegative(), released: z.number().nonnegative(),
+    skipped: z.number().int().nonnegative(), declined: z.number().int().nonnegative(), cancelling: z.number().int().nonnegative() }).optional(),
+  callId: id.optional(), inputHash: z.string().optional(), reason: z.string().max(100).optional(),
+})
+export type AgentExecutionSummary = z.infer<typeof AgentExecutionSummarySchema>
+export const AgentExecutionPlanPageSchema = z.object({
+  plan: AgentExecutionSummarySchema,
+  items: z.array(z.object({
+    ordinal: z.number().int().nonnegative(), label: z.string().max(300), automatic: z.boolean(),
+    credits: z.number().nonnegative(), pricing: AgentPlanQuoteSchema.shape.pricing,
+    charges: z.array(z.object({ label: z.string().max(300), credits: z.number().nonnegative(), pricing: AgentPlanQuoteSchema.shape.pricing,
+      units: AgentCostEstimateSchema.shape.units })).optional(),
+    units: AgentCostEstimateSchema.shape.units, dependencies: z.array(z.string().max(200)).optional(),
+    status: z.enum(['pending', 'accepted', 'skipped', 'declined']),
+    settlement: z.enum(['pending', 'succeeded', 'failed', 'cancelled', 'unknown']).optional(),
+    reason: z.string().max(120).optional(), spent: z.number().nonnegative().optional(), cancellationRequested: z.boolean(),
+  })).max(100), nextOffset: z.number().int().positive().optional(),
+})
+export type AgentExecutionPlanPage = z.infer<typeof AgentExecutionPlanPageSchema>
+export const AgentExecutionPlanQuerySchema = z.object({
+  offset: z.coerce.number().int().nonnegative().default(0), limit: z.coerce.number().int().min(1).max(100).default(30),
+})
+
 export const AgentGatePayloadSchema = z.object({
+  /** A diff of the current artifact against the last accepted version. */
+  changes: z.object({
+    unchanged: z.number().int().nonnegative(), total: z.number().int().nonnegative(),
+    items: z.array(z.object({ ref: z.string().max(200), label: z.string().max(200), type: z.enum(['added', 'modified', 'removed']),
+      previous: z.string().max(200).optional(), retainsMedia: z.boolean().optional(),
+      fields: z.array(z.string().max(60)).max(16).optional(), parts: z.array(z.string().max(200)).max(30).optional() })).max(120),
+  }).optional(),
+  executionPlan: AgentExecutionSummarySchema.optional(),
   title: z.string().trim().min(1).max(300),
   summary: z.string().max(2_000).optional(),
   /** approval: what will be touched. */
   items: z.array(z.object({ label: z.string().max(200), detail: z.string().max(400).optional() })).max(60).optional(),
   estimate: AgentCostEstimateSchema.optional(),
-  /** approval: credits beyond the session's budget; approving adds them. */
+  /** Platform credit shortfall. Media confirmation never increases the budget. */
   overBudgetBy: z.number().nonnegative().optional(),
   /** What the tool call rests on: the person's words, or the plan item. */
   basis: z.string().max(600).optional(),
+  /** Stable identity within a pack, independent from the panel name. */
+  reviewKey: z.string().min(1).max(80).optional(),
   /** review: what to look at. */
   artifact: AgentArtifactRefSchema.optional(),
   /** question */
-  options: z.array(z.object({ id: z.string().min(1).max(60), label: z.string().min(1).max(200), detail: z.string().max(400).optional() })).max(6).optional(),
+  options: z.array(z.object({ id: z.string().min(1).max(60), label: z.string().min(1).max(200), detail: z.string().max(400).optional(),
+    action: z.literal('attach_image').optional() })).max(6).optional(),
   allowCustom: z.boolean().optional(),
 })
 
 export const AgentGateResolutionSchema = z.object({
+  /** A state-only successor recorded atomically when a reviewed edit is finalized. */
+  applied: AgentArtifactRefSchema.optional(),
+  /** The original scope was never frozen. A new quote is needed. */
+  requote: z.boolean().optional(),
   note: z.string().max(4_000).optional(),
   optionId: z.string().max(60).optional(),
   text: z.string().max(4_000).optional(),
@@ -150,8 +236,9 @@ export const AgentGateResolutionSchema = z.object({
   edited: z.boolean().optional(),
   /** approval: this tool no longer asks in this session. */
   granted: z.boolean().optional(),
-  /** review: the person wrote what to change in a message while the review was open; `note` holds it. */
+  /** A message superseded an approval, or legacy data inferred a decision. No implied consent. */
   byMessage: z.boolean().optional(),
+  replyId: z.string().max(300).optional(),
 })
 
 export const AgentGateSchema = z.object({
@@ -167,8 +254,12 @@ export const AgentGateSchema = z.object({
 })
 
 export const AgentJobStatusSchema = z.enum(['running', 'succeeded', 'partial', 'failed', 'cancelled'])
+export const AgentJobSuggestionSchema = z.object({
+  label: z.string().min(1).max(240), tool: z.string().min(1).max(120), args: z.record(z.string(), z.unknown()),
+})
+export type AgentJobSuggestion = z.infer<typeof AgentJobSuggestionSchema>
 export const AgentJobSchema = z.object({
-  id,
+  id, callId: id.optional(), suggestion: AgentJobSuggestionSchema.optional(),
   sessionId: id,
   tool: z.string().max(120),
   title: z.string().max(300),
@@ -214,20 +305,40 @@ export const AgentSessionSummarySchema = z.object({
   createdAt: isoDateTime,
 })
 
-export const AgentSessionSettingsSchema = z.object({
+const SessionPreferencesSchema = z.object({
   reviewRounds: z.number().int().min(0).max(100).optional(),
   editing: z.enum(['simple', 'advanced']).optional(),
   /** How much picture models see when they look at videos (reference analysis, watching, review). */
   viewing: ViewingDetailSchema.optional(),
 })
+// Assigned by the server. A preference change cannot transfer editing authority.
+export const AgentSessionSettingsSchema = SessionPreferencesSchema.extend({
+  editingOwner: z.literal('editor').optional(),
+})
 export type AgentSessionSettings = z.infer<typeof AgentSessionSettingsSchema>
 
+/** Account-scoped view of the registered tools. A grant is separate from availability. */
+export const AgentToolPolicySchema = z.object({
+  tool: z.string().min(1).max(120),
+  mode: z.enum(['compatible', 'compare', 'active', 'suspended']).optional(),
+  review: z.enum(['key', 'step']).optional(),
+  asksBeforeSpend: z.boolean(),
+})
+export type AgentToolPolicy = z.infer<typeof AgentToolPolicySchema>
+
 export const AgentSessionSchema = AgentSessionSummarySchema.extend({
+  /** Monotone database version for ordering reads across sockets and mutations. */
+  revision: z.number().int().nonnegative().optional(),
+  toolPolicy: z.array(AgentToolPolicySchema).optional(),
+  control: AgentControlVersionSchema.optional(),
+  executionPlans: z.array(AgentExecutionSummarySchema).optional(),
   settings: AgentSessionSettingsSchema.optional(),
   /** Durable objective state. Session work fields are a compatibility projection. */
   objective: z.object({
-    id, goal: z.string().max(4_000), revision: z.number().int().positive(), status: AgentObjectiveStatusSchema,
+    id, goal: z.string().max(AGENT_GOAL_MAX_CHARS), revision: z.number().int().positive(), status: AgentObjectiveStatusSchema,
     stopReason: z.string().optional(),
+    delivery: AgentDeliverySchema.optional(),
+    needs: z.array(z.string().max(300)).max(20).optional(),
     /** What stopped it, when a code says more than the reason (a missing provider key, a refused queue). */
     stopDetail: z.object({ code: z.string().max(120).optional() }).optional(),
     /** A passing provider fault: the task tries again then, once. */
@@ -282,17 +393,28 @@ export const AgentFocusSchema = z.object({
   selection: z.array(z.object({ kind: z.string().min(1).max(60), id: z.string().min(1).max(200), label: z.string().max(200).optional() })).max(12).optional(),
 })
 
+// The agent accepts long source material. Keep the ordinary chat input limit independent.
+const AgentMessagePartSchema = z.discriminatedUnion('type', [
+  CreateChatTextPartSchema.extend({ text: z.string().trim().min(1).max(CHAT_MESSAGE_TEXT_MAX_CHARS) }),
+  CreateChatImagePartSchema,
+  CreateChatFilePartSchema,
+])
+
 const AgentMessageInputSchema = z.object({
   clientMessageId: z.string().trim().min(1).max(120).optional(),
-  parts: z.array(CreateChatMessagePartSchema).min(1).max(32),
+  parts: z.array(AgentMessagePartSchema).min(1).max(32).refine(parts => {
+    // The conversation adapter joins text parts with a newline before recording the turn.
+    const texts = parts.filter(part => part.type === 'text')
+    return texts.reduce((sum, part) => sum + part.text.length, 0) + texts.length - 1 <= CHAT_MESSAGE_TEXT_MAX_CHARS
+  }, { message: 'Combined agent message text is too long' }),
   focus: AgentFocusSchema.optional(),
 })
 
 export const CreateAgentSessionSchema = z.object({
-  settings: AgentSessionSettingsSchema.optional(),
+  settings: SessionPreferencesSchema.optional(),
   agentKey: z.string().min(1).max(60),
   mode: AgentWorkModeSchema.optional(),
-  workGoal: z.string().trim().min(1).max(4_000).optional(),
+  workGoal: z.string().trim().min(1).max(AGENT_GOAL_MAX_CHARS).optional(),
   autonomy: AgentAutonomySchema.optional(),
   budgetCredits: z.number().nonnegative().max(1_000_000).optional(),
   model: z.string().min(1).max(300).optional(),
@@ -305,13 +427,15 @@ export const CreateAgentSessionSchema = z.object({
 export const SendAgentMessageSchema = AgentMessageInputSchema
 
 export const UpdateAgentSessionSchema = z.object({
-  settings: AgentSessionSettingsSchema.optional(),
+  confirmBrief: z.array(AgentBriefItemSchema.pick({ label: true, value: true })).max(16).optional(),
+  expected: AgentControlVersionSchema.optional(),
+  settings: SessionPreferencesSchema.optional(),
   title: z.string().trim().min(1).max(200).optional(),
   /** Explicitly switches the objective supervisor on or off for an existing session. */
   mode: AgentWorkModeSchema.optional(),
-  /** Reopens a stalled or blocked task after the person has reviewed it. */
+  /** Explicitly continues the current paused, blocked, stalled or failed goal. */
   resume: z.literal(true).optional(),
-  workGoal: z.string().trim().min(1).max(4_000).nullable().optional(),
+  workGoal: z.string().trim().min(1).max(AGENT_GOAL_MAX_CHARS).nullable().optional(),
   autonomy: AgentAutonomySchema.optional(),
   budgetCredits: z.number().nonnegative().max(1_000_000).nullable().optional(),
   model: z.string().min(1).max(300).nullable().optional(),
@@ -322,12 +446,12 @@ export const UpdateAgentSessionSchema = z.object({
   /** Tools whose "stop asking" grant the person withdraws; they ask before every spend again. */
   revokeGrants: z.array(z.string().min(1).max(120)).min(1).max(60).optional(),
 }).superRefine((input, context) => {
-  if (input.resume && (input.paused === true || input.mode === 'conversation')) context.addIssue({
+  if (input.resume && (input.paused === true || input.mode === 'conversation' || input.workGoal === null)) context.addIssue({
     code: 'custom', path: ['resume'], message: 'A resumed task cannot also be paused or switched to conversation mode.' })
 })
 
 export const ResolveAgentGateSchema = z.discriminatedUnion('decision', [
-  z.object({ decision: z.literal('approve'), grant: z.boolean().optional(), addBudget: z.number().nonnegative().max(1_000_000).optional() }),
+  z.object({ decision: z.literal('approve'), executionPlan: AgentPlanRefSchema.optional(), grant: z.boolean().optional(), addBudget: z.number().nonnegative().max(1_000_000).optional() }),
   z.object({ decision: z.literal('reject'), note: z.string().trim().max(4_000).optional() }),
   z.object({ decision: z.literal('pass') }),
   z.object({ decision: z.literal('answer'), optionId: z.string().min(1).max(60).optional(), text: z.string().trim().min(1).max(4_000).optional() })
@@ -336,21 +460,30 @@ export const ResolveAgentGateSchema = z.discriminatedUnion('decision', [
 
 /** A tool the person runs themselves from a workspace panel: the exact call, with no model step. */
 export const AgentDirectActionSchema = z.object({
+  executionPlan: AgentPlanRefSchema.optional(),
+  /** Submitting a media batch requires the person's decision on this specific generation gate. */
+  generationGateId: id.optional(),
   tool: z.string().min(1).max(80),
   args: z.record(z.string(), z.unknown()).default({}),
   /** The same request sent twice is one call. */
   clientRequestId: z.string().min(8).max(120),
 })
-export const AgentDirectEstimateSchema = AgentDirectActionSchema.omit({ clientRequestId: true })
+export const AgentDirectEstimateSchema = AgentDirectActionSchema.omit({ executionPlan: true, generationGateId: true }).partial({ clientRequestId: true }).extend({
+  previewOnly: z.boolean().optional(), expected: AgentControlVersionSchema.optional(),
+})
+export type AgentDirectEstimate = z.infer<typeof AgentDirectEstimateSchema>
 /**
  * Why a direct action did not run or failed, for the person: `summary`/`refusal` are written for
  * the model (English, technical); the code is what a client translates.
  */
 export const AgentActionFailureCodeSchema = z.enum(['session_missing', 'control_changed', 'objective_changed', 'already_running', 'unknown_tool', 'invalid_arguments',
-  'paused', 'prerequisite_missing', 'busy', 'estimate_failed', 'budget_exceeded', 'tool_rejected', 'tool_failed', 'nothing_to_do'])
-export const AgentDirectEstimateResponseSchema = z.object({ estimate: AgentCostEstimateSchema.optional(), refusal: z.string().max(4_000).optional(), refusalCode: AgentActionFailureCodeSchema.optional() })
+  'paused', 'prerequisite_missing', 'review_required', 'busy', 'estimate_failed', 'budget_exceeded', 'tool_rejected', 'tool_failed', 'nothing_to_do',
+  'execution_unavailable', 'plan_required', 'plan_expired', 'plan_changed', 'price_unavailable', 'request_conflict', 'receipt_pending'])
+export const AgentDirectEstimateResponseSchema = z.object({ gateId: id.optional(),
+  preview: AgentGenerationScopeSchema.extend({ summary: z.string().max(2_000), credits: z.number().nonnegative().optional() }).optional(),
+  executionPlan: AgentExecutionSummarySchema.optional(), estimate: AgentCostEstimateSchema.optional(), refusal: z.string().max(4_000).optional(), refusalCode: AgentActionFailureCodeSchema.optional() })
 
-export const StopAgentSessionSchema = z.object({ cancelJobs: z.boolean().default(false) })
+export const StopAgentSessionSchema = z.object({ expected: AgentControlVersionSchema.optional(), cancelJobs: z.boolean().default(false) })
 
 /** A person may resolve an unknown downstream side effect only after checking the provider or workspace. */
 export const ResolveAgentUnknownSchema = z.object({
@@ -386,7 +519,7 @@ export const AgentUnknownCallParamsSchema = z.object({ sessionId: id, callId: id
 export const AgentSessionResponseSchema = z.object({ session: AgentSessionSchema })
 export const AgentSendResponseSchema = z.object({ session: AgentSessionSchema, messageId: id })
 export const AgentCreateResponseSchema = z.object({ session: AgentSessionSchema, messageId: id.optional() })
-export const AgentDirectActionResponseSchema = z.object({ session: AgentSessionSchema, result: z.object({ status: z.string().max(40), summary: z.string(), code: AgentActionFailureCodeSchema.optional() }) })
+export const AgentDirectActionResponseSchema = z.object({ session: AgentSessionSchema, result: z.object({ callId: id.optional(), executionPlan: AgentExecutionSummarySchema.optional(), status: z.string().max(40), summary: z.string(), code: AgentActionFailureCodeSchema.optional() }) })
 export type AgentActionFailureCode = z.infer<typeof AgentActionFailureCodeSchema>
 
 export type AgentAutonomy = z.infer<typeof AgentAutonomySchema>

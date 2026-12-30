@@ -16,6 +16,9 @@ type Reference = { param: { referenceId: string } }
 type ReferenceResponse = { item: R.EpisodeReference }
 
 export type AgentClientSchema = {
+  '/api/agents/sessions/:sessionId/editroom': {
+    $post: Json<Session & Body<typeof E.RoomRequestSchema>, z.infer<typeof E.RoomResponseSchema> | z.infer<typeof E.RoomSourceSchema> | z.infer<typeof E.AudioMeasurementSchema>>
+  }
   '/api/agents/sessions/:sessionId/production/edit': {
     $get: Json<Session, z.infer<typeof E.EditResponseSchema>>
     $put: Json<Session & Body<typeof E.SaveEditSchema>, z.infer<typeof E.SaveEditResponseSchema>, 200 | 409>
@@ -39,6 +42,9 @@ export type AgentClientSchema = {
   '/api/agents/sessions/:sessionId/workspaces/:pack': { $get: Json<{ param: { sessionId: string; pack: string } }, { view: unknown }> }
   '/api/agents/sessions/:sessionId/messages': { $post: Json<Session & Body<typeof A.SendAgentMessageSchema>, SendResponse, 201> }
   '/api/agents/sessions/:sessionId/stop': { $post: Json<Session & Body<typeof A.StopAgentSessionSchema>, SessionResponse> }
+  '/api/agents/sessions/:sessionId/plans/:planId': {
+    $get: Json<{ param: { sessionId: string; planId: string }; query: { offset: string; limit: string } }, A.AgentExecutionPlanPage>
+  }
   '/api/agents/sessions/:sessionId/actions/estimate': { $post: Json<Session & Body<typeof A.AgentDirectEstimateSchema>, z.infer<typeof A.AgentDirectEstimateResponseSchema>> }
   '/api/agents/sessions/:sessionId/actions': { $post: Json<Session & Body<typeof A.AgentDirectActionSchema>, z.infer<typeof A.AgentDirectActionResponseSchema>> }
   '/api/agents/sessions/:sessionId/gates/:gateId/resolve': {

@@ -1,6 +1,8 @@
+import { RoomLink } from '../../agent-capabilities/production/editing/RoomLink'
 import { useState } from 'react'
 import { Link, useNavigate } from '@tanstack/react-router'
 import { ArrowLeft, ListTodo, MoreHorizontal, PanelRight, Pause, Play, ShieldCheck, Square, Trash2, XCircle } from 'lucide-react'
+import { AGENT_GOAL_MAX_CHARS } from '@mina/contracts/modules/agent-kernel'
 import { Button } from '@mina/ui/components/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@mina/ui/components/dialog'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@mina/ui/components/dropdown-menu'
@@ -40,6 +42,7 @@ export function SessionHeader({ canOpenPanel }: { canOpenPanel: boolean }) {
   const [taskGoal, setTaskGoal] = useState('')
   if (!session) return <div className="h-12 flex-none" />
   const paused = session.status === 'paused'
+  const failed = session.workMode === 'task' && session.workStatus === 'failed'
   const commitTitle = () => {
     const title = renaming?.trim()
     setRenaming(undefined)
@@ -48,16 +51,18 @@ export function SessionHeader({ canOpenPanel }: { canOpenPanel: boolean }) {
   const remove = () => {
     void agentsClient.sessions.remove(session.id).then(() => navigate({ to: '/agents' })).catch(error => toast.error(getErrorMessage(error, m.agent_action_failed())))
   }
+  const goalTooLong = taskGoal.trim().length > AGENT_GOAL_MAX_CHARS
   const startTask = async () => {
     const goal = taskGoal.trim()
-    if (!goal) return
+    if (!goal || goalTooLong) return
     const updated = await c.update({ mode: 'task', workGoal: goal })
     if (!updated) return
     setTaskGoal('')
     setTaskGoalOpen(false)
   }
   // The task is going on: a turn running, background work, or the supervisor about to wake.
-  const active = !paused && (session.status === 'running' || session.activeJobs > 0
+  const inFlight = session.executionPlans?.some(plan => plan.status === 'committed' && plan.settled < plan.quote.total)
+  const active = inFlight || !paused && (session.status === 'running' || session.activeJobs > 0
     || (session.workMode === 'task' && ['active', 'waiting'].includes(session.objective?.status ?? '')))
   const usage = session.objective?.usage
   return <>
@@ -73,7 +78,7 @@ export function SessionHeader({ canOpenPanel }: { canOpenPanel: boolean }) {
           </button>}
       <span className="flex flex-none items-center gap-1.5 text-xs text-muted-foreground max-sm:hidden" role="status">
         {session.status === 'running' ? <span aria-hidden="true" className="size-1.5 animate-pulse rounded-full bg-foreground-quaternary motion-reduce:animate-none" /> : null}
-        {statusLabel(m, session.status, { openGates: session.openGates, activeJobs: session.activeJobs, workStatus: session.workStatus })}
+        {c.endedGoal === 'cancelled' ? m.agent_execution_cancelled() : statusLabel(m, session.status, { openGates: session.openGates, activeJobs: session.activeJobs, workStatus: session.workStatus })}
       </span>
     </div>
     <div className="flex flex-none items-center gap-0.5">
@@ -88,11 +93,11 @@ export function SessionHeader({ canOpenPanel }: { canOpenPanel: boolean }) {
         <DropdownMenuTrigger asChild><Button size="sm" variant="outline" className="h-7 gap-1 px-2 text-xs"><Square className="size-3 fill-current" />{m.agent_session_stop()}</Button></DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-60">
           <DropdownMenuItem onSelect={() => c.stop(false)}><Pause />{m.agent_session_stop_pause()}</DropdownMenuItem>
-          {session.activeJobs > 0 ? <DropdownMenuItem variant="destructive" onSelect={() => c.stop(true)}><XCircle />{m.agent_session_stop_cancel_jobs()}</DropdownMenuItem> : null}
+          {session.activeJobs > 0 || inFlight ? <DropdownMenuItem variant="destructive" onSelect={() => c.stop(true)}><XCircle />{m.agent_session_stop_cancel_jobs()}</DropdownMenuItem> : null}
         </DropdownMenuContent>
       </DropdownMenu> : null}
       {sessionPacks(session).map(pack => { const Control = sessionControl(pack); return Control ? <Control key={pack} session={session} /> : null })}
-      <AutonomyPicker value={session.autonomy} onChange={autonomy => void c.update({ autonomy })} />
+      <AutonomyPicker value={session.autonomy} policy={session.toolPolicy} onChange={autonomy => void c.update({ autonomy })} />
       <div className="max-sm:hidden"><BudgetField value={session.budget.limit} spent={session.budget.spent} reserved={session.budget.reserved}
         onChange={budget => void c.update({ budgetCredits: budget ?? null })} /></div>
       {/* The model that answers from the next message on; none chosen follows the account's default. */}
@@ -104,7 +109,9 @@ export function SessionHeader({ canOpenPanel }: { canOpenPanel: boolean }) {
         <DropdownMenuTrigger asChild><Button size="icon-sm" variant="ghost" aria-label={m.agent_session_more()} className="text-muted-foreground"><MoreHorizontal /></Button></DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-52">
           {session.workMode === 'conversation' ? <DropdownMenuItem onSelect={() => { setTaskGoal(''); setTaskGoalOpen(true) }}><ListTodo />{m.agent_session_start_task()}</DropdownMenuItem> : null}
-          <DropdownMenuItem onSelect={() => void c.update({ paused: !paused })}>{paused ? <Play /> : <Pause />}{paused ? m.agent_session_resume() : m.agent_session_pause()}</DropdownMenuItem>
+          {!c.endedGoal ? <DropdownMenuItem disabled={c.resuming} onSelect={() => void c.update(failed ? { resume: true } : { paused: !paused })}>
+            {paused || failed ? <><Play />{m.agent_session_resume()}</> : <><Pause />{m.agent_session_pause()}</>}
+          </DropdownMenuItem> : null}
           {session.granted.map(tool => <DropdownMenuItem key={tool} onSelect={() => void c.update({ revokeGrants: [tool] })}>
             <ShieldCheck />{m.agent_session_revoke_grant({ tool: toolName(m, tool) })}
           </DropdownMenuItem>)}
@@ -113,6 +120,7 @@ export function SessionHeader({ canOpenPanel }: { canOpenPanel: boolean }) {
         </DropdownMenuContent>
       </DropdownMenu>
     </div>
+    {session.agentKey==='aigc' && session.settings?.editing==='advanced' && !!session.workspaces.production && <RoomLink compact sessionId={session.id}/>}
     </header>
     <Dialog open={taskGoalOpen} onOpenChange={setTaskGoalOpen}>
       <DialogContent className="sm:max-w-lg">
@@ -120,11 +128,14 @@ export function SessionHeader({ canOpenPanel }: { canOpenPanel: boolean }) {
           <DialogTitle>{m.agent_session_start_task_title()}</DialogTitle>
           <DialogDescription>{m.agent_session_start_task_description()}</DialogDescription>
         </DialogHeader>
-        <Textarea autoFocus value={taskGoal} aria-label={m.agent_session_task_goal()} placeholder={m.agent_session_task_goal_placeholder()}
+        <Textarea autoFocus value={taskGoal} aria-invalid={goalTooLong} aria-label={m.agent_session_task_goal()} placeholder={m.agent_session_task_goal_placeholder()}
           className="min-h-28 resize-y" onChange={event => setTaskGoal(event.target.value)} />
+        <span className={goalTooLong ? 'text-xs text-destructive' : 'text-xs text-muted-foreground'}>
+          {taskGoal.trim().length.toLocaleString()} / {AGENT_GOAL_MAX_CHARS.toLocaleString()}
+        </span>
         <DialogFooter>
           <Button variant="outline" onClick={() => setTaskGoalOpen(false)}>{m.common_cancel()}</Button>
-          <Button disabled={!taskGoal.trim()} onClick={() => void startTask()}>{m.agent_session_start_task()}</Button>
+          <Button disabled={goalTooLong || !taskGoal.trim()} onClick={() => void startTask()}>{m.agent_session_start_task()}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

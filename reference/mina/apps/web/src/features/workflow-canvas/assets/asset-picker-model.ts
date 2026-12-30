@@ -61,11 +61,11 @@ export const storyAssetChoices = (assets: StoryAsset[], kind: ResourceKind): Can
         id: `story:${image.id}`,
         mediaObjectId: image.mediaObjectId,
         kind,
-        detail: [variant?.title, profile?.viewAngle, profile?.framing].filter(Boolean).join(' · '),
+        detail: [variant?.title, profile?.description?.slice(0, 100)].filter(Boolean).join(' · '),
         primary: image.isPrimary,
         searchText: normalizeSearch([
           identityText, variant?.title, variant?.description, variant?.stateKey, variant?.refKey,
-          image.refKey, profile?.viewAngle, profile?.framing, profile?.faceVisibility, ...(profile?.tags ?? []),
+          image.refKey, profile?.description, ...(profile?.tags ?? []),
         ].join(' ')),
       }
     })

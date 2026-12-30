@@ -1,3 +1,4 @@
+import { AudioPreview } from './RoomControls'
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react'
 import type { Edit, EditClip, Take } from '@mina/contracts/modules/production/edit-protocol'
 import { editDurationMs, editTimeline, offsetAtSource } from '@mina/contracts/modules/production/edit-protocol'
@@ -159,6 +160,7 @@ export const VirtualPlayer = forwardRef<VirtualPlayerHandle, { edit: Edit; takes
     if (which === active.current && playing.current) void element.play().catch(() => { playing.current = false; setIsPlaying(false) })
   }
   return <div className="grid gap-2" data-testid="virtual-player">
+    {edit.audioRegions?.filter(r => !r.mute && time >= r.startMs-500 && time < r.startMs+r.sourceOutMs-r.sourceInMs).map(region => <AudioPreview key={region.id} region={region} time={time} playing={isPlaying} rate={speed.current} />)}
     <div className="relative aspect-video max-h-[42dvh] w-full overflow-hidden rounded-md bg-media-viewer [container-type:size]">
       {resources.map((resource, which) => resource ? <div key={`${which}:${slots[which]}:${resource.mediaObjectId}:${retryKey}`} style={pictureBox(sizes[which])}
         className={`absolute inset-0 m-auto overflow-hidden ${sizes[which] ? '' : 'size-full'} ${which === slot ? '' : 'invisible'}`}><MediaVideo resource={resource} ref={element => { videos.current[which] = element }} playsInline preload={which === slot ? 'metadata' : 'auto'}

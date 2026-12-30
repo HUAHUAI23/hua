@@ -342,7 +342,9 @@ export class TaskLifecycle {
   async finishPreparation(task: Task): Promise<Task> {
     const { nextRetryAt: _nextRetryAt, error: _error, ...rest } = task
     const queued = await this.dependencies.taskRepository.update({ ...rest, status: 'queued', updatedAt: nowIso() })
-    await this.recordTaskEvent(queued, 'task.media_review.ready', 'Registered media are ready; the task is queued.')
+    await this.recordTaskEvent(queued, 'task.media_review.ready', 'Registered media are ready; the task is queued.', {
+      preparationMs: Math.max(0, Date.parse(queued.updatedAt) - Date.parse(task.createdAt)),
+    })
     return queued
   }
 
@@ -447,6 +449,7 @@ export class TaskLifecycle {
     providerMetadata?: Record<string, unknown>,
     control: TaskProviderControl = {},
   ): Promise<Task> {
+    const outputStartedAt = Date.now()
     const billingUsage = billableActualUsage(task, actualUsage)
     const actualCost = actualCostFromUsage(task, billingUsage)
     let finalizedOutput: PersistedTaskOutput
@@ -519,6 +522,7 @@ export class TaskLifecycle {
     }
     if (updated.status !== 'succeeded') return updated
     await this.recordTaskEvent(updated, 'task.succeeded', 'Task completed successfully.', {
+      outputProcessingMs: Math.max(0, Date.now() - outputStartedAt),
       actualUsageAmount: billingUsage?.amount,
       outputResourceCount: output.resources.length,
       providerStatus,
@@ -724,7 +728,7 @@ export class TaskLifecycle {
   /** A task that produced nothing gives its membership quota back. */
   private async refundTaskQuota(task: Task): Promise<void> {
     if (!task.cost.quota) return
-    await this.dependencies.quota?.refundTask(task.accountId, task.kind === 'video_generation' ? 'video' : 'image', task.cost.quota)
+    await this.dependencies.quota?.refundTask(task.accountId, task.kind === 'video_generation' ? 'video' : 'image', task.cost.quota, task.id)
   }
 
   private async recordTaskEvent(

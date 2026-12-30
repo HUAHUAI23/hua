@@ -89,7 +89,7 @@ export function createExtractionSession(inventory: ExtractionInventoryAsset[]) {
     while (changed) {
       changed = false
       for (const fact of all) {
-        const subjects = fact.states.flatMap(state => [state.population, ...state.views.map(view => view.population)].flatMap(value => value?.subjects ?? []))
+        const subjects = fact.states.flatMap(state => state.population?.subjects ?? [])
         if (!bad.has(fact.ref) && subjects.some(subject => bad.has(subject.assetRef))) {
           reject(fact.ref, 'A referenced asset needs repair first.'); changed = true
         }

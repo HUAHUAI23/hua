@@ -63,7 +63,7 @@ export const createChatRoutes = (
     mode: 'read' | 'write',
   ): Promise<{ accountId: string }> => {
     const meta = await chatService.getThreadMeta(threadId)
-    if (!meta) {
+    if (!meta || meta.purpose === 'production_watch') {
       throw threadNotFound()
     }
     if (meta.workflowId) {
@@ -127,12 +127,14 @@ export const createChatRoutes = (
     .get('/threads', apiValidator('query', ListChatThreadsQuerySchema), async (c) => {
       const actor = await actorFrom(c)
       const query = c.req.valid('query')
+      if (query.purpose === 'production_watch') throw threadNotFound()
       const accountId = await resolveScopeAccountId(actor, query, 'read')
       return c.json(ChatThreadListResponseSchema.parse(await chatService.listThreads(accountId, query)))
     })
     .post('/threads', apiValidator('json', CreateChatThreadSchema), async (c) => {
       const actor = await actorFrom(c)
       const payload = c.req.valid('json')
+      if (payload.purpose === 'production_watch') throw threadNotFound()
       const accountId = await resolveScopeAccountId(actor, payload, 'write')
       return c.json(ChatThreadResponseSchema.parse({
         item: await chatService.createThread(accountId, payload, actor.userId),

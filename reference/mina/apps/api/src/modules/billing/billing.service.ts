@@ -502,7 +502,7 @@ export class BillingService {
     }
   }
 
-  async reserveCredits(input: ReserveCreditsInput): Promise<BillingHold> {
+  async reserveCredits(input: ReserveCreditsInput, tx?: import('../../db/client').MinaDbTransaction): Promise<BillingHold> {
     assertFiniteAmount(input.amount, 'Reserve amount')
     if (input.amount < 0) {
       throw new HttpError(422, 'BILLING_AMOUNT_INVALID', {
@@ -526,7 +526,7 @@ export class BillingService {
       timestamp,
       transactionId: createId('billing_txn'),
       transactionIdempotencyKey: `${input.operationKey}:hold`,
-    })
+    }, tx)
   }
 
   findUsageHold(accountId: string, operationKey: string) {

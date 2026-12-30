@@ -4,7 +4,7 @@ import type { WorkflowCanvasEdge, WorkflowCanvasNode } from '@mina/contracts/mod
 import { repairSectionParents } from '@mina/contracts/modules/canvas/plan-projection'
 import type { ShotBindings } from '@mina/contracts/modules/canvas/shot-bindings'
 
-import type { MinaDbClient } from '../../../db/client'
+import type { MinaDbClient, MinaDbTransaction } from '../../../db/client'
 import { workflows, workflowYjsSnapshots, workflowYjsUpdates } from '../../../db/schema'
 import { HttpError } from '../../../lib/http/http-error'
 import { validateCanvas } from '../validation'
@@ -22,7 +22,7 @@ export interface ServerCanvasSnapshot { nodes: WorkflowCanvasNode[]; edges: Work
  * so nothing a person placed can disappear through this path.
  */
 export const applyServerCanvasChange = async <T>(
-  db: MinaDbClient,
+  db: MinaDbClient | MinaDbTransaction,
   input: { accountId: string; workflowId: string },
   change: (snapshot: ServerCanvasSnapshot) => { nodes: WorkflowCanvasNode[]; edges: WorkflowCanvasEdge[]; value: T },
 ): Promise<T> => db.transaction(async tx => {

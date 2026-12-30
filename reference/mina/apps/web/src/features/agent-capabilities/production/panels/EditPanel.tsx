@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNod
 import { DndContext, KeyboardSensor, PointerSensor, closestCenter, useDroppable, useSensor, useSensors, type DragEndEvent } from '@dnd-kit/core'
 import { arrayMove, sortableKeyboardCoordinates } from '@dnd-kit/sortable'
 import { editDurationMs, editTimeline, offsetAtSource, type EditClip, type Take } from '@mina/contracts/modules/production/edit-protocol'
+import { MAX_COMPOSITION_CLIPS } from '@mina/contracts/modules/media/composition'
 import { Badge } from '@mina/ui/components/badge'
 import { Button } from '@mina/ui/components/button'
 import { Separator } from '@mina/ui/components/separator'
@@ -19,6 +20,9 @@ import { EditConflictDialog, EditHistoryDialog } from '../editing/EditDialogs'
 import { ClipActions } from '../editing/ClipActions'
 import { EditTimeline } from '../editing/EditTimeline'
 import { TakeBin, TakePicker } from '../editing/TakeBin'
+import {RoomLink} from '../editing/RoomLink'
+import {nextCut} from '../editing/studio-media'
+import { RoomControls } from '../editing/RoomControls'
 import { VirtualPlayer, type VirtualPlayerHandle } from '../editing/VirtualPlayer'
 import { atTimeline, clipFromTake, createPlaybackClock, splitClip, trimAtPlayhead, takeResource, timecode, trimClip } from '../editing/timeline'
 import { useEditDocument, useTakes } from '../editing/use-edit-document'
@@ -57,15 +61,18 @@ function FinalPreview({ mediaObjectId }: { mediaObjectId?: string }) {
   return <MediaVideo controls playsInline preload="metadata" resource={takeResource(mediaObjectId)} className="aspect-video w-full rounded-lg bg-media-viewer object-contain" />
 }
 
-export function EditPanel({ session, onPoint, onAsk, onEstimate, onAct }: WorkspacePanelProps) {
+export function EditPanel({ session, onReviewEditing, onPoint, onAsk, onEstimate, onAct }: WorkspacePanelProps) {
   const m = useMessages()
   const wide = useWideViewport()
-  return <PanelFrame session={session} empty={m.agent_edit_title()}>{view => <EditBody session={session} view={view} wide={wide} onPoint={onPoint} onAsk={onAsk} onEstimate={onEstimate} onAct={onAct} />}</PanelFrame>
+  if (session.settings?.editing === 'advanced' && session.agentKey !== 'editroom') {
+    return <div className="p-4"><RoomLink sessionId={session.id} /></div>
+  }
+  return <PanelFrame session={session} empty={m.agent_edit_title()}>{view => <EditBody {...(onReviewEditing ? { onReviewEditing } : {})} session={session} view={view} wide={wide} onPoint={onPoint} onAsk={onAsk} onEstimate={onEstimate} onAct={onAct} />}</PanelFrame>
 }
 
 type EditBodyProps = Omit<WorkspacePanelProps, 'artifact'> & { view: import('../production-view').ProductionView; wide: boolean }
 
-function EditBody({ session, view, wide, onAsk, onEstimate, onAct }: EditBodyProps) {
+function EditBody({ session, onReviewEditing, view, wide, onAsk, onEstimate, onAct }: EditBodyProps) {
   const m = useMessages()
   const playerRef = useRef<VirtualPlayerHandle>(null)
   const dragging = useRef(false)
@@ -75,16 +82,30 @@ function EditBody({ session, view, wide, onAsk, onEstimate, onAct }: EditBodyPro
   const [replaceClip, setReplaceClip] = useState<string | null>(null)
   const [historyOpen, setHistoryOpen] = useState(false)
   const [pendingSeek, setPendingSeek] = useState<number | null>(null)
+  const [solo, setSolo] = useState<string>()
   const [showFinal, setShowFinal] = useState(Boolean(view.overview.finalCut?.mediaObjectId))
   const takesQuery = useTakes(session.id)
   const takes = useMemo(() => takesQuery.data?.pages.flatMap(page => page.items) ?? [], [takesQuery.data])
   const initialDraft = takesQuery.data?.pages[0]?.draft
   const edit = useEditDocument(session.id, initialDraft)
+  const review = session.gates.find(gate => gate.kind === 'review' && gate.status === 'open' && gate.payload.artifact?.kind === 'edit')
+  const changed = edit.status !== 'saved' || Boolean(review && (edit.current?.hash !== review.payload.artifact?.hash || edit.current?.version !== review.payload.artifact?.version))
+  const [finalizing, setFinalizing] = useState(false)
+  useEffect(() => {
+    if (!review || (!changed && !finalizing)) return
+    onReviewEditing?.(review.id)
+    return () => onReviewEditing?.(undefined)
+  }, [review?.id, changed, finalizing, onReviewEditing])
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }), useSensor(KeyboardSensor, {
     coordinateGetter: sortableKeyboardCoordinates, keyboardCodes: { start: ['Enter'], end: ['Enter'], cancel: ['Escape'] },
   }))
   const labels = useMemo(() => new Map(view.overview.shots.map(shot => [shot.id, `#${shot.index}${shot.title ? ` · ${shot.title}` : ''}`])), [view.overview.shots])
   const draft = edit.draft
+  const preview = useMemo(() => {
+    if (!draft || !solo || !draft.audioRegions?.some(r => r.trackId === solo)) return draft
+    return { ...draft, clips: draft.clips.map(c => ({...c, audio:'mute' as const})),
+      audioRegions:draft.audioRegions.map(r => ({...r,mute:r.trackId!==solo})) }
+  },[draft,solo])
   const currentClip = draft && selected.size === 1 ? draft.clips.find(clip => selected.has(clip.id)) : undefined
   const unviewed = takes.filter(take => !take.viewed).length
   const targetMs = view.overview.targetSeconds ? view.overview.targetSeconds * 1000 : undefined
@@ -155,11 +176,15 @@ function EditBody({ session, view, wide, onAsk, onEstimate, onAct }: EditBodyPro
     else if (key === 'j') { event.preventDefault(); playerRef.current?.shuttle(-1) }
     else if (key === 'k') { event.preventDefault(); playerRef.current?.pause() }
     else if (key === 'l') { event.preventDefault(); playerRef.current?.play(1.5) }
+    else if (key==='home'||key==='end'||key==='arrowup'||key==='arrowdown'){
+      event.preventDefault()
+      seekPreview(key==='home'?0:key==='end'?editDurationMs(draft):nextCut(draft,clock.get(),key==='arrowup'?-1:1))
+    }
     else if (key === 'arrowleft' || key === 'arrowright') {
       event.preventDefault(); playerRef.current?.pause()
       const position = playerRef.current?.position() ?? 0, point = atTimeline(draft, position)
       const fps = takes.find(take => take.mediaObjectId === point?.clip.take.mediaObjectId)?.fps ?? 30
-      playerRef.current?.seek(position + (key === 'arrowright' ? 1 : -1) * 1000 / fps)
+      playerRef.current?.seek(position + (key === 'arrowright' ? 1 : -1) * (event.shiftKey?10:1) * 1000 / fps)
     } else if (key === 'i' || key === 'o') {
       event.preventDefault(); trimAtCursor(key === 'i' ? 'in' : 'out')
     }
@@ -170,7 +195,7 @@ function EditBody({ session, view, wide, onAsk, onEstimate, onAct }: EditBodyPro
     if (!wide || !draft || !event.over) return
     const active = event.active.data.current
     if (active?.kind === 'take') {
-      if (draft.clips.length >= 120) return
+      if (draft.clips.length >= MAX_COMPOSITION_CLIPS) return
       const take = active.take as Take
       const clip = clipFromTake(take)
       if (!clip) return
@@ -192,7 +217,7 @@ function EditBody({ session, view, wide, onAsk, onEstimate, onAct }: EditBodyPro
   }
 
   const addTake = (take: Take) => {
-    if (!wide || !draft || draft.clips.length >= 120) return
+    if (!wide || !draft || draft.clips.length >= MAX_COMPOSITION_CLIPS) return
     const clip = clipFromTake(take)
     if (!clip) return
     edit.change(document => ({ ...document, clips: [...document.clips, clip] }))
@@ -224,8 +249,8 @@ function EditBody({ session, view, wide, onAsk, onEstimate, onAct }: EditBodyPro
   </div>
   if (!draft || edit.status === 'loading') return <div role="status" className="grid h-48 place-items-center"><Spinner className="size-4" /></div>
 
-  return <div className="grid min-w-0 gap-4 outline-none" role="region" aria-label={m.agent_edit_title()} tabIndex={0} onKeyDown={keydown} data-testid="edit-workbench">
-    <div className="flex flex-wrap items-start gap-2">
+  const studio=session.agentKey==='editroom'
+  const header=(    <div className="flex flex-wrap items-start gap-2">
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-center gap-2"><h2 className="m-0 text-base font-semibold tracking-tight">{m.agent_edit_title()}</h2><Badge variant={edit.current?.state === 'finalized' ? 'default' : 'secondary'}>{edit.current?.state === 'finalized' ? m.agent_edit_status_finalized() : edit.current?.state === 'review' ? m.agent_edit_status_review() : m.agent_edit_status_draft()}</Badge></div>
         <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1"><StatusDot tone={statusTone(edit.status)} label={statusLabel(m, edit.status, edit.current?.version, edit.current?.state)} /><span className="text-xs text-muted-foreground">{edit.current ? m.agent_edit_version({ version: edit.current.version }) : m.agent_edit_status_new()}</span></div>
@@ -238,9 +263,10 @@ function EditBody({ session, view, wide, onAsk, onEstimate, onAct }: EditBodyPro
       </div>
     </div>
 
-    <div className="grid gap-2 rounded-xl bg-surface-container-low p-2">
+)
+  const player=(<>    <div className="grid gap-2 rounded-xl bg-surface-container-low p-2">
       {finalReady ? <div className="flex justify-end"><Button size="sm" variant="ghost" onClick={() => setShowFinal(previous => !previous)}>{showFinal ? <Play /> : <PanelTop />}{showFinal ? m.agent_edit_title() : m.agent_edit_final_preview()}</Button></div> : null}
-      {showFinal && finalReady ? <FinalPreview mediaObjectId={view.overview.finalCut!.mediaObjectId!} /> : <VirtualPlayer ref={playerRef} edit={draft} takes={takes} onTime={clock.set} />}
+      {showFinal && finalReady ? <FinalPreview mediaObjectId={view.overview.finalCut!.mediaObjectId!} /> : <VirtualPlayer ref={playerRef} edit={preview ?? draft} takes={takes} onTime={clock.set} />}
       {view.overview.finalCut?.sourceEdit ? <p className="m-0 text-xs text-muted-foreground">{m.agent_edit_exported_from({ version: view.overview.finalCut.sourceEdit.version })}</p> : null}
     </div>
 
@@ -254,35 +280,45 @@ function EditBody({ session, view, wide, onAsk, onEstimate, onAct }: EditBodyPro
 
     {!wide ? <div className="rounded-lg bg-muted/60 px-3 py-2 text-xs text-muted-foreground">{m.agent_edit_mobile_readonly()}</div> : null}
 
-    <DndContext sensors={wide ? sensors : []} collisionDetection={closestCenter}
-      accessibility={{ screenReaderInstructions: { draggable: m.agent_edit_reorder_keyboard() } }}
-      onDragStart={() => { dragging.current = true; playerRef.current?.pause() }} onDragCancel={() => { dragging.current = false }} onDragEnd={onDragEnd}>
-      <Section title={m.agent_edit_timeline()}>
+</>)
+  const timeline=(audio:ReactNode,snap=true)=>(      <Section title={m.agent_edit_timeline()}>
         {wide ? <ClipActions edit={draft} takes={takes} {...(currentClip ? { clip: currentClip } : {})} count={selected.size} clock={clock}
           onTrim={trimAtCursor} onSplit={splitAtPlayhead} onDelete={removeSelected} onReplace={() => { if (currentClip?.shotId) { setReplaceClip(currentClip.id); setReplaceShot(currentClip.shotId) } }}
           onChange={clip => updateClip(clip.id, () => clip)} /> : null}
-        <EditTimelineDropZone><EditTimeline edit={draft} takes={takes} selected={selected} editable={wide} clock={clock} onSelect={(id, additive) => setSelected(previous => additive ? new Set(previous.has(id) ? [...previous].filter(item => item !== id) : [...previous, id]) : new Set([id]))} onTrim={clip => updateClip(clip.id, () => clip, false)} onBegin={() => { playerRef.current?.pause(); edit.begin() }} onEnd={edit.checkpoint} onCancel={edit.cancel} onPreview={previewAt} onSeek={seekPreview} /></EditTimelineDropZone>
+        <EditTimelineDropZone><EditTimeline snap={snap} audio={audio} edit={draft} takes={takes} selected={selected} editable={wide} clock={clock} onSelect={(id, additive) => setSelected(previous => additive ? new Set(previous.has(id) ? [...previous].filter(item => item !== id) : [...previous, id]) : new Set([id]))} onTrim={clip => updateClip(clip.id, () => clip, false)} onBegin={() => { playerRef.current?.pause(); edit.begin() }} onEnd={edit.checkpoint} onCancel={edit.cancel} onPreview={previewAt} onSeek={seekPreview} /></EditTimelineDropZone>
       </Section>
 
-      <div className="grid gap-3 rounded-lg border border-border/70 p-3">
-        <div className="flex flex-wrap items-center gap-1.5">
-          <span className="min-w-0 flex-1 text-xs font-medium text-muted-foreground">{m.agent_edit_takes()}</span>
-        </div>
-        <TakeBin sessionId={session.id} labels={labels} draggable={wide} disabled={!wide || draft.clips.length >= 120} {...(currentClip?.take.mediaObjectId ? { selectedMediaId: currentClip.take.mediaObjectId } : {})} onChoose={addTake} />
-      </div>
-    </DndContext>
-
-    <Separator />
-    <div className="grid gap-2">
+)
+  const actions=(    <div className="grid gap-2">
       <div className="flex flex-wrap items-center gap-2">
-        <Button size="sm" variant="outline" disabled={!draft.clips.length || edit.status === 'saving' || edit.status === 'conflict'} onClick={() => void edit.finalize().then(ok => { if (ok) toast.success(m.agent_edit_status_finalized()) })}><Check />{m.agent_edit_finalize()}</Button>
+        {!finalized && <Button size="sm" variant="outline" disabled={!draft.clips.length || changed || finalizing} onClick={async () => {
+          setFinalizing(true)
+          try { if (await edit.finalize(review?.id)) toast.success(m.agent_edit_status_finalized()) }
+          finally { setFinalizing(false) }
+        }}><Check />{review ? m.agent_review_accept_edit() : m.agent_edit_finalize()}</Button>}
         <DirectAction action={exportAction} label={m.agent_edit_export()} icon={<Download />} onEstimate={onEstimate} onAct={onAct} variant="default" disabled={!canExport} />
         <span className="flex-1" />
         {edit.current?.finalizedBy === 'agent' ? <span className="text-xs text-muted-foreground">{m.agent_edit_finalized_by_agent()}</span> : null}
       </div>
-      <AskAgent placeholder={m.agent_edit_ask_placeholder()} selection={selected.size ? [...selected].map(id => ({ kind: 'edit_clip', id, label: m.agent_edit_title() })) : editSelection} onAsk={onAsk} />
+      {!studio&&<AskAgent placeholder={m.agent_edit_ask_placeholder()} selection={selected.size ? [...selected].map(id => ({ kind: 'edit_clip', id, label: m.agent_edit_title() })) : editSelection} onAsk={onAsk} />}
     </div>
 
+)
+  return <div className={studio?"fixed inset-0 flex flex-col overflow-hidden bg-background text-foreground outline-none":"grid min-w-0 gap-4 outline-none"} role="region" aria-label={m.agent_edit_title()} tabIndex={0} onKeyDown={keydown} data-testid="edit-workbench">
+    <DndContext sensors={wide ? sensors : []} collisionDetection={closestCenter}
+      accessibility={{ screenReaderInstructions: { draggable: m.agent_edit_reorder_keyboard() } }}
+      onDragStart={() => { dragging.current = true; playerRef.current?.pause() }} onDragCancel={() => { dragging.current = false }} onDragEnd={onDragEnd}>
+
+      {studio?<RoomControls shots={view.overview.shots} header={header} actions={actions} player={player} timeline={timeline} version={edit.current?.version??0} solo={solo} onSolo={setSolo} selected={currentClip ?? undefined} key={session.id} sessionId={session.id} edit={draft} change={next => {setShowFinal(false); edit.change(next)}} clock={clock} />:<>
+       {header}{player}{timeline(null)}
+      <div className="grid gap-3 rounded-lg border border-border/70 p-3">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="min-w-0 flex-1 text-xs font-medium text-muted-foreground">{m.agent_edit_takes()}</span>
+        </div>
+        <TakeBin sessionId={session.id} labels={labels} draggable={wide} disabled={!wide || draft.clips.length >= MAX_COMPOSITION_CLIPS} {...(currentClip?.take.mediaObjectId ? { selectedMediaId: currentClip.take.mediaObjectId } : {})} onChoose={addTake} />
+      </div>
+<Separator/>{actions}</>}
+    </DndContext>
     <TakePicker sessionId={session.id} labels={labels} shotId={replaceShot} {...(currentClip?.take.mediaObjectId ? { selectedMediaId: currentClip.take.mediaObjectId } : {})} onChoose={chooseTake} onClose={() => { setReplaceShot(null); setReplaceClip(null) }} />
     {edit.collision ? <EditConflictDialog collision={edit.collision} onResolve={edit.resolve} /> : null}
     <EditHistoryDialog sessionId={session.id} open={historyOpen} onClose={() => setHistoryOpen(false)} onRestore={restored => edit.change(restored)} />

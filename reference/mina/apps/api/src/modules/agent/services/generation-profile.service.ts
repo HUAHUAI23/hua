@@ -201,16 +201,18 @@ export class GenerationProfileService {
    * Switches real-person mode of one canvas and nothing else: its model choices stay as they are.
    * Turning it on is refused while no video connection can register media, as in the settings.
    */
-  async setRealPersonMode(accountId: string, workflowId: string, on: boolean): Promise<void> {
+  async setRealPersonMode(accountId: string, workflowId: string, on: boolean, commit?: import('../../../db/client').CommitWrite): Promise<void> {
     const scope = { type: 'workflow' as const, id: workflowId }
     await this.requireScope(accountId, scope)
     const existing = await this.generationProfiles.findLayer({ accountId, scope })
     if (on && existing?.realPersonMode !== true && this.realPersonGate && !(await this.realPersonGate.forAccount(accountId)).available) {
       throw new HttpError(409, 'REAL_PERSON_UNAVAILABLE', 'Real-person mode has no video connection with working media review.')
     }
-    await this.generationProfiles.upsertLayer({ accountId, id: createId('generation_profile'), scope, timestamp: nowIso(),
+    const write = (tx?: import('../../../db/client').MinaDbTransaction) => this.generationProfiles.upsertLayer({
+      accountId, id: createId('generation_profile'), scope, timestamp: nowIso(), onlyRealPersonMode: true,
       imageDefaults: existing?.imageDefaults ?? null, videoDefaults: existing?.videoDefaults ?? null, realPersonMode: on,
-      shotContinuity: existing?.shotContinuity ?? null, qualityReview: existing?.qualityReview ?? null })
+      shotContinuity: existing?.shotContinuity ?? null, qualityReview: existing?.qualityReview ?? null }, tx)
+    await (commit ? commit(write) : write())
   }
 
   /** Whether real-person mode could be switched on for this account now. */

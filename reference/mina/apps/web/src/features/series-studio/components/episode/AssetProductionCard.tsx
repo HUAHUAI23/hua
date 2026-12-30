@@ -1,5 +1,5 @@
 import { getProjectStyleProfile } from '../../api/style-profile.client'
-import { assetAnchorRenderKey, assetReferenceRequirements, assetReferenceRevision, assetReferencePopulation, assetStyleRevision } from '@mina/contracts/modules/story-assets'
+import { assetStateDefaultImage, assetAnchorRenderKey, assetReferenceRequirements, assetReferenceRevision, assetReferencePopulation, assetStyleRevision } from '@mina/contracts/modules/story-assets'
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Check, ChevronDown, ImageIcon, Loader2, Minus, MoreHorizontal, Plus, Wand2 } from 'lucide-react'
@@ -42,6 +42,7 @@ import { storyAssetInvalidationKeys } from '../../../story-assets/api/story-asse
 import { updateStoryAssetProductionRecipe } from '../../../story-assets/api/story-assets.client'
 import { useStoryAssetMutations } from '../../../story-assets/hooks/use-story-assets'
 import { useGenerationProfileTaskDefaults } from '../../../workflow-canvas/api/use-generation-profile-defaults'
+import { ManualRunChanged, manualRun } from '../../../workflow-canvas/domain/manual-run'
 import { createWorkflowRun } from '../../../workflow-canvas/api/workflow-queries'
 import { createSectionGroupNode, findSectionGroup } from '../../../workflow-canvas/domain/canvas-sections'
 import { focusCanvasNode } from '../../../workflow-canvas/react-flow/canvas-viewport-focus'
@@ -50,7 +51,7 @@ import { useNodeRuntimeStore } from '../../../workflow-canvas/store/node-runtime
 import { createStoreId } from '../../../workflow-canvas/store/store-helpers'
 import { exportWorkflowYjsSnapshot } from '../../../workflow-canvas/sync/yjs/yjs-snapshot'
 import { getWorkflowYjsRuntimeForWorkflow } from '../../../workflow-canvas/sync/yjs/workflow-yjs-store'
-import { assetRemakeNode, nextRemakePosition } from '../../domain/asset-remake'
+import { assetRemakeNode, nextRemakePosition, remakeInputs } from '../../domain/asset-remake'
 
 interface AssetProductionCardProps {
   asset: StoryAsset
@@ -113,10 +114,7 @@ export function AssetProductionCard({
   const usedStateIds = inEpisode ? episodeAssetStateIds(asset, episodeUsages) : defaultVariant ? [defaultVariant.id] : []
   const usedStates = usedStateIds.flatMap(id => asset.variants.filter(variant => variant.id === id))
   const episodeVariant = usedStates[0] ?? defaultVariant
-  const episodeVariantImages = episodeVariant
-    ? asset.images.filter((image) => image.variantId === episodeVariant.id)
-    : []
-  const episodePrimaryImage = episodeVariantImages.find((image) => image.isPrimary) ?? episodeVariantImages[0]
+  const episodePrimaryImage = episodeVariant && assetStateDefaultImage(asset, episodeVariant)
   const initialVariant = episodeVariant ?? defaultVariant
   const [selectedVariantId, setSelectedVariantId] = useState(initialVariant?.id)
   const [descriptionText, setDescriptionText] = useState(asset.description ?? '')
@@ -133,7 +131,8 @@ export function AssetProductionCard({
   // main reference. Other planned views are generated from suggestions.
   const renderKey = assetAnchorRenderKey(asset.assetType)
   const selectedReference = selectedVariant ? assetReferenceRequirements(asset, selectedVariant).find(ref => ref.renderKey === renderKey) : undefined
-  const targetKey = `${selectedVariant?.id ?? ''}#${renderKey}`
+  const sourceRevision = selectedVariant && assetReferenceRevision(asset, selectedVariant, renderKey)
+  const targetKey = JSON.stringify([selectedVariant?.id, renderKey, sourceRevision, referenceStyleRevision])
   // The recipe follows the selected state, not the asset: a palace look
   // and a hospital look are different prompts over different base
   // images, so reading one asset-level form would show whichever state
@@ -141,16 +140,17 @@ export function AssetProductionCard({
   // assets recorded before per-state recipes; without either, the form
   // starts from the account's image defaults and the state's own
   // description, so the card is never a dead end.
+  const saved = selectedVariant?.productionContext?.renderRecipes?.[renderKey] ?? selectedVariant?.productionRecipe
+    ?? (selectedVariant?.isDefault === false ? undefined : asset.productionRecipe)
+  const staleRecipe = !!saved && (saved.imageProfile?.sourceRevision !== sourceRevision ||
+    (!!referenceStyleRevision && saved.imageProfile?.styleRevision !== referenceStyleRevision))
   const recipe = useMemo<StoryAssetProductionRecipe>(() =>
-    selectedVariant?.productionContext?.renderRecipes?.[renderKey]
-    ?? (renderKey === assetAnchorRenderKey(asset.assetType) ? selectedVariant?.productionRecipe ?? (selectedVariant?.isDefault === false ? undefined : asset.productionRecipe) : undefined)
-    ?? {
-      referenceMediaObjectIds: [],
+    saved && !staleRecipe ? saved : {
+      referenceMediaObjectIds: saved?.referenceMediaObjectIds ?? [],
       imageProfile: { renderKey, tags: [renderKey],
         ...(selectedVariant && assetReferencePopulation(asset, selectedVariant, selectedReference) ? { population: assetReferencePopulation(asset, selectedVariant, selectedReference) } : {}),
         ...(selectedVariant ? { sourceRevision: assetReferenceRevision(asset, selectedVariant, renderKey) } : {}),
-        ...(selectedReference?.viewAngle ? { viewAngle: selectedReference.viewAngle } : {}),
-        ...(selectedReference?.framing ? { framing: selectedReference.framing } : {}),
+        ...(selectedReference?.description ? { description: selectedReference.description.slice(0, 4000) } : {}),
       },
       taskDraft: {
         ...resolveTaskDefaults('image_generation'),
@@ -158,7 +158,7 @@ export function AssetProductionCard({
           ? `${asset.description ?? asset.name}\n${selectedVariant.description}`
           : asset.description ?? asset.name,
       },
-    }, [asset, renderKey, resolveTaskDefaults, selectedVariant])
+    }, [asset, renderKey, resolveTaskDefaults, selectedVariant, selectedReference, saved, staleRecipe])
   // The edited form belongs to one state, so the draft is pinned to the
   // state it was typed for. Switching states hands the textarea that
   // state's own recipe instead of carrying the palace turnaround's
@@ -171,10 +171,7 @@ export function AssetProductionCard({
   const insertPlanSubgraph = useCanvasStore((state) => state.insertPlanSubgraph)
   const hydratedWorkflowId = useCanvasStore((state) => state.hydratedWorkflowId)
   const canvasReady = hydratedWorkflowId === workflowId
-  const variantImages = selectedVariant
-    ? asset.images.filter((image) => image.variantId === selectedVariant.id)
-    : []
-  const primaryImage = variantImages.find((image) => image.isPrimary) ?? variantImages[0]
+  const primaryImage = selectedVariant && assetStateDefaultImage(asset, selectedVariant)
   const assetTypeLabel = asset.assetType === 'character'
     ? m.story_assets_type_character()
     : asset.assetType === 'scene'
@@ -184,12 +181,7 @@ export function AssetProductionCard({
     ? asset.variants.find((variant) => variant.id === selectedVariant.inheritsFromVariantId)
       ?? asset.variants.find((variant) => variant.isDefault)
     : undefined
-  const inheritedImages = inheritedVariant
-    ? asset.images.filter((image) => image.variantId === inheritedVariant.id)
-    : []
-  const continuityImage = primaryImage
-    ?? inheritedImages.find((image) => image.isPrimary)
-    ?? inheritedImages[0]
+  const continuityImage = primaryImage ?? (inheritedVariant && assetStateDefaultImage(asset, inheritedVariant))
 
   // Opening a card should show what this episode will actually use. A
   // later episode-binding change also returns the preview to that state,
@@ -214,54 +206,76 @@ export function AssetProductionCard({
       if (!canvasReady || !selectedVariant) {
         throw new Error('The episode canvas is not ready yet.')
       }
-      const style = (await getProjectStyleProfile(asset.scope)).item
-      const taskPrompt = recipe.imageProfile?.styleRevision ? prompt
-        : [prompt, style?.image.prompt, style?.image.negativePrompt ? `Avoid: ${style.image.negativePrompt}` : undefined].filter(Boolean).join('\n\n')
-      const imageProfile = recipe.imageProfile?.styleRevision ? recipe.imageProfile
-        : { ...recipe.imageProfile, renderKey, tags: [renderKey], styleRevision: assetStyleRevision(style?.image) }
-      const referenceMediaObjectIds = [...new Set([...(continuityImage ? [continuityImage.mediaObjectId] : []), ...recipe.referenceMediaObjectIds])]
-      const readCurrentNodes = () => {
-        const runtime = getWorkflowYjsRuntimeForWorkflow(workflowId)
-        return runtime ? exportWorkflowYjsSnapshot(runtime.y).nodes : useCanvasStore.getState().nodes
-      }
-      const currentNodes = readCurrentNodes()
-      const existingSection = section ? findSectionGroup(currentNodes, section) : undefined
-      const sectionNode = section
-        ? existingSection ?? createSectionGroupNode(section, sectionTitle, currentNodes.length, currentNodes)
-        : undefined
-      const sectionNodeId = sectionNode?.id
-      const nodesForPosition = sectionNode && !existingSection
-        ? [...currentNodes, sectionNode]
-        : currentNodes
-      const node = assetRemakeNode({
-        asset,
-        createId: createStoreId,
-        parentId: sectionNodeId,
-        position: nextRemakePosition(nodesForPosition, sectionNodeId, recipe.taskDraft as TaskDraftConfig),
-        recipe: {
-          referenceMediaObjectIds,
+      return manualRun(workflowId, 'asset:' + selectedVariant.id, async idempotencyKey => {
+        const style = (await getProjectStyleProfile(asset.scope)).item
+        if (recipe.imageProfile?.styleRevision && recipe.imageProfile.styleRevision !== assetStyleRevision(style?.image)) {
+          throw new Error(m.series_studio_recipe_changed())
+        }
+        const taskPrompt = recipe.imageProfile?.styleRevision ? prompt
+          : [prompt, style?.image.prompt, style?.image.negativePrompt ? `Avoid: ${style.image.negativePrompt}` : undefined].filter(Boolean).join('\n\n')
+        const imageProfile = recipe.imageProfile?.styleRevision ? recipe.imageProfile
+          : { ...recipe.imageProfile, renderKey, tags: [renderKey], styleRevision: assetStyleRevision(style?.image) }
+        const { references, inputs } = remakeInputs(recipe.referenceMediaObjectIds, continuityImage?.mediaObjectId)
+        const nodeId = 'node_' + idempotencyKey.slice('studio:'.length)
+        const readCurrentNodes = () => {
+          const runtime = getWorkflowYjsRuntimeForWorkflow(workflowId)
+          return runtime ? exportWorkflowYjsSnapshot(runtime.y).nodes : useCanvasStore.getState().nodes
+        }
+        const currentNodes = readCurrentNodes()
+        const previous = currentNodes.find(n => n.id === nodeId)?.data
+        if (previous) {
+          const previousInputs = previous.nodeType === 'image_generation'
+            ? previous.mediaSlots?.inputImages?.map(slot => slot.source.type === 'media_object' ? slot.source.mediaObjectId : null) ?? [] : []
+          if (previous.nodeType !== 'image_generation' || previous.config.task?.prompt !== taskPrompt ||
+            previous.config.task?.model !== recipe.taskDraft.model || previous.config.task?.provider !== recipe.taskDraft.provider ||
+            previous.config.assetBinding?.variantId !== selectedVariant.id ||
+            previous.config.assetBinding?.profile?.sourceRevision !== sourceRevision ||
+            previous.config.assetBinding?.profile?.styleRevision !== imageProfile.styleRevision ||
+            previous.config.assetBinding?.request?.previousImage !== (primaryImage?.refKey ?? null) ||
+            JSON.stringify(previousInputs) !== JSON.stringify(inputs)) {
+            throw new ManualRunChanged(m.series_studio_check_previous())
+          }
+          await createWorkflowRun(workflowId, { selectedNodeId: nodeId, idempotencyKey })
+          return nodeId
+        }
+        const existingSection = section ? findSectionGroup(currentNodes, section) : undefined
+        const sectionNode = section
+          ? existingSection ?? createSectionGroupNode(section, sectionTitle, currentNodes.length, currentNodes)
+          : undefined
+        const sectionNodeId = sectionNode?.id
+        const nodesForPosition = sectionNode && !existingSection
+          ? [...currentNodes, sectionNode]
+          : currentNodes
+        const node = assetRemakeNode({
+          asset,
+          createId: prefix => prefix === 'node' ? nodeId : createStoreId(prefix),
+          previousImage: primaryImage?.refKey ?? null,
+          parentId: sectionNodeId,
+          position: nextRemakePosition(nodesForPosition, sectionNodeId, recipe.taskDraft as TaskDraftConfig),
+          recipe: {
+            referenceMediaObjectIds: inputs,
+            taskDraft: { ...recipe.taskDraft, prompt: taskPrompt },
+          },
+          variantId: selectedVariant.id,
+          profile: imageProfile,
+          // A remake from the state's own picture is an edit the person asked for: it replaces the main image.
+          replacePrimary: Boolean(primaryImage),
+        })
+        // Persist the edited form as this state's recipe so the next
+        // remake of the same state starts where this one left off, and
+        // the asset's other states keep their own forms.
+        await updateStoryAssetProductionRecipe(asset.id, {
+          imageProfile,
+          referenceMediaObjectIds: references,
           taskDraft: { ...recipe.taskDraft, prompt: taskPrompt },
-        },
-        variantId: selectedVariant.id,
-        profile: imageProfile,
-        // A remake from the state's own picture is an edit the person asked for: it replaces the main image.
-        replacePrimary: Boolean(primaryImage),
+        }, selectedVariant.id, renderKey)
+        insertPlanSubgraph({
+          edges: [], nodes: [node],
+          ...(sectionNode && !existingSection ? { sectionNode } : {}),
+        })
+        await createWorkflowRun(workflowId, { selectedNodeId: node.id, idempotencyKey })
+        return node.id
       })
-      insertPlanSubgraph({
-        edges: [],
-        nodes: [node],
-        ...(sectionNode && !existingSection ? { sectionNode } : {}),
-      })
-      // Persist the edited form as this state's recipe so the next
-      // remake of the same state starts where this one left off, and
-      // the asset's other states keep their own forms.
-      await updateStoryAssetProductionRecipe(asset.id, {
-        imageProfile,
-        referenceMediaObjectIds,
-        taskDraft: { ...recipe.taskDraft, prompt: taskPrompt },
-      }, selectedVariant.id, renderKey)
-      await createWorkflowRun(workflowId, { selectedNodeId: node.id })
-      return node.id
     },
     onSuccess: (nodeId) => {
       setRemakeNodeId(nodeId)
@@ -301,7 +315,7 @@ export function AssetProductionCard({
               {usedStates.length ? usedStates.map(variant => variant.title).join('、') : m.story_assets_variant_default()}
             </span>
             <span className="truncate text-xs text-muted-foreground tabular-nums">
-              {[m.series_studio_assets_state_count({ count: asset.variants.length }), m.story_assets_image_count({ count: episodeVariantImages.length }),
+              {[m.series_studio_assets_state_count({ count: asset.variants.length }), m.story_assets_image_count({ count: asset.images.filter(image => image.variantId === episodeVariant?.id).length }),
                 ...(inEpisode ? [] : [m.series_studio_assets_not_in_episode()])].join(' · ')}
             </span>
           </span>
@@ -404,6 +418,7 @@ export function AssetProductionCard({
         )}
         imagePanel={formOpen ? (
           <div className="grid gap-2 rounded-md border border-border-subtle bg-background p-2">
+            {staleRecipe && <p className="text-xs text-muted-foreground">{m.series_studio_recipe_changed()}</p>}
             <Textarea aria-label={m.story_assets_image_generate_prompt()} className={promptClassName} onChange={(event) => setPrompt(event.target.value)} value={prompt} />
             <div className="flex items-center justify-end gap-1">
               <Button onClick={() => setFormOpen(false)} size="xs" type="button" variant="ghost">{m.series_studio_cancel()}</Button>

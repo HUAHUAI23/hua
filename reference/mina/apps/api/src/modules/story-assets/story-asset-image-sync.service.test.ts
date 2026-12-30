@@ -47,7 +47,8 @@ test('each batch is bounded and empty recovery is throttled independently of rea
   const service = new StoryAssetImageSyncService(store, { publishChanged: async () => {} }, () => now)
   await service.advance(); expect(calls).toBe(20)
   await service.advance(); expect(calls).toBe(40); expect(promoted).toBe(1); expect(cleaned).toBe(1)
-  now += 30_000; await service.advance(); expect(promoted).toBe(2); expect(cleaned).toBe(2)
+  now += 30_000; await service.advance(); expect(promoted).toBe(2); expect(cleaned).toBe(1)
+  now += 15 * 60_000; await service.advance(); expect(cleaned).toBe(2)
 })
 test('the independent timer starts once and stops admitting work', async () => {
   const store = repository(); let calls = 0
@@ -70,7 +71,7 @@ test('a constraint the attachment breaks ends that job at once instead of retryi
   const deferred: number[] = [], conflicts: number[] = []; let calls = 0
   const store = { ...repository(), skipConflict: async (id: number) => { conflicts.push(id) } }
   // As postgres-js reports it, wrapped by the query layer.
-  const violation = Object.assign(new Error('duplicate key value violates unique constraint'), { code: '23505', constraint_name: 'story_asset_images_auto_reference_uidx' })
+  const violation = Object.assign(new Error('duplicate key value violates unique constraint'), { code: '23505', constraint_name: 'story_asset_images_variant_primary_uidx' })
   store.syncNext = async () => {
     calls++
     if (calls === 1) throw new StoryAssetImageSyncFailure(7, new Error('Failed query', { cause: violation }))

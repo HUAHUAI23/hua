@@ -28,7 +28,7 @@ export class WakeService {
     const recovered = await repository.lockSession(sessionId, async (session, tx) => {
       const objective = session.activeObjectiveId ? await repository.findObjective(session.activeObjectiveId, tx) : undefined
       if (session.workMode !== 'task' || !automaticRunAllowed(session, objective) || session.activeRun || session.pendingUserTurn || session.wakePending
-        || !['working', 'waiting_jobs', 'waiting_user'].includes(session.workStatus)
+        || session.workStopReason === 'generation_deferred' || !['working', 'waiting_jobs', 'waiting_user'].includes(session.workStatus)
         || Date.parse(session.lastActivityAt) > now - RUN_RECOVERY_LEASE_MS || session.checkAt && Date.parse(session.checkAt) > now) return { value: false }
       const [jobs, gates, unsettled] = await Promise.all([
         repository.listRunningJobs(session.id, tx), repository.listOpenGates(session.id, tx), repository.hasUnsettledCalls(session.id, tx),
@@ -65,6 +65,7 @@ export class WakeService {
       }
       if (session.workMode === 'task' && ['completed', 'blocked', 'stalled', 'failed', 'reconciling'].includes(session.workStatus)) return { patch: { wakePending: false }, value: 'skipped' }
       if (session.pendingUserTurn) return { value: 'deferred' }
+      if ((await this.deps.repository.listOpenGates(session.id, tx)).length) return { value: 'deferred', patch: { wakePending: false } }
       if (options.onlyIfPending && (!session.wakePending || session.activeRun)) return { value: 'skipped' }
       if (session.activeRun) return { ...(session.wakePending ? {} : { patch: { wakePending: true } }), value: 'deferred' }
       // Claimed before the segment exists, so a second cause arriving now defers instead of starting its own.

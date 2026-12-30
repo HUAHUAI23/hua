@@ -25,6 +25,8 @@ export interface UpsertGenerationProfileLayerRecordInput {
   videoDefaults: VideoGenerationDefaults | null
   /** Absent writes null: follow the level above. */
   realPersonMode?: boolean | null
+  /** A switch from the panel must not overwrite a concurrent change to a different setting. */
+  onlyRealPersonMode?: boolean
   /** Absent writes null: follow the level above. */
   shotContinuity?: boolean | null
   /** Absent writes null: follow the level above. */
@@ -35,6 +37,6 @@ export interface GenerationProfilesRepository {
   findAccountProfile(accountId: string): Promise<GenerationProfile | undefined>
   /** A project's or canvas's own override, without anything inherited. */
   findLayer(input: { accountId: string; scope: GenerationProfileScope }): Promise<GenerationProfileLayer | undefined>
-  upsertLayer(input: UpsertGenerationProfileLayerRecordInput): Promise<GenerationProfileLayer>
+  upsertLayer(input: UpsertGenerationProfileLayerRecordInput, tx?: import('../../../db/client').MinaDbTransaction): Promise<GenerationProfileLayer>
   upsertProfile(input: UpsertGenerationProfileRecordInput): Promise<GenerationProfile>
 }

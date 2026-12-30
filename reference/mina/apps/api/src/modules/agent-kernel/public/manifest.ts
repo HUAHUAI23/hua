@@ -36,19 +36,38 @@ export interface ResolvedAgent {
 export interface AgentCatalog {
   list(): ResolvedAgent[]
   get(key: string): ResolvedAgent | undefined
+  /** Only for existing receipts. This path must never offer tools or admit new work. */
+  settlement?(key: string, name: string, version: number): ResolvedAgent | undefined
+}
+
+const registered = (pack: CapabilityPack, tool: AgentTool) => {
+  const spec = tool.execution
+  const invalid = (reason: string): never => { throw new Error(`Invalid execution declaration for ${pack.key}.${tool.name}: ${reason}.`) }
+  if (tool.direct && tool.sideEffect === 'spend' && !tool.planned) invalid('paid panel actions require a plan')
+  if (!spec || spec.kind === 'local') {
+    if (tool.kind === 'job' || tool.planned) invalid('external work must be declared')
+    return { pack, tool }
+  }
+  if (!Number.isSafeInteger(spec.version) || spec.version < 1 || tool.version !== undefined && tool.version !== spec.version) invalid('handler version')
+  if (tool.local || spec.plan === 'required' !== Boolean(tool.planned)) invalid('plan handler')
+  if (spec.query === 'receipt' && !tool.reconcile) invalid('receipt lookup')
+  if (spec.cancellable && !tool.cancel) invalid('cancellation')
+  if (tool.planned && (spec.query !== 'receipt' || !tool.planned.receipt || !tool.planned.prepare || !spec.targets.length)) invalid('planned settlement')
+  for (const kind of [...spec.targets, ...spec.observations ?? []]) if (!pack.probes[kind]) invalid(`missing probe for ${kind}`)
+  return { pack, tool: (tool.version ?? 1) === spec.version ? tool : { ...tool, version: spec.version } }
 }
 
 export const resolveAgent = (manifest: AgentManifest, packs: readonly CapabilityPack[]): ResolvedAgent => {
   const selected = manifest.packs.map(key => {
-    const pack = packs.find(entry => entry.key === key)
+    const pack = packs.find(entry => (entry.name ?? entry.key) === key)
     if (!pack) throw new Error(`Agent ${manifest.key} selects an unknown capability pack: ${key}.`)
     return pack
   })
   const include = manifest.tools?.include, exclude = manifest.tools?.exclude ?? []
   const tools = selected.flatMap(pack => pack.tools
     .filter(tool => (!include || include.includes(tool.name)) && !exclude.includes(tool.name))
-    .map(tool => ({ pack, tool })))
-  const names = tools.map(entry => entry.tool.name)
+    .map(tool => registered(pack, tool)))
+  const names = tools.flatMap(({ tool }) => [tool.name, ...(tool.formerNames ?? [])].map(name => name.toLowerCase()))
   const duplicate = names.find((name, index) => names.indexOf(name) !== index)
   if (duplicate) throw new Error(`Agent ${manifest.key} sees two tools named ${duplicate}.`)
   return { manifest, packs: selected, tools }

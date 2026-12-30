@@ -63,5 +63,16 @@ describe.skipIf(!databaseUrl)('generation profile layers against PostgreSQL', ()
     await expect(repository.findLayer({ accountId: 'account_1', scope: project })).resolves.toMatchObject({ imageDefaults: null, videoDefaults: null })
     await expect(repository.findLayer({ accountId: 'account_1', scope: canvas })).resolves.toMatchObject({ imageDefaults: null, videoDefaults: { defaultDurationSeconds: 9 } })
     await expect(repository.findLayer({ accountId: 'account_2', scope: canvas })).resolves.toBeUndefined()
+    const change = { accountId: 'account_1', id: 'gp_switch', imageDefaults: null, scope: canvas,
+      timestamp: at(6), videoDefaults: null, realPersonMode: true, onlyRealPersonMode: true }
+    const db = drizzle({ client }) as MinaDbClient
+    await expect(db.transaction(async tx => {
+      await repository.upsertLayer(change, tx)
+      throw new Error('revoked switch')
+    })).rejects.toThrow('revoked switch')
+    expect((await repository.findLayer({ accountId: 'account_1', scope: canvas }))?.realPersonMode).not.toBe(true)
+    await db.transaction(tx => repository.upsertLayer(change, tx))
+    expect(await repository.findLayer({ accountId: 'account_1', scope: canvas }))
+      .toMatchObject({ realPersonMode: true, videoDefaults: { defaultDurationSeconds: 9 } })
   })
 })

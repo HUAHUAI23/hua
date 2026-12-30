@@ -20,7 +20,7 @@ export const useDocumentBody = (document: { id: string; version: number } | unde
 })
 
 /** The script as it is now, the brief it was written from folded above it, and a way to change it. */
-export function ScriptPanel({ session, onAsk }: WorkspacePanelProps) {
+export function ScriptPanel({ session, onAsk, onConfirmBrief }: WorkspacePanelProps) {
   const m = useMessages()
   const [briefOpen, setBriefOpen] = useState(false)
   const brief = session.brief
@@ -38,6 +38,15 @@ export function ScriptPanel({ session, onAsk }: WorkspacePanelProps) {
           {brief.items.map(item => <div key={item.label} className="contents"><dt className="text-muted-foreground">{item.label}</dt>
             <dd className={cn('m-0', item.from === 'agent' ? 'text-foreground-secondary' : 'text-foreground')} title={item.quote ? m.agent_production_brief_quote({ text: item.quote }) : undefined}>
               {item.value}{item.from === 'agent' || item.from === 'reference' ? <span className="ml-1.5 text-xs text-muted-foreground">{item.from === 'agent' ? m.agent_production_brief_reading() : m.agent_production_brief_from_reference()}</span> : null}
+              <div className="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
+                {item.author === 'person' ? <span>{m.agent_execution_editor()}</span> : null}
+                {item.quoteSource ? <span>{item.quoteSource.kind === 'decision' ? m.agent_execution_source_decision() : m.agent_execution_source_message()}</span>
+                  : !item.confirmedBy && item.from === 'person' ? <span>{m.agent_execution_no_source()}</span> : null}
+                {item.confirmedBy ? <span className="text-success">{m.agent_execution_confirmed()}</span>
+                  : onConfirmBrief ? <Button type="button" size="xs" variant="link" className="h-auto p-0 text-xs"
+                    onClick={() => void onConfirmBrief({ label: item.label, value: item.value })}>{m.agent_execution_confirm_brief()}</Button> : null}
+              </div>
+              {item.quote && item.quoteSource ? <blockquote className="m-0 mt-1 border-l border-border pl-2 text-xs text-muted-foreground">{item.quote}</blockquote> : null}
             </dd></div>)}
         </dl>
         {brief.assumptions.length ? <ul className="m-0 grid list-none gap-0.5 p-0 text-xs leading-5 text-foreground-secondary">

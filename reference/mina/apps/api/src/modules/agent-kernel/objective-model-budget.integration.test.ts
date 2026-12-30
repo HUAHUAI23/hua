@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
+import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:test'
 import postgres from 'postgres'
 import { drizzle } from 'drizzle-orm/postgres-js'
 
@@ -34,15 +34,17 @@ describe.skipIf(!url)('objective model budget reservations on PostgreSQL', () =>
       VALUES (${sessionId}, ${accountId}, ${userId}, ${threadId}, 'test', 'task', 'finish the task', ${objectiveId}, ${limits.session === undefined ? null : String(limits.session)})`
     await client`INSERT INTO agent_objectives (id, session_id, account_id, goal, budget_credits) VALUES
       (${objectiveId}, ${sessionId}, ${accountId}, 'finish the task', ${limits.objective === undefined ? null : String(limits.objective)})`
+    await client`UPDATE agent_sessions SET active_run = ${JSON.stringify({ runId, messageId: assistantMessageId, objectiveId,
+      objectiveRevision: 1, controlRevision: 1 })}::jsonb WHERE id = ${sessionId}`
     return { accountId, threadId, sessionId, objectiveId, runId, assistantMessageId }
   }
 
   const reserve = (f: Awaited<ReturnType<typeof fixture>>, callId: string, values: Partial<Parameters<DrizzleObjectiveModelBudget['reserve']>[0]> = {}, unpriced = false) => budget.reserve(unpriced ? (({ inputUnitPrice: _input, outputUnitPrice: _output, estimatedCredits: _estimate, ...rest }) => rest)({
-    callId, runId: `run_${callId}`, accountId: f.accountId, threadId: f.threadId, provider: 'test', model: 'priced-model',
+    callId, runId: f.runId, accountId: f.accountId, threadId: f.threadId, provider: 'test', model: 'priced-model',
     estimatedCredits: 0.6, inputUnitPrice: 0.1, outputUnitPrice: 0.1, estimatedInputTokens: 3, estimatedOutputTokens: 3,
     leaseUntil: new Date(Date.now() + 60_000), ...values,
   }) : {
-    callId, runId: `run_${callId}`, accountId: f.accountId, threadId: f.threadId, provider: 'test', model: 'priced-model',
+    callId, runId: f.runId, accountId: f.accountId, threadId: f.threadId, provider: 'test', model: 'priced-model',
     estimatedCredits: 0.6, inputUnitPrice: 0.1, outputUnitPrice: 0.1, estimatedInputTokens: 3, estimatedOutputTokens: 3,
     leaseUntil: new Date(Date.now() + 60_000), ...values,
   })
@@ -56,6 +58,29 @@ describe.skipIf(!url)('objective model budget reservations on PostgreSQL', () =>
     db = drizzle({ client }) as MinaDbClient
     budget = new DrizzleObjectiveModelBudget(db)
     repository = new DrizzleAgentKernelRepository(db)
+  })
+
+  test('editor model usage shares the production ceiling and settles only once', async () => {
+    const editor = await fixture()
+    await client`INSERT INTO chat_threads(id, account_id, purpose) SELECT 'parent_thread',account_id,'agent_session' FROM agent_sessions WHERE id=${editor.sessionId}`
+    await client`INSERT INTO agent_sessions(id,account_id,user_id,thread_id,agent_key,budget_credits)
+      SELECT 'parent',account_id,user_id,'parent_thread','aigc',1 FROM agent_sessions WHERE id=${editor.sessionId}`
+    await client`UPDATE agent_sessions SET parent_session_id='parent',agent_key='editroom' WHERE id=${editor.sessionId}`
+    const keys = ['editor-call-a','editor-call-b']
+    const result = await Promise.all(keys.map(key => reserve(editor,key)))
+    expect([...result].sort()).toEqual(['exceeded','reserved'])
+    await budget.settle({callId:keys[result.indexOf('reserved')]!,status:'released'})
+    expect(await reserve(editor,'editor-call-c')).toBe('reserved')
+    for (let i=0;i<2;i++) await budget.settle({callId:'editor-call-c',status:'settled',inputTokens:2,outputTokens:3})
+    const balances = await client`SELECT spent_credits::float as spent,reserved_credits::float as held FROM agent_sessions WHERE id IN ('parent',${editor.sessionId})`
+    expect([...balances]).toEqual([{spent:0.5,held:0},{spent:0.5,held:0}])
+    expect(await reserve(editor,'editor-call-d')).toBe('exceeded')
+  })
+
+  beforeEach(async () => {
+    // Maintenance scans every objective. A prior trace intentionally left unsettled must not
+    // contribute to this scenario's totals.
+    await client`TRUNCATE agent_objective_model_calls`
   })
 
   afterAll(async () => {
@@ -227,12 +252,15 @@ describe.skipIf(!url)('objective model budget reservations on PostgreSQL', () =>
     await budget.settle({ callId: 'lost-usage', status: 'unknown' })
     expect((await budget.unknownUsage(f.sessionId)).count).toBe(1)
     const past = new Date(Date.now() - 120_000)
-    await client`UPDATE agent_sessions SET work_status = 'working', last_activity_at = ${past.toISOString()}::timestamptz, check_at = ${past.toISOString()}::timestamptz WHERE id = ${f.sessionId}`
+    await client`UPDATE agent_sessions SET active_run = null, work_status = 'working', last_activity_at = ${past.toISOString()}::timestamptz, check_at = ${past.toISOString()}::timestamptz WHERE id = ${f.sessionId}`
     const due = await repository.listSessionsNeedingObjectiveRecovery(new Date().toISOString(), 100)
     expect(due.map(session => session.id)).toContain(f.sessionId)
     expect(await repository.hasUnsettledCalls(f.sessionId)).toBe(false)
     // A call still in flight does hold it.
+    await client`UPDATE agent_sessions SET active_run = ${JSON.stringify({ runId: f.runId, messageId: f.assistantMessageId,
+      objectiveId: f.objectiveId, objectiveRevision: 1, controlRevision: 1 })}::jsonb WHERE id = ${f.sessionId}`
     expect(await reserve(f, 'in-flight')).toBe('reserved')
+    await client`UPDATE agent_sessions SET active_run = null WHERE id = ${f.sessionId}`
     expect((await repository.listSessionsNeedingObjectiveRecovery(new Date().toISOString(), 100)).map(session => session.id)).not.toContain(f.sessionId)
   })
 
@@ -245,7 +273,7 @@ describe.skipIf(!url)('objective model budget reservations on PostgreSQL', () =>
     }
     await client`UPDATE agent_objective_model_calls SET created_at = now() - interval '25 hours' WHERE objective_id = ${f.objectiveId}`
     const recreated = new DrizzleObjectiveModelBudget(db)
-    expect(await recreated.reserve({ callId: 'long-next', runId: 'next-run', accountId: f.accountId, threadId: f.threadId,
+    expect(await recreated.reserve({ callId: 'long-next', runId: f.runId, accountId: f.accountId, threadId: f.threadId,
       provider: 'test', model: 'priced-model', estimatedCredits: 0.6, inputUnitPrice: 0.1, outputUnitPrice: 0.1,
       estimatedInputTokens: 3, estimatedOutputTokens: 3, leaseUntil: new Date(Date.now() + 60_000),
     })).toBe('reserved')

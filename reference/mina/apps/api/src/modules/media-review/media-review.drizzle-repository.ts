@@ -185,6 +185,13 @@ export class DrizzleMediaReviewRepository implements MediaReviewRepository {
     return rows.map(({ use, review }) => ({ slot: use.slot, slotIndex: use.slotIndex, review: reviewFromRow(review) }))
   }
 
+  async waitingTasks(reviewId: string): Promise<string[]> {
+    const rows = await this.db.selectDistinct({ id: tasks.id }).from(mediaReviewUses)
+      .innerJoin(tasks, eq(tasks.id, mediaReviewUses.taskId))
+      .where(and(eq(mediaReviewUses.reviewId, reviewId), eq(tasks.status, 'preparing')))
+    return rows.map(row => row.id)
+  }
+
   async claimDue(limit: number, leaseSeconds: number): Promise<StoredReview[]> {
     // A pending or submitting row is claimed as one submission try: counting it here, before the call,
     // tells a later claim that an answer may have been lost (see the engine's `find`).

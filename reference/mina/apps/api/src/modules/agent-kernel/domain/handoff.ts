@@ -1,4 +1,5 @@
 import { transcriptUnits, type SessionItem } from './transcript'
+import { messageExcerpt, messageMarker } from './user-message'
 import { estimateTokens } from './tokens'
 
 /** Select a complete transcript prefix, retaining a useful recent window and every pending call. */
@@ -34,9 +35,16 @@ export const handoffPrefix = (items: readonly SessionItem[], budget: number, has
   const prefix: SessionItem[] = []
   let tokens = 0
   for (const unit of transcriptUnits(items.slice(0, keepFrom))) {
-    const cost = estimateTokens(handoffSource(unit))
+    // A book-sized request at the front must not prevent all subsequent compaction.
+    const projected = unit.map(item => {
+      const text = item.payload.text
+      if (item.kind !== 'user' || typeof text !== 'string' || item.tokenEstimate <= budget * 0.25) return item
+      const excerpt = messageExcerpt(text, Math.floor(budget * 0.15), messageMarker(item.seq, text.length))
+      return { ...item, payload: { ...item.payload, text: excerpt } }
+    })
+    const cost = estimateTokens(handoffSource(projected))
     if (tokens + cost > budget * 0.5) break
-    tokens += cost; prefix.push(...unit)
+    tokens += cost; prefix.push(...projected)
   }
   return prefix.length >= 2 ? prefix : []
 }

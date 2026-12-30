@@ -82,6 +82,8 @@ export class DrizzleWorkflowNodeTaskRepository implements WorkflowNodeTaskReposi
         .where(and(eq(workflowRunNodeTasks.taskId, link.taskId), eq(workflowRuns.accountId, current.accountId))).limit(1)
       const binding = source?.data.nodeType === 'image_generation' ? source.data.config.assetBinding : undefined
       if (!binding || binding.storyAssetId !== current.assetId || binding.variantId !== current.variantId
+        || current.candidate || binding.request?.resultPolicy === 'candidate'
+        || (binding.isPrimary !== false) !== current.isPrimary || (binding.replacePrimary === true) !== current.replacePrimary
         || binding.profile?.renderKey !== current.renderKey
         || binding.profile?.sourceRevision !== current.profile?.sourceRevision
         || binding.profile?.styleRevision !== current.profile?.styleRevision) return false
@@ -97,8 +99,9 @@ export class DrizzleWorkflowNodeTaskRepository implements WorkflowNodeTaskReposi
     }).onConflictDoNothing({ target: [workflowRunNodeTasks.workflowRunId, workflowRunNodeTasks.nodeId] })
   }
 
-  async listLatestNodeTasks(workflowId: string): Promise<WorkflowNodeRuntimeRow[]> {
-    const rows = await this.db
+  async listLatestNodeTasks(workflowId: string, tx?: import('../../../db/client').MinaDbTransaction): Promise<WorkflowNodeRuntimeRow[]> {
+    const executor = tx ?? this.db
+    const rows = await executor
       .selectDistinctOn([workflowRunNodeTasks.nodeId], {
         nodeId: workflowRunNodeTasks.nodeId,
         taskId: workflowRunNodeTasks.taskId,
@@ -114,7 +117,7 @@ export class DrizzleWorkflowNodeTaskRepository implements WorkflowNodeTaskReposi
       .orderBy(asc(workflowRunNodeTasks.nodeId), desc(workflowRunNodeTasks.createdAt), desc(workflowRunNodeTasks.id))
     // Only nodes whose latest task did not succeed are looked up again, for the latest that did.
     const unsettled = rows.filter(row => row.status !== 'succeeded').map(row => row.nodeId)
-    const succeeded = unsettled.length ? new Map((await this.db
+    const succeeded = unsettled.length ? new Map((await executor
       .selectDistinctOn([workflowRunNodeTasks.nodeId], { nodeId: workflowRunNodeTasks.nodeId, taskId: workflowRunNodeTasks.taskId })
       .from(workflowRunNodeTasks)
       .innerJoin(tasks, eq(workflowRunNodeTasks.taskId, tasks.id))

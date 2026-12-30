@@ -1,20 +1,16 @@
 import { useState } from 'react'
-import { useQueryClient } from '@tanstack/react-query'
 import { Loader2, ScanFace, X } from 'lucide-react'
 import { Button } from '@mina/ui/components/button'
 import { HoverTooltip } from '@mina/ui/components/hover-tooltip'
-import { Popover, PopoverContent, PopoverTrigger } from '@mina/ui/components/popover'
 import { toast } from 'sonner'
 
-import { useI18n, useMessages } from '../../../app/i18n-provider'
-import { agentKeys } from '../../agent-plaza/api/agent-keys'
-import { credits } from '../../agent-plaza/domain/agent-copy'
+import { useMessages } from '../../../app/i18n-provider'
 import type { SessionNoticeProps, WorkspacePanelProps } from '../../agent-session/domain/panel-registry'
 import { AvailabilityNote } from '../../media-review/components/RealPersonModeControl'
 import { useRealPersonAvailability } from '../../media-review/hooks/use-media-review'
 import { useGenerationSettingsEditor } from './generation-settings'
 import { DirectAction } from './panels/shared'
-import { PRODUCTION_PACK, useProductionView, type ProductionShot, type ProductionView } from './production-view'
+import { PRODUCTION_PACK, useProductionView, videoSelection, type ProductionShot, type ProductionView } from './production-view'
 
 type Actions = Pick<WorkspacePanelProps, 'onEstimate' | 'onAct'>
 
@@ -23,61 +19,11 @@ export const refusedForRealPerson = (view: ProductionView): ProductionShot[] =>
   view.overview.shots.filter(shot => shot.rejection === 'real_person' && shot.status === 'failed')
 
 /**
- * Turns real-person mode on and makes the refused shots again, in one confirmed step: the
- * confirmation says what turning it on means and what the shots will cost.
- */
-export function EnableRealPersonAndRender({ sessionId, shots, onEstimate, onAct, size = 'sm' }: Actions & { sessionId: string; shots: string[]; size?: 'sm' | 'xs' }) {
-  const { messages: m, locale } = useI18n()
-  const client = useQueryClient()
-  const [open, setOpen] = useState(false)
-  const [busy, setBusy] = useState(false)
-  const [estimate, setEstimate] = useState<{ credits?: number | undefined; refusal?: string | undefined }>()
-  const render = { tool: 'generate_shot_videos', args: { shots } }
-  const begin = async () => {
-    setBusy(true)
-    const priced = await onEstimate(render)
-    setBusy(false)
-    setEstimate({ credits: priced.estimate?.credits, refusal: priced.refusal })
-    setOpen(true)
-  }
-  const run = async () => {
-    setBusy(true)
-    try {
-      const switched = await onAct({ tool: 'set_real_person_mode', args: { on: true } })
-      if (!switched) return
-      if (switched.status === 'error') { toast.error(switched.summary); return }
-      void client.invalidateQueries({ queryKey: agentKeys.workspace(sessionId, PRODUCTION_PACK) })
-      const rendered = await onAct(render)
-      if (!rendered) return
-      if (rendered.status === 'error') toast.error(rendered.summary)
-      else toast.success(m.agent_production_real_person_enabled())
-      setOpen(false)
-    } finally { setBusy(false) }
-  }
-  return <Popover open={open} onOpenChange={setOpen}>
-    <PopoverTrigger asChild>
-      <Button size={size} disabled={busy} onClick={event => { event.preventDefault(); if (!open) void begin() }}>
-        {busy ? <Loader2 className="animate-spin" /> : <ScanFace />}{m.agent_production_real_person_enable_render()}
-      </Button>
-    </PopoverTrigger>
-    <PopoverContent align="start" className="grid w-80 gap-3 p-3">
-      <p className="m-0 text-sm text-foreground-secondary">{m.agent_production_real_person_confirm()}</p>
-      {estimate?.refusal ? <p className="m-0 text-sm break-words text-warning">{estimate.refusal}</p>
-        : estimate?.credits ? <p className="m-0 text-sm text-foreground">{m.agent_gate_estimate({ amount: credits(estimate.credits, locale) })}</p> : null}
-      <div className="flex justify-end gap-1.5">
-        <Button size="sm" variant="ghost" onClick={() => setOpen(false)}>{m.common_cancel()}</Button>
-        <Button size="sm" disabled={busy || Boolean(estimate?.refusal)} onClick={() => void run()}>{busy ? <Loader2 className="animate-spin" /> : null}{m.agent_production_action_confirm()}</Button>
-      </div>
-    </PopoverContent>
-  </Popover>
-}
-
-/**
  * What fixes a refusal for a real person's face, given where things stand: switch it on and make
  * the shots again; make them again (it is on now); pick a video model that can register media; or
  * set up a connection that can. Exactly one of these is offered.
  */
-export function RealPersonFix({ session, view, shots, onEstimate, onAct, onChangeModel, size = 'sm' }: Actions & {
+export function RealPersonFix({ view, shots, onEstimate, onAct, onChangeModel, size = 'sm' }: Actions & {
   session: SessionNoticeProps['session']
   view: ProductionView
   shots: string[]
@@ -89,14 +35,19 @@ export function RealPersonFix({ session, view, shots, onEstimate, onAct, onChang
   const on = view.overview.realPerson?.on ?? false
   const model = view.overview.video?.model
   const modelSupported = !model || !availability.data?.available || availability.data.models.some(item => item.model === model)
-  if (on && modelSupported) return <DirectAction action={{ tool: 'generate_shot_videos', args: { shots } }} label={m.agent_production_real_person_rerender()}
-    onEstimate={onEstimate} onAct={onAct} variant="default" />
   if (availability.data && !availability.data.available && !on) return <AvailabilityNote availability={availability} effective />
   if (!modelSupported) return <span className="inline-flex flex-wrap items-center gap-2 text-xs text-warning">
     {m.agent_production_real_person_model_unsupported({ model: model! })}
     <Button size={size} variant="outline" onClick={onChangeModel}>{m.agent_production_real_person_change_model()}</Button>
   </span>
-  return <EnableRealPersonAndRender sessionId={session.id} shots={shots} onEstimate={onEstimate} onAct={onAct} size={size} />
+  // Keep the dialog mounted across the workspace refresh after the switch.
+  const selection = videoSelection(view, shots)
+  if (selection.waiting.length) return <span className="text-xs text-warning">{m.agent_visual_waiting({ names: selection.waiting.join(' · ') })}</span>
+  return <DirectAction action={{ tool: 'generate_shot_videos', args: selection.args }} size={size} variant="default"
+    label={on ? m.agent_production_real_person_rerender() : m.agent_production_real_person_enable_render()}
+    icon={on ? null : <ScanFace />} onEstimate={onEstimate} onAct={onAct}
+    beforeGeneration={on ? undefined : { action: { tool: 'set_real_person_mode', args: { on: true } },
+      confirm: m.agent_production_real_person_confirm(), label: m.agent_execution_enable(), success: m.agent_execution_enabled() }} />
 }
 
 const dismissKey = (sessionId: string) => `mina.agent.real-person-supplied.${sessionId}`

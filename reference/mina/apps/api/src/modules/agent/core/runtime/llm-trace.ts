@@ -14,6 +14,8 @@ export interface LlmCallTraceRecord {
   visibility?: 'user' | 'platform_restricted'
   knowledgeContextSnapshotId?: string
   callId?: string
+  /** Accounting-only. Must not be copied into the retained provider payload or a client response. */
+  origin?: import('../../../../lib/ai/model-call-budget').ModelCallOrigin
   promptSource?: PromptSource
   accountId: string
   attempt: number

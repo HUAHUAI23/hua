@@ -57,14 +57,14 @@ function RootLayout() {
     (pathname.startsWith('/script/') && pathname !== '/script/methods') ||
     pathname === '/chat' || pathname.startsWith('/chat/') ||
     // An agent session is a workspace of its own; the plaza and an agent's start page stay in the shell.
-    pathname.startsWith('/agents/s/')
+    pathname.startsWith('/editroom/') || pathname.startsWith('/agents/s/')
   const route = <Outlet />
 
   // Membership refusals reach the full-bleed workbenches too, so the notifier sits above both.
   return <>
     <MembershipBlockNotifier />
     <WorkspacePromotionsLayer />
-    <HelpAssistant />
+    {!pathname.startsWith('/editroom/')&&<HelpAssistant />}
     {fullBleedRoute ? route : <AppShell>{route}</AppShell>}
   </>
 }

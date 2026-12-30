@@ -69,13 +69,16 @@ export class QuotaService {
   enabled(): boolean { return this.active() }
 
   /** Counts one task against the account; throws when nothing is left. */
-  async consumeTask(accountId: string, kind: TaskQuotaKind): Promise<QuotaCharge | undefined> {
+  async consumeTask(accountId: string, kind: TaskQuotaKind, tx?: import('../../db/client').MinaDbTransaction): Promise<QuotaCharge | undefined> {
     if (!this.active()) return undefined
     this.#assertNotMarked(accountId, kind)
     try {
       await this.#ensureTier()
-      const charge = await this.repository.consumeWindow(accountId, kind, 1)
-        ?? await this.repository.consumeGrant(accountId, kind, 1)
+      const take = async (repository: QuotaRepository) =>
+        await repository.consumeWindow(accountId, kind, 1) ?? await repository.consumeGrant(accountId, kind, 1)
+      // Isolate the quota write in a savepoint to preserve the existing fail-open policy.
+      const charge = tx && this.repository.forTransaction
+        ? await tx.transaction(nested => take(this.repository.forTransaction!(nested))) : await take(this.repository)
       if (charge) return charge
     } catch (error) {
       this.#logger.warn({ error, accountId, kind }, 'Quota check failed; allowing the task.')
@@ -85,11 +88,11 @@ export class QuotaService {
   }
 
   /** Gives a failed or cancelled task's unit back to where it came from. Best effort. */
-  async refundTask(accountId: string, kind: TaskQuotaKind, charge: QuotaCharge | undefined): Promise<void> {
+  async refundTask(accountId: string, kind: TaskQuotaKind, charge: QuotaCharge | undefined, taskId?: string): Promise<void> {
     if (!charge) return
     this.#exhausted.delete(`${accountId}:${kind}`)
-    await this.repository.refund(accountId, kind, 1, charge)
-      .catch(error => this.#logger.warn({ error, accountId, kind }, 'Quota refund failed.'))
+    await (taskId && this.repository.refundOnce ? this.repository.refundOnce(accountId, kind, taskId)
+      : this.repository.refund(accountId, kind, 1, charge)).catch(error => this.#logger.warn({ error, accountId, kind }, 'Quota refund failed.'))
   }
 
   /** Called before every BYOK model call: lets it in while the account has tokens left. */

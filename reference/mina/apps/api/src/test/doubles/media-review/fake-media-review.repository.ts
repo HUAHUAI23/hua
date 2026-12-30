@@ -94,6 +94,11 @@ export class FakeMediaReviewRepository implements MediaReviewRepository {
     }
   }
 
+  async waitingTasks(reviewId: string): Promise<string[]> {
+    return [...new Set(this.uses.filter(use => use.reviewId === reviewId &&
+      (this.taskStatuses.get(use.taskId) ?? 'preparing') === 'preparing').map(use => use.taskId))]
+  }
+
   async usesOf(taskId: string): Promise<ReviewUse[]> {
     return this.uses.filter(use => use.taskId === taskId).map(use => ({ slot: use.slot, slotIndex: use.slotIndex, review: this.public(this.reviews.get(use.reviewId)!) }))
   }

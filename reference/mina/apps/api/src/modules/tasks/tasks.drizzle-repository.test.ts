@@ -15,7 +15,7 @@ describe('taskFromRow', () => {
       credentialSource: 'system',
       credentialVersionId: null,
       platformChannelId: null,
-      reviewSpace: null,
+      reviewSpace: null, executionAuthorization: null, quotaRefundedAt: null,
       completedAt: timestamp,
       config: {
         kind: 'image_generation',
@@ -83,7 +83,7 @@ describe('taskFromRow', () => {
         credentialSource: 'system',
         credentialVersionId: null,
         platformChannelId: null,
-        reviewSpace: null,
+        reviewSpace: null, executionAuthorization: null, quotaRefundedAt: null,
         completedAt: timestamp,
         config: {
           kind: 'image_generation',
@@ -149,7 +149,7 @@ describe('reconcileTaskOutputResources', () => {
       credentialSource: 'system',
       credentialVersionId: null,
       platformChannelId: null,
-      reviewSpace: null,
+      reviewSpace: null, executionAuthorization: null, quotaRefundedAt: null,
       completedAt: null,
       config: {
         kind: 'image_generation',
@@ -235,7 +235,7 @@ describe('reconcileTaskOutputResources', () => {
       credentialSource: 'user',
       credentialVersionId: 'ai_credential_version_test',
       platformChannelId: null,
-      reviewSpace: null,
+      reviewSpace: null, executionAuthorization: null, quotaRefundedAt: null,
       completedAt: null,
       config: {
         kind: 'image_generation',

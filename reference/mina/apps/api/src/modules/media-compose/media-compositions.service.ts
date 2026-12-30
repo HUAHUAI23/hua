@@ -5,6 +5,8 @@ import { Readable, Transform } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import type { CreateMediaComposition, MediaComposition } from '@mina/contracts/modules/media/composition'
 
+import type { MinaDbTransaction } from '../../db/client'
+import { digest } from '../../lib/content-digest'
 import { HttpError } from '../../lib/http/http-error'
 import { appLogger, type AppLogger } from '../../lib/logger/logger'
 import { ProcessMemoryLimitError } from '../../lib/process/run-command'
@@ -12,7 +14,7 @@ import { memoryBudget, type MemoryBudget } from '../../lib/process/resources'
 import { ScratchSpaceError, ScratchUnavailableError, scratchSpaceFrom, type ScratchSpace } from '../../lib/process/scratch'
 import type { MediaObjectService } from '../media/media-object.service'
 import { composeClips } from './compose-engine'
-import type { CompositionRecord, MediaCompositionsRepository } from './media-compositions.repository'
+import { lockCompositionOwner, type CompositionRecord, type MediaCompositionsRepository } from './media-compositions.repository'
 
 const createId = (): string => `media_composition_${crypto.randomUUID()}`
 const toDto = ({ accountId: _accountId, workflowId: _workflowId, createdByUserId: _user, attemptCount: _attempt, ...item }: CompositionRecord): MediaComposition => item
@@ -123,20 +125,62 @@ export class MediaCompositionsService {
     this.#scratch = options.scratch ?? scratchSpaceFrom({})
   }
 
-  async create(accountId: string, userId: string | undefined, input: CreateMediaComposition): Promise<MediaComposition> {
+  /** Validate each use, but charge disk space and download only once per immutable object. */
+  private async sources(accountId: string, timeline: CompositionRecord['timeline']) {
+    const videos = new Set(timeline.clips.map(clip => clip.mediaObjectId))
+    const sources = new Map<string, number>()
+    const durations = new Map<string, number>()
     let total = 0
-    for (const clip of input.timeline.clips) {
-      // Also proves every clip is the account's own, ready video before anything is queued.
-      const media = await this.media.getReadyMediaObject(accountId, clip.mediaObjectId)
-      if (media.kind !== 'video') throw new HttpError(422, 'MEDIA_COMPOSITION_CLIP_INVALID', { fallbackMessage: 'Only videos can be joined.', messageKey: 'api_error_media_composition_clip_invalid' })
-      total += media.byteSize
+    const audible = (timeline.audioRegions ?? []).filter(region => !region.mute)
+    const needed = new Set([...videos, ...audible.map(region => region.mediaObjectId)])
+    for (const id of new Set([...needed, ...(timeline.audioRegions ?? []).map(region => region.mediaObjectId)])) {
+      const media = await this.media.getReadyMediaObject(accountId, id)
+      if (media.kind !== 'video' && (videos.has(id) || media.kind !== 'audio')) {
+        throw new HttpError(422, 'MEDIA_COMPOSITION_CLIP_INVALID', 'Invalid video or audio source.')
+      }
+      if (needed.has(id)) {
+        sources.set(id, media.byteSize)
+        if (media.durationSeconds) durations.set(id, media.durationSeconds * 1000)
+        total += media.byteSize
+      }
     }
     if (total > this.#limits.maxInputBytes) throw new HttpError(413, 'MEDIA_COMPOSITION_TOO_LARGE', { fallbackMessage: 'These clips are too large to join in one pass.', messageKey: 'api_error_media_composition_too_large' })
-    const { record } = await this.repository.create({
+    // A repeated clip costs one download but each occurrence adds frames to the output.
+    const outputBytes = timeline.clips.reduce((bytes, clip) => {
+      const duration = durations.get(clip.mediaObjectId)
+      const length = (clip.trimEndMs ?? duration ?? 0) - (clip.trimStartMs ?? 0)
+      const fraction = duration ? Math.max(0, Math.min(1, length / duration)) : 1
+      return bytes + Math.max(sources.get(clip.mediaObjectId)! * fraction, Math.max(0, length) * 192)
+    }, 0)
+    return { sources, total, audible, outputBytes: Math.min(outputBytes, this.#limits.maxOutputBytes) }
+  }
+
+  private async prepareInput(accountId: string, userId: string | undefined, input: CreateMediaComposition) {
+    await this.sources(accountId, input.timeline)
+    return {
       id: createId(), accountId, ownerRef: input.ownerRef, timeline: input.timeline, ...(userId ? { userId } : {}),
       ...(input.workflowId ? { workflowId: input.workflowId } : {}), ...(input.clientRequestId ? { clientRequestId: input.clientRequestId } : {}),
-    })
+    }
+  }
+
+  async create(accountId: string, userId: string | undefined, input: CreateMediaComposition): Promise<MediaComposition> {
+    const { record } = await this.repository.create(await this.prepareInput(accountId, userId, input))
     return toDto(record)
+  }
+
+  /** All media lookup and size checks happen before the caller's short admission transaction. */
+  async prepare(accountId: string, userId: string | undefined, input: CreateMediaComposition) {
+    const prepared = await this.prepareInput(accountId, userId, structuredClone(input))
+    return async (tx: MinaDbTransaction, clientRequestId: string, validate: (tx: MinaDbTransaction) => Promise<boolean>) => {
+      if (!this.repository.insert || !clientRequestId) throw new Error('Atomic composition admission unavailable.')
+      await lockCompositionOwner(tx, accountId, prepared.ownerRef)
+      if (!await validate(tx)) throw new HttpError(409, 'MEDIA_COMPOSITION_INPUT_CHANGED', 'The selected clips have changed.')
+      const { record } = await this.repository.insert({ ...prepared, clientRequestId }, tx)
+      if (record.ownerRef !== prepared.ownerRef || record.workflowId !== prepared.workflowId || digest(record.timeline) !== digest(prepared.timeline)) {
+        throw new HttpError(409, 'MEDIA_COMPOSITION_INPUT_CHANGED', 'This request refers to a different edit.')
+      }
+      return toDto(record)
+    }
   }
 
   async get(accountId: string, id: string): Promise<MediaComposition> {
@@ -232,20 +276,24 @@ export class MediaCompositionsService {
     }, limits.attemptTimeoutMs)
     try {
       enter('checking clips')
-      const clips: { clip: CompositionRecord['timeline']['clips'][number]; media: { id: string; byteSize: number } }[] = []
-      for (const clip of record.timeline.clips) clips.push({ clip, media: await this.media.getReadyMediaObject(record.accountId, clip.mediaObjectId) })
-      const inputBytes = clips.reduce((total, entry) => total + entry.media.byteSize, 0)
+      const { sources, total: inputBytes, audible, outputBytes } = await this.sources(record.accountId, record.timeline)
       // The clips and the result side by side (encoded parts replace the clips one by one), with room to spare.
-      const reserve = Math.ceil(inputBytes * 2.5) + limits.diskReserveBytes
+      const reserve = Math.ceil(inputBytes + 1.5 * Math.max(inputBytes, outputBytes)) + limits.diskReserveBytes
       await this.#scratch.use('mina-compose-', reserve, async dir => {
         const stopWatch = dir.watch(used => controller.abort(new CompositionFailure('MEDIA_COMPOSITION_NO_DISK',
           `the work files reached ${Math.round(used / MiB)} MiB, over the ${Math.round(reserve / MiB)} MiB reserved for them`, false)))
         try {
+          const paths = new Map<string, string>()
+          for (const [id, size] of sources) {
+            enter(`downloading clip ${paths.size + 1}/${sources.size}`)
+            const path = join(dir.path, `source-${paths.size}.media`)
+            await this.#download(record.accountId, id, size, path, controller.signal)
+            paths.set(id, path)
+          }
+          const layers = audible.map(region => ({ ...region, path: paths.get(region.mediaObjectId)! }))
           const inputs = []
-          for (const [index, { clip, media }] of clips.entries()) {
-            enter(`downloading clip ${index + 1}/${clips.length}`)
-            const path = join(dir.path, `clip-${String(index).padStart(3, '0')}.mp4`)
-            await this.#download(record.accountId, media.id, media.byteSize, path, controller.signal)
+          for (const clip of record.timeline.clips) {
+            const path = paths.get(clip.mediaObjectId)!
             inputs.push({ path, ...(clip.audio ? { audio: clip.audio } : {}), ...(clip.trimStartMs !== undefined ? { trimStartMs: clip.trimStartMs } : {}), ...(clip.trimEndMs !== undefined ? { trimEndMs: clip.trimEndMs } : {}),
               ...(clip.reframe ? { reframe: clip.reframe } : {}), ...(clip.speed !== undefined ? { speed: clip.speed } : {}), ...(clip.holdMs !== undefined ? { holdMs: clip.holdMs } : {}),
               ...(clip.audioShiftMs !== undefined ? { audioShiftMs: clip.audioShiftMs } : {}), ...(clip.dissolveMs !== undefined ? { dissolveMs: clip.dissolveMs } : {}) })
@@ -254,7 +302,7 @@ export class MediaCompositionsService {
           const maxRssBytes = Math.max(256 * MiB, Math.min(limits.maxProcessMemoryBytes, memory ? memory.availableBytes - 256 * MiB : limits.maxProcessMemoryBytes))
           enter('composing')
           const result = await composeClips(inputs, output, {
-            workDir: dir.path, ...(record.timeline.sourceEdit ? { advanced: true } : {}), ...(record.timeline.audioCrossfadeMs !== undefined ? { audioCrossfadeMs: record.timeline.audioCrossfadeMs } : {}), signal: controller.signal, threads: limits.ffmpegThreads, maxRssBytes, niceness: limits.niceness, removeInputs: true,
+            layers, workDir: dir.path, ...(record.timeline.sourceEdit ? { advanced: true } : {}), ...(record.timeline.audioCrossfadeMs !== undefined ? { audioCrossfadeMs: record.timeline.audioCrossfadeMs } : {}), signal: controller.signal, threads: limits.ffmpegThreads, maxRssBytes, niceness: limits.niceness, removeInputs: true,
             onStage: step => enter(`composing: ${step}`),
           })
           const { size } = await stat(output)

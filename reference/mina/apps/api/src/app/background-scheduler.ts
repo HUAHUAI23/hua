@@ -25,7 +25,7 @@ interface BackgroundSchedulerInput {
   tasksService: TasksService
   workflowsService: WorkflowsService
   /** 真人素材备案: submits, watches and releases registrations. */
-  mediaReviewEngine?: { advance(): Promise<void> }
+  mediaReviewEngine?: { advance(onSettled: (taskIds: string[]) => Promise<unknown>): Promise<void> }
   /** Settles, expires and withdraws open payments (leased per payment, shared across replicas). */
   payments?: { advance(): Promise<void> }
   /** The creative market: settlements, rankings, trial clean-up (claimed per row, shared across replicas). */
@@ -101,7 +101,8 @@ export class BackgroundTaskScheduler {
       this.runPhase('pollAsyncTasks', () => this.input.tasksService.pollAsyncTasks(), true),
       this.runPhase('failExpiredTasks', () => this.input.tasksService.failExpiredTasks(), true),
       this.runPhase('advancePreparingTasks', () => this.input.tasksService.advancePreparingTasks(), true),
-      this.runPhase('advanceMediaReviews', async () => this.input.mediaReviewEngine?.advance()),
+      this.runPhase('advanceMediaReviews', async () => this.input.mediaReviewEngine?.advance(ids =>
+        this.#stopped ? Promise.resolve() : this.input.tasksService.advancePreparingTasks(ids))),
       this.runPhase('advancePayments', async () => this.input.payments?.advance()),
       this.runPhase('advanceMarket', async () => this.input.market?.advance()),
       this.runPhase('advanceFreeChat', async () => this.input.freeChat?.advance()),

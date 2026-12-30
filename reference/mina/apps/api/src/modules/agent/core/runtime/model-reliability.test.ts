@@ -150,4 +150,9 @@ test('a long HTTP stream preserves Unicode and newlines across arbitrary transpo
   expect(forwarded).toBe(passage)
   expect(traces[0]?.responseText).toBe(passage)
   expect(traces[0]?.diagnostics?.receivedCharacters).toBe(passage.length)
+  const trace = traces[0]?.diagnostics
+  expect(trace?.activeAtAdmission).toBeGreaterThan(0)
+  expect(trace?.admissionCapacity).toBeGreaterThanOrEqual(trace!.activeAtAdmission!)
+  expect(trace?.outputMs).toBe(trace!.lastChunkMs! - trace!.firstChunkMs!)
+  expect(trace?.queueWaitMs).toBeGreaterThanOrEqual(0)
 })

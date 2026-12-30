@@ -365,6 +365,7 @@ export class DrizzleChatRepository implements ChatRepository {
         documentTarget: input.documentTarget ?? null,
         formTarget: input.formTarget ?? null,
         callerContext: input.callerContext ?? null,
+        budgetDelegation: input.budgetDelegation ?? null,
         locale: input.locale ?? null,
         id: input.assistantRunId,
         maxAttempts: input.maxAttempts,
@@ -828,6 +829,8 @@ export class DrizzleChatRepository implements ChatRepository {
     const conditions = [
       eq(chatThreads.accountId, input.accountId),
       eq(chatThreads.status, 'active' as const),
+      // Internal media observations have a dedicated queue and no user-facing transcript.
+      ...(!input.purpose ? [sql`(${chatThreads.purpose} IS NULL OR ${chatThreads.purpose} <> 'production_watch')`] : []),
       // Market trial conversations belong to their trial panel, never to a thread list.
       isNull(chatThreads.marketTrialListingId),
       ...(input.workflowId ? [eq(chatThreads.workflowId, input.workflowId)] : []),
@@ -1167,6 +1170,7 @@ export class DrizzleChatRepository implements ChatRepository {
         id: input.runId, accountId: input.accountId, threadId: input.threadId, userId: input.userId,
         userMessageId: previousRun.userMessageId, assistantMessageId: assistant.id, attemptCount: 0,
         chainKey: previousRun.chainKey, credentialSource: previousRun.credentialSource, credentialVersionId: previousRun.credentialVersionId,
+        budgetDelegation: previousRun.budgetDelegation,
         runIntent: previousRun.runIntent, callerContext: previousRun.callerContext, locale: input.locale ?? previousRun.locale, model: input.model ?? null,
         maxAttempts: input.maxAttempts, status: 'queued', createdAt: timestamp, updatedAt: timestamp,
       }).returning()

@@ -346,7 +346,7 @@ describe('renderAssetManifest', () => {
           ...baseAsset.images[0]!,
           id: 'image_hero_wet',
           mediaObjectId: 'media_hero_wet',
-          profile: { framing: 'full body', tags: ['night'], viewAngle: 'side' },
+          profile: { description: 'full body, side', tags: ['night'] },
           refKey: 'img_hero_wet',
           variantId: wet.id,
         },
@@ -356,7 +356,7 @@ describe('renderAssetManifest', () => {
 
     expect(text).toContain('[base] 默认造型 (default) @var_hero-base')
     expect(text).toContain('[wet] Rain Soaked @var_hero-wet (episode_2): Rain-soaked coat and hair.')
-    expect(text).toContain('    - img_hero_wet (state primary) full body / side / night')
+    expect(text).toContain('    - img_hero_wet (state primary) night: full body, side')
   })
 
   test('marks this episode\'s states, image descriptions and images made before their state changed', () => {

@@ -6,6 +6,7 @@ import type { AiChatModelFactory } from '../../../../chat/ai-chat-provider'
 import type { GenerateAssistantMessageInput } from '../../../../chat/assistant-responder'
 import type { ToolLoopAdvance, ToolLoopSession } from '../../../../chat/conversation-context'
 import { createAgentTurnExecutor } from './chain'
+import type { LlmCallTraceRecord } from '../../../core/runtime/llm-trace'
 
 const usage = { inputTokens: { total: 1, noCache: 1, cacheRead: undefined, cacheWrite: undefined }, outputTokens: { total: 1, text: 1, reasoning: undefined } }
 const textStream = (text: string) => ({ stream: simulateReadableStream({ chunks: [
@@ -25,15 +26,21 @@ const streamedFailure = (message: string) => ({ stream: simulateReadableStream({
 type Reply = string | Error | { streamed: string }
 
 type Expected = { request: string; mustAct: boolean } | undefined
-const harness = (options: { native: boolean; replies: Reply[]; advances: ToolLoopAdvance[]; learns?: boolean; expects?: Array<string | Expected>; toolReply?: (call: { tools?: unknown[]; toolChoice?: unknown }) => { stream: ReadableStream<unknown> } | undefined }) => {
+const harness = (options: { source?: string; native: boolean; replies: Reply[]; advances: ToolLoopAdvance[]; learns?: boolean; expects?: Array<string | Expected>; toolReply?: (call: { tools?: unknown[]; toolChoice?: unknown }) => { stream: ReadableStream<unknown> } | undefined }) => {
   const systems: string[] = []
   const prompts: string[] = []
   const choices: string[] = []
   const offeredTools: boolean[] = []
+  const wireTools: string[] = []
+  const outputLimits: Array<number | undefined> = []
+  const admissions: LlmCallTraceRecord[] = []
+  const records: LlmCallTraceRecord[] = []
   let learning = false
   const model = new MockLanguageModelV3({ doStream: async call => {
     systems.push(String(call.prompt.find(message => message.role === 'system')?.content ?? ''))
     prompts.push(JSON.stringify(call.prompt.filter(message => message.role !== 'system')))
+    wireTools.push(JSON.stringify(call.tools ?? []))
+    outputLimits.push(call.maxOutputTokens)
     offeredTools.push(Boolean(call.tools?.length))
     choices.push(call.toolChoice?.type ?? 'none')
     const special = options.toolReply?.(call as never)
@@ -70,19 +77,173 @@ const harness = (options: { native: boolean; replies: Reply[]; advances: ToolLoo
   let asked = 0
   const protocols: string[] = []
   const input = {
-    accountId: 'account_1', userId: 'user_1', history: [],
+    accountId: 'account_1', userId: 'user_1', history: options.source ? [{ role: 'user', parts: [{ type:'file',name:'long.txt' }] }] : [], thread: { id: 'thread_1' },
     run: { assistantMessageId: 'assistant_1', attempt: 1, chainKey: 'agent.turn', id: 'run_1' },
     conversation: { kind: 'tool_loop', session, report: {} },
   } as unknown as GenerateAssistantMessageInput
   const deltas: string[] = []
-  const run = () => createAgentTurnExecutor({ modelFactory, llmTrace: { record: async () => undefined } } as never)(input, async delta => { deltas.push(delta.delta) })
-  return { run, session, modelFactory, steps, deltas, systems, prompts, offeredTools, rejected: () => rejected, suspected: () => suspected, asked: () => asked, protocols, choices }
+  const run = () => createAgentTurnExecutor({ modelFactory, attachmentReader: { toUserContent: async () => [{type:'text',text:options.source}] }, llmTrace: {
+    begin: async (record: LlmCallTraceRecord) => { admissions.push(record) },
+    record: async (record: LlmCallTraceRecord) => { records.push(record) },
+  } } as never)(input, async delta => { deltas.push(delta.delta) })
+  return { run, session, modelFactory, admissions, records, wireTools, outputLimits, steps, deltas, systems, prompts, offeredTools, rejected: () => rejected, suspected: () => suspected, asked: () => asked, protocols, choices }
 }
 
 const rejection = new APICallError({ message: 'tools is not supported for this model', url: 'https://relay.example/v1/chat/completions',
   requestBodyValues: {}, statusCode: 400, responseBody: JSON.stringify({ error: { message: 'tools is not supported for this model', param: 'tools' } }) })
 
 describe('agent turn chain', () => {
+  test('C01: the wire, the reservation and the trace count 29 native schemas once and the envelope as text', async () => {
+    const run = async (native: boolean, count: number) => {
+      const h = harness({ native, replies: ['Done.'], advances: [] })
+      h.session.tools = Array.from({ length: count }, (_, i) => ({
+        name: 'test_' + i, description: 'description_' + i + '字'.repeat(220),
+        inputSchema: { type: 'object', properties: { name: { type: 'string' } } },
+      }))
+      await h.run()
+      expect(h.admissions).toHaveLength(1)
+      expect(h.records).toHaveLength(1)
+      const before = h.admissions[0]!
+      expect(h.records[0]!.diagnostics).toMatchObject({
+        requestCharacters: before.diagnostics!.requestCharacters, estimatedInputTokens: before.diagnostics!.estimatedInputTokens,
+        maxOutputTokens: before.diagnostics!.maxOutputTokens, requestHash: before.diagnostics!.requestHash,
+      })
+      expect(before.requestSystem).toBe(h.systems[0]!)
+      expect(JSON.parse(h.wireTools[0]!)).toHaveLength(native ? count : 0)
+      return { ...before.diagnostics!, system: before.requestSystem }
+    }
+    const empty = await run(true, 0)
+    const native = await run(true, 29)
+    const envelope = await run(false, 29)
+    expect(native.estimatedInputTokens!).toBeGreaterThan(empty.estimatedInputTokens! + 6000)
+    expect(native.requestCharacters! - empty.requestCharacters!).toBeGreaterThanOrEqual(native.requestComposition!.tools)
+    expect(native.system).not.toContain('description_28')
+    expect(envelope.requestComposition?.tools).toBe(0)
+    expect(envelope.requestCharacters! - empty.requestCharacters! - (envelope.system.length - empty.system.length)).toBeLessThan(1300)
+    expect(envelope.system.split('description_28')).toHaveLength(2)
+  })
+
+  test('C03: a handoff, native rejection, envelope fallback and completion carry one offer and independent receipts', async () => {
+    const h = harness({ native: true, replies: ['Summary', rejection, 'I will start.', '<actions>[{"tool":"generate_clips","args":{}}]</actions>'],
+      advances: [], expects: ['Make a call now.'] })
+    let declared = 0
+    h.session.prepareStep = async () => ({ stepId: 'step_' + ++declared, system: h.session.system, tools: [...h.session.tools] })
+    h.session.compaction = async () => ({ throughSeq: 20, source: 'old evidence', save: async () => true })
+    await h.run()
+    expect(declared).toBe(1)
+    expect(h.admissions.map(r => r.diagnostics?.toolProtocol)).toEqual(['none', 'native', 'envelope', 'envelope'])
+    expect(h.records.map(r => r.diagnostics?.logicalStepId)).toEqual(Array(4).fill('step_1'))
+    expect(h.records.map(r => r.diagnostics?.callAttempt)).toEqual([1, 2, 3, 4])
+    expect(new Set(h.admissions.map(r => r.callId)).size).toBe(4)
+    expect(new Set(h.admissions.map(r => r.diagnostics?.requestHash)).size).toBe(4)
+    expect(h.records.map(r => r.callId)).toEqual(h.admissions.map(r => r.callId))
+    expect(h.admissions.at(-1)!.diagnostics!.estimatedInputTokens!).toBeGreaterThan(h.admissions.at(-2)!.diagnostics!.estimatedInputTokens!)
+  })
+  test('C03: an ambiguous failure after submission cannot create a second charge', async () => {
+    const error = new APICallError({ message: 'Service temporarily unavailable', statusCode: 503,
+      url: 'https://relay.example/v1/chat/completions', requestBodyValues: {}, isRetryable: true })
+    const h = harness({ native: false, replies: [error, 'Must not be used.'], advances: [] })
+    await expect(h.run()).rejects.toMatchObject({ classification: { automaticRetryable: false } })
+    expect(h.admissions).toHaveLength(1)
+    expect(h.records).toHaveLength(1)
+    expect(h.records[0]?.diagnostics?.requestOutcome).toBe('unknown')
+  })
+
+  test('C03: a rejected rate-limited request retries the identical input under one offer with separate admission ids', async () => {
+    const error = new APICallError({ message: 'rate limit exceeded', statusCode: 429, responseBody: 'rate limit exceeded',
+      url: 'https://relay.example/v1/chat/completions', requestBodyValues: {}, isRetryable: true })
+    const h = harness({ native: false, replies: [error, 'Done.'], advances: [] })
+    let declarations = 0
+    h.session.prepareStep = async () => ({ stepId: 'step_' + ++declarations, system: h.session.system, tools: [...h.session.tools] })
+    await h.run()
+    expect(declarations).toBe(1)
+    expect(h.admissions.map(r => r.diagnostics?.callAttempt)).toEqual([1, 2])
+    expect(new Set(h.records.map(r => r.callId)).size).toBe(2)
+    expect(new Set(h.records.map(r => r.diagnostics?.requestHash)).size).toBe(1)
+    expect(h.admissions.map(r => r.callId)).toEqual(h.records.map(r => r.callId))
+    expect(h.steps).toHaveLength(1)
+  })
+
+  test('C03: a smaller window reduces the output reservation without silently dropping a tool', async () => {
+    const h = harness({ native: true, replies: ['Done.'], advances: [] })
+    h.modelFactory.requestLimits = () => ({ contextWindowTokens: 4096, maxOutputTokens: 8000 })
+    await h.run()
+    const measured = h.admissions[0]!.diagnostics!
+    expect(h.outputLimits[0]).toBe(4096 - measured.estimatedInputTokens!)
+    expect(measured.maxOutputTokens).toBe(h.outputLimits[0])
+    expect(h.records[0]!.diagnostics?.maxOutputTokens).toBe(h.outputLimits[0])
+    expect(h.wireTools[0]).toContain('generate_clips')
+    expect(measured.requestComposition!.tools).toBeGreaterThan(0)
+  })
+
+  test('100k Chinese attachment is read in overlapping segments before a 64K tool step', async () => {
+    const source = '开篇'+'文'.repeat(49998)+'中段'+'文'.repeat(49998)+'结局'
+    const h = harness({source, native:true, replies:[], advances:[], toolReply:call => textStream(call.tools?.length
+      ? 'Ready' : JSON.stringify({ observations:'story',requirements:'',quotes:['开篇','中段','结局'] }))})
+    h.modelFactory.requestLimits = () => ({ contextWindowTokens: 64000 })
+    h.session.entries = async () => [{role:'user',text:'根据原作写十分钟视频文案'}]
+    await h.run()
+    expect(h.prompts.length).toBeGreaterThan(3)
+    expect(h.prompts.every(prompt => prompt.length < 64000)).toBe(true)
+    for (const fact of ['开篇','中段','结局','十分钟']) expect(h.prompts.at(-1)).toContain(fact)
+    expect(h.deltas).toEqual(['Ready'])
+  })
+
+  test('a scoped re-read reuses source reports and indexes UTF-16 offsets from the text body',async()=>{
+    const source='[Attached file: novel.txt]\n开头'+'中'.repeat(50000)
+    const make=(scope:string)=>{
+      const h=harness({source,native:true,replies:[],advances:[],toolReply:call=>textStream(call.tools?.length?'Ready':
+        JSON.stringify({observations:'中',requirements:'',quotes:['中']}))})
+      h.session.sourceScope=scope
+      h.modelFactory.configurationHash=()=>'test-config'
+      h.modelFactory.requestLimits=()=>({contextWindowTokens:64000})
+      return h
+    }
+    const first=make('one'),again=make('one'),other=make('two')
+    await first.run();await again.run();await other.run()
+    expect(first.prompts.at(-1)).toContain('UTF-16 [0,50002)')
+    expect(first.prompts.at(-1)).toContain('Cross-range interpretation')
+    expect(again.prompts.length).toBeLessThan(first.prompts.length)
+    expect(other.prompts.length).toBe(first.prompts.length)
+  })
+
+  test('the goal is summarized from consecutive model-sized segments before the first action', async () => {
+    const text = '片头'.repeat(3_000) + '🎥保留原声。' + '片尾'.repeat(3_000)
+    const saved: string[] = []
+    const h = harness({ native: true, replies: [], advances: [], toolReply: call =>
+      textStream(call.tools?.length ? 'Delivered.' : '制作短片，保留原声。') })
+    h.modelFactory.requestLimits = () => ({ contextWindowTokens: 4096, maxInputCharacters: 5000 })
+    h.session.goalSummary = { seq: 7, text, save: async goal => { saved.push(goal); return true } }
+    h.session.entries = async () => [{ role: 'user', text: saved[0] ?? 'missing' }]
+    await h.run()
+    const parts = h.prompts.slice(0, -1).map(prompt => JSON.parse(JSON.parse(prompt)[0].content[0].text))
+    expect(parts.length).toBeGreaterThan(1)
+    expect(parts.map(part => part.segment).join('')).toBe(text)
+    expect(parts.every(part => part.segment.isWellFormed())).toBe(true)
+    expect(parts.at(-1)).toMatchObject({ previousGoal: '制作短片，保留原声。', finalSegment: true })
+    expect(saved).toEqual(['制作短片，保留原声。'])
+    expect(h.prompts.at(-1)).toContain(saved[0]!)
+    expect(h.deltas).toEqual(['Delivered.'])
+    expect(h.admissions.slice(0, -1).every(record => record.purpose === 'compact')).toBe(true)
+    expect(h.offeredTools.filter(Boolean)).toHaveLength(1)
+  })
+
+  test('goal summarization failure leaves the original request usable and does not publish a partial goal', async () => {
+    const h = harness({ native: true, replies: [new Error('provider unavailable'), 'Done.'], advances: [] })
+    h.session.goalSummary = { seq: 1, text: 'x'.repeat(4001), save: async () => { throw new Error('unexpected save') } }
+    await h.run()
+    expect(h.steps).toHaveLength(1)
+    expect(h.prompts[1]).toContain('make the clips')
+  })
+
+  test('a superseded goal stops before issuing the action request', async () => {
+    const h = harness({ native: true, replies: ['A summary.'], advances: [] })
+    h.session.goalSummary = { seq: 1, text: 'x'.repeat(4001), save: async () => false }
+    await h.run()
+    expect(h.steps).toHaveLength(0)
+    expect(h.prompts).toHaveLength(1)
+  })
+
   test('a failed compaction uses the bounded transcript and does not repeat within the segment', async () => {
     const h = harness({ native: false, replies: [new Error('summary unavailable'), '<actions>[{"tool":"generate_clips","args":{}}]</actions>', 'Done.'],
       advances: [{ continue: true }, { continue: false }] })

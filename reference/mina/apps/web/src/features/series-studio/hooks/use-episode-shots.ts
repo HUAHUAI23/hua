@@ -1,7 +1,9 @@
 import { useMemo } from 'react'
 import { useMutation, useQueries, useQuery } from '@tanstack/react-query'
-import { NO_IMAGE_MEDIA, styleDigest } from '@mina/contracts/modules/series/shot-compile-inputs'
-import { assetStateBindingChanged, assetStyleRevision, type AssetScope } from '@mina/contracts/modules/story-assets'
+import { shotVisualResolver } from '@mina/contracts/modules/series/episode-asset'
+import { useEpisodeAssets } from './use-episode-assets'
+import { styleDigest } from '@mina/contracts/modules/series/shot-compile-inputs'
+import { assetStyleRevision, type AssetScope } from '@mina/contracts/modules/story-assets'
 
 import { taskKeys } from '../../workflow-canvas/api/workflow-keys'
 import { getTask } from '../../workflow-canvas/api/workflow-queries'
@@ -46,6 +48,10 @@ export const useEpisodeShotJoin = (scope: AssetScope, episodeId: string): Storyb
   // reference image or the style changed reads as out of date here as it does for the agent.
   const assets = useQuery({ queryKey: storyAssetKeys.scope(scope), queryFn: async () => (await listStoryAssets(scope)).items, staleTime: 30_000 })
   const style = useQuery({ queryKey: styleProfileKeys.scope(scope), queryFn: async () => (await getProjectStyleProfile(scope)).item ?? null, staleTime: 30_000 })
+  const links = useEpisodeAssets(episodeId)
+  const resolve = useMemo(() => assets.data && style.data !== undefined && links.data
+    ? shotVisualResolver(assets.data, assetStyleRevision(style.data?.image), new Map(links.data.map(link => [link.asset.id, link.usages ?? []])))
+    : undefined, [assets.data, style.data, links.data])
   const joined = useMemo(() => joinStoryboardShots({
     documentId: document.document?.id,
     nodes,
@@ -55,10 +61,11 @@ export const useEpisodeShotJoin = (scope: AssetScope, episodeId: string): Storyb
     ...(assets.data ? { assets: assets.data } : {}),
     ...(style.data !== undefined ? { style: styleDigest(style.data) } : {}),
     ...(continuity !== undefined ? { continuity } : {}),
-    // The compiler's own binding rule, so a shot bound to an older image is not shown as out of date.
-    ...(assets.data && style.data !== undefined ? { bindingChanged: (ref: string, media: string) => assetStateBindingChanged(assets.data,
-      ref, media, { styleRevision: assetStyleRevision(style.data?.image), noImageMedia: NO_IMAGE_MEDIA }) } : {}),
-  }), [assets.data, continuity, document.document?.content, document.document?.id, nodes, runtimeByNodeId, shotBindings, style.data])
+    ...(resolve ? { bindingChanged: (ref: string, media: string, shotId: string) => {
+      const current = resolve(shotId, ref)
+      return !current ? 'unknown' as const : current.media === media ? 'same' as const : 'changed' as const
+    } } : {}),
+  }), [resolve, assets.data, continuity, document.document?.content, document.document?.id, nodes, runtimeByNodeId, shotBindings, style.data])
   // A continuation's video against the continued shot's version on show now (docs/design/agent-plaza/37 §7).
   const continuationTaskIds = useMemo(() => [...new Set(joined.rows.flatMap(row =>
     row.continues && row.state === 'succeeded' && row.latestTaskId ? [row.latestTaskId] : []))], [joined.rows])

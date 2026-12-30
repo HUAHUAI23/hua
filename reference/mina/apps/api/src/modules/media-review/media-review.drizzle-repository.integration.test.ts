@@ -99,6 +99,7 @@ describe.skipIf(!databaseUrl)('media review storage against PostgreSQL', () => {
 
     const [claimed] = await repository.claimDue(10, 60)
     expect(claimed).toMatchObject({ status: 'submitting', attempts: 1 })
+    expect((await repository.waitingTasks(claimed!.id)).sort()).toEqual(['task_1', 'task_2'])
     expect(await repository.claimDue(10, 60)).toEqual([])
     expect(await repository.updateReview({ ...claimed!, leaseToken: 'someone-else' }, { status: 'processing' })).toBe(false)
     expect(await repository.updateReview(claimed!, { status: 'processing', remoteId: 'asset-1', retryInSeconds: 0 })).toBe(true)
@@ -109,6 +110,7 @@ describe.skipIf(!databaseUrl)('media review storage against PostgreSQL', () => {
 
     // One task finished: the other still holds the registration.
     await client`update tasks set status = 'succeeded' where id = 'task_1'`
+    expect(await repository.waitingTasks(claimed!.id)).toEqual(['task_2'])
     await repository.sweepUses(0)
     expect((await reviewRows())[0]?.release_at).toBeNull()
     await client`update tasks set status = 'failed' where id = 'task_2'`

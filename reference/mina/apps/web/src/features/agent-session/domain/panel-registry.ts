@@ -1,5 +1,5 @@
 import type { ComponentType } from 'react'
-import type { AgentArtifactSummary, AgentCostEstimate, AgentGate, AgentSession, AgentSessionSettings } from '@mina/contracts/modules/agent-kernel'
+import type { AgentArtifactSummary, AgentCostEstimate, AgentDirectAction, AgentExecutionSummary, AgentActionFailureCode, AgentGate, AgentSession, AgentSessionSettings } from '@mina/contracts/modules/agent-kernel'
 
 /**
  * Panels by key (docs/design/agent-plaza/08 §5). The session shell renders whichever panel an
@@ -10,17 +10,30 @@ export interface WorkspacePanelProps {
   session: AgentSession
   artifact: AgentArtifactSummary
   /** Puts something the person pointed at into the composer. */
+  onReviewEditing?(gateId: string | undefined): void
+  onConfirmBrief?(item: { label: string; value: string }): Promise<boolean>
   onPoint(selection: { kind: string; id: string; label?: string }): void
   /** Sends the agent a message about these items, as if written in the composer while pointing at them. */
   onAsk(input: { text: string; selection: ReadonlyArray<{ kind: string; id: string; label?: string }> }): Promise<boolean>
   /** What running a tool directly would cost, or why it cannot run; nothing starts. */
-  onEstimate(action: WorkspaceAction): Promise<{ estimate?: AgentCostEstimate | undefined; refusal?: string | undefined }>
+  onEstimate(action: WorkspaceAction, refresh?: boolean): Promise<WorkspaceQuote>
   /** Runs a tool the person chose: the exact call, with no model step. Undefined when the request failed. */
-  onAct(action: WorkspaceAction): Promise<{ status: string; summary: string } | undefined>
+  onAct(action: WorkspaceAction): Promise<{ status: string; summary: string; code?: AgentActionFailureCode | undefined; executionPlan?: AgentExecutionSummary | undefined } | undefined>
 }
 
 /** A tool the person runs from a panel, with the arguments the panel set. */
-export interface WorkspaceAction { tool: string; args: Record<string, unknown> }
+export type WorkspaceAction = Omit<AgentDirectAction, 'clientRequestId'> & { clientRequestId?: string }
+export interface WorkspaceQuote {
+  sessionId: string
+  gateId?: string | undefined
+  request: WorkspaceAction
+  estimate?: AgentCostEstimate | undefined
+  executionPlan?: AgentExecutionSummary | undefined
+  refusal?: string | undefined
+  refusalCode?: AgentActionFailureCode | undefined
+  retry?: boolean
+  unavailable?: boolean
+}
 
 const panels = new Map<string, ComponentType<WorkspacePanelProps>>()
 
@@ -86,7 +99,7 @@ const notices = new Map<string, ComponentType<SessionNoticeProps>>()
  * as the person sees them (an asset state's image), never the summary written for the model.
  * It renders nothing when it has nothing to show.
  */
-export interface ReviewPreviewProps { session: AgentSession; artifact: NonNullable<AgentGate['payload']['artifact']> }
+export interface ReviewPreviewProps { session: AgentSession; changes?: AgentGate['payload']['changes']; reviewKey?: string | undefined; artifact: NonNullable<AgentGate['payload']['artifact']> }
 const previews = new Map<string, ComponentType<ReviewPreviewProps>>()
 export const registerReviewPreview = (pack: string, preview: ComponentType<ReviewPreviewProps>): void => { previews.set(pack, preview) }
 export const reviewPreview = (pack: string): ComponentType<ReviewPreviewProps> | undefined => previews.get(pack)

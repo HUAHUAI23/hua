@@ -1,6 +1,6 @@
 /**
  * 接续镜头接缝对齐纯计算（沿用 mina 设计稿 37 §8）。
- * 纯逻辑移植自 reference/mina/apps/api/src/modules/agent-capabilities/production/tools/generation.ts 的 junctionTrims。
+ * 纯逻辑移植自 reference/mina/apps/api/src/modules/agent-capabilities/video-studio/tools/generation.ts 的 junctionTrims。
  */
 import type { ShotId } from '@hua/contracts'
 

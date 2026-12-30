@@ -16,8 +16,11 @@ describe('compact extraction and local repair', () => {
     expect(JSON.stringify(wire.jsonSchema)).not.toContain('renderRecipes')
     expect(JSON.stringify(wire.jsonSchema)).not.toContain('newEntities')
     const prompt = z.toJSONSchema(parseAssetImagePlan.outputSchema)
-    expect(Object.keys(prompt.properties ?? {})).toEqual(['prompt', 'negativePrompt', 'referenceShots'])
-    expect(parseAssetImagePlan('{"prompt":"One image"}')).toMatchObject({ ok: true, value: { prompt: 'One image', variants: [] } })
+    expect(Object.keys(prompt.properties ?? {}).sort()).toEqual(['description', 'imageInputs', 'negativePrompt', 'prompt', 'referenceShots', 'tags'])
+    expect(supportsNativeShape(portableOutputSchema(parseAssetImagePlan.outputSchema).jsonSchema)).toBe(true)
+    const imageInputs = [{ ref: 'upload_1', role: 'reference', note: '只参考服装' }]
+    expect(parseAssetImagePlan(JSON.stringify({ prompt: '角色', imageInputs }))).toMatchObject({ ok: true, value: { imageInputs } })
+    expect(parseAssetImagePlan('{"prompt":"One image"}')).toMatchObject({ ok: true, value: { prompt: 'One image' } })
   })
 
   test('a reply whose shape differs but whose meaning is plain is read as written, not sent back for repair', () => {
@@ -97,7 +100,7 @@ describe('compact extraction and local repair', () => {
     if (repaired.ok) expect(repaired.value.newEntities).toHaveLength(2)
   })
 
-  test('a view never carries named people; its anonymous population survives', () => {
+  test('extra shot details cannot create an implicit image backlog', () => {
     const parsed = createExtractionSession([]).parse(raw(character(), { ref: 'room', assetType: 'scene', name: 'Room', description: 'Classroom', states: [state('base', {
       views: [
         { title: 'Together', description: 'Desk row by the window', purpose: 'Window side of the room', excerpt: 'Hero sits at desk.',
@@ -108,11 +111,8 @@ describe('compact extraction and local repair', () => {
     })] }))
     expect(parsed.ok).toBe(true)
     if (!parsed.ok) return
-    const views = parsed.value.referenceRequests!.filter(ref => ref.renderKey.startsWith('view-'))
-    expect(views.map(view => [view.title, view.kind, view.population])).toEqual([
-      ['Together', undefined, undefined],
-      ['Back rows', undefined, { mode: 'extras', description: 'Students seated' }],
-    ])
+    expect(parsed.value.referenceRequests!.map(ref => ref.renderKey)).toEqual(['identity_anchor', 'space_anchor'])
+    expect(JSON.stringify(portableOutputSchema(AssetFactsSchema).jsonSchema)).not.toContain('"views"')
   })
 
   test('exact aliases reuse inventory and preserve an existing hand-edited main reference', () => {
@@ -145,8 +145,7 @@ test('durable compact replay uses the same base normalization and existing defau
   const session = createExtractionSession([{ refKey: 'char_existing', assetType: 'character', name: 'Existing',
     variants: [{ id: 'default-look', stateKey: 'adult', isDefault: true, title: 'Adult', description: 'Existing default' }] }])
   const result = session.parse(raw({ ref: 'room', assetType: 'scene', name: 'Room', description: 'Room', states: [state('base', {
-    views: [{ title: 'Together', description: 'Existing character in room', purpose: 'First frame', excerpt: 'He enters.',
-      population: { mode: 'subjects', subjects: [{ assetRef: 'char_existing' }] } }],
+    population: { mode: 'subjects', subjects: [{ assetRef: 'char_existing' }] },
   })] }))
   expect(result.ok).toBe(true)
 })

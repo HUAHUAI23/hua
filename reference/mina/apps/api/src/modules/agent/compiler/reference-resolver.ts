@@ -1,15 +1,14 @@
-import { episodeAssetStateIds, type EpisodeAssetUsage } from '@mina/contracts/modules/series/episode-asset'
+import { resolveAssetImage, type EpisodeAssetUsage } from '@mina/contracts/modules/series/episode-asset'
 import { extractReferences } from './reference-grammar'
 import type {
   AssetImageBinding,
   AssetVoiceBinding,
   CompileUploadReference,
-  PrimaryAssetImage,
   ResolvedPromptReference,
 } from './compiler-types'
 import { addAdjustment, addBlockedRef, addIssue } from './compile-report'
 import type { CompileReport } from '@mina/contracts/modules/agent/plan-graph'
-import { assetAnchorRenderKey, assetImageOutdatedReasons, assetStateBinding, assetReferenceRequirements, type AssetImageOutdatedReason, type StoryAsset, type StoryAssetVariant } from '@mina/contracts/modules/story-assets'
+import { assetImageOutdatedReasons, type AssetImageOutdatedReason, type StoryAsset, type StoryAssetVariant } from '@mina/contracts/modules/story-assets'
 
 interface ResolveReferencesInput {
   episodeUsagesByAssetId?: ReadonlyMap<string, readonly EpisodeAssetUsage[]>
@@ -26,52 +25,7 @@ interface ResolveReferencesOutput {
   text: string
 }
 
-export interface ResolveAssetImageContext {
-  /** A director-selected variant, for an explicit @var_ token. */
-  explicitVariantId?: string
-  /** Empty outside an episode host; keyed by every asset linked to the episode. */
-  episodeUsagesByAssetId?: ReadonlyMap<string, readonly EpisodeAssetUsage[]>
-  shotId?: string
-  renderKey?: string
-  styleRevision?: string
-}
-
-export interface ResolvedAssetImage extends PrimaryAssetImage {
-  variant?: StoryAssetVariant
-  /** The episode uses several states of this asset and nothing named one for this shot. */
-  ambiguousState?: boolean
-  /** What about the bound image is older than its state is now; absent when it is current. */
-  outdated?: AssetImageOutdatedReason[]
-}
-
-/**
- * Resolve structured bindings only. Prose must not select a state/view or create a missing-image requirement.
- * A state stands for its default image (primary while current); a specific other image is bound only through
- * an explicit @img, or a planned non-anchor view registered for this shot.
- */
-export const resolveAssetImage = (asset: StoryAsset, context: ResolveAssetImageContext): ResolvedAssetImage => {
-  const episodeUsages = context.episodeUsagesByAssetId?.get(asset.id)
-  const usages = episodeUsages?.filter(usage => context.shotId && usage.shotId === context.shotId) ?? []
-  const shotStates = [...new Set(usages.map(usage => usage.variantId))]
-  const explicitId = context.explicitVariantId ?? (shotStates.length === 1 ? shotStates[0] : undefined)
-  if (explicitId && !asset.variants.some(variant => variant.id === explicitId)) return { asset, image: undefined }
-  // The same states the episode's usage records show the user: every recorded
-  // state, or the default state when there are none.
-  const episodeStates = episodeUsages ? episodeAssetStateIds(asset, episodeUsages)
-    .flatMap(id => asset.variants.filter(variant => variant.id === id)) : []
-  const variant = asset.variants.find(variant => variant.id === explicitId)
-    ?? episodeStates[0]
-    ?? asset.variants.find(variant => variant.isDefault)
-  const ambiguousState = !explicitId && episodeStates.length > 1
-  if (!variant) return { asset, image: asset.images.find(image => image.isPrimary) ?? asset.images[0] }
-  const resolved = { asset, variant, ...(ambiguousState ? { ambiguousState } : {}) }
-  const renderKey = context.renderKey ?? (usages.length === 1 && usages[0]!.renderKeys?.length === 1 ? usages[0]!.renderKeys![0] : undefined)
-  const view = renderKey && renderKey !== assetAnchorRenderKey(asset.assetType) ? renderKey : undefined
-  if (view && !assetReferenceRequirements(asset, variant).some(ref => ref.renderKey === view)) return { ...resolved, image: undefined }
-  // An outdated image is still the image the state has: it is bound, and what is older about it travels as a fact.
-  const binding = assetStateBinding(asset, variant, { styleRevision: context.styleRevision, renderKey: view })
-  return { ...resolved, image: binding?.image, ...(binding?.outdated.length ? { outdated: binding.outdated } : {}) }
-}
+export { resolveAssetImage, type ResolveAssetImageContext, type ResolvedAssetImage } from '@mina/contracts/modules/series/episode-asset'
 
 const buildIndexes = (storyAssets: StoryAsset[], uploads: CompileUploadReference[] = []) => {
   const images = new Map<string, AssetImageBinding>()

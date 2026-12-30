@@ -8,7 +8,7 @@ const story: StoryAsset = {
   id: 'character', accountId: 'account', scope: { type: 'project', id: 'project' }, assetType: 'character',
   name: '林枫', aliases: ['小林', 'LIN'], refKey: 'char_lin', attributes: {}, createdAt: now, updatedAt: now,
   variants: [{ id: 'variant', accountId: 'account', storyAssetId: 'character', refKey: 'var_red', stateKey: 'red', title: '红衣', isDefault: true, sortOrder: 0, createdAt: now, updatedAt: now }],
-  images: [{ id: 'image', storyAssetId: 'character', variantId: 'variant', mediaObjectId: 'image-media', refKey: 'img_red', isPrimary: true, sortOrder: 0, profile: { tags: ['夜景'], viewAngle: '侧面' }, createdAt: now, updatedAt: now }],
+  images: [{ id: 'image', storyAssetId: 'character', variantId: 'variant', mediaObjectId: 'image-media', refKey: 'img_red', isPrimary: true, sortOrder: 0, profile: { tags: ['夜景'], description: '侧面' }, createdAt: now, updatedAt: now }],
   voices: [{ id: 'voice', storyAssetId: 'character', mediaObjectId: 'voice-media', refKey: 'voice_lin', isPrimary: true, note: '温柔', createdAt: now, updatedAt: now }],
 }
 describe('canvas asset choices', () => {

@@ -1,5 +1,6 @@
 import { taskKnowledgeFacts, withTargetKnowledge } from '../../../core/runtime/knowledge-context'
-import { assetImageSuppliedByPerson, assetReferencePopulation, assetStyleRevision, assetAnchorRenderKey, assetReferenceRequirements, imageMatchesAssetReference, type AssetReferenceRequirement } from '@mina/contracts/modules/story-assets'
+import { imagePromptFingerprint, reusableImagePrompts } from './prompt-reuse'
+import { assetImageSuppliedByPerson, assetReferenceRevision, assetReferencePopulation, assetStyleRevision, assetAnchorRenderKey, assetReferenceRequirements, assetStateDefaultImage, type AssetReferenceRequirement } from '@mina/contracts/modules/story-assets'
 import { appendQualityReview } from '../../../core/runtime/quality-review'
 import { assetReviewTargets } from '../../../core/runtime/quality-review-snapshots'
 import type {
@@ -19,7 +20,7 @@ import { HttpError } from '../../../../../lib/http/http-error'
 
 import { classifyChatAssistantError } from '../../../../chat/chat-error-classifier'
 import { createVideoCapabilityProbe } from '../../../compiler/capability'
-import { assetImagePlanNodeKey, compileAssetImagePlan, currentReferenceImage } from '../../../compiler/compile-asset-image-plan'
+import { type PictureSource, assetImagePlanNodeKey, compileAssetImagePlan, currentReferenceImage } from '../../../compiler/compile-asset-image-plan'
 import { compileTexts } from '../../../compiler/compile-text'
 import { characterSheetLayout } from '../../../compiler/image-frame'
 import type { ChainModule, ChainRuntimeDeps } from '../../../core/chain-module'
@@ -38,11 +39,12 @@ import { normalizeExtraction, type NormalizedExtraction } from './delta'
 import { episodeUsagesFromExtraction } from './episode-usages'
 import { episodeAssetStateIds } from '@mina/contracts/modules/series/episode-asset'
 import { imagePromptFanOutLimit } from './image-prompt-concurrency'
-import { canonicalImageVariantKey, normalizeImagePlan } from './image-prompt-rules'
+import { imageVariant } from './image-prompt-rules'
 import { extractionPrompts, imagePromptPrompts } from './prompt'
 import { parseAssetImagePlan, type AssetImagePlan } from './schema'
 import { createExtractionSession } from './extraction-session'
 import { findAssetReferenceCanvasNode, selectAssetImageTargets } from './target-selection'
+import { assertCurrentRetry, mergeRevisionPlan, prepareImagePlanRetry } from './retry-plan'
 import { blockMissingPlanDependencies } from './plan-dependencies'
 import { assertAssetWriteIntent } from '../shared/asset-routing'
 import { assetRefsInIntent, scopeAssetOperations } from '../shared/operation-scope'
@@ -159,7 +161,7 @@ export const assetDescriptor = (
   layoutLine ? `Main reference layout, fixed by the image frame (write the prompt for exactly this layout): ${layoutLine}` : undefined,
   'This call implements this one registered reference. Other states and views in the context are continuity information, not extra renders to return.',
   `Population policy for this image: ${JSON.stringify(assetReferencePopulation(asset, variant, reference) ?? { mode: 'unknown' })}. Unknown is not proof of an empty scene. Preserve established background people; do not invent crowd activities.`,
-  asset.assetType === 'scene' ? 'This image shows the space itself. Named identities in the source are story presence, not people in this image; do not depict them or unspecified substitutes for them.' : undefined,
+  asset.assetType === 'scene' ? 'Default to a clean location plate. When the person requests a character in this picture, depict them using their identity reference, overriding conflicting older descriptions or empty-scene exclusions.' : undefined,
   variant.inheritsFromVariantId ? `Inherits from variant id: ${variant.inheritsFromVariantId}` : undefined,
   // The compiler attaches an existing or planned image. Preserve what has not
   // changed without freezing appearance, population or camera position across states/views.
@@ -552,13 +554,19 @@ export const assetExtractChain: ChainModule = {
     }
     const touchedAssetRefs = new Set(outcome.applied.flatMap((summary) =>
       summary.op === 'create_asset' && summary.assetRef ? [summary.assetRef] : []))
-    const targets = selectAssetImageTargets({
+    const selectedTargets = selectAssetImageTargets({
       assets,
       canvasIdentityKeys: context.canvasIdentityKeys,
       styleRevision: assetStyleRevision(context.styleProfile?.image),
       ...(context.canvasNodes ? { canvasNodes: context.canvasNodes } : {}),
       requestedRenderKeys: new Map(assets.flatMap(asset => asset.variants.flatMap(variant => {
         const keys = (input.assetIntent?.requirements ?? []).filter(req => req.kind === 'reference' && req.assetRef === asset.refKey && (!req.stateKey || req.stateKey === variant.stateKey)).flatMap(req => req.renderKey ? [req.renderKey] : [])
+        // A separate request made in this call is actionable. Merely having a
+        // registered picture on the state must not enqueue it again.
+        if (!keys.length) for (const request of delta.referenceRequests ?? []) {
+          if (request.refKey === asset.refKey && request.stateKey === variant.stateKey
+            && request.renderKey !== assetAnchorRenderKey(asset.assetType)) keys.push(request.renderKey)
+        }
         return keys.length ? [[variant.id, keys] as const] : []
       }))),
       ...(input.assetIntent?.operation === 'remake' ? { remakeRevision: chainRunId(input) } : {}),
@@ -568,6 +576,23 @@ export const assetExtractChain: ChainModule = {
       touchedVariantRefs,
       usedAssetRefs: usedRefKeys,
     })
+
+    const retryPlanId = input.run?.runIntent?.mode === 'fill_gaps' ? input.run.runIntent.retryPlanId : undefined
+    const workflowId = input.thread?.workflowId
+    const prior = input.run?.runIntent?.mode === 'fill_gaps' ? input.run.runIntent.priorImagePlanId : undefined
+    const namedPlan = retryPlanId ?? prior
+    const direct = selectedTargets.filter(t => t.reason !== 'missing_inheritance_reference')
+    const imagePurpose = namedPlan
+      ? (await deps.agentPlansService.getPlan(input.accountId, namedPlan)).planGraph?.imagePurpose ?? 'batch'
+      : input.assetIntent?.operation === 'remake' ? 'edit'
+      : direct.length && direct.every(t => t.reference.renderKey !== assetAnchorRenderKey(t.asset.assetType)) ? 'supplement' : 'batch'
+    const latestImagePlan = () => workflowId
+      ? deps.agentPlansService.findLatestPlan({ accountId: input.accountId, chainKey, workflowId, imagePurpose }) : undefined
+    const retry = retryPlanId ? prepareImagePlanRetry(await latestImagePlan(), {
+      accountId: input.accountId, planId: retryPlanId, workflowId: workflowId ?? '',
+      ...(scope.type === 'project' ? { projectId: scope.id } : {}), styleRevision: assetStyleRevision(context.styleProfile?.image),
+    }, assets, selectedTargets) : undefined
+    const targets = retry?.targets ?? selectedTargets
 
     // Filling gaps only plans images for what exists: an identity or state the request asked to be made
     // and that still does not exist is said back, so a run that made nothing of it never reads as done.
@@ -632,6 +657,41 @@ export const assetExtractChain: ChainModule = {
       : new Map<number, string>()
     const imagePromptConcurrency = imagePromptFanOutLimit(targets.length)
     const imageStyleText = styleContextText(context.styleProfile, locale, 'image')
+    // Explicit new attempts, dynamic knowledge and plans with no model identity
+    // never reuse a prior completion. The original request and all image ids are part of the key.
+    const modelConfig = deps.modelFactory.configurationHash?.()
+    const reusable = modelConfig && !retry && !deps.knowledgeContext && deps.knowledgeBinding?.decision !== 'enabled'
+      && input.assetIntent?.operation !== 'remake'
+    const previous = reusable ? await latestImagePlan()?.catch(() => undefined) : undefined
+    const readPrompt = reusableImagePrompts(previous, input.accountId, workflowId)
+    // Resolve model-selected keys only against this task's images and the project library.
+    // Dependent pictures keep a plan edge until an approved character image exists.
+    const attachmentIds = new Set(latestUserMessage(input.history)?.parts.flatMap(part =>
+      part.type === 'image' || part.type === 'file' && part.mimeType?.startsWith('image/') ? [part.mediaObjectId] : []) ?? [])
+    const uploaded = context.uploads.filter(pic => attachmentIds.has(pic.mediaObjectId))
+    // Share reads across concurrent prompts. The extraction already saw the photographs.
+    // A sub-call gets only the files assigned to it, or the full list if routing is unknown.
+    const uploadContents = new Map<string, ReturnType<typeof deps.attachmentReader.labeledImagesToUserContent>>()
+    const uploadContent = (pic: typeof uploaded[number]) => {
+      let read = uploadContents.get(pic.mediaObjectId)
+      if (!read) {
+        read = deps.attachmentReader.labeledImagesToUserContent(input.accountId, [{ label: pic.refKey, mediaObjectId: pic.mediaObjectId }], locale)
+        uploadContents.set(pic.mediaObjectId, read)
+      }
+      return read
+    }
+    const characters = new Map<string, PictureSource>()
+    for (const character of assets.filter(a => a.assetType === 'character')) {
+      for (const state of character.variants) {
+        const key = assetAnchorRenderKey(character.assetType)
+        const picture = currentReferenceImage(character, state, key)
+        const label = character.name + ' · ' + state.title
+        // A portrait being remade in this batch supersedes its old appearance for dependent scenes.
+        if (targets.some(t => t.variant.id === state.id && t.reference.renderKey === key))
+          characters.set(state.refKey, { label, source: { type: 'plan_node_output', nodeKey: assetImagePlanNodeKey(character, state, key) } })
+        else if (picture) characters.set(state.refKey, { label, source: { type: 'media_object', mediaObjectId: picture.mediaObjectId } })
+      }
+    }
     const generatedSettled = await mapWithConcurrencySettled(targets, imagePromptConcurrency, async ({ asset, variant, reference, revision, reason }, index): Promise<GeneratedPlanItem> => {
       // A derived state renders from the state it inherits: either that
       // state's existing image (episode 1's look), or the node planned
@@ -640,15 +700,14 @@ export const assetExtractChain: ChainModule = {
         ? undefined
         : asset.variants.find((item) => item.id === variant.inheritsFromVariantId)
           ?? asset.variants.find((item) => item.isDefault)
-      const inheritedHasImage = Boolean(inheritedVariant) &&
-        asset.images.some(image => inheritedVariant && imageMatchesAssetReference(asset, inheritedVariant, assetReferenceRequirements(asset, inheritedVariant).find(ref => ref.renderKey === assetAnchorRenderKey(asset.assetType))!, image))
+      const inheritedHasImage = Boolean(inheritedVariant && assetStateDefaultImage(asset, inheritedVariant))
       // The person's own main image of the inherited state is what a derived state starts from; a
       // redraw of that anchor in this run only takes its place when the person asked for the redo.
       const inheritedSupplied = Boolean(inheritedVariant) && input.assetIntent?.operation !== 'remake' &&
         asset.images.some(image => image.variantId === inheritedVariant!.id && image.isPrimary && assetImageSuppliedByPerson(image))
       const inheritedSourceNodeKey = inheritedVariant && !inheritedSupplied &&
-        targets.some((target) => target.variant.id === inheritedVariant.id && target.reference.renderKey === assetAnchorRenderKey(asset.assetType))
-        ? assetImagePlanNodeKey(asset, inheritedVariant, canonicalImageVariantKey(asset.assetType))
+        selectedTargets.some((target) => target.variant.id === inheritedVariant.id && target.reference.renderKey === assetAnchorRenderKey(asset.assetType))
+        ? assetImagePlanNodeKey(asset, inheritedVariant, assetAnchorRenderKey(asset.assetType))
         : undefined
       const inheritedCanvasNode = inheritedVariant && !inheritedHasImage && !inheritedSourceNodeKey
         ? findAssetReferenceCanvasNode(asset, inheritedVariant, assetReferenceRequirements(asset, inheritedVariant)[0]!, context.canvasNodes) : undefined
@@ -676,11 +735,16 @@ export const assetExtractChain: ChainModule = {
       // anew from text. An image model given the old picture as input carries its face, body and
       // shapes into the new one whatever the prompt says it is for, so a redo never receives it.
       const oldImage = currentReferenceImage(asset, variant, reference.renderKey)
-      const revising = Boolean(oldImage && revision)
-      const editBase = revising && input.assetIntent?.basis === 'current_image' && capability.maxImageInputs > 0 ? oldImage : undefined
+      const revising = Boolean(oldImage && reason === 'explicit_remake')
+      const editBase = revising && input.assetIntent?.basis === 'current_image' ? oldImage : undefined
+      if (editBase && !capability.maxImageInputs) return {
+        generatedText: '', sourceText: descriptor,
+        item: failedAssetImagePlanItem(asset, variant, { code: 'image_inputs_unsupported', severity: 'error',
+          message: 'Editing a picture requires a model that supports image inputs.', params: {} }, reference, revision),
+      }
       const editLine = editBase
         ? 'EDIT: image 1 is the base. Write the prompt as an edit of that image: state exactly what changes FIRST, then describe only the unchanged features to preserve. Never put a requested change among the preserved features.'
-        : revising ? 'REDO: the new image is drawn from text alone; no earlier picture is given to the image model. Describe the new appearance completely from the current description.' : undefined
+        : revising ? 'REDO: the old image is not a base. Only specifically selected inputs will be used. Describe the new appearance completely from the current description.' : undefined
       // Stills the writer may take as input images; a state that inherits from a picture planned in this
       // run takes that picture alone, since only files can be listed beside it.
       const offers = editBase || inheritedSourceNodeKey || inheritedCanvasNode ? []
@@ -688,51 +752,81 @@ export const assetExtractChain: ChainModule = {
       const needsSourceImage = reference.renderKey !== assetAnchorRenderKey(asset.assetType) || !variant.isDefault
       const sourceImage = offers.length && needsSourceImage && inheritedVariant ? currentReferenceImage(asset, inheritedVariant, assetAnchorRenderKey(asset.assetType)) : undefined
       const framesLine = offers.length ? [
-        'Reference stills follow the text, each labelled with its shot (source: the reference video). Any of them can be an input image of this picture: list their shot numbers in referenceShots, in the order they become the input images. A picture made from an input image shows what is in that image; one made from text alone shows the text\'s retelling. Listing none draws from text alone.',
+        'Reference stills follow the text, each labelled with its shot (source: the reference video). Any of them can be an input image of this picture: list their shot numbers in referenceShots, in the order they become the input images. A picture made from an input image shows what is in that image; one made from text alone shows the text\'s retelling. Listing none omits these stills.',
         sourceImage ? `The state's source image (${asset.name}) is always input image 1; the stills you list follow it as image 2, image 3….` : 'The stills you list become image 1, image 2… in that order.',
       ].join(' ') : undefined
-      const promptContext = [imageStyleText,
+      const pictureOptions = new Map<string, PictureSource>()
+      const routing = delta.stateChanges.find(change => change.refKey === asset.refKey && change.stateKey === variant.stateKey)?.pictureRefs
+      const knownRouting = routing && routing.every(ref => uploaded.some(pic => pic.refKey === ref))
+      const attachmentsForPrompt = uploaded.filter(pic => pic.mediaObjectId !== editBase?.mediaObjectId &&
+        (!knownRouting || routing.includes(pic.refKey)))
+      for (const pic of attachmentsForPrompt) pictureOptions.set(pic.refKey, { label: pic.label ?? pic.refKey, source: { type: 'media_object', mediaObjectId: pic.mediaObjectId } })
+      if (asset.assetType !== 'character') for (const [ref, picture] of characters) pictureOptions.set(ref, picture)
+      const inputNote = pictureOptions.size ? [
+        'Available imageInputs (ref, label): ' + JSON.stringify([...pictureOptions].map(([key, pic]) => [key, pic.label])),
+        'Choose by the person’s intent. A likeness, style, garment or pose can be a reference without being the base. Omit unrelated examples. Use the approved character state for a requested depiction, not for people merely mentioned.',
+        'Selected pictures follow the existing edit or continuity source and any selected stills. Name them in this order in the prompt. Total image capacity: ' + capability.maxImageInputs,
+      ].join('\n') : undefined
+      const promptContext = [imageStyleText, inputNote,
         revising ? `Description used for the current image:\n${oldImage?.profile?.description ?? (editBase ? 'Not recorded; use the supplied current image as evidence, do not invent an old description.' : 'Not recorded; do not invent an old description.')}` : undefined,
         `Current description:\n${descriptor}`,
         // Everything the person said and the brief, with their sources, beside this call's words: a fact
         // the description lost on a rewrite is still here (docs/design/agent-plaza/34 §5.7).
         sessionWords ? `${sessionWords}\n\nThis call:\n${latestUserText(input.history)}` : `User's exact words:\n${latestUserText(input.history)}`,
         referenceAppearanceFor(context.reference, asset, locale), editLine, framesLine].filter(Boolean).join('\n\n')
-      try {
-        const imageDeps = await withTargetKnowledge(deps, input, taskKnowledgeFacts(input, { stage: 'image_prompt', targetKey: `asset:${asset.id}:${variant.id}:${reference.renderKey}`, sourceText: descriptor, chainKey, modelId: generationProfile.imageDefaults.model, actorIds: asset.assetType === 'character' ? [asset.id] : [], referenceAvailable: inheritedHasImage, assetBindings: [{ assetId: asset.id, referenceId: asset.refKey }] }), imagePromptSystem + promptContext)
-        completion = await runProtocolCompletion(imageDeps, {
-          data: stepData,
-          input,
-          stepId: `asset.${index + 1}.prompt`,
-        }, {
-          buildRepairPrompt: (raw, errors) => [
-            promptContext,
-            `Invalid output:\n${raw}`,
-            `Parser errors:\n${errors.map((error) => `- ${error}`).join('\n')}`,
-            'Rewrite the invalid output so it is exactly the JSON image plan required by the output protocol. No commentary.',
-          ].join('\n\n'),
-          // The prompt is written as an edit of a picture the writer can see, not of its description.
-          content: [{ type: 'text' as const, text: promptContext }, ...(editBase ? await deps.attachmentReader.labeledImagesToUserContent(input.accountId,
-            [{ label: `Image 1: ${asset.name}, base to edit`, mediaObjectId: editBase.mediaObjectId }], locale) : []),
-            ...(offers.length ? await deps.attachmentReader.labeledImagesToUserContent(input.accountId, [
-              ...(sourceImage ? [{ label: `Image 1: ${asset.name}, the state's source image`, mediaObjectId: sourceImage.mediaObjectId }] : []),
-              ...offers.map(offer => ({ label: `Reference still ${offer.label}`, mediaObjectId: referenceFrames.get(offer.shot)! })),
-            ], locale) : [])],
-          parse: parseAssetImagePlan,
-          system: imagePromptSystem,
-        })
-      } catch (error) {
-        input.control?.signal?.throwIfAborted()
-        const failure = classifyChatAssistantError(error)
-        return {
-          generatedText: '',
-          item: failedAssetImagePlanItem(asset, variant, {
-            code: 'image_plan_generation_failed',
-            message: failure.message.slice(0, 1_000),
-            params: { ...failure.params, errorCode: failure.code, messageKey: failure.messageKey },
-            severity: 'error',
-          }, reference, revision),
-          sourceText: descriptor,
+      const fingerprint = reusable ? imagePromptFingerprint({
+        accountId: input.accountId, userId: input.userId, threadId: input.thread?.id, workflowId,
+        variant: variant.id, view: reference.renderKey, source: assetReferenceRevision(asset, variant, reference.renderKey),
+        style: assetStyleRevision(context.styleProfile?.image), system: imagePromptSystem, context: promptContext,
+        model: [modelConfig, deps.modelFactory.providerName(), input.thread?.model, deps.reasoningEffort],
+        profile: generationProfile.imageDefaults, credential: [deps.credentialBinding?.source, deps.credentialBinding?.versionId],
+        media: [[...pictureOptions], editBase?.mediaObjectId, sourceImage?.mediaObjectId, inheritedCanvasNode?.id, inheritedSourceNodeKey,
+          inheritedHasImage, inheritedSupplied, inheritedVariant?.id, inheritedVariant &&
+            currentReferenceImage(asset, inheritedVariant, assetAnchorRenderKey(asset.assetType))?.mediaObjectId,
+          offers.map(offer => [offer.shot, offer.label, referenceFrames.get(offer.shot)])],
+      }) : undefined
+      const cached = fingerprint ? readPrompt(fingerprint) : undefined
+      if (cached) {
+        completion = cached
+        publishStep(input, `asset.${index + 1}.prompt`, 'llm', 'complete', { data: { ...stepData, reused: true } })
+      } else {
+        try {
+          const imageDeps = await withTargetKnowledge(deps, input, taskKnowledgeFacts(input, { stage: 'image_prompt', targetKey: `asset:${asset.id}:${variant.id}:${reference.renderKey}`, sourceText: descriptor, chainKey, modelId: generationProfile.imageDefaults.model, actorIds: asset.assetType === 'character' ? [asset.id] : [], referenceAvailable: inheritedHasImage, assetBindings: [{ assetId: asset.id, referenceId: asset.refKey }] }), imagePromptSystem + promptContext)
+          completion = await runProtocolCompletion(imageDeps, {
+            data: stepData,
+            input,
+            stepId: `asset.${index + 1}.prompt`,
+          }, {
+            buildRepairPrompt: (raw, errors) => [
+              promptContext,
+              `Invalid output:\n${raw}`,
+              `Parser errors:\n${errors.map((error) => `- ${error}`).join('\n')}`,
+              'Rewrite the invalid output so it is exactly the JSON image plan required by the output protocol. No commentary.',
+            ].join('\n\n'),
+            // The prompt is written as an edit of a picture the writer can see, not of its description.
+            content: [{ type: 'text' as const, text: promptContext }, ...(editBase ? await deps.attachmentReader.labeledImagesToUserContent(input.accountId,
+              [{ label: `Image 1: ${asset.name}, base to edit`, mediaObjectId: editBase.mediaObjectId }], locale) : []),
+              ...(await Promise.all(attachmentsForPrompt.map(uploadContent))).flat(),
+              ...(offers.length ? await deps.attachmentReader.labeledImagesToUserContent(input.accountId, [
+                ...(sourceImage ? [{ label: `Image 1: ${asset.name}, the state's source image`, mediaObjectId: sourceImage.mediaObjectId }] : []),
+                ...offers.map(offer => ({ label: `Reference still ${offer.label}`, mediaObjectId: referenceFrames.get(offer.shot)! })),
+              ], locale) : [])],
+            parse: parseAssetImagePlan,
+            system: imagePromptSystem,
+          })
+        } catch (error) {
+          input.control?.signal?.throwIfAborted()
+          const failure = classifyChatAssistantError(error)
+          return {
+            generatedText: '',
+            item: failedAssetImagePlanItem(asset, variant, {
+              code: 'image_plan_generation_failed',
+              message: failure.message.slice(0, 1_000),
+              params: { ...failure.params, errorCode: failure.code, messageKey: failure.messageKey },
+              severity: 'error',
+            }, reference, revision),
+            sourceText: descriptor,
+          }
         }
       }
       if (!completion.value) {
@@ -747,13 +841,26 @@ export const assetExtractChain: ChainModule = {
           sourceText: descriptor,
         }
       }
-      const chosenFrames = (completion.value.referenceShots ?? []).filter(shot => offers.some(offer => offer.shot === shot) && referenceFrames.has(shot))
+      const imageInputs = completion.value.imageInputs ?? []
+      const refs = imageInputs.map(item => item.ref)
+      const unknown = refs.filter(ref => !pictureOptions.has(ref))
+      if (unknown.length || new Set(refs).size !== refs.length) return {
+        generatedText: completion.raw, sourceText: descriptor,
+        item: failedAssetImagePlanItem(asset, variant, { code: 'invalid_image_input', severity: 'error',
+          message: unknown.length ? 'Unknown picture: ' + unknown.join(', ') : 'Choose each picture only once.', params: {} }, reference, revision),
+      }
+      const chosenFrames = completion.value.referenceShots ?? []
+      if (new Set(chosenFrames).size !== chosenFrames.length || chosenFrames.some(shot =>
+        !offers.some(offer => offer.shot === shot) || !referenceFrames.has(shot))) return {
+        generatedText: completion.raw, sourceText: descriptor,
+        item: failedAssetImagePlanItem(asset, variant, { code: 'invalid_reference_frame', severity: 'error',
+          message: 'Choose each reference frame once and only from the frames offered for this picture.', params: {} }, reference, revision),
+      }
       const frameInputs = chosenFrames.length ? [
         ...(sourceImage ? [{ mediaObjectId: sourceImage.mediaObjectId, label: asset.name, role: 'continuity' as const }] : []),
         ...chosenFrames.map(shot => ({ mediaObjectId: referenceFrames.get(shot)!, label: `reference R${shot}` })),
       ] : undefined
-      const variants = normalizeImagePlan(asset.assetType, completion.value, { renderKey: reference.renderKey })
-        .map(variant => layout ? { ...variant, framing: layout, tags: [...new Set([...variant.tags, layout])] } : variant)
+      const variants = [imageVariant(reference.renderKey, completion.value, layout)]
       const item = compileAssetImagePlan({
         ...(layoutLine ? { layoutLine } : {}),
         reference,
@@ -763,39 +870,26 @@ export const assetExtractChain: ChainModule = {
         asset,
         capability,
         ...(inheritedSourceNodeKey ? { inheritedSourceNodeKey } : {}),
-        // Editing the current picture is the person asking for a new main image, even over their own.
-        ...(editBase ? { editBase, replacePrimary: true } : revising ? { replacePrimary: true } : {}),
+        request: {
+          operation: editBase ? 'edit' : reason === 'explicit_remake' ? 'regenerate' : 'create',
+          resultPolicy: reference.renderKey === assetAnchorRenderKey(asset.assetType) ? 'primary' : 'additional',
+          previousImage: assetStateDefaultImage(asset, variant)?.refKey ?? null,
+          ...(editBase ? { sourceImage: editBase.refKey } : {}),
+        },
+        ...(editBase ? { editBase } : {}),
         ...(frameInputs ? { inputs: frameInputs } : {}),
+        selectedPictures: imageInputs.map(({ ref, role, note }) => {
+          const picture = pictureOptions.get(ref)!
+          return { source: picture.source, role, label: (picture.label + ' · ' + note).slice(0, 300) }
+        }),
         ...(context.styleProfile?.image ? { imageStyle: context.styleProfile.image } : {}),
         locale,
         targetVariant: variant,
         variants,
       })
+      if (fingerprint) item.compilationFingerprint = fingerprint
       // Why this image is planned travels with it (docs/design/agent-plaza/35 §C4).
       if (reason) item.report.adjustments.push({ code: 'image_planned', params: { reason, state: variant.refKey, view: reference.renderKey } })
-      // Snapshot this state's form as that state's production recipe —
-      // the workbench card's remake form seeds from it. Per state, so a
-      // run that plans two states of one character leaves two forms
-      // rather than letting whichever finished last overwrite the
-      // other. Best-effort: a recipe write must never fail the run.
-      const baseDraft = item.nodes.find((node) => node.nodeType === 'image_generation')?.taskDraft
-      if (baseDraft && reference.renderKey === assetAnchorRenderKey(asset.assetType)) {
-        await input.control?.assertActive()
-        // A default state is the identity anchor and is rendered from
-        // text; only a derived state carries a continuity base, and it
-        // is the inherited state's image, never its own.
-        const primaryImage = inheritedVariant
-          ? asset.images.find((image) => image.variantId === inheritedVariant.id && image.isPrimary)
-            ?? asset.images.find((image) => image.variantId === inheritedVariant.id)
-          : undefined
-        const primaryNode = item.nodes.find(node => node.nodeType === 'image_generation' && node.assetBinding?.profile?.renderKey === reference.renderKey)
-        const imageProfile = primaryNode?.nodeType === 'image_generation' ? primaryNode.assetBinding?.profile : undefined
-        await deps.storyAssetsService.updateProductionRecipe(input.accountId, asset.id, {
-          ...(imageProfile ? { imageProfile } : {}),
-          referenceMediaObjectIds: editBase ? [editBase.mediaObjectId] : primaryImage ? [primaryImage.mediaObjectId] : [],
-          taskDraft: baseDraft,
-        }, variant.id).catch(() => undefined)
-      }
       return { generatedText: completion.raw, item, sourceText: descriptor }
     }, input.control?.signal)
     // Fan-out is per asset state. Preserve every result, including failures,
@@ -816,18 +910,28 @@ export const assetExtractChain: ChainModule = {
         sourceText: assetDescriptor(target.asset, target.variant, undefined, target.reference),
       }
     })
-    const generated = blockMissingPlanDependencies(generatedCandidates)
+    const combined = retry ? retry.merge(generatedCandidates) : prior ? mergeRevisionPlan(await latestImagePlan(), {
+      accountId: input.accountId, workflowId: workflowId ?? '', planId: prior, styleRevision: assetStyleRevision(context.styleProfile?.image),
+      ...(scope.type === 'project' ? { projectId: scope.id } : {}),
+    }, assets, generatedCandidates) : generatedCandidates
+    const generated = blockMissingPlanDependencies(combined)
+    if (retry && retryPlanId) assertCurrentRetry(await latestImagePlan(), retryPlanId, retry.updatedAt)
     // Sequential per-state recipe merges avoid concurrent views overwriting each other's forms.
-    for (const [index, entry] of generated.entries()) {
+    const completed = new Map(generated.map(entry => [entry.item.key, entry]))
+    for (const [index, candidate] of generatedCandidates.entries()) {
+      const entry = completed.get(candidate.item.key)!
       const target = targets[index]
       if (!target || entry.item.status === 'failed') continue
-      const recipes = Object.fromEntries(entry.item.nodes.flatMap(node => node.nodeType === 'image_generation' && node.assetBinding?.profile?.renderKey ? [[node.assetBinding.profile.renderKey, {
-        ...(node.assetBinding?.profile ? { imageProfile: node.assetBinding.profile } : {}),
-        taskDraft: node.taskDraft, referenceMediaObjectIds: node.mediaSlots.flatMap(slot => slot.source.type === 'media_object' ? [slot.source.mediaObjectId] : []),
-      }]] : []))
-      if (Object.keys(recipes).length) {
+      for (const node of entry.item.nodes) {
+        if (node.nodeType !== 'image_generation' || !node.assetBinding?.profile?.renderKey) continue
         await input.control?.assertActive()
-        await deps.storyAssetsService.updateVariant(input.accountId, target.variant.id, { productionContext: { renderRecipes: recipes } })
+        // The current/parent picture is resolved again on each remake. Keep explicitly selected files.
+        const referenceMediaObjectIds = [...new Set(node.mediaSlots.flatMap(slot =>
+          slot.source.type === 'media_object' && slot.role !== 'continuity'
+            && slot.key !== 'slot-image-edit-base' && slot.key !== 'slot-image-existing-asset' ? [slot.source.mediaObjectId] : []))]
+        await deps.storyAssetsService.updateProductionRecipe(input.accountId, target.asset.id, {
+          imageProfile: node.assetBinding.profile, taskDraft: node.taskDraft, referenceMediaObjectIds,
+        }, target.variant.id, node.assetBinding.profile.renderKey)
       }
     }
     const plannedNodeCount = generated.reduce((count, entry) => count + (entry.item.status === 'failed' ? 0 : entry.item.nodes.length), 0)
@@ -840,10 +944,10 @@ export const assetExtractChain: ChainModule = {
     })
 
     const planResult = await persistPlanResult(deps, {
-      chainKey,
+      chainKey, imagePurpose,
       generated,
       input,
-      sourceText,
+      sourceText: retry?.sourceText ?? sourceText,
     })
     return reviewResult({
       ...planResult,

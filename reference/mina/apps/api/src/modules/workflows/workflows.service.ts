@@ -1,3 +1,5 @@
+import type { MinaDbTransaction } from '../../db/client'
+import { executionIdentity, quotePreparedRun } from './prepared-run'
 import { appLogger } from '../../lib/logger/logger'
 import type {
   CreateWorkflowInput,
@@ -500,17 +502,32 @@ export class WorkflowsService {
     if (input.idempotencyKey) {
       const existing = await this.workflowRunsService.findRunByIdempotencyKey(accountId, input.idempotencyKey)
       if (existing) {
-        if (existing.workflowId !== workflowId) throw new HttpError(409, 'WORKFLOW_RUN_IDEMPOTENCY_CONFLICT', {
+        if (existing.workflowId !== workflowId || existing.selectedNodeId !== input.selectedNodeId ||
+          (input.targetNodeIds && JSON.stringify([...new Set(input.targetNodeIds)].sort()) !== JSON.stringify(Object.keys(existing.nodeStates).sort()))) throw new HttpError(409, 'WORKFLOW_RUN_IDEMPOTENCY_CONFLICT', {
           fallbackMessage: 'This request identity already belongs to another workflow run.', messageKey: 'api_error_workflow_version_conflict',
         })
         return locale ? this.workflowRunsService.localizeRun(existing, locale) : existing
       }
     }
+    const workflow = await this.runWorkflow(metadata)
+    await this.assertRunBilling(workflow, input, accountId)
+    const nodeRuntime = await this.repositories.nodeTasks.listLatestNodeTasks(workflow.id)
+    const run = await this.workflowRunsService.createRunFromSnapshot({
+      ...workflow, nodes: materializeEffectiveMediaViews(workflow.nodes, nodeRuntime, continuationSourceIds(workflow.nodes)),
+    }, input, nodeRuntime)
+    this.publishInitialRun(run)
+    return locale ? this.workflowRunsService.localizeRun(run, locale) : run
+  }
+
+  private async runWorkflow(metadata: Awaited<ReturnType<WorkflowsService['getWorkflowMetadata']>>) {
     const snapshot = await this.workflowYjsRoomService.compactWorkflow(metadata, 'create_run')
     if (snapshot.version !== metadata.version) {
       await this.repositories.definitions.touch(metadata.id, nowIso(), snapshot.version)
     }
-    const workflow = this.workflowFromSnapshot({ ...metadata, version: snapshot.version }, snapshot)
+    return this.workflowFromSnapshot({ ...metadata, version: snapshot.version }, snapshot)
+  }
+
+  private async assertRunBilling(workflow: Workflow, input: CreateWorkflowRunInput, accountId: string) {
     // Only what this run executes is billed: the selected node and what it contains. A canvas
     // holding video nodes must not stop an image-only run for want of a video connection.
     // A node inside a flow runs with its flow, so the flow is the scope then. (Each task still
@@ -535,14 +552,9 @@ export class WorkflowsService {
           this.credentialResolver!.billingMode(accountId, capability)))
       : ['platform_credit' as const]
     await this.operationGuard?.assertBillingAllowed({ billableAccountId: accountId, billingModes })
-    const nodeRuntime = await this.repositories.nodeTasks.listLatestNodeTasks(workflow.id)
-    const run = await this.workflowRunsService.createRunFromSnapshot(
-      {
-        ...workflow,
-        nodes: materializeEffectiveMediaViews(workflow.nodes, nodeRuntime, continuationSourceIds(workflow.nodes)),
-      },
-      input,
-    )
+  }
+
+  private publishInitialRun(run: WorkflowRun) {
     // The initial "running" signal; per-node task transitions are owned by the run executor's
     // event publisher (startNode/observeRunningNode), which fires during the synchronous reconcile.
     this.publishWorkflowEvent({
@@ -554,7 +566,68 @@ export class WorkflowsService {
       version: run.workflowVersion,
       workflowId: run.workflowId,
     })
-    return locale ? this.workflowRunsService.localizeRun(run, locale) : run
+  }
+
+  /** Prepare once per canvas observation. Only the local write joins the caller's transaction. */
+  async prepareRestrictedRuns(accountId: string, workflowId: string, inputs: readonly CreateWorkflowRunInput[], realPersonMode: boolean,
+    project?: (canvas: Pick<Workflow, 'nodes' | 'edges'>) => Pick<Workflow, 'nodes' | 'edges'>) {
+    const base = await this.runWorkflow(await this.getWorkflowMetadata(workflowId, accountId))
+    const workflow = project ? { ...base, ...project(base) } : base
+    const runtime = await this.repositories.nodeTasks.listLatestNodeTasks(workflowId)
+    // The same source can supply both a regular reference and a continuation. Pin its
+    // regular view; only the last-frame selector may wait for a newer successful take.
+    const deferred = workflow.nodes.flatMap(node => node.data.nodeType === 'video_generation' && !node.data.mediaView?.taskId ? [node.id] : [])
+    const nodes = materializeEffectiveMediaViews(workflow.nodes, runtime)
+    const observed = new Map(runtime.map(row => [row.nodeId, row]))
+    const earlier = new Set<string>()
+    const prepared = []
+    for (const input of inputs) {
+      await this.assertRunBilling(workflow, input, accountId)
+      const snapshot = await this.workflowRunsService.prepareRunFromSnapshot({ ...workflow, nodes }, input, earlier, deferred)
+      for (const nodeId of snapshot.executableNodeIds) earlier.add(nodeId)
+      const sources = continuationSourceIds(snapshot.snapshotNodes.filter(node => snapshot.executableNodeIds.includes(node.id)))
+      const constraints = await quotePreparedRun(snapshot, this.tasksService, realPersonMode, deferred.filter(id => sources.has(id)))
+      const verifyRuntime = async (tx: MinaDbTransaction) => {
+        const current = await this.repositories.nodeTasks.listLatestNodeTasks(workflowId, tx)
+        const latest = new Map(current.map(row => [row.nodeId, row]))
+        for (const id of snapshot.executableNodeIds) {
+          const before = observed.get(id), after = latest.get(id)
+          if (before?.latestTaskId !== after?.latestTaskId || before?.status !== after?.status
+            || before?.latestSucceededTaskId !== after?.latestSucceededTaskId) {
+            throw new HttpError(409, 'WORKFLOW_VERSION_CONFLICT', 'A selected node changed during preparation.')
+          }
+        }
+        const effective = new Map(materializeEffectiveMediaViews(workflow.nodes, current).map(node => [node.id, node]))
+        const checked = snapshot.snapshotNodes.map(node => {
+          const source = effective.get(node.id)
+          if (!source || (source.data.nodeType !== 'image_generation' && source.data.nodeType !== 'video_generation')) return node
+          const data = { ...node.data } as typeof source.data
+          if (source.data.mediaView) data.mediaView = source.data.mediaView
+          else delete data.mediaView
+          return { ...node, data } as WorkflowCanvasNode
+        })
+        if (executionIdentity({ ...snapshot, snapshotNodes: checked }, realPersonMode, constraints.deferredSources) !== constraints.semanticHash) {
+          throw new HttpError(409, 'WORKFLOW_VERSION_CONFLICT', 'An effective input changed during preparation.')
+        }
+      }
+      const insert = async (tx: MinaDbTransaction, key: string) => {
+        if (!this.repositories.runs.insertPrepared) throw new Error('The run repository cannot accept a restricted run.')
+        const id = await this.repositories.runs.insertPrepared({ ...snapshot, run: { ...snapshot.run, idempotencyKey: key,
+          executionConstraints: constraints } }, tx, () => verifyRuntime(tx))
+        return { id, publish: async () => {
+          const run = await this.workflowRunsService.getRun(id)
+          this.publishInitialRun(await this.workflowRunsService.startPersistedRun(run))
+        } }
+      }
+      const rendersAssetImage = snapshot.snapshotNodes.some(node => node.data.nodeType === 'image_generation'
+        && node.data.config.assetBinding && snapshot.executableNodeIds.includes(node.id))
+      prepared.push({ key: input.selectedNodeId, constraints, insert, rendersAssetImage })
+    }
+    return prepared
+  }
+
+  async runCostReceipt(accountId: string, workflowId: string, runId: string) {
+    return this.repositories.runs.costReceipt?.(accountId, workflowId, runId)
   }
 
   async cancelRun(runId: string): Promise<void> {

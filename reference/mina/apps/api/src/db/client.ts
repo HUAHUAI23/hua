@@ -15,3 +15,5 @@ export const createDbClient = (databaseUrl = apiEnv.databaseUrl, max = apiEnv.da
 
 export type MinaDbClient = ReturnType<typeof createDbClient>
 export type MinaDbTransaction = Parameters<Parameters<MinaDbClient['transaction']>[0]>[0]
+/** Allows an owner to revalidate permission under its lock before a short local mutation. */
+export type CommitWrite = <T>(write: (tx: MinaDbTransaction) => Promise<T>) => Promise<T>

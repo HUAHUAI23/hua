@@ -88,7 +88,7 @@ export const runRuntimeEval = async (input: {
           const changed = await client`INSERT INTO eval_output (source_id, text) VALUES (${args.id}, ${args.text}) ON CONFLICT (source_id) DO NOTHING RETURNING source_id`
           return { status: 'ok', summary: changed.length ? `Saved ${args.id}.` : `${args.id} already matches.`, data: { id: args.id, saved: true } }
         } },
-      { name: 'submit_clip', kind: 'job', sideEffect: 'spend', requires: [], produces: [], parameters: z.object({}),
+      { name: 'submit_clip', kind: 'job', execution: { kind: 'external', version: 1, plan: 'none', query: 'none', cancellable: false, targets: [] }, sideEffect: 'spend', requires: [], produces: [], parameters: z.object({}),
         description: () => 'Start the explicitly authorized clip render once. If its provider result is unknown, wait for receipt reconciliation.',
         estimate: async () => ({ credits: 1 }), execute: async () => {
           providerSubmissions += 1

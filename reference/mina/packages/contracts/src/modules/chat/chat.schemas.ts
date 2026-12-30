@@ -71,14 +71,14 @@ export const RunIntentSchema = z.discriminatedUnion('mode', [
     baseVersion: z.number().int().min(1).optional(), documentOnly }),
   /** Explicit workbench action: compile every shot of this episode's storyboard into video nodes. */
   z.object({ mode: z.literal('compile_episode_videos'), skipReview }),
-  z.object({ mode: z.literal('revise'), selection: DocumentSelectionSchema.optional(), targetIds: z.array(id).min(1).max(200).optional(),
+  z.object({ mode: z.literal('revise'), assetEdits: z.array(id).min(1).max(100).optional(), priorImagePlanId: id.optional(), selection: DocumentSelectionSchema.optional(), targetIds: z.array(id).min(1).max(200).optional(),
     /** An earlier version of the target document the revision starts from; the current one when absent. */
     baseVersion: z.number().int().min(1).optional(),
     /** Explicit, user-selected advice. Resolved and scoped again by the server. */
     qualityReview: z.object({ messageId: id, reviewId: id, findingIds: z.array(id).min(1).max(8) }).optional(),
     skipReview, documentOnly,
   }),
-  z.object({ mode: z.literal('fill_gaps'), targetIds: z.array(id).min(1).max(200), skipReview }),
+  z.object({ mode: z.literal('fill_gaps'), targetIds: z.array(id).min(1).max(200), retryPlanId: id.optional(), priorImagePlanId: id.optional(), skipReview }),
   /** Review an earlier result again, as it stands now, without generating anything. */
   z.object({ mode: z.literal('review_again'), messageId: id, reviewId: id }),
   /** Look at rendered shots (docs/design/agent-plaza/23): each shot's video, read as one sheet of stills. */
@@ -100,7 +100,7 @@ export const RunIntentSchema = z.discriminatedUnion('mode', [
    * source is the picture edited, `reference` sources lend what their note says. Explicit, so the
    * asset chain does not read the request to work out what was meant.
    */
-  z.object({ mode: z.literal('edit_asset_image'), target: z.string().trim().min(1).max(200), renderKey: z.string().trim().min(1).max(120).optional(),
+  z.object({ mode: z.literal('edit_asset_image'), resultPolicy: z.enum(['primary', 'additional', 'candidate']).optional(), target: z.string().trim().min(1).max(200),
     sources: z.array(z.object({
       kind: z.enum(['media', 'current', 'asset_image']),
       /** A media object id for `media`, an image or state ref for `asset_image`; absent for `current`. */
@@ -108,7 +108,7 @@ export const RunIntentSchema = z.discriminatedUnion('mode', [
       role: z.enum(['base', 'reference']),
       note: z.string().trim().optional(),
     })).max(12).default([]),
-    replace: z.boolean().default(true),
+    replace: z.boolean().default(false),
   }),
   /** Analyse a reference video of the episode; `failed` reads again only the segments that failed. */
   z.object({ mode: z.literal('analyze_reference'), referenceId: id, scope: z.enum(['all', 'failed']).default('all'), detail: ViewingDetailSchema.optional() }),
@@ -124,6 +124,8 @@ export const ChatThreadPurposeSchema = z.enum([
   'series_style',
   'series_script',
   'episode',
+  /** One isolated observation queue per workflow. Created only by the production adapter. */
+  'production_watch',
   'node_form',
   'document_selection',
   /** A free chat conversation (docs/design/free-chat); its lanes live in the free-chat module. */
@@ -601,6 +603,7 @@ export const ChatMessageParamsSchema = z.object({
  * the brief with whose each fact is. Server-side only: set by the agent adapter, stored on the run.
  */
 export const ChainCallerContextSchema = z.object({
+  sourceScope:z.string().optional(),
   personWords: z.string().optional(),
   brief: z.string().optional(),
 })

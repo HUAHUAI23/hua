@@ -2,6 +2,7 @@ import type { MinaLocale } from '@mina/i18n'
 
 import type { AgentKernelRepository, AgentObjectiveMetrics, SessionRecord } from '../agent-kernel.repository'
 import type { SessionRef } from '../public/capability'
+import { digest } from '../public/execution-identity'
 import type { AgentCatalog } from '../public/manifest'
 import type { MaterialReader, ObjectiveModelBudgetPort, SessionAddress, Transcript, TurnRunner } from '../public/ports'
 
@@ -29,6 +30,8 @@ export interface KernelLogger {
 
 export interface KernelDeps {
   repository: AgentKernelRepository
+  observe?: import('../execution-observations').ExecutionObserver
+  executionMode?(accountId: string, tool: string): 'compatible' | 'compare' | 'active' | 'suspended'
   catalog: AgentCatalog
   runner: TurnRunner
   transcript: Transcript
@@ -46,14 +49,26 @@ export const nowIso = (deps: KernelDeps): string => new Date((deps.now ?? Date.n
 export const newId = (prefix: string): string => `${prefix}_${crypto.randomUUID().replaceAll('-', '').slice(0, 20)}`
 
 export const addressOf = (session: SessionRecord): SessionAddress => ({
+  ...(session.settings?.editing === 'advanced' ? { linkedRoom: true } : {}),
   sessionId: session.id, accountId: session.accountId, userId: session.userId, threadId: session.threadId,
 })
 
 export const localeOf = (session: SessionRecord): MinaLocale => session.locale ?? 'en'
 
+export const objectiveKeyOf = (session: SessionRecord) => digest([session.activeObjectiveId, session.workGoal])
+
 export const refOf = (session: SessionRecord): SessionRef => ({
   sessionId: session.id, accountId: session.accountId, userId: session.userId, locale: localeOf(session),
+  ...(session.activeObjectiveId ? { objectiveId: session.activeObjectiveId } : {}),
+  objectiveKey: objectiveKeyOf(session),
+  packState: key => session.workspaces[key]?.state,
+  acceptedParts: (key, kind) => session.workspaces[key]?.acceptedParts?.[kind],
   autonomy: session.autonomy, settings: Object.freeze({ ...session.settings }),
+})
+
+/** A single read-only phase. Never share across steps, writes, admission or delivery. */
+export const readPhase = (session: SessionRecord): NonNullable<SessionRef['reads']> => ({
+  revision: session.revision, permissionRevision: session.permissionRevision, values: new Map(),
 })
 
 /** Best-effort quality counters. The objective state remains authoritative if a metrics write is delayed. */

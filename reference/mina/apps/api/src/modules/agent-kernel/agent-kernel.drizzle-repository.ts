@@ -2,11 +2,14 @@
 import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, lt, lte, ne, or, sql } from 'drizzle-orm'
 
 import type { MinaDbClient, MinaDbTransaction } from '../../db/client'
-import { agentJobTargets, agentObjectives, agentObjectiveModelCalls, agentObjectiveSteps, agentOutbox, agentSessionGates, agentSessionItems, agentSessionJobs, agentSessions, agentToolCalls, chatAssistantRuns, chatThreads } from '../../db/schema'
+import { recordTerminal } from './terminal-settlement'
+import { agentExecutionPlans, agentJobTargets, agentObjectives, agentObjectiveModelCalls, agentObjectiveSteps, agentOutbox, agentSessionGates, agentSessionItems, agentSessionJobs, agentSessions, agentToolCalls, chatAssistantRuns, chatThreads } from '../../db/schema'
 import type {
   AgentKernelRepository, AgentObjectiveMetrics, GateRecord, ItemKind, ItemRecord, JobRecord, JobTargetRecord, NewItem, ObjectivePatch, ObjectiveRecord, OutboxRecord,
   ObjectiveStepRecord, SessionListRow, SessionPatch, SessionRecord, SessionRecordQuery, ToolCallRecord,
 } from './agent-kernel.repository'
+import { measureExecution, type ExecutionObserver } from './execution-observations'
+import { ExecutionStore } from './execution-store'
 import { estimateTokens } from './domain/tokens'
 import type { JobTargetStatus } from './public/capability'
 
@@ -37,7 +40,7 @@ const objectiveMetrics = (value: unknown): AgentObjectiveMetrics => ({
 })
 
 const sessionFromRow = (row: SessionRow, title?: string | null): SessionRecord => ({
-  id: row.id, revision: row.revision, accountId: row.accountId, userId: row.userId, threadId: row.threadId, ...(title ? { title } : {}),
+  id: row.id, revision: row.revision, permissionRevision: row.permissionRevision, accountId: row.accountId, userId: row.userId, threadId: row.threadId, ...(title ? { title } : {}),
   agentKey: row.agentKey, agentVersion: row.agentVersion, ...(row.activeObjectiveId ? { activeObjectiveId: row.activeObjectiveId } : {}), status: row.status, workMode: row.workMode, workStatus: row.workStatus,
   ...(row.workGoal ? { workGoal: row.workGoal } : {}), ...(row.workStopReason ? { workStopReason: row.workStopReason } : {}),
   noProgressCount: row.noProgressCount, ...(row.lastProgressAt ? { lastProgressAt: iso(row.lastProgressAt) } : {}),
@@ -62,6 +65,9 @@ const jobFromRow = (row: JobRow): JobRecord => ({
 })
 
 const gateFromRow = (row: GateRow): GateRecord => ({
+  ...(row.planId ? { planId: row.planId } : {}), ...(row.toolVersion ? { toolVersion: row.toolVersion } : {}),
+  ...(row.permissionRevision ? { permissionRevision: row.permissionRevision } : {}),
+  ...(row.resolvedByUserId ? { resolvedByUserId: row.resolvedByUserId } : {}),
   id: row.id, sessionId: row.sessionId, accountId: row.accountId, kind: row.kind, status: row.status,
   ...(row.pack ? { pack: row.pack } : {}), ...(row.tool ? { tool: row.tool } : {}), ...(row.callId ? { callId: row.callId } : {}),
   ...(row.args ? { args: row.args } : {}), ...(row.estimateCredits !== null ? { estimateCredits: Number(row.estimateCredits) } : {}),
@@ -88,6 +94,11 @@ const objectiveFromRow = (row: ObjectiveRow): ObjectiveRecord => ({
 })
 
 const toolCallFromRow = (row: ToolCallRow): ToolCallRecord => ({
+  ...(row.planId ? { planId: row.planId } : {}), ...(row.toolVersion ? { toolVersion: row.toolVersion } : {}),
+  ...(row.permissionRevision ? { permissionRevision: row.permissionRevision } : {}),
+  ...(row.controlRevision ? { controlRevision: row.controlRevision } : {}),
+  ...(row.actor ? { actor: row.actor } : {}), ...(row.decision ? { decision: row.decision } : {}),
+  ...(row.reservedAt ? { reservedAt: iso(row.reservedAt) } : {}),
   id: row.id, sessionId: row.sessionId, ...(row.objectiveId ? { objectiveId: row.objectiveId } : {}), objectiveRevision: row.objectiveRevision,
   callId: row.callId, name: row.name, args: row.args as Record<string, unknown>, argsHash: row.argsHash, idempotencyKey: row.idempotencyKey, estimateCredits: amount(row.estimateCredits), status: row.status,
   intentAt: iso(row.intentAt), ...(row.startedAt ? { startedAt: iso(row.startedAt) } : {}), ...(row.finishedAt ? { finishedAt: iso(row.finishedAt) } : {}),
@@ -109,6 +120,7 @@ const outboxFromRow = (row: OutboxRow): OutboxRecord => ({
 })
 
 const patchColumns = (patch: SessionPatch): Partial<typeof agentSessions.$inferInsert> => ({
+  ...(patch.permissionRevision !== undefined ? { permissionRevision: patch.permissionRevision } : {}),
   ...(patch.activeObjectiveId !== undefined ? { activeObjectiveId: patch.activeObjectiveId ?? null } : {}),
   ...(patch.status !== undefined ? { status: patch.status } : {}),
   ...(patch.workMode !== undefined ? { workMode: patch.workMode } : {}),
@@ -143,7 +155,8 @@ const patchColumns = (patch: SessionPatch): Partial<typeof agentSessions.$inferI
 })
 
 export class DrizzleAgentKernelRepository implements AgentKernelRepository {
-  constructor(private readonly db: MinaDbClient) {}
+  readonly execution: ExecutionStore
+  constructor(private readonly db: MinaDbClient, private readonly observe?: ExecutionObserver) { this.execution = new ExecutionStore(db) }
 
   async createSession(input: Parameters<AgentKernelRepository['createSession']>[0]): Promise<SessionRecord> {
     const [row] = await this.db.insert(agentSessions).values({
@@ -167,8 +180,8 @@ export class DrizzleAgentKernelRepository implements AgentKernelRepository {
     return row ? sessionFromRow(row.session, row.title) : undefined
   }
 
-  async findSessionById(sessionId: string, tx?: MinaDbTransaction): Promise<SessionRecord | undefined> {
-    const [row] = await (tx ?? this.db).select().from(agentSessions).where(and(eq(agentSessions.id, sessionId), isNull(agentSessions.deletedAt))).limit(1)
+  async findSessionById(sessionId: string, tx?: MinaDbTransaction, mode?: 'settlement'): Promise<SessionRecord | undefined> {
+    const [row] = await (tx ?? this.db).select().from(agentSessions).where(and(eq(agentSessions.id, sessionId), mode === 'settlement' ? undefined : isNull(agentSessions.deletedAt))).limit(1)
     return row ? sessionFromRow(row) : undefined
   }
 
@@ -206,9 +219,11 @@ export class DrizzleAgentKernelRepository implements AgentKernelRepository {
     return row ? sessionFromRow(row) : undefined
   }
 
-  async lockSession<T>(sessionId: string, change: (session: SessionRecord, tx: MinaDbTransaction) => Promise<{ patch?: SessionPatch; value: T }>, transaction?: MinaDbTransaction): Promise<{ session: SessionRecord; value: T } | undefined> {
+  async lockSession<T>(sessionId: string, change: (session: SessionRecord, tx: MinaDbTransaction) => Promise<{ patch?: SessionPatch; value: T }>, transaction?: MinaDbTransaction, mode?: 'settlement'): Promise<{ session: SessionRecord; value: T } | undefined> {
     const apply = async (tx: MinaDbTransaction) => {
-      const [row] = await tx.select().from(agentSessions).where(and(eq(agentSessions.id, sessionId), isNull(agentSessions.deletedAt))).limit(1).for('update')
+      const [row] = await measureExecution(this.observe, { phase: 'session_lock', entry: 'system' }, async () =>
+        tx.select().from(agentSessions).where(and(eq(agentSessions.id, sessionId),
+          mode === 'settlement' ? undefined : isNull(agentSessions.deletedAt))).limit(1).for('update'))
       if (!row) return undefined
       const current = sessionFromRow(row)
       const { patch, value } = await change(current, tx)
@@ -219,15 +234,22 @@ export class DrizzleAgentKernelRepository implements AgentKernelRepository {
     return transaction ? apply(transaction) : this.db.transaction(apply)
   }
 
-  async softDeleteSession(accountId: string, sessionId: string, timestamp: string): Promise<SessionRecord | undefined> {
-    const [row] = await this.db.update(agentSessions).set({ deletedAt: new Date(timestamp), updatedAt: new Date(timestamp) })
+  async softDeleteSession(accountId: string, sessionId: string, timestamp: string, tx?: MinaDbTransaction): Promise<SessionRecord | undefined> {
+    const [row] = await (tx ?? this.db).update(agentSessions).set({ deletedAt: new Date(timestamp), updatedAt: new Date(timestamp) })
       .where(and(eq(agentSessions.id, sessionId), eq(agentSessions.accountId, accountId), isNull(agentSessions.deletedAt))).returning()
     return row ? sessionFromRow(row) : undefined
   }
 
   async listPurgeableSessions(deletedBefore: string, limit: number): Promise<SessionRecord[]> {
     const rows = await this.db.select().from(agentSessions)
-      .where(and(isNotNull(agentSessions.deletedAt), lt(agentSessions.deletedAt, new Date(deletedBefore)))).orderBy(asc(agentSessions.deletedAt)).limit(limit)
+      .where(and(isNotNull(agentSessions.deletedAt), lt(agentSessions.deletedAt, new Date(deletedBefore)),
+        sql`not exists (select 1 from ${agentExecutionPlans} where ${agentExecutionPlans.sessionId} = ${agentSessions.id} and ${agentExecutionPlans.closedAt} is null)`,
+        sql`not exists (select 1 from ${agentSessionJobs} where ${agentSessionJobs.sessionId} = ${agentSessions.id} and (${agentSessionJobs.status} = 'running' or ${agentSessionJobs.roomSyncAt} is not null))`,
+        sql`not exists (select 1 from ${agentToolCalls} where ${agentToolCalls.sessionId} = ${agentSessions.id} and ${agentToolCalls.status} in ('intent','running','unknown_outcome'))`,
+        sql`not exists (select 1 from ${agentObjectiveModelCalls} where ${agentObjectiveModelCalls.sessionId} = ${agentSessions.id}
+          and ${agentObjectiveModelCalls.status} in ('held', 'unknown'))`,
+        sql`not exists (select 1 from ${agentOutbox} where ${agentOutbox.sessionId} = ${agentSessions.id} and ${agentOutbox.status} <> 'sent')`,
+        sql`${agentSessions.reservedCredits} = 0`)).orderBy(asc(agentSessions.deletedAt)).limit(limit)
     return rows.map(row => sessionFromRow(row))
   }
 
@@ -311,7 +333,8 @@ export class DrizzleAgentKernelRepository implements AgentKernelRepository {
         .orderBy(desc(agentObjectives.updatedAt)).limit(1).for('update')
       if (existing) {
         if (existing.goal !== input.goal) {
-          const [updated] = await tx.update(agentObjectives).set({ goal: input.goal, revision: sql`${agentObjectives.revision} + 1`, controlRevision: sql`${agentObjectives.controlRevision} + 1`, updatedAt: new Date() })
+          const [updated] = await tx.update(agentObjectives).set({ goal: input.goal, revision: sql`${agentObjectives.revision} + 1`,
+            metrics: sql`${agentObjectives.metrics} - 'reviewStopped' - 'reviewRoundCount' - 'finalCheckCount' - 'finishCheckCount'`, controlRevision: sql`${agentObjectives.controlRevision} + 1`, updatedAt: new Date() })
             .where(eq(agentObjectives.id, existing.id)).returning()
           if (updated) {
             await tx.update(agentSessions).set({ activeObjectiveId: updated.id, workGoal: updated.goal, revision: sql`${agentSessions.revision} + 1`, updatedAt: new Date() }).where(eq(agentSessions.id, input.sessionId))
@@ -354,6 +377,22 @@ export class DrizzleAgentKernelRepository implements AgentKernelRepository {
       .where(and(eq(agentToolCalls.sessionId, sessionId), eq(agentToolCalls.name, name), gt(agentToolCalls.intentAt, new Date(since))))
       .orderBy(asc(agentToolCalls.intentAt))
     return rows.map(toolCallFromRow)
+  }
+
+  async listActiveToolInputs(sessionId: string, names: string[], tx: MinaDbTransaction) {
+    if (!names.length) return []
+    const call = agentToolCalls, job = agentSessionJobs
+    // One statement spans the transition from an external call to a registered job.
+    // A completed job can precede the tool receipt, so the job wins when present.
+    const rows = await tx.select({ name: call.name, args: call.args, permission: call.permissionRevision,
+      objective: call.objectiveId, revision: call.objectiveRevision, control: call.controlRevision })
+      .from(call).leftJoin(job, and(eq(job.sessionId, call.sessionId), eq(job.callId, call.callId)))
+      .where(and(eq(call.sessionId, sessionId), inArray(call.name, names), or(eq(job.status, 'running' as const),
+        and(isNull(job.id), inArray(call.status, ['running', 'unknown_outcome'])))))
+    return rows.map(({ name, args, permission, objective, revision, control }) => ({ name, args: args as Record<string, unknown>,
+      ...(permission && (!objective || revision && control) ? { scope: { permissionRevision: permission,
+        ...(objective ? { objectiveId: objective, objectiveRevision: revision!, controlRevision: control! } : {}) } } : {}),
+    }))
   }
 
   async listUnknownToolCalls(sessionId: string, tx?: MinaDbTransaction): Promise<ToolCallRecord[]> {
@@ -421,19 +460,22 @@ export class DrizzleAgentKernelRepository implements AgentKernelRepository {
           .where(and(eq(agentSessionJobs.sessionId, session.id), eq(agentSessionJobs.status, 'running'))).limit(1)
         const [call] = await tx.select({ id: agentToolCalls.id }).from(agentToolCalls)
           .where(and(eq(agentToolCalls.objectiveId, current.id), sql`${agentToolCalls.status} in ('intent', 'running')`, input.excludeToolCallId ? sql`${agentToolCalls.callId} <> ${input.excludeToolCallId}` : undefined)).limit(1)
-        if (gate || job || call) return undefined
+        const [pending] = await tx.select({ id: agentExecutionPlans.id }).from(agentExecutionPlans)
+          .where(and(eq(agentExecutionPlans.sessionId, session.id), eq(agentExecutionPlans.status, 'committed'), isNull(agentExecutionPlans.closedAt))).limit(1)
+        if (gate || job || call || pending) return undefined
       }
       if (input.requireNoUnknownOutcomes) {
         const [unknown] = await tx.select({ id: agentToolCalls.id }).from(agentToolCalls)
           .where(and(eq(agentToolCalls.objectiveId, current.id), eq(agentToolCalls.status, 'unknown_outcome'))).limit(1)
         if (unknown) return undefined
       }
+      if (!await recordTerminal(this, sessionFromRow(session), input, tx)) return undefined
       const [updated] = await tx.update(agentObjectives).set({
         status: input.status, stopReason: input.stopReason, stopDetail: input.stopDetail ?? null,
         completedAt: input.completedAt ? new Date(input.completedAt) : null, nextWakeAt: null,
         controlRevision: sql`${agentObjectives.controlRevision} + 1`, updatedAt: new Date(),
       }).where(eq(agentObjectives.id, objectiveId)).returning()
-      if (!updated) return undefined
+      if (!updated) throw new Error('The locked objective disappeared.')
       const [updatedSession] = await tx.update(agentSessions).set({
         ...patchColumns(input.sessionPatch ?? {}), revision: sql`${agentSessions.revision} + 1`, updatedAt: new Date(),
       }).where(and(eq(agentSessions.id, session.id), eq(agentSessions.revision, session.revision), eq(agentSessions.activeObjectiveId, objectiveId), eq(agentSessions.paused, false))).returning()
@@ -443,15 +485,18 @@ export class DrizzleAgentKernelRepository implements AgentKernelRepository {
     })
   }
 
-  async recordToolIntent(input: Parameters<AgentKernelRepository['recordToolIntent']>[0]): Promise<{ call: ToolCallRecord; created: boolean }> {
-    const [row] = await this.db.insert(agentToolCalls).values({
+  async recordToolIntent(input: Parameters<AgentKernelRepository['recordToolIntent']>[0], tx?: MinaDbTransaction): Promise<{ call: ToolCallRecord; created: boolean }> {
+    const [row] = await (tx ?? this.db).insert(agentToolCalls).values({
+      planId: input.planId ?? null, actor: input.actor ?? null, toolVersion: input.toolVersion ?? null,
+      permissionRevision: input.permissionRevision ?? null, controlRevision: input.controlRevision ?? null,
+      decision: input.decision ?? null, reservedAt: input.reservedAt ? new Date(input.reservedAt) : null,
       id: input.id, sessionId: input.sessionId, objectiveId: input.objectiveId ?? null, objectiveRevision: input.objectiveRevision,
       callId: input.callId, name: input.name, args: input.args, argsHash: input.argsHash, idempotencyKey: input.idempotencyKey,
       estimateCredits: String(Math.max(0, input.estimateCredits ?? 0)),
       intentAt: new Date(input.timestamp),
     }).onConflictDoNothing({ target: [agentToolCalls.sessionId, agentToolCalls.callId] }).returning()
     if (!row) {
-      const [existing] = await this.db.select().from(agentToolCalls).where(and(eq(agentToolCalls.sessionId, input.sessionId), eq(agentToolCalls.callId, input.callId))).limit(1)
+      const [existing] = await (tx ?? this.db).select().from(agentToolCalls).where(and(eq(agentToolCalls.sessionId, input.sessionId), eq(agentToolCalls.callId, input.callId))).limit(1)
       if (!existing) throw new Error('Failed to record tool intent.')
       return { call: toolCallFromRow(existing), created: false }
     }
@@ -463,12 +508,13 @@ export class DrizzleAgentKernelRepository implements AgentKernelRepository {
     return row ? toolCallFromRow(row) : undefined
   }
 
-  async startToolCall(sessionId: string, callId: string, input: Parameters<AgentKernelRepository['startToolCall']>[2]): Promise<{ call: ToolCallRecord; claimed: boolean } | undefined> {
+  async startToolCall(sessionId: string, callId: string, input: Parameters<AgentKernelRepository['startToolCall']>[2], transaction?: MinaDbTransaction): Promise<{ call: ToolCallRecord; claimed: boolean } | undefined> {
     const now = new Date(input.timestamp)
     const leaseUntil = new Date(now.getTime() + input.leaseMs)
-    return this.db.transaction(async tx => {
-      const [session] = await tx.select({ paused: agentSessions.paused, activeRun: agentSessions.activeRun }).from(agentSessions).where(eq(agentSessions.id, sessionId)).limit(1).for('update')
-      if (!session || session.paused) return undefined
+    const apply = async (tx: MinaDbTransaction) => {
+      const [session] = await tx.select().from(agentSessions).where(eq(agentSessions.id, sessionId)).limit(1).for('update')
+      if (!session || session.deletedAt || session.paused || input.permissionRevision !== undefined && input.permissionRevision !== session.permissionRevision
+        || input.objectiveId && session.activeObjectiveId !== input.objectiveId) return undefined
       if (input.runId && (session.activeRun?.runId !== input.runId || session.activeRun.interruptedBy)) return undefined
       if ((await this.listUnknownToolCalls(sessionId, tx)).length) return undefined
       if (input.objectiveId) {
@@ -481,7 +527,8 @@ export class DrizzleAgentKernelRepository implements AgentKernelRepository {
       if (claimed) return { call: toolCallFromRow(claimed), claimed: true }
       const [existing] = await tx.select().from(agentToolCalls).where(and(eq(agentToolCalls.sessionId, sessionId), eq(agentToolCalls.callId, callId))).limit(1)
       return existing ? { call: toolCallFromRow(existing), claimed: false } : undefined
-    })
+    }
+    return transaction ? apply(transaction) : this.db.transaction(apply)
   }
 
   async renewToolCallLease(sessionId: string, callId: string, input: Parameters<AgentKernelRepository['renewToolCallLease']>[2]): Promise<boolean> {
@@ -492,8 +539,8 @@ export class DrizzleAgentKernelRepository implements AgentKernelRepository {
     return Boolean(row)
   }
 
-  async settleToolCall(sessionId: string, callId: string, input: Parameters<AgentKernelRepository['settleToolCall']>[2]): Promise<ToolCallRecord | undefined> {
-    return this.db.transaction(async tx => {
+  async settleToolCall(sessionId: string, callId: string, input: Parameters<AgentKernelRepository['settleToolCall']>[2], transaction?: MinaDbTransaction): Promise<ToolCallRecord | undefined> {
+    const apply = async (tx: MinaDbTransaction) => {
       // Match the claim/control lock order: session before objective or tool ledger.
       const [session] = await tx.select({ id: agentSessions.id, accountId: agentSessions.accountId }).from(agentSessions).where(eq(agentSessions.id, sessionId)).limit(1).for('update')
       if (!session) return undefined
@@ -515,18 +562,19 @@ export class DrizzleAgentKernelRepository implements AgentKernelRepository {
         await this.projectToolReconciliation(sessionId, input.timestamp, tx, row.id)
       }
       return toolCallFromRow(row)
-    })
+    }
+    return transaction ? apply(transaction) : this.db.transaction(apply)
   }
 
   async listStaleToolCalls(now: string, intentStaleBefore: string, limit: number): Promise<ToolCallRecord[]> {
     const current = new Date(now)
     const intentCutoff = new Date(intentStaleBefore)
     const rows = await this.db.select().from(agentToolCalls)
-      .where(or(
+      .where(and(isNull(agentToolCalls.planId), or(
         and(eq(agentToolCalls.status, 'intent' as const), lt(agentToolCalls.intentAt, intentCutoff)),
         and(eq(agentToolCalls.status, 'running' as const), or(lte(agentToolCalls.leaseUntil, current), and(isNull(agentToolCalls.leaseUntil), lt(agentToolCalls.startedAt, intentCutoff)))),
         and(eq(agentToolCalls.status, 'unknown_outcome' as const), lt(agentToolCalls.finishedAt, intentCutoff)),
-      ))
+      )))
       .orderBy(asc(agentToolCalls.intentAt)).limit(limit)
     return rows.map(toolCallFromRow)
   }
@@ -617,9 +665,9 @@ export class DrizzleAgentKernelRepository implements AgentKernelRepository {
     return transaction ? replace(transaction) : this.db.transaction(replace)
   }
 
-  async reserveCredits(input: { sessionId: string; objectiveId?: string; amount: number }): Promise<boolean> {
+  async reserveCredits(input: { sessionId: string; objectiveId?: string; amount: number }, transaction?: MinaDbTransaction): Promise<boolean> {
     if (input.amount <= 0) return true
-    return this.db.transaction(async tx => {
+    const apply = async (tx: MinaDbTransaction) => {
       const [current] = await tx.select().from(agentSessions).where(eq(agentSessions.id, input.sessionId)).limit(1).for('update')
       if (!current) return false
       const sessionBudget = current.budgetCredits === null ? undefined : Number(current.budgetCredits)
@@ -633,7 +681,8 @@ export class DrizzleAgentKernelRepository implements AgentKernelRepository {
       }
       await tx.update(agentSessions).set({ reservedCredits: sql`${agentSessions.reservedCredits} + ${numeric(input.amount)}` }).where(eq(agentSessions.id, input.sessionId))
       return true
-    })
+    }
+    return transaction ? apply(transaction) : this.db.transaction(apply)
   }
 
   async settleCredits(input: { sessionId: string; objectiveId?: string; reserved: number; spent: number }, tx?: MinaDbTransaction): Promise<void> {
@@ -682,6 +731,12 @@ export class DrizzleAgentKernelRepository implements AgentKernelRepository {
     return row ? outboxFromRow(row) : undefined
   }
 
+  async bindObjective(sessionId: string, seq: number, objectiveId: string, tx: MinaDbTransaction) {
+    await tx.update(agentSessionItems).set({
+      payload: sql`${agentSessionItems.payload} || jsonb_build_object('objectiveId', ${objectiveId}::text)`,
+    }).where(and(eq(agentSessionItems.sessionId, sessionId), eq(agentSessionItems.seq, seq), eq(agentSessionItems.kind, 'user')))
+  }
+
   async appendItems(session: { id: string; accountId: string }, items: readonly NewItem[], tx?: MinaDbTransaction): Promise<ItemRecord[]> {
     if (items.length === 0) return []
     const write = async (executor: Executor): Promise<ItemRecord[]> => {
@@ -698,6 +753,16 @@ export class DrizzleAgentKernelRepository implements AgentKernelRepository {
       return rows.map(itemFromRow)
     }
     return tx ? write(tx) : this.db.transaction(write)
+  }
+
+  async userItems(sessionId: string, scope?: { objectiveId: string | undefined; seq?: number; handle?: string }): Promise<ItemRecord[]> {
+    const i = agentSessionItems
+    const rows = await this.db.select().from(i).where(and(eq(i.sessionId, sessionId), eq(i.kind, 'user'),
+      scope ? sql`${i.payload}->>'objectiveId' IS NOT DISTINCT FROM ${scope.objectiveId ?? null}::text` : undefined,
+      scope?.seq !== undefined ? eq(i.seq, scope.seq) : undefined,
+      scope?.handle ? sql`${i.payload}->'attachments' @> ${JSON.stringify([{ handle: scope.handle }])}::jsonb` : undefined,
+    )).orderBy(asc(i.seq))
+    return rows.map(itemFromRow)
   }
 
   async listItems(sessionId: string, afterSeq: number, tx?: MinaDbTransaction): Promise<ItemRecord[]> {
@@ -736,8 +801,8 @@ export class DrizzleAgentKernelRepository implements AgentKernelRepository {
     return row ? itemFromRow(row) : undefined
   }
 
-  async insertJob(job: Parameters<AgentKernelRepository['insertJob']>[0], targets: ReadonlyArray<{ kind: string; refId: string }>): Promise<{ job: JobRecord; created: boolean }> {
-    return this.db.transaction(async tx => {
+  async insertJob(job: Parameters<AgentKernelRepository['insertJob']>[0], targets: ReadonlyArray<{ kind: string; refId: string }>, transaction?: MinaDbTransaction): Promise<{ job: JobRecord; created: boolean }> {
+    const apply = async (tx: MinaDbTransaction) => {
       const [row] = await tx.insert(agentSessionJobs).values({
         id: job.id, sessionId: job.sessionId, accountId: job.accountId, callId: job.callId, pack: job.pack, tool: job.tool, args: job.args, title: job.title,
         totalTargets: targets.length, estimateCredits: numeric(job.estimateCredits),
@@ -751,7 +816,8 @@ export class DrizzleAgentKernelRepository implements AgentKernelRepository {
       if (targets.length) await tx.insert(agentJobTargets).values(targets.map(target => ({ kind: target.kind, refId: target.refId, jobId: row.id, sessionId: row.sessionId })))
         .onConflictDoNothing()
       return { job: jobFromRow(row), created: true }
-    })
+    }
+    return transaction ? apply(transaction) : this.db.transaction(apply)
   }
 
   async findJob(jobId: string): Promise<JobRecord | undefined> {
@@ -782,9 +848,17 @@ export class DrizzleAgentKernelRepository implements AgentKernelRepository {
   }
 
   async listRunningJobs(sessionId: string, tx?: MinaDbTransaction): Promise<JobRecord[]> {
-    const rows = await (tx ?? this.db).select().from(agentSessionJobs)
+    const rows = await (tx ?? this.db).select({
+      job: agentSessionJobs, permission: agentToolCalls.permissionRevision, objective: agentToolCalls.objectiveId,
+      revision: agentToolCalls.objectiveRevision, control: agentToolCalls.controlRevision,
+    }).from(agentSessionJobs).leftJoin(agentToolCalls, and(eq(agentToolCalls.sessionId, agentSessionJobs.sessionId),
+      eq(agentToolCalls.callId, agentSessionJobs.callId)))
       .where(and(eq(agentSessionJobs.sessionId, sessionId), eq(agentSessionJobs.status, 'running' as const))).orderBy(asc(agentSessionJobs.startedAt))
-    return rows.map(jobFromRow)
+    return rows.map(({ job, permission, objective, revision, control }) => ({
+      ...jobFromRow(job),
+      ...(permission && (!objective || revision && control) ? { scope: { permissionRevision: permission,
+        ...(objective ? { objectiveId: objective, objectiveRevision: revision!, controlRevision: control! } : {}) } } : {}),
+    }))
   }
 
   async listTargets(jobId: string): Promise<JobTargetRecord[]> {
@@ -842,7 +916,12 @@ export class DrizzleAgentKernelRepository implements AgentKernelRepository {
       const [candidate] = await tx.select({ sessionId: agentSessionJobs.sessionId }).from(agentSessionJobs).where(eq(agentSessionJobs.id, jobId)).limit(1)
       if (!candidate) return undefined
       await tx.select({ id: agentSessions.id }).from(agentSessions).where(eq(agentSessions.id, candidate.sessionId)).limit(1).for('update')
-      const [row] = await tx.update(agentSessionJobs).set({ status: input.status, result: input.result, settledAt: new Date(input.timestamp), checkAt: null })
+      // Preserve provenance before removing the in-flight target index. Replayed observers
+      // use this immutable receipt after completion, including cancellation and partial success.
+      const targets = await tx.select({kind:agentJobTargets.kind,refId:agentJobTargets.refId,status:agentJobTargets.status})
+        .from(agentJobTargets).where(eq(agentJobTargets.jobId,jobId))
+      const [row] = await tx.update(agentSessionJobs).set({ status: input.status, result: {...input.result,targets}, settledAt: new Date(input.timestamp), checkAt: null,
+        roomSyncAt: sql`case when ${agentSessionJobs.tool} in ('generate_shot_videos','render_final_cut') then now() end` })
         .where(and(eq(agentSessionJobs.id, jobId), eq(agentSessionJobs.status, 'running' as const))).returning()
       if (!row) return undefined
       // The index of what is in flight holds nothing once the job is over.
@@ -876,6 +955,7 @@ export class DrizzleAgentKernelRepository implements AgentKernelRepository {
     }
     const [row] = await executor.insert(agentSessionGates).values({
       id: gate.id, sessionId: gate.sessionId, accountId: gate.accountId, kind: gate.kind, pack: gate.pack ?? null, tool: gate.tool ?? null,
+      planId: gate.planId ?? null, toolVersion: gate.toolVersion ?? null, permissionRevision: gate.permissionRevision ?? null,
       callId: gate.callId ?? null, args: gate.args ?? null,
       objectiveId: gate.objectiveId ?? null, objectiveRevision: gate.objectiveRevision ?? null, controlRevision: gate.controlRevision ?? null,
       estimateCredits: gate.estimateCredits !== undefined ? numeric(gate.estimateCredits) : null, payload: gate.payload,
@@ -884,13 +964,22 @@ export class DrizzleAgentKernelRepository implements AgentKernelRepository {
     return { gate: gateFromRow(row), created: true }
   }
 
-  async findGate(sessionId: string, gateId: string): Promise<GateRecord | undefined> {
-    const [row] = await this.db.select().from(agentSessionGates).where(and(eq(agentSessionGates.id, gateId), eq(agentSessionGates.sessionId, sessionId))).limit(1)
+  async findGate(sessionId: string, gateId: string, tx?: MinaDbTransaction): Promise<GateRecord | undefined> {
+    const [row] = await (tx ?? this.db).select().from(agentSessionGates).where(and(eq(agentSessionGates.id, gateId), eq(agentSessionGates.sessionId, sessionId))).limit(1)
     return row ? gateFromRow(row) : undefined
   }
 
-  async listGates(sessionId: string, limit: number): Promise<GateRecord[]> {
-    const rows = await this.db.select().from(agentSessionGates).where(eq(agentSessionGates.sessionId, sessionId)).orderBy(desc(agentSessionGates.createdAt)).limit(limit)
+  async latestReviews(sessionId: string, pack: string, tx?: MinaDbTransaction): Promise<GateRecord[]> {
+    const t = agentSessionGates
+    const key = sql`coalesce(${t.payload}->>'reviewKey', ${t.payload}->'artifact'->>'kind')`
+    const rows = await (tx ?? this.db).selectDistinctOn([key]).from(t)
+      .where(and(eq(t.sessionId, sessionId), eq(t.pack, pack), eq(t.kind, 'review')))
+      .orderBy(key, desc(t.createdAt), desc(t.id))
+    return rows.map(gateFromRow)
+  }
+
+  async listGates(sessionId: string, limit: number, tx?: MinaDbTransaction): Promise<GateRecord[]> {
+    const rows = await (tx ?? this.db).select().from(agentSessionGates).where(eq(agentSessionGates.sessionId, sessionId)).orderBy(desc(agentSessionGates.createdAt), desc(agentSessionGates.id)).limit(limit)
     return rows.map(gateFromRow).reverse()
   }
 
@@ -917,6 +1006,18 @@ export class DrizzleAgentKernelRepository implements AgentKernelRepository {
     const rows = await (tx ?? this.db).select().from(agentSessionGates)
       .where(and(eq(agentSessionGates.sessionId, sessionId), eq(agentSessionGates.status, 'open' as const))).orderBy(asc(agentSessionGates.createdAt))
     return rows.map(gateFromRow)
+  }
+
+  async bindDecision(gate: GateRecord, callId: string, tx: MinaDbTransaction): Promise<boolean> {
+    const [bound] = await tx.update(agentSessionGates).set({ args: { ...gate.args, beneficiary: callId } })
+      .where(and(eq(agentSessionGates.id, gate.id), eq(agentSessionGates.sessionId, gate.sessionId), eq(agentSessionGates.status, 'answered'),
+        sql`(${agentSessionGates.args}->>'beneficiary' is null or ${agentSessionGates.args}->>'beneficiary'=${callId})`)).returning()
+    if (!bound) return false
+    const [saved] = await tx.update(agentToolCalls).set({ decision: { kind: 'answer', gateId: gate.id, subject: gate.args?.subject,
+      userId: gate.resolvedByUserId, at: gate.resolvedAt, option: gate.resolution?.optionId } })
+      .where(and(eq(agentToolCalls.sessionId, gate.sessionId), eq(agentToolCalls.callId, callId), eq(agentToolCalls.status, 'running'))).returning()
+    if (!saved) throw new Error('The confirmed action lost its claim.')
+    return true
   }
 
   async resolveGate(gateId: string, input: Parameters<AgentKernelRepository['resolveGate']>[1], transaction?: MinaDbTransaction): Promise<GateRecord | undefined> {

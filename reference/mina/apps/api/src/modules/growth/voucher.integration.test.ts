@@ -13,7 +13,8 @@ import { VoucherService } from './voucher.service'
 
 const databaseUrl = process.env.MINA_POSTGRES_TEST_DATABASE_URL
 const schemaName = `voucher_test_${crypto.randomUUID().replaceAll('-', '')}`
-const now = new Date('2026-12-04T12:00:00.000Z')
+// Membership expiry is evaluated against PostgreSQL now().
+const now = new Date()
 const memberActor: AuthActor = { userId: 'member', accountId: 'member-account', role: 'user' }
 const digest = (code: string) => createHash('sha256').update(code.trim().toUpperCase().replace(/[\s-]/g, '')).digest('hex')
 
@@ -52,14 +53,14 @@ describe.skipIf(!databaseUrl)('voucher redemption persistence', () => {
     await client`INSERT INTO membership_tiers (id, name, window_hours) VALUES ('pro', 'Pro', 24), ('old', 'Old', 24)`
     await client`INSERT INTO accounts (id, owner_user_id, name, storage_root_prefix, membership_tier_id, membership_expires_at, membership_source)
       VALUES ('admin-account', 'admin', 'Admin', 'test/admin', null, null, null),
-        ('member-account', 'member', 'Member', 'test/member', 'old', ${new Date(now.getTime() + 10 * 86_400_000)}, 'admin')`
+        ('member-account', 'member', 'Member', 'test/member', 'old', ${new Date(now.getTime() + 10 * 86_400_000).toISOString()}, 'admin')`
     await client`INSERT INTO membership_periods (id, account_id, tier_id, tier_name, source, starts_at, ends_at, created_by_user_id)
-      VALUES ('old-period', 'member-account', 'old', 'Old', 'admin', ${new Date(now.getTime() - 10 * 86_400_000)}, ${new Date(now.getTime() + 10 * 86_400_000)}, 'admin')`
+      VALUES ('old-period', 'member-account', 'old', 'Old', 'admin', ${new Date(now.getTime() - 10 * 86_400_000).toISOString()}, ${new Date(now.getTime() + 10 * 86_400_000).toISOString()}, 'admin')`
   })
 
   const addCode = async (batchId: string, code: string, reward: 'membership' | 'credits', expiresAt: Date | null = null) => {
     await client`INSERT INTO voucher_batches (id, idempotency_key, request_hash, reward_type, tier_id, tier_name, membership_days, credit_amount, quantity, expires_at, created_by_user_id, created_at)
-      VALUES (${batchId}, ${crypto.randomUUID()}, 'hash', ${reward}, ${reward === 'membership' ? 'pro' : null}, ${reward === 'membership' ? 'Pro' : null}, ${reward === 'membership' ? 30 : null}, ${reward === 'credits' ? '12.500000' : null}, 1, ${expiresAt}, 'admin', ${now})`
+      VALUES (${batchId}, ${crypto.randomUUID()}, 'hash', ${reward}, ${reward === 'membership' ? 'pro' : null}, ${reward === 'membership' ? 'Pro' : null}, ${reward === 'membership' ? 30 : null}, ${reward === 'credits' ? '12.500000' : null}, 1, ${expiresAt?.toISOString() ?? null}, 'admin', ${now.toISOString()})`
     await client`INSERT INTO voucher_codes (id, batch_id, code_digest, masked_code) VALUES (${`code_${batchId}`}, ${batchId}, ${digest(code)}, 'MINA-••••-••••-••••-••••-••••-••••-••••-1234')`
   }
 
@@ -87,9 +88,9 @@ describe.skipIf(!databaseUrl)('voucher redemption persistence', () => {
     const code = 'MINA-AAAA-BBBB-CCCC-DDDD-EEEE-FFFF-GGGG-HHHH'
     await addCode('permanent-batch', code, 'membership')
     await client`UPDATE accounts SET membership_expires_at = null WHERE id = 'member-account'`
-    await client`UPDATE membership_periods SET superseded_at = ${now} WHERE id = 'old-period'`
+    await client`UPDATE membership_periods SET superseded_at = ${now.toISOString()} WHERE id = 'old-period'`
     await client`INSERT INTO membership_periods (id, account_id, tier_id, tier_name, source, starts_at, ends_at, created_by_user_id)
-      VALUES ('permanent-period', 'member-account', 'old', 'Old', 'admin', ${new Date(now.getTime() - 10 * 86_400_000)}, null, 'admin')`
+      VALUES ('permanent-period', 'member-account', 'old', 'Old', 'admin', ${new Date(now.getTime() - 10 * 86_400_000).toISOString()}, null, 'admin')`
     await expect(service.redeem(memberActor, { code })).rejects.toMatchObject({ code: 'VOUCHER_MEMBERSHIP_PERMANENT' })
     const [voucher] = await client`SELECT status FROM voucher_codes WHERE id = 'code_permanent-batch'`
     expect(voucher?.status).toBe('available')
@@ -124,7 +125,7 @@ describe.skipIf(!databaseUrl)('voucher redemption persistence', () => {
 
   test('listing batches clears expired encrypted code recovery payloads', async () => {
     await addCode('retention-batch', 'MINA-ABCD-BCDE-CDEF-DEFA-EFAB-FABC-ABCD-BCDE', 'credits')
-    await client`UPDATE voucher_batches SET sealed_codes = '{"ciphertext":"expired"}'::jsonb, codes_recoverable_until = ${new Date(now.getTime() - 1)} WHERE id = 'retention-batch'`
+    await client`UPDATE voucher_batches SET sealed_codes = '{"ciphertext":"expired"}'::jsonb, codes_recoverable_until = ${new Date(now.getTime() - 1).toISOString()} WHERE id = 'retention-batch'`
     await repository.listBatches({})
     const [batch] = await client`SELECT sealed_codes FROM voucher_batches WHERE id = 'retention-batch'`
     expect(batch?.sealed_codes).toBeNull()

@@ -39,7 +39,7 @@ const createPack = () => {
       },
     },
     {
-      name: 'generate_clips', kind: 'job', sideEffect: 'spend', requires: ['script'], produces: ['clips'],
+      name: 'generate_clips', kind: 'job', execution: { kind: 'external', version: 1, plan: 'none', query: 'none', cancellable: true, targets: [] }, sideEffect: 'spend', requires: ['script'], produces: ['clips'],
       description: () => 'Generates the clips.', parameters: z.object({ count: z.number().int().positive(), basis: z.string().optional() }),
       describe: args => ({ title: `Generate ${args.count} clips` }),
       estimate: async (_context, args) => ({ credits: state.estimate * args.count }),
@@ -58,7 +58,7 @@ const createPack = () => {
     },
     {
       // Builds on the clips when they exist: the causal check keeps it from reading clips mid-render.
-      name: 'grade_clips', kind: 'job', sideEffect: 'draft', requires: [], reads: ['clips'], produces: ['grade'],
+      name: 'grade_clips', kind: 'job', execution: { kind: 'external', version: 1, plan: 'none', query: 'none', cancellable: false, targets: [] }, sideEffect: 'draft', requires: [], reads: ['clips'], produces: ['grade'],
       description: () => 'Grades the clips.', parameters: z.object({ count: z.number().int().positive() }),
       execute: async context => ({ status: 'started', summary: 'Grading.', job: { title: 'Grade', targets: [{ kind: 'clip', refId: `${context.callId}:grade` }] } }),
       complete: async (_context, _args, outcome) => outcome.targets.every(target => target.status === 'succeeded')
@@ -68,7 +68,7 @@ const createPack = () => {
     },
     {
       // A second half that starts from the first's result: the job goes on with new targets.
-      name: 'plan_and_render', kind: 'job', sideEffect: 'draft', requires: [], produces: ['render'],
+      name: 'plan_and_render', kind: 'job', execution: { kind: 'external', version: 1, plan: 'none', query: 'none', cancellable: false, targets: [] }, sideEffect: 'draft', requires: [], produces: ['render'],
       description: () => 'Plans, then renders.', parameters: z.object({}),
       execute: async context => ({ status: 'started', summary: 'Planning.', job: { title: 'Plan and render', targets: [{ kind: 'clip', refId: `${context.callId}:plan` }] } }),
       complete: async (context, _args, outcome) => outcome.targets.some(target => target.refId.endsWith(':render'))
@@ -77,7 +77,7 @@ const createPack = () => {
     },
     {
       // Background work whose result the person reviews.
-      name: 'cut_draft', kind: 'job', sideEffect: 'draft', requires: [], produces: ['cut'], checkpoint: 'cut', keyCheckpoint: true,
+      name: 'cut_draft', kind: 'job', execution: { kind: 'external', version: 1, plan: 'none', query: 'none', cancellable: false, targets: [] }, sideEffect: 'draft', requires: [], produces: ['cut'], checkpoint: 'cut', keyCheckpoint: true,
       description: () => 'Cuts a draft.', parameters: z.object({}),
       execute: async context => ({ status: 'started', summary: 'Cutting.', job: { title: 'Cut', targets: [{ kind: 'clip', refId: `${context.callId}:cut` }] } }),
       complete: async () => ({ status: 'succeeded', summary: 'Draft cut ready.' }),
@@ -98,6 +98,10 @@ const createPack = () => {
       artifacts: [{ kind: 'script', exists: state.script > 0 }, { kind: 'clips', exists: state.clips > 0, count: String(state.clips) }],
       describeChange: previous => `changed from ${previous}`,
     }) },
+    verifyCompletion: async () => {
+      const version = state.script
+      return { valid: true, actual: { pack: 'demo', kind: 'script', id: 'doc_script_1', version }, validate: async () => version === state.script }
+    },
     artifactKind: async (_reference, _session, id) => id === 'doc_script_1' ? 'script' : undefined,
     artifacts: [{ kind: 'script', titleMessageKey: 'demo_script', panel: 'demo.script' }, { kind: 'clips', titleMessageKey: 'demo_clips', panel: 'demo.clips' }],
     probes: { clip: async refId => state.probed.get(refId) ?? 'pending' },
@@ -296,6 +300,19 @@ describe('task progress evidence', () => {
     expect(turnHasNewEvidence(quiet, 'run-2', { factsChanged: true })).toBe(true)
   })
 
+  test('B05: progress follows business inputs, stable failures, versions and revised goals', () => {
+    const observation = (run: string, code: string, version: number, revision: number) => [
+      item(1, 'assistant', run, { text: '', offer: { objectiveId: 'o', objectiveRevision: revision },
+        calls: [{ id: run, name: 'write_script', args: { request: 'x', basis: run } }] }),
+      item(2, 'tool_result', run, { callId: run, name: 'write_script', status: 'error', code, summary: run, data: { version, timestamp: run } }),
+    ]
+    const old = observation('a', 'busy', 1, 1)
+    expect(turnHasNewEvidence([...old, ...observation('b', 'busy', 1, 1)], 'b')).toBe(false)
+    for (const current of [observation('b', 'paused', 1, 1), observation('b', 'busy', 2, 1), observation('b', 'busy', 1, 2)]) {
+      expect(turnHasNewEvidence([...old, ...current], 'b')).toBe(true)
+    }
+  })
+
   test('a new concrete tool failure is evidence, but repeating the same failure is not', () => {
     const items: SessionItem[] = [
       item(1, 'assistant', 'run-1', { text: '', calls: [{ id: 'call-1', name: 'write_script', args: { request: 'x' } }] }),
@@ -420,7 +437,7 @@ describe('agent kernel', () => {
     const { advances } = await forward.segment(first.threadId, [
       { calls: [{ name: 'generate_clips', args: { count: 1 } }, { name: 'grade_clips', args: { count: 1 } }, { name: 'generate_clips', args: { count: 2 } }] }, { text: 'Waiting.' }])
     expect(advances[0]?.calls?.[0]).toMatchObject({ status: 'started' })
-    expect(advances[0]?.calls?.[1]).toMatchObject({ status: 'error', summary: expect.stringContaining('Not started: Clips ×1 is still producing clips') })
+    expect(advances[0]?.calls?.[1]).toMatchObject({ status: 'waiting_dependency', summary: expect.stringContaining('Not started: Clips ×1 is still producing clips') })
     expect(advances[0]?.calls?.[2]).toMatchObject({ status: 'started' })
     // The other direction: what a running job reads is not remade under it.
     const backward = withReader()
@@ -429,7 +446,7 @@ describe('agent kernel', () => {
     const reverse = await backward.segment(second.threadId, [
       { calls: [{ name: 'grade_clips', args: { count: 1 } }, { name: 'generate_clips', args: { count: 1 } }] }, { text: 'Waiting.' }])
     expect(reverse.advances[0]?.calls?.[0]).toMatchObject({ status: 'started' })
-    expect(reverse.advances[0]?.calls?.[1]).toMatchObject({ status: 'error', summary: expect.stringContaining('is still working from the current clips') })
+    expect(reverse.advances[0]?.calls?.[1]).toMatchObject({ status: 'waiting_dependency', summary: expect.stringContaining('is still working from the current clips') })
   })
 
   test('a job waits while an approval for what it reads is open', async () => {
@@ -439,7 +456,7 @@ describe('agent kernel', () => {
     const { advances } = await h.segment(threadId, [{ calls: [{ name: 'generate_clips', args: { count: 1 } }] }])
     expect(advances[0]?.calls?.[0]).toMatchObject({ status: 'awaiting_approval' })
     const next = await h.segment(threadId, [{ calls: [{ name: 'grade_clips', args: { count: 2 } }] }, { text: 'Waiting.' }])
-    expect(next.advances[0]?.calls?.[0]).toMatchObject({ status: 'error', summary: expect.stringContaining("waits for the person's approval") })
+    expect(next.advances[0]?.calls?.[0]).toMatchObject({ status: 'waiting_dependency', summary: expect.stringContaining("waits for the person's approval") })
   })
 
   test('a provider that fails before answering costs the task a pause, not the task; a second failure in a row ends it', async () => {
@@ -459,6 +476,66 @@ describe('agent kernel', () => {
     await fail('run_provider_2')
     state = await h.repository.findSessionById(session.id)
     expect(state).toMatchObject({ workStatus: 'failed', workStopReason: 'AI_PROVIDER_REQUEST_FAILED' })
+  })
+
+  for (const code of ['AI_PROVIDER_UNAVAILABLE', 'AI_OUTPUT_INTERRUPTED', 'CHAT_RUN_INTERRUPTED']) {
+    test(`explicit resume after ${code} keeps the same goal and allows another recovery after a second outage`, async () => {
+      const h = createHarness(() => undefined)
+      const { threadId, session } = await h.start({ mode: 'task', budgetCredits: 120 })
+      const fail = async (runId: string) => {
+        const turn = await h.kernel.turns.open({ threadId, runId, assistantMessageId: 'assistant_' + runId, locale: 'en' })
+        expect(turn).toBeDefined()
+        await h.kernel.turns.settle({ threadId, runId, status: 'failed', errorCode: code })
+      }
+      for (const attempt of [1, 2]) {
+        await fail('run_' + attempt)
+        expect((await h.kernel.sessions.get('acct', session.id)).objective?.retryAt).toBeDefined()
+        await fail('retry_' + attempt)
+        const failed = await h.kernel.sessions.get('acct', session.id)
+        expect(failed).toMatchObject({ workStatus: 'failed', objective: { status: 'failed', stopReason: code } })
+        expect(await h.kernel.wake.recoverObjective(session.id)).toBe(false)
+        const resumed = await h.kernel.sessions.update('acct', session.id, { resume: true, expected: failed.control! })
+        expect(resumed).toMatchObject({ threadId, workGoal: session.workGoal, workStatus: 'working',
+          control: { ...failed.control, controlRevision: failed.objective!.controlRevision + 1 },
+          objective: { id: session.objective!.id, status: 'active', revision: session.objective!.revision, metrics: { resumeCount: attempt } } })
+        expect(resumed.workStopReason).toBeUndefined()
+        expect(resumed.objective?.stopReason).toBeUndefined()
+        expect(resumed.objective?.retryAt).toBeUndefined()
+        expect((await h.repository.findSessionById(session.id))?.lastRunFailed).toBe(false)
+        const notices = (await h.repository.listItems(session.id, 0)).filter(item => item.payload.reason === 'person_resumed')
+        expect(notices).toHaveLength(attempt)
+        expect(notices.at(-1)?.payload.text).toContain(code)
+        expect(h.queued.filter(entry => entry.kind === 'notice')).toHaveLength(attempt)
+      }
+    })
+  }
+
+  test('a late unknown tool receipt still fences an explicit retry of a failed goal', async () => {
+    const h = createHarness(() => undefined)
+    const { session, threadId } = await h.start({ mode: 'task' })
+    const objective = session.objective!
+    await h.kernel.turns.open({ threadId, runId: 'run', assistantMessageId: 'assistant', locale: 'en' })
+    await h.repository.recordToolIntent({ id: 'unconfirmed', sessionId: session.id, objectiveId: objective.id,
+      objectiveRevision: objective.revision, callId: 'unconfirmed', name: 'write_script', args: {}, argsHash: 'unconfirmed',
+      idempotencyKey: `${session.id}:unconfirmed`, timestamp: '2025-01-01T00:00:00.000Z' })
+    await h.kernel.turns.settle({ threadId, runId: 'run', status: 'failed', errorCode: 'AI_CREDENTIAL_MISSING' })
+    const failed = await h.kernel.sessions.get('acct', session.id)
+    expect(failed.workStatus).toBe('failed')
+    const timestamp = new Date().toISOString()
+    await h.repository.markToolCallUnknown(session.id, 'unconfirmed', { timestamp, intentStaleBefore: timestamp })
+    const retried = await h.kernel.sessions.update('acct', session.id, { expected: failed.control!, resume: true })
+    expect(retried).toMatchObject({ workStatus: 'reconciling', objective: { id: objective.id, status: 'reconciling' } })
+    expect(h.queued.filter(entry => entry.kind === 'notice')).toHaveLength(0)
+    expect(await h.repository.findSessionById(session.id)).toMatchObject({ wakePending: false })
+  })
+
+  test('a cancelled goal cannot be resumed even with the current control version', async () => {
+    const h = createHarness()
+    const { session } = await h.start({ mode: 'task' })
+    await h.repository.updateObjective(session.objective!.id, { status: 'cancelled' })
+    await expect(h.kernel.sessions.update('acct', session.id, { expected: session.control!, resume: true }))
+      .rejects.toMatchObject({ status: 409, code: 'AGENT_OBJECTIVE_CANCELLED' })
+    expect(h.queued.filter(entry => entry.kind === 'notice')).toHaveLength(0)
   })
 
   test('a turn the service lost to a restart keeps the task going and says what happened (design 35)', async () => {
@@ -521,25 +598,37 @@ describe('agent kernel', () => {
     expect((await h.kernel.actions.run('acct', session.id, { tool: 'grade_clips', args: { count: 1 }, clientRequestId: 'person-0001' })).status).toBe('started')
   })
 
-  test('the person runs a direct tool from a panel: no model step, no approval, one call per request, and the model hears of it', async () => {
+  test('A11: a paid panel tool with no planned handler cannot raise a budget or start work', async () => {
     const h = createHarness()
     const { session } = await h.start({ mode: 'conversation', autonomy: 'checkpoint', budgetCredits: 50 })
     h.state.script = 1
     const clips = h.pack.tools.find(tool => tool.name === 'generate_clips')!
     expect(await h.kernel.actions.estimate('acct', session.id, { tool: 'generate_clips', args: { count: 2 } })).toEqual({ refusal: 'generate_clips cannot be run directly.', refusalCode: 'unknown_tool' })
     clips.direct = true
-    expect(await h.kernel.actions.estimate('acct', session.id, { tool: 'generate_clips', args: { count: 2 } })).toEqual({ estimate: { credits: 80 } })
-    const first = await h.kernel.actions.run('acct', session.id, { tool: 'generate_clips', args: { count: 2 }, clientRequestId: 'request-0001' })
+    // Even a misconfigured or changed pack cannot expose the old, unquoted top-up path.
+    const input = { tool: 'generate_clips', args: { count: 2 }, clientRequestId: 'unplanned-spend' }
+    expect(await h.kernel.actions.estimate('acct', session.id, input)).toMatchObject({ refusalCode: 'plan_required' })
+    expect(await h.kernel.actions.run('acct', session.id, input)).toMatchObject({ status: 'error', code: 'plan_required' })
+    expect(await h.repository.listRunningJobs(session.id)).toHaveLength(0)
+    expect((await h.repository.findSessionById(session.id))?.budgetCredits).toBe(50)
+    expect(h.state.executed).toEqual([])
+  })
+
+  test('a non-billable panel job needs no model step or gate, runs once, and leaves a notice', async () => {
+    const h = createHarness()
+    const { session } = await h.start({ mode: 'conversation', autonomy: 'checkpoint', budgetCredits: 50 })
+    h.pack.tools.find(tool => tool.name === 'grade_clips')!.direct = true
+    expect(await h.kernel.actions.estimate('acct', session.id, { tool: 'grade_clips', args: { count: 2 } })).toEqual({})
+    const first = await h.kernel.actions.run('acct', session.id, { tool: 'grade_clips', args: { count: 2 }, clientRequestId: 'request-0001' })
     expect(first.status).toBe('started')
-    const again = await h.kernel.actions.run('acct', session.id, { tool: 'generate_clips', args: { count: 2 }, clientRequestId: 'request-0001' })
+    const again = await h.kernel.actions.run('acct', session.id, { tool: 'grade_clips', args: { count: 2 }, clientRequestId: 'request-0001' })
     expect(again.status).toBe('started')
     expect(await h.repository.listRunningJobs(session.id)).toHaveLength(1)
-    // The click is the decision: no gate was opened, and the budget it exceeded was raised by the difference.
     expect(await h.repository.listOpenGates(session.id)).toEqual([])
-    expect((await h.repository.findSessionById(session.id))?.budgetCredits).toBe(80)
+    expect((await h.repository.findSessionById(session.id))?.budgetCredits).toBe(50)
     const notices = (await h.repository.listItems(session.id, 0)).filter(item => item.kind === 'notice' && item.payload.reason === 'direct_action')
-    expect(notices[0]?.payload.text).toContain('The person ran generate_clips themselves')
-    expect(await h.kernel.actions.run('acct', session.id, { tool: 'generate_clips', args: { count: 'x' }, clientRequestId: 'request-0002' })).toMatchObject({ status: 'error', code: 'invalid_arguments' })
+    expect(notices[0]?.payload.text).toContain('The person ran grade_clips themselves')
+    expect(await h.kernel.actions.run('acct', session.id, { tool: 'grade_clips', args: { count: 'x' }, clientRequestId: 'request-0002' })).toMatchObject({ status: 'error', code: 'invalid_arguments' })
   })
 
   test('a panel action still runs after the objective stopped: a blocked objective does not own the person\'s click', async () => {
@@ -712,11 +801,15 @@ describe('agent kernel', () => {
     expect((await h.kernel.sessions.get('acct', session.id)).workStatus).toBe('completed')
   })
 
-  test('an artifact kind written with a version or without its pack is read as the one pack:kind it can mean', async () => {
+  test('B10: reject an ambiguous version suffix and check structured versions', async () => {
     const h = createHarness()
     const { threadId, session } = await h.start({ mode: 'task', autonomy: 'auto' })
     await h.segment(threadId, [{ calls: [{ name: 'write_script', args: { request: 'Draft' } }] }])
-    await h.segment(threadId, [{ calls: [{ name: 'finish_work', args: { summary: 'Delivered.', artifactRefs: ['script:v1'], unmet: [] } }] }])
+    for (const ref of ['script:v1', 'demo:script:v1', { pack: 'demo', kind: 'script', version: 2 }]) {
+      const refused = await h.segment(threadId, [{ calls: [{ name: 'finish_work', args: { summary: 'Delivered.', artifactRefs: [ref], unmet: [] } }] }])
+      expect(refused.advances[0]?.calls?.[0]?.status).toBe('error')
+    }
+    await h.segment(threadId, [{ calls: [{ name: 'finish_work', args: { summary: 'Delivered.', artifactRefs: [{ pack: 'demo', kind: 'script', version: 1 }], unmet: [] } }] }])
     const done = (await h.repository.listItems(session.id, 0)).find(item => item.kind === 'notice' && item.payload.type === 'objective_completed')!
     expect(done.payload).toMatchObject({ artifactRefs: ['demo:script'], verified: true })
   })
@@ -846,6 +939,26 @@ describe('agent kernel', () => {
     expect(resumed.status).toBe(200)
     expect(AgentSessionResponseSchema.parse(await resumed.json()).session.workStatus).toBe('working')
     expect(h.queued.filter(entry => entry.kind === 'notice')).toHaveLength(1)
+
+    const trigger = h.queued.at(-1)!
+    const threadId = session.threadId
+    const turn = await h.kernel.turns.open({ threadId, runId: 'wake', assistantMessageId: 'answer', locale: 'en',
+      trigger: { messageId: trigger.messageId, clientMessageId: trigger.clientMessageId!, role: 'system', text: 'wake', attachments: [] } })
+    expect(turn).toBeDefined()
+    await h.kernel.turns.settle({ threadId, runId: 'wake', status: 'failed', errorCode: 'AI_CREDENTIAL_MISSING' })
+    const failed = await h.kernel.sessions.get('acct', session.id)
+    expect(failed.workStatus).toBe('failed')
+    const retry = { resume: true, expected: failed.control }
+    denied = true
+    expect((await request(path, 'PATCH', retry)).status).toBe(403)
+    denied = false
+    const accepted = await request(path, 'PATCH', retry)
+    expect(accepted.status).toBe(200)
+    expect(AgentSessionResponseSchema.parse(await accepted.json()).session).toMatchObject({
+      workStatus: 'working', objective: { id: session.objective!.id, status: 'active' },
+    })
+    expect((await request(path, 'PATCH', retry)).status).toBe(409)
+    expect(h.queued.filter(entry => entry.kind === 'notice')).toHaveLength(2)
   })
 
   test('the same message is read once however often its segment is retried', async () => {
@@ -1122,7 +1235,7 @@ describe('agent kernel', () => {
     expect(h.queued.filter(entry => entry.kind === 'notice')).toHaveLength(1)
   })
 
-  test('a message sent while a review is open is the person\'s word on it: the review closes as their change request', async () => {
+  test('a message closes open review and question cards without granting approval, rejection or an implicit choice', async () => {
     const h = createHarness()
     const { threadId, session, firstMessageId } = await h.start({ autonomy: 'step', mode: 'task' })
     await h.segment(threadId, [{ calls: [{ name: 'write_script', args: { request: 'make an ad' } }] }, { calls: [{ name: 'ask_user', args: { question: 'Which city?', options: [{ id: 'a', label: 'Paris' }, { id: 'b', label: 'Rome' }] } }] }],
@@ -1131,15 +1244,14 @@ describe('agent kernel', () => {
     const review = gates.find(gate => gate.kind === 'review')!
     expect(review.status).toBe('open')
     const question = gates.find(gate => gate.kind === 'question')
-    await h.segment(threadId, [{ text: 'Revising.' }], { text: 'Make the ending warmer.', messageId: 'msg_person' })
+    const { entries } = await h.segment(threadId, [{ text: 'Revising.' }], { text: 'Make the ending warmer.', messageId: 'msg_person' })
     gates = (await h.kernel.sessions.get('acct', session.id)).gates
-    expect(gates.find(gate => gate.id === review.id)).toMatchObject({ status: 'rejected', resolution: { note: 'Make the ending warmer.', byMessage: true } })
-    // An open question closes with the message as its answer, so no card waits beside work the message started;
-    // whether the message answers it is the agent's reading.
-    if (question) expect(gates.find(gate => gate.id === question.id)).toMatchObject({ status: 'answered', resolution: { text: 'Make the ending warmer.', byMessage: true } })
-    const notices = (await h.repository.listItems(session.id, 0)).filter(item => item.kind === 'notice').map(item => String(item.payload.text))
-    expect(notices.some(text => text.includes('their message is their word on it'))).toBe(true)
-    if (question) expect(notices.some(text => text.includes('the question is closed with their message'))).toBe(true)
+    expect(gates.filter(gate => gate.status === 'open')).toEqual([])
+    expect(gates.find(gate => gate.id === review.id)).toMatchObject({ status: 'superseded', resolution: { note: 'Make the ending warmer.', byMessage: true } })
+    if (question) expect(gates.find(gate => gate.id === question.id)).toMatchObject({ status: 'superseded', resolution: { byMessage: true } })
+    expect(h.stateText(entries)).not.toContain('did not accept')
+    expect(h.stateText(entries)).not.toContain('accepted')
+    await expect(h.kernel.gates.resolve('acct', 'user', session.id, review.id, { decision: 'pass' })).rejects.toMatchObject({ code: 'AGENT_GATE_SETTLED' })
   })
 
   test('a tool can read what the person said: their messages and their answers, as written', async () => {
@@ -1153,7 +1265,7 @@ describe('agent kernel', () => {
     expect(h.state.personWords).toBe('make an ad\n\nRome\n\nby the river')
   })
 
-  test('the brief says whose each fact is: the person\'s when their words are quoted, otherwise the agent\'s reading', async () => {
+  test('B06: a source quote proves provenance, not who interpreted it', async () => {
     const h = createHarness()
     const { threadId, session, firstMessageId } = await h.start({ mode: 'task' })
     const { advances, entries } = await h.segment(threadId, [
@@ -1164,13 +1276,14 @@ describe('agent kernel', () => {
       ], assumptions: ['vertical'] } }] },
       { text: 'Brief written.' },
     ], { text: 'make an ad', messageId: firstMessageId })
-    expect(advances[0]?.calls?.[0]?.summary).toContain('Shown as your reading (no words of the person found for them): length, scene.')
-    expect((await h.repository.findSessionById(session.id))?.brief.items.map(item => item.from)).toEqual(['person', 'agent', 'agent'])
-    expect(h.stateText(entries)).toContain('goal: An ad — the person: "“make an ad”"')
+    expect(advances[0]?.calls?.[0]?.summary).toContain('Shown as your interpretation, including values based on a quote: goal, length, scene.')
+    expect((await h.repository.findSessionById(session.id))?.brief.items.map(item => item.from)).toEqual(['agent', 'agent', 'agent'])
+    expect((await h.repository.findSessionById(session.id))?.brief.items[0]?.quoteSource).toEqual({ kind: 'message', id: firstMessageId })
+    expect(h.stateText(entries)).toContain('goal: An ad — your reading of "“make an ad”"')
     expect(h.stateText(entries)).toContain('scene: one office — your reading')
     // The person's own edit of the brief is theirs, item by item.
     await h.kernel.sessions.update('acct', session.id, { brief: { items: [{ label: 'length', value: '127s' }], assumptions: [] } })
-    expect((await h.repository.findSessionById(session.id))?.brief.items).toEqual([{ label: 'length', value: '127s', from: 'person' }])
+    expect((await h.repository.findSessionById(session.id))?.brief.items).toMatchObject([{ label: 'length', value: '127s', from: 'person', confirmedBy: { userId: expect.any(String) } }])
   })
 
   test('the state keeps what the person decided, beyond the visible history', async () => {
@@ -1196,7 +1309,7 @@ describe('agent kernel', () => {
     expect(advances[1]).toMatchObject({ continue: true })
     expect(advances[1]?.calls?.[0]).toMatchObject({ status: 'ok' })
     expect(advances[1]?.calls?.[0]?.summary).toContain('Not finished yet: before closing, look back over what was asked.')
-    expect(advances[1]?.calls?.[0]?.summary).toContain('- scenes: every scene of the reference (the person: "make an ad")')
+    expect(advances[1]?.calls?.[0]?.summary).toContain('- scenes: every scene of the reference (your reading of "make an ad")')
     expect(advances[2]).toMatchObject({ continue: false, finalText: 'Done, in one room.' })
     const detail = await h.kernel.sessions.get('acct', session.id)
     expect(detail.workStatus).toBe('completed')
@@ -1228,15 +1341,47 @@ describe('agent kernel', () => {
     expect(notices.some(text => text.includes('the question is closed without a choice'))).toBe(true)
   })
 
-  test('the inbox closes open reviews in the same step that accepts the person\'s message', async () => {
+  test('only a new long task needs a goal summary, and a stale summary cannot replace a correction', async () => {
+    const open = async (size: number, workGoal?: string) => {
+      const h = createHarness()
+      const { session } = await h.kernel.sessions.create({ accountId: 'acct', userId: 'user' },
+        { agentKey: 'demo', mode: 'task', ...(workGoal ? { workGoal } : {}) }, 'zh-Hans')
+      const text = '文'.repeat(size)
+      const opening = { threadId: session.threadId, runId: 'run', assistantMessageId: 'reply',
+        trigger: { messageId: 'msg', role: 'user' as const, text, attachments: [] } }
+      await h.kernel.turns.receive(opening, undefined as never)
+      const turn = (await h.kernel.turns.open(opening))!
+      return { h, session, turn, opening, text }
+    }
+    const short = await open(4000)
+    expect(short.turn.goalSummary).toBeUndefined()
+    expect((await short.h.repository.findSessionById(short.session.id))?.workGoal).toBe(short.text)
+    const explicit = await open(4001, '手动填写的目标')
+    expect(explicit.turn.goalSummary).toBeUndefined()
+    const long = await open(4001)
+    expect(long.turn.goalSummary?.text).toBe(long.text)
+    expect(await long.turn.goalSummary!.save('改编成短剧')).toBe(true)
+    const stored = (await long.h.repository.findSessionById(long.session.id))!
+    expect(stored.workGoal).toBe('改编成短剧')
+    expect((await long.h.repository.findObjective(stored.activeObjectiveId!))?.goal).toBe('改编成短剧')
+    expect((await long.h.kernel.turns.open(long.opening))?.goalSummary).toBeUndefined()
+    expect(await long.turn.goalSummary!.save('重复写入')).toBe(false)
+    const revised = await open(4001)
+    await revised.h.kernel.sessions.update('acct', revised.session.id, { workGoal: '保留原稿' })
+    expect(await revised.turn.goalSummary!.save('错误目标')).toBe(false)
+    expect((await revised.h.repository.findSessionById(revised.session.id))?.workGoal).toBe('保留原稿')
+  })
+
+  test('an inbox message closes the open review card without approving the artifact', async () => {
     const h = createHarness()
     const { threadId, session, firstMessageId } = await h.start({ autonomy: 'step', mode: 'task' })
     await h.segment(threadId, [{ calls: [{ name: 'write_script', args: { request: 'make an ad' } }] }, { text: 'Please review.' }], { text: 'make an ad', messageId: firstMessageId })
     const review = (await h.kernel.sessions.get('acct', session.id)).gates.find(gate => gate.kind === 'review')!
     await h.kernel.turns.receive({ threadId, runId: 'run_inbox', assistantMessageId: 'assistant_inbox',
-      trigger: { messageId: 'msg_inbox', role: 'user', text: 'Shorter, please.', attachments: [] } }, undefined as never)
+      trigger: { messageId: 'msg_inbox', role: 'user', text: '风格是否对？', attachments: [] } }, undefined as never)
     expect((await h.kernel.sessions.get('acct', session.id)).gates.find(gate => gate.id === review.id))
-      .toMatchObject({ status: 'rejected', resolution: { note: 'Shorter, please.', byMessage: true } })
+      .toMatchObject({ status: 'superseded', resolution: { note: '风格是否对？', byMessage: true } })
+    expect((await h.repository.listItems(session.id, 0)).filter(item => item.kind === 'user').at(-1)?.payload.text).toBe('风格是否对？')
   })
 
   test('in a task, a reply to the person that announces work but calls nothing is reminded once; a continuation is not', async () => {
@@ -1419,19 +1564,22 @@ describe('agent kernel', () => {
     expect((await h.kernel.sessions.get('acct', session.id)).status).toBe('waiting_user')
     await h.segment(threadId, [{ calls: [{ name: 'write_script', args: { request: 'shorter' } }] }, { text: 'Revised.' }], { text: 'shorter', messageId: 'msg_feedback' })
     const gates = (await h.kernel.sessions.get('acct', session.id)).gates
-    // The person's feedback closed the first review as their change request; the revision is reviewed anew.
-    expect(gates.map(gate => gate.status)).toEqual(['rejected', 'open'])
+    // Feedback retires the previous card. Only the completed new version gets a new decision.
+    expect(gates.map(gate => gate.status)).toEqual(['superseded', 'open'])
     await h.kernel.gates.resolve('acct', 'user', session.id, gates[1]!.id, { decision: 'pass' })
     expect(h.queued.filter(entry => entry.kind === 'notice')).toHaveLength(1)
   })
 
-  test('a newer version of the same artifact replaces its open review when the person said nothing in between', async () => {
+  test('an immediate review stops the segment before a second rewrite or reminder without a new decision', async () => {
     const h = createHarness()
     const { threadId, firstMessageId } = await h.start({ autonomy: 'step' })
-    await h.segment(threadId, [{ calls: [{ name: 'write_script', args: { request: 'x' } }] }, { calls: [{ name: 'write_script', args: { request: 'y' } }] }, { text: 'Please review.' }],
+    const { advances } = await h.segment(threadId, [{ calls: [{ name: 'write_script', args: { request: 'x' } }] }, { calls: [{ name: 'write_script', args: { request: 'y' } }] }, { text: 'Please review.' }],
       { text: 'make an ad', messageId: firstMessageId })
     const session = (await h.repository.findSessionByThread(threadId))!
-    expect((await h.kernel.sessions.get('acct', session.id)).gates.map(gate => gate.status)).toEqual(['superseded', 'open'])
+    expect(advances).toHaveLength(1)
+    expect(advances[0]?.continue).toBe(false)
+    expect(h.state.script).toBe(1)
+    expect((await h.kernel.sessions.get('acct', session.id)).gates.map(gate => gate.status)).toEqual(['open'])
   })
 
   test('a question ends the turn and the answer comes back as a notice', async () => {
@@ -1455,7 +1603,9 @@ describe('agent kernel', () => {
     // The step and one of its two results landed; the process died before the second.
     await h.repository.appendItems(session, [
       { kind: 'user', refId: firstMessageId, payload: { text: 'make an ad' } },
-      { kind: 'assistant', payload: { text: '', calls: [{ id: 'call_a', name: 'write_script', args: { request: 'x' } }, { id: 'call_b', name: 'read_demo', args: {} }] } },
+      { kind: 'assistant', refId: 'interrupted_step', payload: { text: '', offer: { stepId: 'interrupted_step',
+        permissionRevision: session.permissionRevision, version: session.agentVersion, tools: [{ name: 'write_script', version: 1 }] },
+        calls: [{ id: 'call_a', name: 'write_script', args: { request: 'x' } }, { id: 'call_b', name: 'read_demo', args: {} }] } },
       { kind: 'tool_result', refId: 'call_b', payload: { callId: 'call_b', name: 'read_demo', status: 'ok', summary: 'Read.' } },
     ])
     const { entries } = await h.segment(threadId, [{ text: 'Recovered.' }], { text: 'make an ad', messageId: firstMessageId })
@@ -1575,18 +1725,19 @@ describe('agent kernel', () => {
     const turn = (await h.kernel.turns.open({ threadId, runId: 'long-result', assistantMessageId: 'assistant',
       trigger: { role: 'user', messageId: firstMessageId, text: 'Read everything.', attachments: [] } }))!
     h.state.readText = Array.from({ length: 3_000 }, (_, index) => `第${index}段：观察到的画面事实。`).join('\n\n')
-    await turn.advance({ text: '', calls: [{ id: 'big-read', name: 'read_demo', args: {} }] })
-    const kept = (await h.repository.listItems(session.id, 0)).find(item => item.kind === 'tool_result' && item.refId === 'big-read')!
-    expect(kept.payload.full).toMatchObject({ callId: 'big-read' })
+    const read = await turn.advance({ text: '', calls: [{ id: 'big-read', name: 'read_demo', args: {} }] })
+    const source = read.calls![0]!.id
+    const kept = (await h.repository.listItems(session.id, 0)).find(item => item.kind === 'tool_result' && item.refId === source)!
+    expect(kept.payload.full).toMatchObject({ callId: source })
     expect(JSON.stringify(kept.payload.data).length).toBeLessThan(26_000)
     // The kept part ends at a paragraph and keeps the structure; never a cut string of escaped JSON.
     expect((kept.payload.data as { text: string }).text).toMatch(/画面事实。…\[\d+ more characters\]$/)
     const entries = await turn.entries({ budget: 6_000 })
-    expect(JSON.stringify(entries)).toContain('read_result callId=big-read')
+    expect(JSON.stringify(entries)).toContain(`read_result callId=${source}`)
     let offset: number | undefined = 0, text = '', pages = 0
     while (offset !== undefined && pages < 40) {
-      const callId = `page-${pages}`
-      await turn.advance({ text: '', calls: [{ id: callId, name: 'read_result', args: { callId: 'big-read', offset } }] })
+      const next = await turn.advance({ text: '', calls: [{ id: `page-${pages}`, name: 'read_result', args: { callId: source, offset } }] })
+      const callId = next.calls![0]!.id
       const page = (await h.repository.listItems(session.id, 0)).find(item => item.kind === 'tool_result' && item.refId === callId)!
       expect(page.payload.status).toBe('ok')
       text += String(page.payload.summary).replace(/^Characters [^\n]*\n\n/, '')

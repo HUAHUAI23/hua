@@ -75,6 +75,7 @@ export interface AiChatModelFactory {
   probeMedia?(kind: 'video' | 'audio', signal?: AbortSignal): Promise<Array<{ routeId: string; result: MediaProbeResult }>>
   /** Whether every route refused audio recently. */
   audioInputRefused?(): boolean
+  audioInputConfirmed?(): boolean
   /** Speech to text for one clip, by the first route that takes audio. */
   transcribe?(audio: { bytes: Uint8Array; mime: string; format: string; name: string }, signal?: AbortSignal): Promise<Transcript>
   /** The canonical model this binding calls, when it is a single named model. */
@@ -190,6 +191,7 @@ export class PooledChatModelFactory implements AiChatModelFactory {
     if (!logical) return []
     return kind === 'video' ? this.models.probeVideoInput(logical, signal) : this.models.probeAudioInput(logical, signal)
   }
+  audioInputConfirmed(): boolean { return !!this.config.logicalModel && this.models.audioInputConfirmed(this.config.logicalModel) }
   audioInputRefused(): boolean { return this.config.logicalModel ? this.models.audioInputRefused(this.config.logicalModel) : true }
   async transcribe(audio: { bytes: Uint8Array; mime: string; format: string; name: string }, signal?: AbortSignal): Promise<Transcript> {
     if (!this.config.logicalModel) throw new TranscriptionError('No model is bound for transcription.', undefined, true)

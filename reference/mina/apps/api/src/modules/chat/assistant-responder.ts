@@ -52,6 +52,7 @@ export interface GenerateAssistantMessageInput {
     /** Current node-form truth, captured when the user sent this turn. */
     formTarget?: NodeFormSnapshot
     /** An agent's context for this run: the person's words and the brief (docs/design/agent-plaza/34). */
+    budgetDelegation?: import('../../lib/ai/model-call-budget').ModelDelegation
     callerContext?: ChainCallerContext
     id: string
   }

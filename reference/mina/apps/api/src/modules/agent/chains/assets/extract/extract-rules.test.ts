@@ -1,10 +1,13 @@
 import { describe, expect, test } from 'bun:test'
-import type { StoryAsset } from '@mina/contracts/modules/story-assets'
+import { assetAnchorRenderKey, assetReferenceRequirements, assetReferenceRevision, assetStyleRevision, type StoryAsset } from '@mina/contracts/modules/story-assets'
+import type { PlanItem } from '@mina/contracts/modules/agent/plan-graph'
+import type { AgentPlanRecord } from '../../../repositories/agent-plans.repository'
+import { assertCurrentRetry, mergeRevisionPlan, prepareImagePlanRetry } from './retry-plan'
 
 import { extractionCurationOperations } from './chain'
 import { normalizeExtraction } from './delta'
 import { imagePromptFanOutLimit } from './image-prompt-concurrency'
-import { mergeNegativeTerms, normalizeImagePlan } from './image-prompt-rules'
+import { imageVariant } from './image-prompt-rules'
 import { parseEntityExtraction, MAX_EXTRACTION_DELTA_ITEMS } from './schema'
 import { storyboardFanOutLimit } from '../../production/storyboard-to-video/storyboard-concurrency'
 
@@ -33,6 +36,53 @@ const asset = (refKey: string, name: string): StoryAsset => ({
     updatedAt: '2026-01-01T00:00:00.000Z',
   }],
   voices: [],
+})
+
+describe('retrying a named partial image plan', () => {
+  test('only four prompts run again, successful prompts keep their source and ordering, stale plans are refused', () => {
+    const assets = Array.from({ length: 28 }, (_, n) => asset('char_' + n, 'Character ' + n))
+    const styleRevision = assetStyleRevision(undefined)
+    const renderKey = assetAnchorRenderKey('character')
+    const missing = new Set([1, 2, 3, 10])
+    const targets = assets.map(asset => ({ asset, variant: asset.variants[0]!, reference: assetReferenceRequirements(asset, asset.variants[0]!)[0]! }))
+    const items = targets.map(({ asset, variant }, index): PlanItem => ({
+      key: 'item_' + index, title: asset.name, status: missing.has(index) ? 'failed' : 'planned',
+      identity: { kind: 'asset_variant', variantId: variant.id }, report: { issues: [], adjustments: [], blockedRefs: [] }, edges: [],
+      nodes: missing.has(index) ? [] : [{
+        key: 'node_' + index, nodeType: 'image_generation', title: asset.name, prompt: asset.name, promptMentions: [], mediaSlots: [],
+        taskDraft: { kind: 'image_generation', provider: 'test', model: 'image', prompt: asset.name, params: {} },
+        assetBinding: { storyAssetId: asset.id, refKey: asset.refKey, variantId: variant.id,
+          profile: { tags: [], renderKey, styleRevision, sourceRevision: assetReferenceRevision(asset, variant, renderKey) } },
+      }],
+    }))
+    const plan: AgentPlanRecord = { id: 'selected', accountId: 'a', workflowId: 'w', projectId: 'p', chainKey: 'assets.extract',
+      sourceText: 'current', createdAt: '2026-01-01', updatedAt: '2026-01-01', status: 'partial', planGraph: { items },
+      items: items.map((item, itemIndex) => ({ id: item.key, itemIndex, sourceText: item.title, generatedText: 'original ' + itemIndex, title: item.title, status: item.status })) }
+    const scope = { accountId: 'a', workflowId: 'w', projectId: 'p', planId: 'selected', styleRevision }
+    const retry = prepareImagePlanRetry(plan, scope, assets, targets.filter((_, index) => missing.has(index) || !index))
+    expect(retry.targets.map(target => target.asset.name)).toEqual(['Character 1', 'Character 2', 'Character 3', 'Character 10'])
+    const merged = retry.merge([...missing].reverse().map(index => ({ item: items[index]!, generatedText: 'retried ' + index, sourceText: 'new' })))
+    expect(merged).toHaveLength(28)
+    expect(merged.map(entry => entry.generatedText)).toEqual(items.map((_, i) => (missing.has(i) ? 'retried ' : 'original ') + i))
+    expect(merged[0]?.item).toBe(items[0]!)
+    expect(() => retry.merge([])).toThrow()
+    for (const override of [{ accountId: 'b' }, { workflowId: 'x' }, { projectId: 'q' }, { planId: 'older' }, { styleRevision: 'other' }]) {
+      expect(() => prepareImagePlanRetry(plan, { ...scope, ...override }, assets, targets)).toThrow()
+    }
+    expect(() => assertCurrentRetry(plan, scope.planId, 'changed')).toThrow()
+    const changed = { item: items[1]!, sourceText: 'new', generatedText: 'second revision' }
+    const combined = mergeRevisionPlan(plan, scope, assets, [changed])
+    expect(combined).toHaveLength(28)
+    expect(combined.find(row => row.item.key === 'item_0')?.generatedText).toBe('original 0')
+    expect(combined.find(row => row.item.key === 'item_1')).toBe(changed)
+    expect(combined.find(row => row.item.key === 'item_2')?.item.status).toBe('failed')
+    for (const override of [{ accountId: 'b' }, { workflowId: 'x' }, { projectId: 'q' }, { planId: 'older' }]) {
+      expect(mergeRevisionPlan(plan, { ...scope, ...override }, assets, [changed])).toEqual([changed])
+    }
+    assets[0]!.description = 'changed'
+    expect(mergeRevisionPlan(plan, scope, assets, [changed])[0]?.item).toMatchObject({ status: 'failed', nodes: [] })
+    expect(() => prepareImagePlanRetry(plan, scope, assets, targets)).toThrow()
+  })
 })
 
 describe('extraction delta', () => {
@@ -145,62 +195,12 @@ describe('storyboard prompt fan-out', () => {
 })
 
 describe('image prompt rules', () => {
-  test('merges required negative terms without duplicating user terms', () => {
-    const merged = mergeNegativeTerms('Crowd, blurry', ['crowd', 'text'])
-    expect(merged).toBe('Crowd, blurry, text')
-  })
-
-  test.each(['character', 'scene', 'prop'] as const)('preserves %s prompt wording without mandatory views or bans', assetType => {
-    const prompt = '半身侧面构图，人物穿着染血礼服，场景内学生在座；窗外空无一人。道具由双手托起。'
-    const result = normalizeImagePlan(assetType, { prompt, negativePrompt: 'blurry', variants: [] })
-    expect(result[0]?.prompt).toBe(prompt)
-    expect(result[0]?.negativePrompt).toBe('blurry')
-    expect(normalizeImagePlan(assetType, { prompt, variants: [] })[0]?.negativePrompt).toBeUndefined()
-  })
-
-  test('a call without a named reference defaults to one canonical anchor', () => {
-    const variants = normalizeImagePlan('scene', {
-      negativePrompt: 'people',
-      prompt: 'a dim living room at night',
-      variants: [
-        { prompt: 'living room, night', tags: [] },
-        { key: 'Day Time!', prompt: 'living room, day', tags: [] },
-        { prompt: 'living room, ruined', tags: [] },
-        { prompt: 'living room, extra beyond cap', tags: [] },
-      ],
+  test('preserves the requested picture and its wording without synthesizing additional pictures', () => {
+    const prompt = '侧面半身，湿透的外套'
+    expect(imageVariant('identity_anchor', { prompt })).toEqual({ key: 'identity_anchor', prompt, tags: [] })
+    expect(imageVariant('rear_exit', { prompt, negativePrompt: 'blurry' })).toEqual({
+      key: 'rear_exit', prompt, negativePrompt: 'blurry', tags: [],
     })
-    expect(variants).toHaveLength(1)
-    expect(variants[0]?.key).toBe('space_anchor')
-    expect(variants[0]?.prompt).toBe('living room, night')
-    expect(variants.every((variant) => !variant.negativePrompt?.includes('person'))).toBe(true)
-  })
-
-  test('falls back to the base prompt when no variants are given', () => {
-    const variants = normalizeImagePlan('character', { prompt: 'a courier', variants: [] })
-    expect(variants).toHaveLength(1)
-    expect(variants[0]?.key).toBe('identity_anchor')
-    expect(variants[0]?.prompt).toBe('a courier')
-  })
-
-  test('an explicit reference emits only its matching render even if the model adds an anchor and other views', () => {
-    const variants = normalizeImagePlan('scene', {
-      prompt: 'fallback for the requested rear view',
-      variants: [
-        { key: 'space_anchor', prompt: '正门全景', tags: [] },
-        { key: 'rear_exit', prompt: '后门通向窄巷，保留原有砖墙与排水管布局', title: '逃离路线', tags: ['后门'], viewAngle: '后侧' },
-        { key: 'front_duplicate', prompt: '正门全景', tags: [] },
-      ],
-    }, { renderKey: 'rear_exit' })
-    expect(variants).toEqual([{
-      key: 'rear_exit', prompt: '后门通向窄巷，保留原有砖墙与排水管布局', title: '逃离路线', tags: ['后门'], viewAngle: '后侧',
-    }])
-  })
-
-  test('a missing render key or variants list still produces one bound image without rewriting creative content', () => {
-    for (const variants of [[], [{ key: 'hero', prompt: '侧面半身，湿透的外套', tags: [] }, { key: 'copy', prompt: '重复图', tags: [] }]]) {
-      expect(normalizeImagePlan('character', { prompt: '侧面半身，湿透的外套', variants }, { renderKey: 'identity_anchor' }))
-        .toEqual([{ key: 'identity_anchor', prompt: '侧面半身，湿透的外套', tags: [] }])
-    }
   })
 })
 

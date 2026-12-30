@@ -1,3 +1,4 @@
+import { digest } from '../../lib/content-digest'
 import type { PlanItem } from '@mina/contracts/modules/agent/plan-graph'
 import { planItemIdentityKey } from '@mina/contracts/modules/agent/plan-graph'
 import type { WorkflowCanvasEdge, WorkflowCanvasNode } from '@mina/contracts/modules/canvas'
@@ -12,9 +13,8 @@ import type { NodeMediaSlots } from '@mina/contracts/modules/media'
  * by the client lands on these nodes and takes over their layout instead of duplicating them.
  *
  * Insert-only by default. A node that already exists is left exactly as it is: it may hold a
- * person's edits or finished output. The one exception is asked for by name: for the asset states in
- * `refreshVariantIds` an existing node takes the plan's prompt and settings again (its place, size
- * and inputs stay), which is how a reference image is rendered anew after its description changed.
+ * person's edits or finished output. Explicit refreshes and execution of a different plan replace
+ * task and inputs together. Execution of the same plan rejects conflicting manual edits.
  */
 export interface AssetPlanProjection {
   nodes: WorkflowCanvasNode[]
@@ -32,12 +32,18 @@ export interface AssetPlanProjection {
 
 const NODE_WIDTH = 320, NODE_HEIGHT = 320, GAP_X = 40, GAP_Y = 60, PADDING_X = 32, HEADER_Y = 64, COLUMNS = 4
 
+export class AssetPlanInputChanged extends Error {}
+
 export const projectAssetPlanItems = (
   snapshot: { nodes: WorkflowCanvasNode[]; edges: WorkflowCanvasEdge[] },
-  input: { planId: string; items: readonly PlanItem[]; episodeId: string; sectionTitle: string; itemKeys?: readonly string[] | undefined; refreshVariantIds?: readonly string[] | undefined },
+  input: { planId: string; items: readonly PlanItem[]; episodeId: string; sectionTitle: string; itemKeys?: readonly string[] | undefined; refreshItemKeys?: readonly string[] | undefined
+    /** For priced execution never silently inherit a different plan's task. */
+    executePlan?: boolean
+    /** Only named plan slots may replace a planned dependency with an already supplied image. */
+    reboundSlots?: ReadonlyMap<string, ReadonlySet<string>> | undefined },
 ): AssetPlanProjection => {
   const nodes = [...snapshot.nodes]
-  const edges = [...snapshot.edges]
+  let edges = [...snapshot.edges]
   const existingIds = new Set(nodes.map(node => node.id))
   const selected = input.itemKeys ? new Set(input.itemKeys) : undefined
   const allItems = input.items.filter(item => item.identity?.kind === 'asset_variant' && item.nodes.length > 0)
@@ -82,7 +88,7 @@ export const projectAssetPlanItems = (
   // dependent item point at a node that had never been inserted. The run then
   // reported the whole batch as deferred, leaving the later asset looking as
   // if it had never been attempted.
-  const refresh = new Set(input.refreshVariantIds ?? [])
+  const refresh = new Set(input.refreshItemKeys ?? [])
   let placed = 0
   const wantedItems = items.filter(candidate => wanted.has(candidate.key))
   const wantedKeys = new Set(wantedItems.map(item => item.key))
@@ -138,21 +144,40 @@ export const projectAssetPlanItems = (
       if (planned.nodeType !== 'image_generation') continue
       const id = idByPlanKey.get(planned.key)!
       nodeIds.push(id)
-      if (existingIds.has(id) && item.identity?.kind === 'asset_variant' && refresh.has(item.identity.variantId) && !refreshedNodeIds.includes(id)) {
+      const role = roles.get(planned.key) ?? planned.nodeType
+      const rebound = input.reboundSlots?.get(planned.key)
+      const existingIndex = existingIds.has(id) ? nodes.findIndex(node => node.id === id) : -1
+      const prior = nodes[existingIndex]
+      const priorData = prior?.data
+      if (prior && priorData?.nodeType !== 'image_generation') throw new AssetPlanInputChanged('The image node has changed.')
+      const replace = refresh.has(item.key) || (input.executePlan && priorData?.nodeType === 'image_generation'
+        && priorData.config.planItemRef?.planId !== input.planId)
+      if (prior && !replace && rebound?.size) {
         const index = nodes.findIndex(node => node.id === id)
         const existing = nodes[index]!
-        if (existing.data.nodeType === 'image_generation') {
-          nodes[index] = { ...existing, data: { ...existing.data, title: planned.title,
-            config: { ...existing.data.config, task: { ...planned.taskDraft, prompt: planned.prompt },
-              planItemRef: { ...existing.data.config.planItemRef, identityKey, planId: input.planId, ...(planned.assetBinding ? { storyAssetId: planned.assetBinding.storyAssetId } : {}) },
-              // The binding carries the style and description revisions the image is made for.
-              ...(planned.assetBinding ? { assetBinding: planned.assetBinding } : {}) } } }
+        if (existing.data.nodeType !== 'image_generation') throw new AssetPlanInputChanged('The planned image input has changed.')
+        const mediaSlots = { ...existing.data.mediaSlots }
+        let changed = false
+        for (const slot of planned.mediaSlots) {
+          if (!rebound.has(slot.key) || slot.source.type !== 'media_object') continue
+          const slotId = planProjectionElementId('slot', identityKey, 'item', role, slot.slot, String(slot.order))
+          const entries = mediaSlots[slot.slot] ?? []
+          const prior = entries.find(entry => entry.id === slotId)
+          if (!prior) throw new AssetPlanInputChanged('The planned image slot has changed.')
+          const source = slot.source
+          if (prior.source.type === 'media_object' && prior.source.mediaObjectId === source.mediaObjectId) continue
+          mediaSlots[slot.slot] = entries.map(entry => entry.id === slotId ? { ...entry, source } : entry)
+          edges = edges.filter(edge => edge.target !== id || edge.data?.connection?.kind !== 'media_link'
+            || edge.data.connection.targetSlotItemId !== slotId)
+          changed = true
+        }
+        if (changed) {
+          nodes[index] = { ...existing, data: { ...existing.data, mediaSlots } }
           refreshedNodeIds.push(id)
         }
-        continue
       }
-      if (existingIds.has(id) || insertedNodeIds.includes(id)) continue
-      const role = roles.get(planned.key) ?? planned.nodeType
+      if (insertedNodeIds.includes(id) || (prior && !replace && !input.executePlan)) continue
+      if (prior && replace) edges = edges.filter(edge => edge.target !== id || edge.data?.connection?.kind !== 'media_link')
       const mediaSlots: NodeMediaSlots = {}
       for (const slot of planned.mediaSlots) {
         // A shot's continuation is never an asset image's input.
@@ -163,18 +188,32 @@ export const projectAssetPlanItems = (
           : { type: 'node_output' as const, resolve: 'run_output' as const, selector: defaultSelectorForMediaSlot(slot.slot),
               nodeId: slot.source.type === 'plan_node_output' ? idByPlanKey.get(slot.source.nodeKey)! : slot.source.nodeId }
         mediaSlots[slot.slot] = [...mediaSlots[slot.slot] ?? [], { id: slotId, slot: slot.slot, order: slot.order, required: slot.required, source }]
-        if (source.type === 'node_output') edges.push({
+        if ((!prior || replace) && source.type === 'node_output') edges.push({
           id: planProjectionElementId('edge', identityKey, id, slotId, source.nodeId), source: source.nodeId, target: id, type: 'media',
           data: { connection: { kind: 'media_link', targetSlot: slot.slot, targetSlotItemId: slotId } } })
+      }
+      const config = { task: { ...planned.taskDraft, prompt: planned.prompt },
+        planItemRef: { identityKey, planId: input.planId, ...(planned.assetBinding ? { storyAssetId: planned.assetBinding.storyAssetId } : {}) },
+        ...(planned.assetBinding ? { assetBinding: planned.assetBinding } : {}) }
+      if (prior && priorData?.nodeType === 'image_generation') {
+        if (!replace) {
+          const current = nodes[existingIndex]!.data
+          if (current.nodeType !== 'image_generation' || digest(current.mediaSlots ?? {}) !== digest(mediaSlots)
+            || digest(current.config.task) !== digest(config.task)
+            || digest(current.config.assetBinding ?? null) !== digest(config.assetBinding ?? null)) {
+            throw new AssetPlanInputChanged('The planned inputs changed on the canvas. Review the node before rendering.')
+          }
+          continue
+        }
+        nodes[existingIndex] = { ...prior, data: { ...priorData, title: planned.title, mediaSlots, config } }
+        refreshedNodeIds.push(id)
+        continue
       }
       nodes.push({
         id, type: 'image_generation', parentId: sectionId, extent: 'parent',
         position: { x: PADDING_X + (placed % COLUMNS) * (NODE_WIDTH + GAP_X), y: startY + Math.floor(placed / COLUMNS) * (NODE_HEIGHT + GAP_Y) },
         width: NODE_WIDTH, height: NODE_HEIGHT,
-        data: { nodeType: 'image_generation', title: planned.title, mediaSlots,
-          config: { task: { ...planned.taskDraft, prompt: planned.prompt },
-            planItemRef: { identityKey, planId: input.planId, ...(planned.assetBinding ? { storyAssetId: planned.assetBinding.storyAssetId } : {}) },
-            ...(planned.assetBinding ? { assetBinding: planned.assetBinding } : {}) } },
+        data: { nodeType: 'image_generation', title: planned.title, mediaSlots, config },
       })
       insertedNodeIds.push(id)
       placed += 1

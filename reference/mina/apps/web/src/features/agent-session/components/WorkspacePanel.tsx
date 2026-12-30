@@ -48,7 +48,7 @@ export function WorkspacePanel({ className }: { className?: string }) {
       </HoverTooltip>
     </div>
     <div role="tabpanel" className="min-h-0 flex-1 overflow-y-auto">
-      <Panel session={c.session} artifact={active} onPoint={c.point} onAsk={c.ask} onEstimate={c.estimate} onAct={c.act} />
+      <Panel session={c.session} artifact={active} onReviewEditing={c.setEditingGate} onConfirmBrief={item => c.update({ confirmBrief: [item] })} onPoint={c.point} onAsk={c.ask} onEstimate={c.estimate} onAct={c.act} />
     </div>
   </aside>
 }
