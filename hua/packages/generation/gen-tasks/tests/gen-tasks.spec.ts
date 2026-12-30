@@ -15,7 +15,7 @@ import { isUuidV7, uuidv7, newConnectionId, newEdgeId, newGenTaskId, newMediaObj
 import { CanvasError, type CanvasSnapshot } from '@hua/canvas'
 import { ConnectionIdSchema, ModelKeySchema, TaskOriginSchema } from '@hua/contracts'
 import { MEDIA_REVIEW_MIGRATIONS, MediaReviewService, type Inspection, type MediaRelay, type ReviewAdapter } from '@hua/media-review'
-import { MEDIA_MIGRATIONS, Config as MediaConfig } from '@hua/media-store'
+import { MEDIA_MIGRATIONS, MediaError, Config as MediaConfig } from '@hua/media-store'
 import { binding, connectionId, model, origin, reopen, validate } from './fixture.ts'
 import { resolveNodeMediaInputs } from '../../../canvas/flows/src/media.ts'
 import { Derivatives } from '../../../media/media-store/src/derive.ts'
@@ -733,21 +733,35 @@ describe('@hua/gen-tasks', () => {
       expect(holds()).toEqual([])
     })
 
+    it('keeps a review queued when the Host disposes registration before the task service', async () => {
+      const { tasks, input, inspect, holds, review, submit } = await reviewHost()
+      const { id } = tasks.create(input)
+      await vi.waitFor(() => { expect(inspect).toHaveBeenCalledOnce() })
+      review.dispose()
+      await new Promise(resolve => setImmediate(resolve))
+      expect(tasks.get(id)?.status).toBe('queued')
+      expect(holds()).toHaveLength(1)
+      expect(submit).not.toHaveBeenCalled()
+      tasks.dispose()
+    })
+
     it('restarts a queued preparation and waits for the plugin without uploading or paying twice', async () => {
-      const { tasks, input, inspect, gate, holds, upload, review, open, disable, adapter, submit } = await reviewHost()
+      const { tasks, input, inspect, gate, holds, upload, review, open, disable, adapter, submit, store } = await reviewHost()
       const { id } = tasks.create(input)
       await vi.waitFor(() => { expect(inspect).toHaveBeenCalledOnce() })
       disable()
       tasks.dispose()
+      const access = vi.spyOn(store, 'projectAccess').mockClear().mockImplementationOnce(() => { throw new MediaError('HUA_MEDIA_OWNER_SCOPE_MISSING') })
       const restarted = open()
       try {
         await new Promise(resolve => setImmediate(resolve))
         expect(restarted.get(id)?.status).toBe('queued')
         expect(holds()).toHaveLength(1)
         expect(submit).not.toHaveBeenCalled()
+        expect(access).toHaveBeenCalledOnce()
         review.register(adapter)
         gate.resolve({ state: 'ready', ref: 'asset://ok' })
-        await vi.waitFor(() => { expect(restarted.get(id)?.status).toBe('succeeded') })
+        await vi.waitFor(() => { expect(restarted.get(id)?.status).toBe('succeeded') }, { timeout: 5000 })
         expect(upload).toHaveBeenCalledOnce()
         expect(submit).toHaveBeenCalledOnce()
         expect(holds()).toEqual([])

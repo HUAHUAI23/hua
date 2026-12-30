@@ -1,3 +1,4 @@
+import { setTimeout as delay } from 'node:timers/promises'
 import { ReadableStream } from 'node:stream/web'
 import { createHash, randomUUID } from 'node:crypto'
 import Schema from '@deepseek-ai/schemastery'
@@ -1110,7 +1111,13 @@ export class GenTasksService implements GenTasks {
     const controller = new AbortController()
     const deadline = this.#deadline(task)
     this.#preparing.set(id, { controller, deadline })
+    let lifetime = this.dependencies.mediaReview?.lifetime
     try {
+      if (!lifetime || lifetime.aborted) {
+        await this.dependencies.waitForMediaReview?.(controller.signal)
+        if (controller.signal.aborted) return
+        lifetime = this.dependencies.mediaReview?.lifetime
+      }
       const review = await run(controller.signal)
       if (controller.signal.aborted || this.#cancelIfBlocked(task)) return
       if (this.#now() >= task.deadlineAt) {
@@ -1119,7 +1126,16 @@ export class GenTasksService implements GenTasks {
       }
       return review
     } catch (error) {
-      if (controller.signal.aborted || this.#cancelIfBlocked(task)) return
+      if (controller.signal.aborted) return
+      if (lifetime?.aborted) {
+        // Host 关闭时备案服务可先于任务服务卸载。保留排队任务和已上传的占用。
+        if (this.dependencies.waitForMediaReview) {
+          await this.dependencies.waitForMediaReview(controller.signal)
+          if (this.#preparing.get(id)?.controller === controller && this.#stillQueued(task)) this.#schedule(task)
+        }
+        return
+      }
+      if (this.#cancelIfBlocked(task)) return
       const detail = error instanceof ReviewError && error.imageIndex ? error.code + ':' + String(error.imageIndex) : undefined
       if (error instanceof ReviewError && error.failure === 'upload_timeout') {
         this.#transition(task, 'failed', { errorCode: error.code, ...(detail && { errorDetail: detail }) })
@@ -1136,13 +1152,23 @@ export class GenTasksService implements GenTasks {
     }
   }
 
-  async #prepareReview(task: GenTask, validated: ValidatedGeneration, signal: AbortSignal): Promise<PreparedReview> {
+  async #prepareReview(task: GenTask, validated: ValidatedGeneration, signal: AbortSignal, recovering: boolean): Promise<PreparedReview> {
     const { mediaReview, mediaStore, candidates } = this.dependencies
-    const canvas = this.dependencies.canvas?.()
-    if (task.source !== 'byok' || !mediaReview || !canvas
-      || validated.media.some(item => !canReadInput(canvas, mediaStore, task, validated.kind, item))
-      || task.draft.media?.some(item => item.kind === 'image' && !validated.media.some(input =>
-        input.kind === 'image' && input.mediaObjectId === item.mediaObjectId))) throw new ReviewError('rejected')
+    if (task.source !== 'byok' || !mediaReview || task.draft.media?.some(item => item.kind === 'image' && !validated.media.some(input =>
+      input.kind === 'image' && input.mediaObjectId === item.mediaObjectId))) throw new ReviewError('rejected')
+    // 重启时媒体归属解析器可能仍在注册。只等待缺失的解析器，明确拒绝访问时立即停止。
+    for (let step = 0; ; step++) {
+      const canvas = this.dependencies.canvas?.()
+      if (canvas) {
+        try {
+          if (validated.media.some(item => !canReadInput(canvas, mediaStore, task, validated.kind, item))) throw new ReviewError('rejected')
+          break
+        } catch (error) {
+          if (!recovering || !(error instanceof MediaError) || error.code !== 'HUA_MEDIA_OWNER_SCOPE_MISSING') throw error
+        }
+      } else if (!recovering) throw new ReviewError('rejected')
+      await delay(this.#delay(step), undefined, { signal })
+    }
     const request = { model: validated.model, kind: validated.kind, source: task.source }
     return mediaReview.prepare({
       taskId: task.id, model: validated.model, media: validated.media, signal,
@@ -1156,7 +1182,6 @@ export class GenTasksService implements GenTasks {
   }
 
   async #waitForRelay(task: GenTask, signal: AbortSignal) {
-    if (!this.dependencies.mediaReview) await this.dependencies.waitForMediaReview?.(signal)
     signal.throwIfAborted()
     const { mediaReview, candidates, listConnections } = this.dependencies
     await mediaReview?.waitForVideoRelay({
@@ -1199,7 +1224,7 @@ export class GenTasksService implements GenTasks {
     try {
       validated = this.dependencies.validate(task.draft)
       if (this.#needsReview(task.draft, validated)) {
-        review = await this.#prepare(task, signal => this.#prepareReview(task, validated, signal))
+        review = await this.#prepare(task, signal => this.#prepareReview(task, validated, signal, recovering))
         if (!review || !this.#stillQueued(task)) return
         if (review.signal.aborted) {
           this.#schedule(task)
@@ -2209,6 +2234,10 @@ export function apply(ctx: Context, config: Config): void {
   })
   ctx.effect(() => () => { localTasks.dispose() }, 'hua-local-tasks.lifecycle')
   ctx.provide('localTasks', localTasks)
+  const reviewWaiters = new Set<() => void>()
+  ctx.inject(['mediaReview'], () => {
+    for (const resume of reviewWaiters) resume()
+  })
   const service = new GenTasksService({
     database: ctx.huaDb, config,
     validate: (draft, phase) => ctx.generation.validate(draft, phase),
@@ -2217,16 +2246,18 @@ export function apply(ctx: Context, config: Config): void {
     quoteCloud: (task, signal) => ctx.generation.quote(task, 'cloud', signal),
     get mediaReview() { return ctx.get('mediaReview') },
     async waitForMediaReview(signal) {
+      const review = ctx.get('mediaReview')
+      if (review && !review.lifetime.aborted) return
       const ready = Promise.withResolvers<void>()
-      const fiber = ctx.inject(['mediaReview'], () => { ready.resolve() })
-      const stop = () => { ready.resolve() }
-      signal.addEventListener('abort', stop, { once: true })
+      const resume = () => { ready.resolve() }
+      reviewWaiters.add(resume)
+      signal.addEventListener('abort', resume, { once: true })
       try {
         signal.throwIfAborted()
         await ready.promise
       } finally {
-        signal.removeEventListener('abort', stop)
-        await fiber.dispose()
+        signal.removeEventListener('abort', resume)
+        reviewWaiters.delete(resume)
       }
     },
     candidates: request => ctx.connections.selector.candidates(request),

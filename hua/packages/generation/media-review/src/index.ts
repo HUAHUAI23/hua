@@ -54,6 +54,8 @@ export interface VideoRelay {
 
 /** gen-tasks 依赖的唯一备案端口。 */
 export interface TaskMediaReview {
+  /** 服务卸载时中止，未提交的任务应保留占用并等待服务恢复。 */
+  readonly lifetime: AbortSignal
   waitForVideoRelay(request: Pick<ReviewRequest, 'model' | 'candidates' | 'signal'>): Promise<void>
   videoRelay(connection: ConnectionRecord, model: string): VideoRelay | undefined
   prepare(request: ReviewRequest): Promise<PreparedReview>
@@ -67,6 +69,7 @@ export class MediaReviewService implements TaskMediaReview {
   readonly #scheduler: Scheduler
   readonly #timer: ReturnType<typeof setInterval>
   readonly #lifetime = new AbortController()
+  readonly lifetime: AbortSignal = this.#lifetime.signal
   readonly #waiting = new Set<() => void>()
 
   constructor(host: ReviewHost, config: Config = {}) {
@@ -331,5 +334,17 @@ export class ReviewController extends TypertRemoteService {
   @Remote('configure')
   async configure(input: { id: string; adapterId: string; values?: Record<string, string> }): Promise<ReviewSettings> {
     return this.ctx.mediaReview.configure(ConnectionIdSchema.parse(input.id), input.adapterId, input.values)
+  }
+}
+
+declare module '@deepseek-ai/dsh-typert-protocol' {
+  interface RemoteErrorDetailsMap {
+    HUA_MEDIA_REVIEW_AUTH_FAILED: {}
+    HUA_MEDIA_REVIEW_PERMISSION_DENIED: {}
+    HUA_MEDIA_REVIEW_SPACE_UNAVAILABLE: {}
+    HUA_MEDIA_REVIEW_REJECTED: {}
+    HUA_MEDIA_REVIEW_SOURCE_UNREACHABLE: {}
+    HUA_MEDIA_REVIEW_UPLOAD_TIMEOUT: {}
+    HUA_MEDIA_REVIEW_TRANSIENT: {}
   }
 }
