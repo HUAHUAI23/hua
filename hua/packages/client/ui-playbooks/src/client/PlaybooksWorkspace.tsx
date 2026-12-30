@@ -45,6 +45,7 @@ export interface PlaybooksWorkspaceProps {
   /** 本机记住的位置，省略时只在组件存续期间有效。 */
   readonly place?: PlaceStore
   readonly dock?: ConversationDock
+  readonly destinations?: import('./HandoffDialog.tsx').Destinations
   readonly SessionProvider?: SessionProviderComponent
   readonly renderSlot?: PropsRenderSlots<'hua.playbooks.conversation'>['renderSlot']
 }
@@ -56,6 +57,7 @@ function PlaybooksWorkspaceInner({
   documentCopy,
   place: givenPlace,
   dock,
+  destinations,
   SessionProvider,
   renderSlot,
 }: PlaybooksWorkspaceProps) {
@@ -317,6 +319,7 @@ function PlaybooksWorkspaceInner({
           {view === 'script' && openedScript ? (
             <ScriptDetailShell
               key={openedScript.id}
+              destinations={destinations}
               sessionId={activeSession?.sessionId}
               selectedCanvas={selectedCanvas ?? undefined}
               sessionNotice={t(sessionError ? 'conversationError' : 'conversationRestoring')}

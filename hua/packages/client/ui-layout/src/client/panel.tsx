@@ -105,7 +105,7 @@ type Props = SharedProps & PropsRenderSlots<'hua.canvas.inspector' | 'hua.canvas
 
 export interface CanvasFocus {
   readonly canvasId: CanvasId
-  readonly nodeId: NodeId
+  readonly nodeId?: NodeId
 }
 
 /** Target conversation message or tool call requested from a canvas node badge. */

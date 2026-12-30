@@ -981,9 +981,16 @@ export function WorkspaceBrowser({
   const shortcutState = useWorkspaceShortcuts(state => state)
   // Ordering remains live while the rail or search replaces the list body.
   const allSessions = useSessions(state => state)
-  const list = useMemo(() => sessionVisible
-    ? { ...allSessions, ids: allSessions.ids.filter(sessionVisible) }
-    : allSessions, [allSessions, sessionVisible])
+  const list = useMemo(() => {
+    if (!sessionVisible) return allSessions
+    // Grouped rows and content hits also resolve membership directly by ID.
+    const summaries = Object.values(allSessions.byId)
+    const visible = summaries.filter(item => sessionVisible(item.id))
+    if (visible.length === summaries.length) return allSessions
+    const byId: typeof allSessions.byId = {}
+    for (const item of visible) byId[item.id] = item
+    return { ...allSessions, byId, ids: allSessions.ids.filter(id => byId[id] !== undefined) }
+  }, [allSessions, sessionVisible])
   const storedWorkspaces = useWorkspaces(state => state.items)
   // The resolved name, not `t`, is the memo dependency: the bound seat keeps
   // its identity across a language switch.

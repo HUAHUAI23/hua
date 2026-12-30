@@ -1659,3 +1659,10 @@
 @media (max-width: 680px) {
   .materialLayout { grid-template-columns: minmax(0, 1fr); }
 }
+
+.destinationName {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}

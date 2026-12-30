@@ -175,17 +175,23 @@ function rerender(b: ReturnType<typeof mount>, overrides: Partial<WorkspaceBrows
 }
 
 describe('WorkspaceBrowser', () => {
-  it.each(['workspace', 'flat'] as const)('omits separately managed sessions from %s navigation', (mode) => {
+  it.each(['workspace', 'flat', 'workspace-tree'] as const)('omits separately managed sessions from %s navigation and search', async (mode) => {
     const preferences = createWorkspaceViewStore().create()
     preferences.actions.setGroupBy(mode)
-    preferences.actions.setGroupExpanded(UNGROUPED_KEY, true)
+    preferences.actions.setGroupExpanded('alpha', true)
     mount({
       useSessions: hook(sessionState([summary('separate', 11), summary('ordinary', 10)])),
-      useWorkspaces: hook(workspaceState([])),
+      useWorkspaces: hook(workspaceState([workspace('alpha', ['separate', 'ordinary'])])),
       sessionVisible: id => id !== 'separate',
+      searchSessions: async () => ({ items: [{ sessionId: sid('separate'), snippet: 'ordinary' }], hasMore: false }),
     })
     expect(screen.getByText('ordinary')).toBeTruthy()
     expect(screen.queryByText('separate')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: '搜索会话' }))
+    fireEvent.change(screen.getByPlaceholderText('搜索会话名称'), { target: { value: 'ordinary' } })
+    const results = await screen.findByRole('tree', { name: '搜索结果' })
+    expect(within(results).getAllByRole('treeitem')).toHaveLength(1)
+    expect(within(results).getByText('ordinary')).toBeTruthy()
   })
 
 

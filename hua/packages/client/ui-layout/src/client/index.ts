@@ -62,9 +62,9 @@ export interface CanvasAssetLinks {
 declare module '@deepseek-ai/cordis' {
   interface Events {
     /**
-     * Open the canvas panel at an existing node.
+     * Open the canvas panel, optionally at an existing node.
      * @mode emit
-     * @param target - Host-checked canvas and node. mainConversation opens the canvas with its own conversation.
+     * @param target - Host-checked canvas and optional node. mainConversation opens the canvas with its own conversation.
      */
     'hua/canvas/navigate'(target: CanvasFocus & { mainConversation?: boolean }): void
     /**

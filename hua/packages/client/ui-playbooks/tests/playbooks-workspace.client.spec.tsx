@@ -812,6 +812,7 @@ describe('ui-playbooks Cordis client plugin registration', () => {
     })
 
     const selectedPanels: (MainPanelId | null)[] = []
+    ctx.provide('uiWorkspace', { openSession: vi.fn() } as never)
     ctx.provide('layout', {
       selectPanel(id: MainPanelId | null) { selectedPanels.push(id) },
     } as never)

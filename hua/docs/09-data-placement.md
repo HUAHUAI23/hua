@@ -71,6 +71,7 @@ Hua 是以 harness 为核心的单用户桌面程序，**不做多人协作，�
 | **图结构与节点内容** | 节点（类型、位置、尺寸、分组）、连线、节点参数（模型、比例、时长）、提示词与文本 | hua.db：`canvas_updates` + `canvas_snapshots` | **Yjs 二进制**（Y.Doc） |
 | **节点的产出与版本** | 每个节点的版本列表（引用 `media_object_id`）、用户选定的版本 | 同上（在 Y.Doc 中） | Yjs，只存媒体引用，不存文件 |
 | **画布元数据** | 标题、所属项目、封面、关联的 Agent 会话、更新时间 | hua.db：`canvases` | 关系表 |
+| **作品交接** | 制作画布对应的作品、定稿文档和版本 | hua.db：`canvas_split_drafts` | 随 `canvas_splits` 拆分批次提交和撤销 |
 | **运行态** | 节点运行中、排队、失败原因、关联的生成任务 | hua.db：`flow_runs`、`flow_node_states`、`gen_tasks` | 关系表；**不放进 Y.Doc** |
 | **媒体** | 生成的图片、视频，用户上传的素材和裁切结果 | 媒体文件 + hua.db：`media_objects`、`media_refs` | 文件 + 关系表 |
 | **图片编辑记录** | 输出媒体、操作与参数、按顺序排列的来源媒体 | hua.db：`media_image_edits`、`media_image_edit_sources` | 本机关系表 |
@@ -108,7 +109,7 @@ M1 的 `canvases.session_id` 是可空的单个主会话引用，首次发送消
 
 | 实体 | 存放 | 云空间 |
 |---|---|---|
-| 工作区与创作内容的对应 | hua.db `canvas_workspaces` 按规范目录分配稳定的 `project_id`，画布、文档、作品和故事资产共用。`keep_here` 记录用户同意在此做多部片子 | 目录映射仅留本机，创作数据按各自条目备份 |
+| 工作区与创作内容的对应 | hua.db `canvas_workspaces` 按规范目录分配稳定的 `project_id`，画布、制作文档和故事资产共用。文字作品独立于工作区。`keep_here` 记录用户同意在此做多部片子 | 目录映射仅留本机，创作数据按各自条目备份 |
 | 画布元数据 | hua.db `canvases` | ✅ |
 | 画布内容 | hua.db `canvas_updates`、`canvas_snapshots`（Yjs） | ✅ 上传 Yjs 增量更新 |
 | 原文拆分与撤销记录 | hua.db `canvas_splits` 按工作区保存来源摘要、发起会话和撤销记录。超过 64 KB 的记录保存在数据库旁的 `hua.db.canvas-splits/`，表内存文件 ID 和 SHA-256 | 仅留本机，画布内容按上条备份 |
