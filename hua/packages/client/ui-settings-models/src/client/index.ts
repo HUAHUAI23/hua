@@ -11,6 +11,7 @@ import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import extensionsRemote from '@hua/preset-general/remote'
 import { ExtensionSettings, type ExtensionActions } from './ExtensionSettings.tsx'
 import connectionsRemote from '@hua/connections/remote'
+import reviewRemote from '@hua/media-review/remote'
 import generationRemote from '@hua/generation/remote'
 import promptPacksRemote from '@hua/prompt-packs/remote'
 import usageRemote from '@hua/usage/remote'
@@ -180,7 +181,7 @@ export async function apply(ctx: Context): Promise<() => Promise<void>> {
   const mounted: Array<() => Promise<void>> = []
   const dispose = async () => { await Promise.all(mounted.map(unmount => unmount())) }
   try {
-    for (const contribution of [connectionsRemote, generationRemote, usageRemote, promptPacksRemote, extensionsRemote]) {
+    for (const contribution of [connectionsRemote, reviewRemote, generationRemote, usageRemote, promptPacksRemote, extensionsRemote]) {
       mounted.push(await ctx.remote.$mount(contribution))
     }
     ctx.effect(() => ctx.locale.register(NS, { en, zh }), 'hua-ui-settings-models: locales')
@@ -236,6 +237,15 @@ function registerModelsSection(ctx: Context, tests: ConnectionTests): void {
   const changed = () => { ctx.emit('hua/models/connections-changed') }
   const actions: ModelsSettingsActions = {
     // The gateway counts positional arguments before omitting undefined fields on the wire.
+    review: {
+      language: () => ctx.locale.getLocale().active.startsWith('zh') ? 'zh' : 'en',
+      settings: id => ctx.remote.mediaReview.settings(id).then(unwrap),
+      configure: async input => {
+        try {
+          return unwrap(await ctx.remote.mediaReview.configure(input))
+        } finally { changed() }
+      },
+    },
     listModels: () => ctx.remote.generation.models(undefined).then(unwrap),
     listConnections: () => ctx.remote.connections.list(undefined).then(unwrap),
     probeChat: input => ctx.remote.connections.probeChat(input).then(unwrap),

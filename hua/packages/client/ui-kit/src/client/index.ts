@@ -19,7 +19,7 @@ export { ProjectCard, ProjectGrid, ProjectMenu, ProjectTime } from './ProjectCar
 export { LibraryCard, PromptModuleList, PromptPreview, type LibraryCardProps, type EditableModule, type ModuleListProps } from './PromptLibrary.tsx'
 export { VideoPoster } from './VideoPoster.tsx'
 export { useVideoPoster } from './video-poster.ts'
-export { generationEn, generationZh, generationPause, kitEn, kitZh, type KitLocaleKey, type KitTranslate } from './copy.ts'
+export { generationEn, generationZh, generationPause, reviewFailureText, kitEn, kitZh, type KitLocaleKey, type KitTranslate } from './copy.ts'
 
 /**
  * @param event - 编辑器收到的原生按键。

@@ -273,6 +273,39 @@ describe('ModelsSettingsSection', () => {
     }
   })
 
+  it('renders an added review adapter from its bilingual fields and rechecks without sending secrets', async () => {
+    const video = { ...sampleConnections[1]!, kind: 'video' as const, format: 'volcengine-ark', vendor: 'volcengine' }
+    const adapter: import('@hua/media-review/types').ReviewSettings['adapters'][number] = {
+      id: 'studio', name: 'Studio', source: 'file', credential: 'own', reviews: ['image'], supports: ['video/test/demo'],
+      helpUrl: 'https://example.invalid/guide', limits: {}, instructions: { zh: '先开通审核', en: 'Enable screening first' },
+      settings: [
+        { type: 'text', key: 'workspace', label: { en: 'Studio ID', zh: '工作室' }, default: 'test' },
+        { type: 'secret', key: 'token', label: { en: 'Studio key', zh: '令牌' } },
+        { type: 'select', key: 'tier', label: { en: 'Tier', zh: '等级' }, default: 'free',
+          options: [{ value: 'free', label: { en: 'Free', zh: '免费' } }] },
+      ],
+    }
+    const configure = vi.fn().mockRejectedValueOnce({ code: 'HUA_MEDIA_REVIEW_PERMISSION_DENIED' })
+      .mockResolvedValue({ adapters: [adapter], adapterId: 'studio', available: true, canRecheck: true, values: { workspace: 'test', tier: 'free' } })
+    renderSection('generation', createActions({ listConnections: async () => [video], review: {
+      language: () => 'en', settings: async () => ({ adapters: [adapter] }), configure,
+    } }))
+    fireEvent.click(await screen.findByText(/Media registration ·/))
+    expect(screen.getByText('Enable screening first')).toBeTruthy()
+    expect(screen.getByDisplayValue('test')).toBeTruthy()
+    const token = screen.getByLabelText('Studio key') as HTMLInputElement
+    expect(token.type).toBe('password')
+    fireEvent.change(token, { target: { value: 'sample' } })
+    fireEvent.click(screen.getByText(en.reviewSave))
+    expect(await screen.findByText(en.reviewPermission)).toBeTruthy()
+    fireEvent.click(screen.getByText(en.reviewSave))
+    expect(await screen.findByText(en.reviewAgain)).toBeTruthy()
+    expect(token.value).toBe('')
+    expect(configure).toHaveBeenCalledWith({ id: video.id, adapterId: 'studio', values: { workspace: 'test', tier: 'free', token: 'sample' } })
+    fireEvent.click(screen.getByText(en.reviewAgain))
+    await waitFor(() => { expect(configure).toHaveBeenLastCalledWith({ id: video.id, adapterId: 'studio' }) })
+  })
+
   it('opens on the saved connections, with provider, use, key tail, share, and an untested status', async () => {
     const connections = sampleConnections.map((item, index) => (index === 1
       ? { ...item, vendor: 'openai', channel: 'official' as const }
@@ -1224,6 +1257,7 @@ describe('plugin apply', () => {
       get: () => ({ summary: 'Pro · 123', blocked: undefined, revision: 1 }), subscribe: () => vi.fn(),
     })
     ctx.provide('remote.connections', {} as never)
+    ctx.provide('remote.mediaReview', {} as never)
     ctx.provide('remote.generation', {} as never)
     ctx.provide('remote', {
       $mount: async () => vi.fn(),
@@ -1377,6 +1411,7 @@ describe('plugin apply', () => {
     ctx.provide('remote.huaExtensions', {} as never)
     ctx.provide('remote.mcpManager', {} as never)
     ctx.provide('remote.connections', {} as never)
+    ctx.provide('remote.mediaReview', {} as never)
     ctx.provide('remote.generation', {} as never)
     ctx.provide('remote.huaUsage', {} as never)
     ctx.provide('remote.promptPacks', {} as never)
@@ -1391,7 +1426,7 @@ describe('plugin apply', () => {
     } as never)
 
     const dispose = await apply(ctx)
-    expect(mount).toHaveBeenCalledTimes(5)
+    expect(mount).toHaveBeenCalledTimes(6)
     expect(registerLocale).toHaveBeenCalledWith('settings.huaModels', { en, zh })
     expect(registerSlot).toHaveBeenCalledWith(
       expect.objectContaining({

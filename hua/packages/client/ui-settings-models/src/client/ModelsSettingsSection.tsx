@@ -43,6 +43,7 @@ import styles from './settings-models.module.css'
 
 /** Host remote operations consumed by {@link ModelsSettingsSection}. */
 export interface ModelsSettingsActions extends ModelPriceActions {
+  readonly review?: import('./MediaReview.tsx').ReviewActions
   readonly listModels: () => Promise<readonly ModelInfo[]>
   readonly listConnections: () => Promise<readonly ConnectionSettingsView[]>
   readonly probeChat: (input: ChatProbeInput) => Promise<ChatProbeResult>
@@ -311,6 +312,7 @@ export function ModelsSettingsSection({ page, actions, priceFocus, modelFocus, t
                 <ConnectionList
                   busyId={busyConnectionId}
                   connections={saved}
+                  review={actions.review}
                   onDelete={setDeleteTarget}
                   onManage={manage}
                   onTest={runTest}

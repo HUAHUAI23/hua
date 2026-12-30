@@ -176,6 +176,25 @@ describe('NodeRunOverlay states and interactions', () => {
     }
   })
 
+  it('shows registration counts and identifies a rejected image without displaying internal codes', () => {
+    const view = render(<NodeRunOverlay nodeId={nodeId} nodeType="video_generation" t={t}
+      runtime={{ status: 'queued', modelDisplay: { revision: 1, unavailable: false, review: { ready: 2, total: 3 } } }} />)
+    expect(screen.getByTestId('node-run-bar').textContent).toContain('reviewProgress 2/3')
+    expect(screen.getByRole('progressbar').getAttribute('aria-valuenow')).toBe('67')
+    view.rerender(<NodeRunOverlay nodeId={nodeId} nodeType="video_generation" t={t}
+      runtime={{ status: 'failed', errorCode: 'HUA_TASK_MEDIA_REVIEW_FAILED', error: 'HUA_MEDIA_REVIEW_REJECTED:2' }} />)
+    expect(screen.getByRole('alert').textContent).toContain('reviewImage 2 · reviewDenied')
+  })
+
+  it('retries only the rejected video run with registration enabled', async () => {
+    const run = vi.fn().mockResolvedValue({ id: 'new' })
+    render(<NodeRunOverlay nodeId={nodeId} nodeType="video_generation" t={t} canReview
+      runtime={{ runId: 'old', status: 'failed', errorCode: 'HUA_GEN_REAL_PERSON_REJECTED' }}
+      flows={{ run, cancel: vi.fn() }} />)
+    fireEvent.click(screen.getByRole('button', { name: 'reviewRetry' }))
+    await waitFor(() => { expect(run).toHaveBeenCalledExactlyOnceWith({ nodeId, reviewRetry: 'old' }) })
+  })
+
   it.each([
     ['HUA_GEN_CONTENT_REJECTED', 'contentRejected', 'editRejectedPrompt'],
     ['HUA_GEN_REAL_PERSON_REJECTED', 'personRejected', 'editRejectedPerson'],

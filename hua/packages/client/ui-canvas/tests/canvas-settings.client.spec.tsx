@@ -18,6 +18,22 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
+it('explains why registration is disabled and lets a user disable a saved mode after losing access', () => {
+  const setRealPersonMode = vi.fn()
+  const preferences = { defaults: {}, error: false, saving: false, update: vi.fn(), setRealPersonMode }
+  const props = { preferences, t: (key: string) => key, onClose: vi.fn() }
+  const view = render(<CanvasSettings {...props} models={[video]} />)
+  const toggle = screen.getByRole('switch')
+  expect(toggle.hasAttribute('disabled')).toBe(true)
+  expect(screen.getByText('reviewMissing')).toBeTruthy()
+  view.rerender(<CanvasSettings {...props} models={[{ ...video, canReview: true }]} />)
+  fireEvent.click(toggle)
+  expect(setRealPersonMode).toHaveBeenLastCalledWith(true)
+  view.rerender(<CanvasSettings {...props} models={[video]} preferences={{ ...preferences, realPersonMode: true }} />)
+  fireEvent.click(toggle)
+  expect(setRealPersonMode).toHaveBeenLastCalledWith(false)
+})
+
 it('keeps settings open and dismissible when the prompt slot has no registration', () => {
   const onClose = vi.fn()
   const preferences = { defaults: {}, error: false, saving: false, update: vi.fn() }

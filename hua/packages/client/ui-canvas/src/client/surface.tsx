@@ -150,7 +150,7 @@ export interface CanvasGenerationBridge {
   changeVideoInput?(canvasId: CanvasId, nodeId: NodeId, change: VideoInputChange): Promise<number>
   disconnectEdge?(canvasId: CanvasId, edgeId: EdgeId): Promise<number>
   estimateNode?(canvasId: CanvasId, nodeId: NodeId, signal: AbortSignal): Promise<{ amount: number; currency: string }>
-  runNode(canvasId: CanvasId, nodeId: NodeId): Promise<CanvasFlowRunHandle>
+  runNode(canvasId: CanvasId, nodeId: NodeId, reviewRetry?: string): Promise<CanvasFlowRunHandle>
   runDownstream?(canvasId: CanvasId, nodeId: NodeId, until?: NodeId): Promise<CanvasFlowRunHandle>
   runGroup?(canvasId: CanvasId, groupId: NodeId, memberIds?: readonly NodeId[]): Promise<CanvasFlowRunHandle>
   retryNodeDownload?(canvasId: CanvasId, nodeId: NodeId, runId?: string): Promise<CanvasFlowRunHandle>
@@ -652,7 +652,7 @@ export function Surface({
     const stopBilling = billing?.subscribe(() => {
       const next = billing.get()
       if (next.sources.image !== previous?.sources.image || next.sources.video !== previous?.sources.video
-        || next.vendorRevision !== previous?.vendorRevision) loadModels()
+        || next.vendorRevision !== previous?.vendorRevision || next.reviewRevision !== previous?.reviewRevision) loadModels()
       previous = next
     })
     const onFocus = () => { loadModels() }
@@ -987,7 +987,7 @@ export function Surface({
       ...(generation.estimateNode && {
         estimate: generation.estimateNode.bind(generation, canvasId),
       }),
-      run: async ({ nodeId }) => {
+      run: async ({ nodeId, reviewRetry }) => {
         const assertRunStateReady = (): void => {
           if (runStateSyncRef.current === 'syncing') {
             throw new Error('HUA_FLOW_STATE_SYNC_PENDING')
@@ -1035,7 +1035,7 @@ export function Surface({
         const postValidationHandle = checkSubmitGate()
         if (postValidationHandle) return postValidationHandle
         pendingEdits.assertResolved(nodeId)
-        return generation.runNode(canvasId, nodeId)
+        return reviewRetry ? generation.runNode(canvasId, nodeId, reviewRetry) : generation.runNode(canvasId, nodeId)
       },
       ...(generation.runDownstream ? {
         runDownstream: async ({ nodeId, until }) => {
@@ -1844,6 +1844,8 @@ export function Surface({
   const blocked = offline || saving || !projectedGraph
   const preferences: React.ComponentProps<typeof CanvasSettings>['preferences'] = {
     defaults: graph?.generationDefaults ?? {},
+    realPersonMode: graph?.realPersonMode === true,
+    setRealPersonMode: enabled => { void edit({ op: 'set_real_person_mode', enabled }) },
     saving: saving || !graph,
     error: failed,
     update: (kind, choice) => { void edit({ op: 'set_generation_default', kind, choice: choice ?? null }) },

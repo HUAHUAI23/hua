@@ -15,6 +15,8 @@ type Kind = GenerationModelOption['kind']
 
 interface Preferences {
   defaults: CanvasGenerationDefaults
+  realPersonMode?: boolean
+  setRealPersonMode?: (enabled: boolean) => void
   error: boolean
   saving: boolean
   update: (kind: Kind, choice?: Choice) => void
@@ -75,6 +77,7 @@ export function CanvasSettings({ preferences, models, t, onClose, openModels, re
     const fallback = renderSettings(null)
     return renderSlot?.('hua.canvas.prompts', { renderLibrary: renderSettings }, { fallback }) ?? fallback
   }
+  const canReview = models.some(model => model.kind === 'video' && model.canReview)
   const kinds = ['image', 'video'] as const
   const missing = kinds.filter(kind => !models.some(item => item.kind === kind && item.hasConnection !== false))
   return renderSettings(
@@ -86,6 +89,13 @@ export function CanvasSettings({ preferences, models, t, onClose, openModels, re
       </Notice>}
       {kinds.map(kind => <GenerationSection key={kind}
         kind={kind} preferences={preferences} models={models} t={t} />)}
+      {preferences.setRealPersonMode && <section className={css.group}>
+        <label><input type="checkbox" role="switch" checked={!!preferences.realPersonMode}
+          disabled={preferences.saving || (!canReview && !preferences.realPersonMode)}
+          onChange={event => { preferences.setRealPersonMode?.(event.target.checked) }} /> {t('realPersonMode')}</label>
+        <p>{t(canReview ? 'reviewHint' : 'reviewMissing')}</p>
+        {!canReview && openModels && <Button onClick={configure}>{t('reviewConfigure')}</Button>}
+      </section>}
     </section>
   )
 }

@@ -609,6 +609,7 @@ export const RegisteredNodeView = memo(function RegisteredNodeView({ id, selecte
   }
   const runOverlay = (displayRunStatus || isStale) ? (
     <NodeRunOverlay
+      canReview={node.data.nodeType === 'video_generation' && ctx.models?.some(item => item.key === ('model' in node.data && node.data.model) && item.canReview)}
       nodeId={node.id}
       nodeType={node.data.nodeType}
       runtime={runtime}

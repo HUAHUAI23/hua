@@ -1,6 +1,6 @@
 /** Per-node run-state corner badge, status/progress bar, error retry, and unknown confirmation dialog. */
 
-import { Button, CloseButton, generationPause } from '@hua/ui-kit/client'
+import { Button, CloseButton, generationPause, reviewFailureText } from '@hua/ui-kit/client'
 import { memo, useCallback, useEffect, useMemo, useState } from 'react'
 import { IconShieldOutlineRegular, IconWarningOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { createPortal } from 'react-dom'
@@ -18,6 +18,7 @@ export type DisplayNodeRunStatus = CanvasNodeRunStatus | 'cancelling'
 
 /** Props for {@link NodeRunOverlay}. */
 export interface NodeRunOverlayProps extends RunPricing {
+  readonly canReview?: boolean | undefined
   readonly nodes?: readonly CanvasNode[] | undefined
   readonly edges?: readonly CanvasEdge[] | undefined
   readonly nodeId: NodeId
@@ -113,7 +114,7 @@ export const NodeRunOverlay = memo(function NodeRunOverlay({
   runStateSync = 'ready',
   hasDownstream = false,
   continuedTitle,
-  nodes, edges, ...pricing
+  canReview, nodes, edges, ...pricing
 }: NodeRunOverlayProps) {
   const uploadUpdated = runtime?.staleReason === 'upload'
   const staleText = uploadUpdated ? t('uploadUpdated')
@@ -152,12 +153,14 @@ export const NodeRunOverlay = memo(function NodeRunOverlay({
 
   const media = isVideo || nodeType === 'image_generation'
   const refused = media && displayStatus === 'failed' ? rejection(runtime?.errorCode) : undefined
+  const offerReview = isVideo && refused === 'personRejected' && !!runtime?.runId && !runtime.cloudDisplay
+  const review = displayStatus === 'queued' && runtime?.modelDisplay?.review
   const showDownstreamButton = isStale && hasDownstream && typeof flows?.runDownstream === 'function'
   const cloud = runtime?.cloudDisplay
   const phase = cloud?.phase
   const blocked = Boolean(cloud?.pause) || phase === 'expired'
   const needsQuote = flows && !blocked && !isDownloadFailure && !isSaveFailure && (isStale || displayStatus === 'unknown'
-    || displayStatus === 'skipped' || (displayStatus === 'failed' && !refused))
+    || displayStatus === 'skipped' || (displayStatus === 'failed' && (!refused || offerReview)))
   const single = useMemo(() => needsQuote && nodes ? nodes.filter(node => node.id === nodeId) : [], [needsQuote, nodes, nodeId])
   const downstream = useMemo(() => showDownstreamButton && nodes && edges
     ? downstreamNodes(nodeId, nodes, edges) : [], [showDownstreamButton, nodeId, nodes, edges])
@@ -170,12 +173,12 @@ export const NodeRunOverlay = memo(function NodeRunOverlay({
   const modelPaused = generationPause(runtime)
   const paused = Boolean(cloud?.pause) || modelPaused
   const guidance = modelPaused ? t(modelPaused) : hint && t(`cloudHint_${hint}`)
-  const label = cloud
+  const label = review ? `${t('reviewProgress')} ${review.ready}/${review.total}` : cloud
     ? `${t('sourceCloud')} · ${modelPaused ? t('statusPaused') : t(`cloud_${cloud.phase}`)}`
     : displayStatus && `${runtime.byok ? t('sourceOwn') + ' · ' : ''}${modelPaused && active ? t('statusPaused') : badgeLabel(displayStatus, t)}`
   const canRetry = !blocked && Boolean(flows) && !runtime.uploadingMedia && runStateSync === 'ready' && !retrying
   const progressValue = active
-    ? (runtime.progress !== undefined ? clampProgress(runtime.progress) : DEFAULT_STAGE_PROGRESS[displayStatus])
+    ? review ? clampProgress(100 * review.ready / review.total) : (runtime.progress !== undefined ? clampProgress(runtime.progress) : DEFAULT_STAGE_PROGRESS[displayStatus])
     : undefined
 
   const triggerRetry = async (confirmUnknownFirst: boolean, mode: 'single' | 'downstream' = 'single'): Promise<void> => {
@@ -229,7 +232,7 @@ export const NodeRunOverlay = memo(function NodeRunOverlay({
       if (mode === 'downstream' && flows.runDownstream) {
         await flows.runDownstream({ nodeId })
       } else {
-        await flows.run({ nodeId })
+        await flows.run({ nodeId, ...(offerReview && runtime.runId && { reviewRetry: runtime.runId }) })
       }
     } catch (error) {
       setRetryError(localizeGenerationError(error, t, isVideo))
@@ -241,6 +244,10 @@ export const NodeRunOverlay = memo(function NodeRunOverlay({
   const handleRetryClick = (event: React.MouseEvent<HTMLButtonElement>): void => {
     event.stopPropagation()
     if (!canRetry) return
+    if (offerReview && !canReview && pricing.billing) {
+      pricing.billing.openModels()
+      return
+    }
     if (displayStatus === 'unknown' && !runtime.unknownConfirmed) {
       setConfirmMode('single')
       setConfirmOpen(true)
@@ -267,7 +274,8 @@ export const NodeRunOverlay = memo(function NodeRunOverlay({
     void triggerRetry(true, confirmMode)
   }
 
-  const errorSummary = refused ? t(refused === 'personRejected' ? 'editRejectedPerson' : 'editRejectedPrompt') : retryError
+  const errorSummary = offerReview ? t(canReview ? 'reviewHint' : 'reviewMissing') : refused ? t(refused === 'personRejected' ? 'editRejectedPerson' : 'editRejectedPrompt') : retryError
+    ?? reviewFailureText(runtime.errorCode, runtime.error, t)
     ?? (runtime.errorCode
       ? localizeGenerationError(runtime.errorCode, t, isVideo)
       : runtime.error || t(isVideo ? 'videoFailed' : 'taskError'))
@@ -397,7 +405,7 @@ export const NodeRunOverlay = memo(function NodeRunOverlay({
                     <div
                       className={css.runProgressFill}
                       data-run-status={displayStatus}
-                      data-indeterminate={runtime.progress === undefined ? 'true' : 'false'}
+                      data-indeterminate={!review && runtime.progress === undefined ? 'true' : 'false'}
                       style={{ width: `${progressValue}%` }}
                     />
                   </div>
@@ -410,7 +418,7 @@ export const NodeRunOverlay = memo(function NodeRunOverlay({
                   <span className={css.runBarText} data-testid="node-run-error-summary" title={retryError ?? guidance ?? errorSummary}>
                     {retryError ?? guidance ?? errorSummary}
                   </span>
-                  {flows && !blocked && !refused && (
+                  {flows && !blocked && (!refused || offerReview) && (
                     <button
                       type="button"
                       className={css.runBarAction}
@@ -419,7 +427,7 @@ export const NodeRunOverlay = memo(function NodeRunOverlay({
                       disabled={!canRetry || !price.ready()}
                       onClick={handleRetryClick}
                     >
-                      {t(isDownloadFailure ? 'retrieveAgain' : 'retryRun')}
+                      {t(offerReview ? 'reviewRetry' : isDownloadFailure ? 'retrieveAgain' : 'retryRun')}
                     </button>
                   )}
                 </div>
