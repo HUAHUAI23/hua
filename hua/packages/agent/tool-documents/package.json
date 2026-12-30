@@ -37,6 +37,7 @@
     "@hua/canvas": "workspace:~",
     "@hua/documents": "workspace:~",
     "@hua/ids": "workspace:~",
+    "@hua/knowledge": "workspace:~",
     "@hua/story-assets": "workspace:~"
   }
 }

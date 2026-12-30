@@ -1,87 +1,66 @@
-/** 真实桌面工作区、文件工具和 @ 文件引用共用同一份资料。 */
+/** 真实桌面会话中的引用、知识库工具与外部编辑。 */
 import { expandSidebar } from './helpers/sidebar.ts'
-import { existsSync } from 'node:fs'
+import { existsSync, readdirSync } from 'node:fs'
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { DatabaseSync } from 'node:sqlite'
 import { expect, test, type Page } from 'playwright/test'
 import { withApp } from './fixtures.ts'
-import { createScriptedLlmServer } from './fixtures/three-shot-llm.ts'
+import { collectInvocations, createScriptedLlmServer } from './fixtures/three-shot-llm.ts'
 
-test('知识库按需创建，助手用文件工具维护并通过 @ 引用外部修改的资料', async () => {
-  const path = '知识库/港口/灯塔.md'
-  const create = '把灯塔的设定存入知识库'
+test('助手引用用户指名的独立库，查阅并修改外部编辑的资料', async () => {
+  const name = '港口'
+  const path = '知识库/灯塔.md'
+  const create = '新建并引用知识库「港口」，把灯塔的设定存入其中'
   const update = '请核对并修改这份资料'
   const external = '外部编辑器写入的雾笛'
+  let libraryId = ''
   let beforeRead = ''
   let result = ''
   const failures: string[] = []
   await withApp(async ({ openCanvas, page, chat, home }) => {
     await openCanvas()
     const cwd = join(home, 'Documents', 'deepseek-harness', 'default-workspace')
-    expect(existsSync(join(cwd, '知识库'))).toBe(false)
     await chat(create)
     await expect(page.getByText('资料已创建', { exact: true })).toBeVisible()
     expect(failures).toEqual([])
-    expect(await readFile(join(cwd, path), 'utf8')).toBe('港口灯塔')
-    await writeFile(join(cwd, path), external)
-
-    const input = page.locator('main[data-mode] aside [data-composer-input][contenteditable=true]')
-    await input.fill(update + ' @灯塔')
-    await page.getByRole('option', { name: /灯塔\.md/ }).click()
-    await expect(input.locator('[data-composer-chip]')).toContainText('灯塔.md')
-    await page.getByRole('button', { name: /^(Send message|发送消息)$/ }).click()
+    expect(libraryId).not.toBe('')
+    expect(existsSync(join(cwd, '知识库'))).toBe(false)
+    const file = join(home, 'knowledge', libraryId, path)
+    expect(await readFile(file, 'utf8')).toBe('港口灯塔')
+    await writeFile(file, external)
+    await chat(update)
     await expect(page.getByText('资料已更新', { exact: true })).toBeVisible()
     expect(failures).toEqual([])
-    expect(beforeRead).toContain('工作区知识库清单')
+    expect(beforeRead).toContain('本次对话知识库清单')
     expect(beforeRead).toContain(path)
     expect(beforeRead).not.toContain(external)
     expect(result).toContain(external)
-    expect(await readFile(join(cwd, path), 'utf8')).toBe('外部编辑器写入的灯光')
+    expect(await readFile(file, 'utf8')).toBe('外部编辑器写入的灯光')
   }, {
     llm: options => createScriptedLlmServer({ apiKey: options.apiKey }, blocks => {
       const turn = blocks.findLastIndex(block => block.text?.includes(create) || block.text?.includes(update))
       if (turn < 0) return '好的'
-      const results = blocks.slice(turn).filter(block => block.type === 'tool_result')
-      failures.push(...results.filter(block => block.is_error).map(block => JSON.stringify(block.content)))
+      const results = collectInvocations(blocks.slice(turn))
+      failures.push(...results.filter(call => call.failed).map(call => call.text))
       if (blocks[turn]?.text?.includes(create)) {
-        return results.length ? '资料已创建' : { name: 'write', input: { file_path: path, content: '港口灯塔' } }
+        if (!results.length) return { name: 'knowledge_create', input: { name } }
+        libraryId = /"libraryId":"([a-f0-9-]+)"/u.exec(results[0]?.text ?? '')?.[1] ?? ''
+        if (results.length === 1) return { name: 'knowledge_reference', input: { name, enabled: true } }
+        if (results.length === 2) return { name: 'knowledge_add', input: { libraryId, name: '灯塔', text: '港口灯塔' } }
+        return '资料已创建'
       }
       if (!results.length) {
         beforeRead = blocks.map(block => block.text).join('\n')
-        return { name: 'grep', input: { pattern: '雾笛', path: '知识库' } }
+        return { name: 'knowledge_search', input: { query: '雾笛' } }
       }
-      if (results.length === 1) return { name: 'read', input: { file_path: path } }
+      if (results.length === 1) return { name: 'knowledge_read', input: { libraryId, path } }
       if (results.length === 2) {
-        result = JSON.stringify(results[1]?.content)
-        return { name: 'edit', input: { file_path: path, old_string: '雾笛', new_string: '灯光' } }
+        result = results[1]?.text ?? ''
+        const version = /"version":"([a-f0-9]+)"/u.exec(result)?.[1]
+        return { name: 'knowledge_save', input: { libraryId, path, version, text: '外部编辑器写入的灯光' } }
       }
       return '资料已更新'
     }),
-  })
-})
-
-test('启动时把旧资料迁入已登记的默认工作区', async () => {
-  await withApp(async ({ openCanvas, home, restart }) => {
-    await openCanvas()
-    const original = '\uFEFF# 灯塔\r\n夜景  \r\n'
-    const db = new DatabaseSync(join(home, 'hua.db'))
-    try {
-      db.exec("INSERT INTO knowledge_collections (id,name,created_at,updated_at,rev,origin_device_id) VALUES ('c','场景',1,1,1,'d')")
-      db.prepare("INSERT INTO knowledge_entries VALUES ('e','c','file','灯塔.md',?,'h',1,1,NULL,1,'d')").run(original)
-    } finally {
-      db.close()
-    }
-    await restart()
-    const path = join(home, 'Documents', 'deepseek-harness', 'default-workspace', '知识库', '场景', '灯塔.md')
-    await expect.poll(() => existsSync(path)).toBe(true)
-    expect(await readFile(path, 'utf8')).toBe(original)
-    const migrated = new DatabaseSync(join(home, 'hua.db'), { readOnly: true })
-    try {
-      expect(migrated.prepare('SELECT * FROM knowledge_entries').all()).toEqual([])
-    } finally {
-      migrated.close()
-    }
   })
 })
 
@@ -114,11 +93,15 @@ test('画布对话的斜杠菜单提供命令和技能', async () => {
   }, { patch: '- id: locale\n  config:\n    preference: zh\n' })
 })
 
-test('知识库页面直接编辑工作区文件，外部改动自动更新，冲突由用户选择', async () => {
+test('知识库页面直接编辑独立库文件，外部改动自动更新，冲突由用户选择', async () => {
   test.setTimeout(180_000)
   await withApp(async app => {
-    const root = join(app.home, 'Documents', 'deepseek-harness', 'default-workspace', '知识库')
-    const at = (path: string) => join(root, path)
+    const root = join(app.home, 'knowledge')
+    const at = (path: string) => {
+      const [id] = readdirSync(root)
+      if (!id) throw new Error('缺少知识库目录')
+      return join(root, id, '知识库', path)
+    }
     const read = (path: string) => readFile(at(path), 'utf8')
     const page = () => app.page.getByTestId('hua-knowledge')
     const button = (name: RegExp) => page().getByRole('button', { name })
@@ -132,6 +115,7 @@ test('知识库页面直接编辑工作区文件，外部改动自动更新，�
     await app.openCanvas()
     await open()
     await expect(app.page.getByTestId('knowledge-empty')).toBeVisible()
+    await expect(app.page.getByTestId('knowledge-empty')).toContainText('引用这个知识库的对话')
     expect(existsSync(root)).toBe(false)
     await shots(app.page, app.resizeWindow, 'knowledge-empty')
 
@@ -220,6 +204,8 @@ test('知识库页面直接编辑工作区文件，外部改动自动更新，�
     await open()
     await button(/^(Recently deleted|最近删除)$/).click()
     const deleted = dialog(/^(Recently deleted|最近删除)$/)
+    await expect(deleted).toContainText('这个知识库的 .trash')
+    await shots(app.page, app.resizeWindow, 'knowledge-deleted')
     await deleted.getByRole('button', { name: /^(Restore|恢复) 角色$/ }).click()
     await expect(deleted.getByRole('listitem')).toHaveCount(0)
     await app.page.keyboard.press('Escape')
