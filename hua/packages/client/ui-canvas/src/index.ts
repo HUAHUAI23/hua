@@ -758,7 +758,7 @@ export class CanvasImages extends TypertRemoteService {
     const runs = new Set([firstRun.id])
     const activeRuns = new Map<NodeId, FlowRunId>([[nodeId, firstRun.id]])
     const remaining = new Set<NodeId>(plan.order.slice(1))
-    const succeeded = new Set<NodeId>()
+    const succeeded = new Map<NodeId, FlowRunId>()
     const blocked = new Set<NodeId>()
     let disposed = false
 
@@ -793,10 +793,11 @@ export class CanvasImages extends TypertRemoteService {
             progressed = true
             continue
           }
-          if (!preds.every(pred => succeeded.has(pred))) continue
+          const predecessorRuns = preds.map(pred => succeeded.get(pred))
+          if (!predecessorRuns.every(id => id !== undefined)) continue
           remaining.delete(candidate)
           try {
-            const nextRun = flows.run(canvasId, { nodeId: candidate }, origin)
+            const nextRun = flows.run(canvasId, { nodeId: candidate, predecessorRuns }, origin)
             runs.add(nextRun.id)
             activeRuns.set(candidate, nextRun.id)
           } catch (_runError) {
@@ -821,7 +822,7 @@ export class CanvasImages extends TypertRemoteService {
         activeRuns.delete(member.nodeId)
         updated = true
         if (member.status === 'succeeded') {
-          succeeded.add(member.nodeId)
+          succeeded.set(member.nodeId, member.runId)
         } else {
           markBlocked(member.nodeId)
         }
@@ -848,7 +849,7 @@ export class CanvasImages extends TypertRemoteService {
     if (initialState && initialState.runId === firstRun.id && initialState.status !== 'running' && initialState.status !== 'queued') {
       activeRuns.delete(nodeId)
       if (initialState.status === 'succeeded') {
-        succeeded.add(nodeId)
+        succeeded.set(nodeId, firstRun.id)
       } else {
         markBlocked(nodeId)
       }

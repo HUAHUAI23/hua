@@ -406,8 +406,16 @@ export function installFlows(ctx: Context, groupConcurrency: number, recoverOnSt
         return
       }
       const owner = taskOrigin(run.canvasId, nodeId, run.origin)
-      task = ctx.genTasks.create({ ...request, origin: owner, idempotencyKey: `${run.id}:${nodeId}` })
+      const upstreamTaskIds = store.upstreamTasks(run, nodeId)
+      task = ctx.genTasks.create({
+        ...request, origin: owner, idempotencyKey: `${run.id}:${nodeId}`,
+        ...(upstreamTaskIds.length && { upstreamTaskIds }),
+      })
     } catch (cause) {
+      if (cause instanceof GenTaskError && cause.code === 'HUA_TASK_CANCELLED') {
+        finish(run, nodeId, 'cancelled')
+        return
+      }
       finish(run, nodeId, 'failed', 'HUA_FLOW_TASK_FAILED')
       if (immediate && cause instanceof GenTaskError && cause.code === 'HUA_TASK_APPROVAL_REQUIRED') {
         throw new FlowError('HUA_FLOW_TARGET_INVALID', { cause })
@@ -514,7 +522,10 @@ export function installFlows(ctx: Context, groupConcurrency: number, recoverOnSt
 
   ctx.on('hua/task/cancel-requested', task => {
     for (const run of store.active({ taskId: task.id })) {
-      if (!cancelling.has(run.id)) stopDownstream(run)
+      if (cancelling.has(run.id)) continue
+      if ('groupId' in run.target) {
+        if (store.cancelQueuedDescendants(run.id, task.origin.nodeId)) publish(run.id)
+      } else stopDownstream(run)
     }
   })
 
@@ -553,11 +564,11 @@ export function installFlows(ctx: Context, groupConcurrency: number, recoverOnSt
 
     async cancel(id) {
       const current = store.status(id)
-      stopDownstream(current)
-      if (current.status !== 'running') return
       const pending = cancelling.get(id)
       if (pending) return pending
       const cancelled = store.requestCancellation(id, ctx.genTasks)
+      stopDownstream(current)
+      if (current.status !== 'running') return
       // The microtask gives an in-progress synchronous submission time to bind its task ID.
       const cancellation = Promise.resolve().then(async () => {
         const run = store.status(id)
@@ -601,7 +612,7 @@ export function installFlows(ctx: Context, groupConcurrency: number, recoverOnSt
   ctx.on('hua/task/settled', task => {
     for (const run of store.active({ taskId: task.id })) {
       const member = run.nodes.find(node => node.genTaskId === task.id)
-      if (!member) continue
+      if (member?.status !== 'running') continue
       settle(run, member, task)
       pump(run.id)
     }

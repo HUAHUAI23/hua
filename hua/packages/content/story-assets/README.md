@@ -16,6 +16,8 @@ Host 加载插件时，`ctx.huaDb` 执行 `story_assets` 迁移并注册三张�
 
 角色、场景和道具可用 `changeVideo(id, { mediaId, action })` 绑定（`bind`）或移除（`remove`）预览视频。`get(id).videos` 提供时长、MIME、实际字节数和封面类型。视频随资产备份，软删除同时释放媒体引用，不加入生成清单。
 
+资产图首项登记后，`acceptedBatch` 按会话和调用 ID 识别整批重放。新调用通过 `priorImage` 核对该造型尚未关联的任务，避免重复生成。
+
 ## 契约测试
 
 契约测试使用 `createFakeStoryAssets()` 注入独立内存实例。fake 接受已分配的媒体 ID，不读取媒体文件。共享契约由 fake 与 SQLite 服务共同运行。

@@ -31,6 +31,7 @@ interface GenTasks {
     draft: GenerationTaskDraft
     origin: TaskOrigin
     idempotencyKey: string
+    upstreamTaskIds?: readonly GenTaskId[]
   }): GenTask
   get(id: GenTaskId): GenTask | undefined
   list(filter: GenTaskFilter): readonly GenTask[]
@@ -53,6 +54,7 @@ gen_tasks(
   origin_ref TEXT NOT NULL,
   idempotency_key TEXT NOT NULL UNIQUE,
   retry_calls_json TEXT NOT NULL DEFAULT '[]',
+  upstream_task_ids_json TEXT NOT NULL DEFAULT '[]',
   model_key TEXT NOT NULL,
   config_json TEXT NOT NULL,
   connection_source TEXT NOT NULL,
@@ -146,6 +148,8 @@ gen_task_deliveries(
 请求抛出网络错误或进程在两步之间退出时，重启对 `submitting` 任务执行厂商 token 查询。厂商支持查询时继续现有任务；不支持时迁移到 `unknown`，不自动再次提交。用户显式 `retry({ confirmUnknown: true })` 才能生成新的 submissionToken。
 
 所有迁移都使用旧状态条件。状态机不允许从 `succeeded` 再次提交或从 `unknown` 静默重试。`attempt` 与每次外部调用的 usage 记录在写事务中保持一致。
+
+首次派发、后继派发、换线及付费重试均在提交前检查 `submission_blocked`，通过 `upstream_task_ids_json` 递归核对上游任务。按运行停止时标记该运行的所有已有成员。按任务停止时，即使厂商取消未确认或任务已成功，停止标记仍然有效。未提交项释放预留，已发出的请求继续按回执结算。停止后不再允许原任务付费重试，包括显式确认的未知结果。重试下载沿用原回执。
 
 ## 7. 失败与恢复
 

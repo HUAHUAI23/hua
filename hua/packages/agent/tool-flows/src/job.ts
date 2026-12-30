@@ -50,7 +50,7 @@ export function start(ctx: Context, approved: Quote, exec: ToolExecution, downst
         }
         const follow = exec.name === 'run_downstream' && approved.items.length > 1
           ? followDownstream(ctx, ctx.flows.status(run.id), approved,
-            nodeId => ctx.flows.run(canvasId, { nodeId }, origin, approval), update)
+            (nodeId, predecessorRuns) => ctx.flows.run(canvasId, { nodeId, predecessorRuns }, origin, approval), update)
           : undefined
         if (follow) downstream.set(run.id, follow.record)
         const stop = follow?.stop ?? ctx.on('hua/canvas/run-state', view => {

@@ -51,8 +51,10 @@ export type NodeTaskRequest = Pick<Parameters<GenTasks['create']>[0], 'draft' | 
 /** A group target can be a flow_group or a node_group. */
 export type FlowTarget = { readonly nodeId: NodeId } | { readonly groupId: NodeId }
 
-/** Only group invocations can restrict the persisted plan to specific generators. */
-export type FlowRunRequest = { readonly nodeId: NodeId } | { readonly groupId: NodeId; readonly memberIds?: readonly NodeId[] }
+/** 向下重跑传入本次调度的直接前驱运行。单独运行节点时省略，组内依赖由组计划确定。 */
+export type FlowRunRequest =
+  | { readonly nodeId: NodeId; readonly predecessorRuns?: readonly FlowRunId[] }
+  | { readonly groupId: NodeId; readonly memberIds?: readonly NodeId[] }
 
 /** An unknown generation outcome requires confirmation before retrying. */
 export type FlowRunStatus = 'running' | 'succeeded' | 'failed' | 'cancelled' | 'unknown'

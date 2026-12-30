@@ -1,6 +1,6 @@
 /** 和画布一样以起点的运行 ID 标识下游调用，后继只在前驱成功后交给 Flows。 */
 import type { Context } from '@deepseek-ai/cordis'
-import { FlowError, type FlowRun, type FlowRunView, type NodeRunState } from '@hua/flows'
+import { FlowError, type FlowRun, type FlowRunId, type FlowRunView, type NodeRunState } from '@hua/flows'
 import { GenerationError } from '@hua/generation'
 import type { NodeId } from '@hua/ids'
 import type { Quote } from './quote.ts'
@@ -33,7 +33,7 @@ export interface DownstreamRun {
  * @returns 下游进度与监听器的释放函数。
  */
 export function followDownstream(
-  ctx: Context, first: FlowRunView, quote: Quote, submit: (nodeId: NodeId) => FlowRun,
+  ctx: Context, first: FlowRunView, quote: Quote, submit: (nodeId: NodeId, predecessorRuns: readonly FlowRunId[]) => FlowRun,
   update: (view: FlowRunView) => void,
 ) {
   const states = new Map<NodeId, NodeRunState>(first.nodes.map(node => [node.nodeId, node]))
@@ -91,7 +91,7 @@ export function followDownstream(
             continue
           }
           cursor = changes.at(-1)?.seq ?? cursor
-          child = submit(item.id)
+          child = submit(item.id, item.inputs.map(id => state(id).runId))
           own.add(child.id)
           const [member] = ctx.flows.status(child.id).nodes
           if (!member) throw new FlowError('HUA_FLOW_RUN_NOT_FOUND')

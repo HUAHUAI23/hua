@@ -331,6 +331,95 @@ it.each([
   expect(fake.submit).toHaveBeenCalledTimes(attempts)
 })
 
+const stopCases = (['agent', 'canvas'] as const).flatMap(source =>
+  [false, true].flatMap(direct =>
+    (['task', 'run', 'panel'] as const).flatMap(stop =>
+      (['submitting', 'polling', 'succeeded'] as const).flatMap(stage =>
+        (['flow_group', 'node_group', 'downstream', 'independent'] as const).map(relation =>
+          ({ source, direct, stop, stage, relation }))))))
+
+it.each(stopCases)('停止后提交与实扣 $source direct=$direct $stop $stage $relation', async ({ source, direct, stop, stage, relation }) => {
+  const fake = provider()
+  const { ctx, agent, invoke, a, b, usage, expectRemaining } = await scene(fake)
+  ctx.huaPolicy.setDirect(agent.session, direct)
+  agent.session.append('turn/start', { turn: 1 })
+  const canvasId = ctx.canvas.canvasForSession(sessionId)!
+  const canvas = new CanvasImages(ctx)
+  const person = { author: 'person', clientId: 'canvas' } as const
+  if (relation !== 'independent') {
+    ctx.canvas.apply(canvasId, [
+      { op: 'connect', edge: { kind: 'media', source: a, target: b, targetSlot: 'inputImages' } },
+    ], person)
+  }
+
+  // B 即便已开始选线，也要等到停止 A 后才能尝试提交。
+  const ready = Promise.withResolvers<undefined>()
+  const resolve = ctx.generationRouteResolver.resolve.bind(ctx.generationRouteResolver)
+  vi.spyOn(ctx.generationRouteResolver, 'resolve').mockImplementation(async (...args) => {
+    if (ctx.genTasks.get(args[1])?.origin.nodeId === b) await ready.promise
+    return resolve(...args)
+  })
+  const bytes = Buffer.from(imagenOutput.bytesBase64Encoded, 'base64')
+  const { id: mediaObjectId } = await ctx.mediaStore.importStream(ReadableStream.from([bytes]), { purpose: 'generation_output' })
+  const success = { status: 'succeeded', outputs: [{ mediaObjectId }], usage: { images: 1, actualAmount: 0.031 } } as const
+  const receipt = Promise.withResolvers<typeof success>()
+  const cancelled = Promise.withResolvers<undefined>()
+  fake.submit.mockResolvedValue(success)
+  if (stage === 'submitting') fake.submit.mockReturnValueOnce(receipt.promise)
+  if (stage === 'polling') {
+    fake.submit.mockResolvedValueOnce({ status: 'running', providerTaskId: 'remote' })
+    fake.poll.mockImplementation(async () => ({ ...await receipt.promise, providerTaskId: 'remote' }))
+    fake.cancel.mockReturnValueOnce(cancelled.promise)
+  }
+  if (relation === 'downstream') {
+    if (source === 'agent') expect(await invoke('run_downstream', { nodeId: a }, 'chain')).toMatchObject({ isError: false })
+    else canvas.runDownstream({ canvasId, nodeId: a })
+  } else {
+    const kind = relation === 'node_group' ? 'node_group' : 'flow_group'
+    const { created: { groupId } } = ctx.canvas.apply(canvasId, [{ op: 'group', kind, nodeIds: [a, b], tempId: 'groupId' }], person)
+    assert.isDefined(groupId)
+    if (source === 'agent') expect(await invoke('flow_run', { groupId }, 'group')).toMatchObject({ isError: false })
+    else canvas.runGroup({ canvasId, groupId })
+  }
+  const { genTaskId, runId } = ctx.flows.nodeState(canvasId, a)!
+  assert.isDefined(genTaskId)
+  await vi.waitFor(() => {
+    expect(fake.submit).toHaveBeenCalledOnce()
+    if (stage === 'polling') expect(fake.poll).toHaveBeenCalledOnce()
+    if (stage === 'succeeded') expect(ctx.flows.nodeState(canvasId, a)?.status).toBe('succeeded')
+    if (stage === 'succeeded' || relation === 'independent') {
+      expect(ctx.genTasks.get(ctx.flows.nodeState(canvasId, b)!.genTaskId!)?.status).toBe('submitting')
+    }
+  })
+  async function cancel() {
+    if (stop === 'run') return canvas.cancelRun({ runId })
+    if (stop === 'panel') return new TaskQueueRemote(ctx).cancel({ taskId: genTaskId! })
+    return invoke('cancel_task', { taskId: genTaskId }, 'stop')
+  }
+  const stopping = Promise.allSettled([cancel()])
+  if (stage === 'polling') await vi.waitFor(() => { expect(fake.cancel).toHaveBeenCalledOnce() })
+  else await stopping
+  if (source === 'agent' && stage !== 'succeeded' && relation !== 'independent') expectRemaining(0.958)
+  receipt.resolve(success)
+  await vi.waitFor(() => { expect(ctx.flows.nodeState(canvasId, a)?.status).toBe('succeeded') })
+  cancelled.resolve(undefined)
+  ready.resolve(undefined)
+  const [outcome] = await stopping
+  if (stop === 'panel') expect(outcome).toMatchObject({ status: 'rejected', reason: { code: 'HUA_TASK_STATE_CONFLICT' } })
+  if (stop === 'task') expect(outcome).toMatchObject({ status: 'fulfilled', value: { isError: true, error: { info: { code: 'HUA_TASK_STATE_CONFLICT' } } } })
+  if (stop === 'run') expect(outcome.status).toBe('fulfilled')
+  await vi.waitFor(() => { expect(ctx.flows.activeRuns(canvasId)).toHaveLength(0) })
+  const count = relation === 'independent' && stop !== 'run' ? 2 : 1
+  expect(fake.submit).toHaveBeenCalledTimes(count)
+  expect(ctx.flows.effectiveOutput(canvasId, a)).toEqual([mediaObjectId])
+  expect(ctx.flows.effectiveOutput(canvasId, b)).toEqual(count === 2 ? [mediaObjectId] : undefined)
+  expect(ctx.genTasks.list().filter(task => task.status === 'succeeded').map(task => task.actualAmount)).toEqual(Array(count).fill(0.031))
+  if (source === 'agent') {
+    expect(usage().filter(group => group.metric === 'image')).toMatchObject([{ calls: count, costRef: count * 0.031 }])
+    expectRemaining(1 - count * 0.031)
+  }
+})
+
 it.each([
   ['agent', 'canvas', 'start'], ['canvas', 'agent', 'start'],
   ['agent', 'canvas', 'middle'], ['canvas', 'agent', 'middle'],

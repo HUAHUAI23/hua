@@ -130,6 +130,12 @@ export const GEN_TASK_MIGRATIONS: readonly ModuleMigration[] = [{
     db.exec(`ALTER TABLE gen_tasks ADD COLUMN retry_calls_json TEXT NOT NULL DEFAULT '[]'
       CHECK(json_valid(retry_calls_json) AND json_type(retry_calls_json)='array')`)
   },
+}, {
+  version: 10,
+  up(db) {
+    db.exec(`ALTER TABLE gen_tasks ADD COLUMN upstream_task_ids_json TEXT NOT NULL DEFAULT '[]'
+      CHECK(json_valid(upstream_task_ids_json) AND json_type(upstream_task_ids_json)='array')`)
+  },
 }]
 
 /** SQLite schema for the TSK-owned local execution queue. */

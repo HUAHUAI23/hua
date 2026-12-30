@@ -24,7 +24,7 @@ Host 加载迁移入口时通过 `ctx.effect` 向 `ctx.huaDb` 注册，卸载时
 
 ```ts
 interface Flows {
-  run(canvasId: CanvasId, target: { nodeId: NodeId } | { groupId: NodeId }, origin: CanvasOrigin): FlowRun
+  run(canvasId: CanvasId, target: FlowRunRequest, origin: CanvasOrigin): FlowRun
   cancel(runId: FlowRunId): Promise<void>
   status(runId: FlowRunId): FlowRunView
   activeRuns(canvasId: CanvasId): readonly FlowRunView[]
@@ -52,7 +52,9 @@ interface Flows {
 | `flow_runs` | `id` 主键，`canvas_id`、`target_kind`（node/group）、`target_id`、`status`、`origin_json`、可空 `plan_json`、`cancel_requested`（0 或 1，默认 0）、`created_at`、`updated_at`、可空 `settled_at` | 按画布查最近运行，按状态查待恢复运行 |
 | `flow_node_states` | `(run_id, node_id)` 联合主键，`run_id` 引用本模块运行并级联删除，`status`、`created_at`、`updated_at`，可空 `gen_task_id`、`error_code`、`error_detail`、`started_at`、`settled_at` | 按节点查所属运行，按任务定位成员 |
 
-写入在同步事务中完成。读取时校验持久化来源和 ID，通过 TSK 服务按任务 ID 或幂等键访问任务。取消时在同一事务中设置 `cancel_requested`、取消排队成员，并由 TSK 按幂等键禁止活跃成员的新提交。即使 TSK 先于 FLW 恢复，也会在首次派发前取消已标记的排队任务。错误详情只保存可展示的摘要。
+组运行的 `plan_json` 保存成员和前驱节点，向下重跑的单节点运行保存 `predecessorRuns` 对应的生成任务 ID，独立单节点留空。任务创建时把直接前驱任务 ID 交给 TSK。按任务 ID 停止组内成员时，FLW 收到通知就释放排队后继的预留，独立分支仍可运行。TSK 在新提交前核对停止标记。
+
+写入在同步事务中完成。读取时校验持久化来源和 ID，通过 TSK 服务按任务 ID 或幂等键访问任务。取消运行时在同一事务中设置 `cancel_requested`、取消排队成员，并由 TSK 按幂等键禁止各成员的新提交。即使 TSK 先于 FLW 恢复，也会在首次派发前取消已标记的排队任务。错误详情只保存可展示的摘要。
 
 ## 5. 事件
 

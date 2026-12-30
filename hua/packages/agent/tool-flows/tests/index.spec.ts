@@ -660,7 +660,9 @@ it.each([
   })
   const complete = scenario === 'finish' || branches
   if (complete) {
-    expect(run.mock.calls.slice(1).map(call => call[1])).toEqual(branches ? [{ nodeId: b }, { nodeId: c }] : [{ nodeId: b }])
+    const children = branches ? [b, c] : [b]
+    expect(run.mock.calls.slice(1).map(call => call[1])).toEqual(children.map(nodeId => ({ nodeId, predecessorRuns: [taskId] })))
+    expect(create.mock.calls.slice(1).map(([input]) => input.upstreamTaskIds)).toEqual(children.map(() => [task.id]))
     for (const submission of create.mock.results.slice(1)) {
       assert(submission.type === 'return')
       ctx.emit('hua/task/settled', { ...submission.value, status: 'succeeded', resources: [...resources] })
