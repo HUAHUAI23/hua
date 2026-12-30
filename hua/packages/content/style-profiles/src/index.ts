@@ -17,6 +17,14 @@ export const name = 'hua-style-profiles'
 export const inject = ['huaDb']
 
 declare module '@deepseek-ai/cordis' {
+  interface Events {
+    /**
+     * Image prompts changed after a committed style save.
+     * @mode emit
+     * @param scope - Canvas or project owning the profile.
+     */
+    'hua/style-profiles/image-changed'(scope: StyleProfileScope): void
+  }
   interface Context {
     /** Scoped style profile persistence. */
     styleProfiles: StyleProfiles
@@ -27,7 +35,13 @@ declare module '@deepseek-ai/cordis' {
 export function apply(ctx: Context): void {
   ctx.effect(() => ctx.huaDb.registerMigrations('style_profiles', STYLE_PROFILE_MIGRATIONS), 'style profile migrations')
   ctx.effect(() => ctx.huaDb.registerBackupTable({ table: 'style_profiles', entityType: 'style_profile' }), 'style profiles')
-  new StyleProfilesController(ctx, createStyleProfilesService(ctx.huaDb))
+  new StyleProfilesController(ctx, createStyleProfilesService(ctx.huaDb, scope => {
+    try {
+      ctx.emit('hua/style-profiles/image-changed', scope)
+    } catch (error) {
+      ctx.logger.error(error)
+    }
+  }))
 }
 
 /** Remote facade exposing the Host service to a client. */

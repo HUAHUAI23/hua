@@ -435,12 +435,14 @@ export function useRemoveAssetImageMutation(actions: StoryAssetsActions) {
  * @returns TanStack Query mutation handle.
  */
 export function useOpenAssetImageNodeMutation(actions: StoryAssetsActions) {
+  const client = useQueryClient()
   return useMutation({
     mutationFn: async (request: OpenAssetImageNodeRequest) => {
       if (!actions.openImageNode) throw new Error('HUA_ASSET_STORAGE_FAILED')
       return actions.openImageNode(request)
     },
-    onSuccess: (result) => {
+    onSuccess: (result, request) => {
+      void client.invalidateQueries({ queryKey: storyAssetsKeys.detail(request.assetId) })
       actions.navigateCanvas?.({ canvasId: result.canvasId, nodeId: result.nodeId })
     },
   })
