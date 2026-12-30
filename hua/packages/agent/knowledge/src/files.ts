@@ -15,7 +15,7 @@ import { codeOf, drop, info, matches, moveFolder, place } from './moves.ts'
 import { matchPassage, readPassage } from './passages.ts'
 import { safeName } from './names.ts'
 import type {
-  CollectionId, KnowledgePassage, PassageRequest, KnowledgeSession, KnowledgeDeleted, KnowledgeDraft, KnowledgeEntry, KnowledgeFiles, KnowledgeMatch, KnowledgeMatches, KnowledgeSaved,
+  CollectionId, KnowledgePassage, PassageRequest, KnowledgeOwner, KnowledgeSession, KnowledgeDeleted, KnowledgeDraft, KnowledgeEntry, KnowledgeFiles, KnowledgeMatch, KnowledgeMatches, KnowledgeSaved,
   KnowledgeText, KnowledgeTree, KnowledgeVersion, KnowledgeScope,
 } from './types.ts'
 
@@ -175,12 +175,16 @@ export class KnowledgeFilesController extends TypertRemoteService implements Kno
     return folder
   }
 
-  /** @param session - 当前会话。 @param signal - 取消信号。 @returns 清单和独立于清单上限的常用资料。 */
-  async catalog(session: KnowledgeSession, signal: AbortSignal): Promise<Catalog> {
+  /** @param session - 对话使用有效引用，写作步骤只使用作品直接引用的库。 @param signal - 取消信号。 @returns 清单和独立于清单上限的常用资料。 */
+  async catalog(session: KnowledgeSession | Extract<KnowledgeOwner, { kind: 'work' }>, signal: AbortSignal): Promise<Catalog> {
     const files: Catalog['files'][number][] = []
     const pinned: Catalog['pinned'][number][] = []
     let truncated = false
-    for (const { id: libraryId, name } of this.ctx.knowledge.effective(session)) {
+    const books = this.ctx.knowledge
+    const libraries = 'kind' in session
+      ? books.references(session).filter(ref => ref.enabled).map(ref => books.active(ref.libraryId))
+      : books.effective(session)
+    for (const { id: libraryId, name } of libraries) {
       const scope = { libraryId }
       const pins = this.ctx.knowledge.pinned(libraryId).filter(path => !path.startsWith(trashFolder + '/'))
       for (const path of pins) {

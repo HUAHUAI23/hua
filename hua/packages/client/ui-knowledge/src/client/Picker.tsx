@@ -86,6 +86,7 @@ function SessionPicker({ sessionId: id, useSession, t, load, change, subscribe, 
   const newBook = useHandler(() => { close(); create() })
   return <>
     <button type="button" ref={anchor} data-testid="knowledge-picker" aria-haspopup="dialog" aria-expanded={open}
+      aria-label={selected.length ? t('panel') + ' ' + String(selected.length) : t('panel')}
       className={css.trigger} title={t('panel')} onClick={() => { if (!open) refresh(); setOpen(!open) }}>
       {selected.length ? <span className={css.stack}>{selected.slice(0, 3).map(book =>
         <KnowledgeCover key={book.id} cover={book.cover} width={16}/>)}</span> : <IconDatabaseOutlineRegular size={16}/>}

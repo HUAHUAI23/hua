@@ -330,6 +330,14 @@ it('报价带入作品知识库目录与常用全文，关闭后不能拿旧报�
   const owner = { kind: 'work', id: work.id } as const
   ctx.knowledge.reference(owner, book.id, true)
   await ctx.knowledgeFiles.setAlways(book.id, '知识库/设定.md', true)
+  const conversation = { kind: 'conversation', id: playbooks.writingSessionId(work.id) } as const
+  const privateBook = ctx.knowledge.createLibrary({ name: '对话私有资料' })
+  ctx.knowledge.reference(conversation, privateBook.id, true)
+  ctx.knowledge.reference(conversation, book.id, false)
+  const other = join(state.home, 'knowledge', privateBook.id, '知识库')
+  await mkdir(other, { recursive: true })
+  await writeFile(join(other, '仅对话.md'), '私人笔记')
+  await ctx.knowledgeFiles.setAlways(privateBook.id, '知识库/仅对话.md', true)
   const estimate = () => first.invoke<Quote>(ownerA, 'estimate', { step })
   const start = (quote: Quote) => first.invoke<RunView>(ownerA, 'run', { step, quoteId: quote.id, requestId: uuidv7() })
   const initial = await estimate()
@@ -342,6 +350,8 @@ it('报价带入作品知识库目录与常用全文，关闭后不能拿旧报�
   expect(request).toContain('午夜渡船只点一盏灯')
   expect(request).toContain('年表.md')
   expect(request).not.toContain('不应自动携带')
+  expect(request).not.toContain('私人笔记')
+  expect(request).not.toContain('仅对话.md')
   expect(ctx.playbooks.read(work.id).creativeNotes).toBeFalsy()
 })
 

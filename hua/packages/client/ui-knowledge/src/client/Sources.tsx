@@ -11,7 +11,7 @@ import type { Selection } from './LibraryHome.tsx'
 import { passageDefinition } from './passages.ts'
 import { errorCode, type KnowledgeActions } from './types.ts'
 import { useHandler } from './useHandler.ts'
-import { titleOf } from './text.ts'
+import { ROOT, titleOf } from './text.ts'
 import css from './conversation.module.css'
 
 interface Source {
@@ -70,12 +70,12 @@ function Tab(props: PropsRuntime<'sidebar.right.pane.tab'> & Copy & InjectFace<F
 function Sources(props: PropsRuntime<'conversation.chat.turnTail'> & Copy & InjectFace<Face>) {
   const { turn, t, actions, show } = props
   const passages = turn.data.get('huaPassages')
-  const [libraries, setLibraries] = useState<readonly KnowledgeLibrary[]>([])
+  const [libraries, setLibraries] = useState<readonly KnowledgeLibrary[]>()
   const [selected, select] = useState<Source>()
   useEffect(() => {
     if (!passages) return
     let active = true
-    void actions.libraries().then(items => { if (active) setLibraries(items) }, () => { if (active) setLibraries([]) })
+    void actions.libraries().then(items => { if (active) setLibraries(items) }, () => { if (active) setLibraries(undefined) })
     return () => { active = false }
   }, [actions, passages])
   useEffect(() => {
@@ -100,11 +100,11 @@ function Sources(props: PropsRuntime<'conversation.chat.turnTail'> & Copy & Inje
     {t('consulted')}
     {[...groups].map(([key, items]) => {
       const first = items[0]
-      const library = libraries.find(book => book.id === first.libraryId)
+      const library = libraries?.find(book => book.id === first.libraryId)
       const source = { ...(library && { library }), passages: items }
       return <button type="button" key={key} title={first.path} onClick={() => { if (!show(source)) select(source) }}>
         {library && <KnowledgeCover cover={library.cover} width={18}/>}
-        {library?.name ?? t('deletedBook')} · {titleOf(first.path)}
+        {library?.name ?? t(libraries ? 'deletedBook' : 'panel')} · {first.path.slice(ROOT.length + 1, first.path.lastIndexOf('/') + 1)}{titleOf(first.path)}
       </button>
     })}
     {selected && createPortal(<aside className={css.inspector}>
@@ -122,9 +122,8 @@ export function registerSources(ctx: Context, actions: KnowledgeActions, navigat
       actions, navigate,
       show(source) {
         if (scope.layout.panelInfo.getSnapshot().activePanelId !== null) return false
-        const first = source.passages[0]
-        scope.sidebarRight.openContent('hua-knowledge-source', { knowledgeSource: source },
-          { key: JSON.stringify([first.libraryId, first.path, first.version, first.start]) })
+        const address = source.passages.map(item => [item.libraryId, item.path, item.version, item.start, item.end])
+        scope.sidebarRight.openContent('hua-knowledge-source', { knowledgeSource: source }, { key: JSON.stringify(address) })
         return true
       },
     }

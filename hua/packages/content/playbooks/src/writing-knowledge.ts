@@ -2,7 +2,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@hua/knowledge'
 import { PlaybookError } from './errors.ts'
-import { writingSessionId, type ScriptId } from './types.ts'
+import type { ScriptId } from './types.ts'
 
 /** @param ctx - 写作 Host。 @returns 异步准备与同步报价共用的作品资料快照。 */
 export function writingKnowledge(ctx: Context) {
@@ -10,7 +10,7 @@ export function writingKnowledge(ctx: Context) {
   function scope(id: ScriptId) {
     const books = ctx.get('knowledge')
     if (!books) return ''
-    const libraries = books.effective({ id: writingSessionId(id) })
+    const libraries = books.references({ kind: 'work', id }).filter(ref => ref.enabled).map(ref => books.active(ref.libraryId))
     return libraries.length ? JSON.stringify(libraries.map(book => [book.id, book.name, books.pinned(book.id)])) : ''
   }
 
@@ -23,7 +23,7 @@ export function writingKnowledge(ctx: Context) {
       }
       const files = ctx.get('knowledgeFiles')
       if (!files) throw new PlaybookError('HUA_PLY_STORAGE_FAILED')
-      const catalog = await files.catalog({ id: writingSessionId(id) }, signal)
+      const catalog = await files.catalog({ kind: 'work', id }, signal)
       signal.throwIfAborted()
       if (scope(id) !== key) throw new PlaybookError('HUA_PLY_STALE_INPUT')
       if (catalog.pinned.some(file => file.text === undefined)) throw new PlaybookError('HUA_PLY_MISSING_INPUT')

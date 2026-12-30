@@ -319,6 +319,8 @@ test('首发选择知识库，回答依据随会话恢复，关闭后工具查�
   const quote = '夜里只点一盏煤油灯，挂在桥头的木柱上，灯罩熏黑了半边。雾天看不到栈桥的尽头。'
   const answer = '雾压得很低。渡口只点着一盏煤油灯，灯罩熏黑了半边，照不到栈桥的尽头。'
   const empty = '这次没有查到渡口的资料。'
+  const mention = '按点名的资料再核对。'
+  const confirmed = '已从点名的渡口资料核对灯光。'
   const name = '山谷世界观'
   await withApp(async app => {
     await app.resizeWindow(1440, 900)
@@ -383,11 +385,15 @@ test('首发选择知识库，回答依据随会话恢复，关闭后工具查�
     await options.filter({ hasText: '渡口.md' }).click()
     await expect(picker()).toContainText('2')
     await expect(input).toContainText('渡口.md')
+    await app.page.keyboard.insertText(' ' + mention)
+    await input.press('Enter')
+    await expect(app.page.getByText(confirmed, { exact: true })).toBeVisible()
+    await expect(citations()).toHaveCount(2)
     const root = join(app.home, 'knowledge')
     const file = readdirSync(root).map(id => join(root, id, '知识库', '渡口.md')).find(path => existsSync(path))
     if (!file) throw new Error('未找到渡口资料')
     await writeFile(file, '后来安装了电灯。')
-    await citations().getByRole('button').click()
+    await citations().first().getByRole('button').click()
     await expect(source()).toContainText('资料后来改过')
     await expect(source()).toContainText(quote)
     await source().getByRole('button', { name: '在知识库中打开' }).click()
@@ -395,9 +401,16 @@ test('首发选择知识库，回答依据随会话恢复，关闭后工具查�
   }, {
     patch: '- id: locale\n  config:\n    preference: zh\n',
     llm: options => createScriptedLlmServer({ apiKey: options.apiKey }, blocks => {
-      const turn = blocks.findLastIndex(block => block.text?.includes(prompt) || block.text?.includes(again))
+      const turn = blocks.findLastIndex(block => [prompt, again, mention].some(text => block.text?.includes(text)))
       if (turn < 0) return '好的'
       const results = collectInvocations(blocks.slice(turn))
+      const user = blocks[turn]?.text ?? ''
+      if (user.includes(mention)) {
+        const libraryId = /"libraryId":"([a-f0-9-]+)"/u.exec(user)?.[1]
+        if (!libraryId || !user.includes('知识库/渡口.md')) return '点名的资料不完整'
+        if (!results.length) return { name: 'knowledge_read', input: { libraryId, path: '知识库/渡口.md' } }
+        return results[0]?.text.includes(quote) ? confirmed : '没有读到原文'
+      }
       if (!results.length) return { name: 'knowledge_search', input: { query: '煤油灯' } }
       if (results[0]?.failed) return '检索失败'
       if (results[0]?.text.includes(quote)) return answer
