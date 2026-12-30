@@ -10,6 +10,7 @@ import { ConnectionSelector, type ConnectionsService } from '@hua/connections'
 import { openTestDatabase } from '@hua/db'
 import * as flows from '@hua/flows'
 import { createFakeFlows, newFlowRunId, type FlowRunView, type NodeRunState } from '@hua/flows'
+import * as generationPlugin from '@hua/generation'
 import { HuaGenerationService } from '@hua/generation'
 import { GenTaskError, type GenTask, type GenTasks } from '@hua/gen-tasks'
 
@@ -18,6 +19,7 @@ import { newCanvasId, newConnectionId, newEdgeId, newGenTaskId, newMediaObjectId
 import { ModelKeySchema, ScriptIdSchema, type ModelKey } from '@hua/contracts'
 import { z } from 'zod'
 import { GOOGLE_GENAI_MODEL_SPECS } from '@hua/generation-google-genai'
+import * as ark from '@hua/generation-volcengine-ark'
 import { volcengineSeedance20MiniSpec, volcengineSeedance20Spec, volcengineSeedance25FlashSpec, volcengineSeedance25Spec, volcengineSeedream55Spec } from '@hua/generation-volcengine-ark'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { paramsForMedia, videoMediaRules } from '../src/model-media.ts'
@@ -449,6 +451,8 @@ describe('Host CanvasImages dynamic params and flow orchestration', () => {
     ctx.provide('huaDb', database)
     await ctx.plugin(canvasYjs)
     await ctx.plugin(connections)
+    await ctx.plugin(generationPlugin)
+    await ctx.plugin(ark)
 
     const canvasId = ctx.canvas.create({ title: 'Test' }).id
     const nodeId = newNodeId()
@@ -462,11 +466,10 @@ describe('Host CanvasImages dynamic params and flow orchestration', () => {
         },
       },
     }])
-    const quote = vi.fn(async () => ({ amount: 24, currency: 'HUA_CREDIT', metrics: {}, cloud: { expiresAt: 123, accountId: 'private' } }))
-    ctx.provide('generation', {
-      quote, validate: (draft: object) => ({ ...draft, kind }),
-      spec: () => ({ kind, capabilities: spec.capabilities }),
-      models: { list: (requested?: typeof kind) => requested === kind ? [spec] : [], get: () => spec },
+    vi.spyOn(ctx.generation.models, 'list').mockImplementation(requested => requested === kind ? [spec] : [])
+    const quote = vi.spyOn(ctx.generation, 'quote').mockResolvedValue({
+      amount: 24, currency: 'HUA_CREDIT', metrics: {},
+      cloud: { expiresAt: 123, accountId: 'private', environment: 'test', priceVersion: '1' },
     })
     const create = vi.fn((request: GenTaskCreateInput): GenTask => ({
       ...request, id: newGenTaskId(), model: spec.key, status: 'queued', statusVersion: 1, attempt: 0, config: {},
@@ -491,7 +494,8 @@ describe('Host CanvasImages dynamic params and flow orchestration', () => {
     await expect(host.quoteNode({ canvasId, nodeId }, signal)).resolves.toEqual({ amount: 24, expiresAt: 123 })
     expect(quote).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ model: spec.key, kind }), 'cloud', signal)
     expect(create).not.toHaveBeenCalled()
-    ctx.connections.upsert({ ...route, id: newConnectionId(), source: 'byok', models: [...route.models] })
+    const connection = ctx.connections.upsert({ ...route, id: newConnectionId(), source: 'byok', models: [...route.models] })
+    expect(connection).toMatchObject({ vendor: 'volcengine', pluginVendor: true })
     await expect(host.estimateNode({ canvasId, nodeId }, new AbortController().signal))
       .resolves.toEqual({ amount: 24, currency: 'HUA_CREDIT' })
     expect(create).not.toHaveBeenCalled()

@@ -7,8 +7,7 @@ import * as flows from '@hua/flows'
 import * as tasks from '@hua/gen-tasks'
 import { HuaGenerationService } from '@hua/generation'
 import { newConnectionId } from '@hua/ids'
-import { volcengineSeedance20Spec, volcengineSeedreamProSpec } from '@hua/generation-volcengine-ark'
-import { createVolcengineArkCallers } from '@hua/generation-volcengine-ark'
+import { arkVendor, createVolcengineArkCallers, volcengineSeedance20Spec, volcengineSeedreamProSpec } from '@hua/generation-volcengine-ark'
 import { baseUrl, moderationFlow } from '../../../provider-callers/provider-callers/tests/fixtures/volcengine-ark-seedance.ts'
 import { replaySeedreamResponse } from '../../../provider-callers/provider-callers/tests/fixtures/volcengine-ark-seedream.ts'
 import { CanvasImages } from '../src/index.ts'
@@ -33,8 +32,6 @@ it.each([
   const spec = video ? volcengineSeedance20Spec : volcengineSeedreamProSpec
   const nodeType = video ? 'video_generation' : 'image_generation'
   const caller = ark.callers.find(item => item.key === spec.key)!
-  generation.models.register(spec)
-  generation.registerCaller(caller.format, spec.key, caller)
   const replies = sample === 'videoPoll' ? moderationFlow.map(item => Response.json(item))
     : sample === 'privacy' ? [Response.json({ error: {
         code: 'InputImageSensitiveContentDetected.PrivacyInformation', message: 'private fixture text',
@@ -54,12 +51,14 @@ it.each([
   ctx.provide('mediaStore', { registerOwnerKind: () => () => {}, registerOwnerScope: () => () => {} })
   await ctx.plugin(canvasYjs)
   await ctx.plugin(connections)
+  ctx.effect(() => ctx.connections.registerGenerationVendor(arkVendor(ark.callers)), 'test.ark-vendor')
   await ctx.plugin(tasks, { pollBackoffMs: [1] })
   await ctx.plugin(flows)
-  ctx.connections.upsert({
+  const connection = ctx.connections.upsert({
     id: newConnectionId(), source: 'byok', kind: spec.kind, upstream: 'volcengine', format: caller.format,
     baseUrl, models: [spec.key], weight: 1, enabled: true, health: 'healthy', healthScore: 1,
   })
+  expect(connection).toMatchObject({ vendor: 'volcengine', pluginVendor: true })
   const host = new CanvasImages(ctx)
   const canvasId = ctx.canvas.create({ title: 'Ark' }).id
   const nodeId = ctx.canvas.apply(canvasId, [{

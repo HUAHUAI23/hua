@@ -22,9 +22,15 @@ function check(ui: string, rows: string[], base = rows, additionalTools: Record<
     write('packages/client/ui-docs/src/client/index.tsx', ui)
     write('packages/agent/tool-docs/src/index.ts', "register({ name: 'read_doc', hua: {} })")
     for (const [path, source] of Object.entries(additionalTools)) write(`packages/agent/${path}`, source)
-    const harnessTool = join(root, 'packages/fs/tool-fs/src/edit.ts')
-    mkdirSync(dirname(harnessTool), { recursive: true })
-    writeFileSync(harnessTool, "register({ name: 'edit' })")
+    for (const [path, name] of [
+      ['fs/tool-fs/src/edit.ts', 'edit'],
+      ['boot/plugin-manager/src/tools.ts', 'plugin_manager'],
+      ['boot/plugin-manager/src/index.ts', 'unrelated'],
+    ] as const) {
+      const file = join(root, 'packages', path)
+      mkdirSync(dirname(file), { recursive: true })
+      writeFileSync(file, `register({ name: '${name}' })`)
+    }
     write('docs/modules/AGT-CAP.md', [tool, ...rows].join('\n'))
     return checkCapabilities(root, [tool, ...base].join('\n'))
   } finally {
@@ -46,6 +52,25 @@ test('resolves scoped aliases, destructuring, literal keys and streams without c
     ctx['remote']?.docs['read']()
     function edit(key: 'read' | 'history') { return ctx.remote.docs[key]() }
   `, [read, watch, history]), [])
+})
+
+test('ignores remote event subscriptions but checks Host calls inside listeners', () => {
+  const ui = `const remote = ctx.remote
+    remote.$on('changed', () => remote.docs.read())
+    ctx.remote.$on('updated', refresh)`
+  assert.deepEqual(check(ui, [read]), [])
+  assert.match(check(ui, []).join('\n'), /未登记 docs.read/u)
+  assert.throws(() => check('ctx.remote.$unknown()', []), /无法确定/u)
+})
+
+test('checks plugin management against the harness tool entry point', () => {
+  const ui = `ctx.remote.pluginManager.listPlugins()
+    ctx.remote.pluginManager.setPluginEnabled(id, enabled)`
+  const list = '| `pluginManager.listPlugins` | 底座工具 | `plugin_manager` | list_plugins |'
+  const change = '| `pluginManager.setPluginEnabled` | 底座工具 | `plugin_manager` | set_plugin |'
+  assert.deepEqual(check(ui, [list, change]), [])
+  assert.match(check(ui, [list]).join('\n'), /未登记 pluginManager.setPluginEnabled/u)
+  assert.match(check(ui, [list, change.replace('plugin_manager', 'unrelated')]).join('\n'), /缺少有效工具.*unrelated/u)
 })
 
 test('rejects missing registrations, invalid tools, empty exception reasons and stale rows', () => {

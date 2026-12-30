@@ -52,7 +52,7 @@ function collectMethods(file: ts.SourceFile, checker: ts.TypeChecker, methods: M
   function member(node: ts.Node, key: string, namespace?: string): void {
     if (namespace) {
       methods.set(`${namespace}.${key}`, location(node))
-    } else if (key !== '$mount' && key !== '$stream') {
+    } else if (key !== '$mount' && key !== '$stream' && key !== '$on') {
       if (ts.isBindingElement(node.parent)) bind(node.parent.name, key)
       else follow(node, key)
     }
@@ -124,17 +124,24 @@ function inventory(root: string) {
 
 /** Names of the tools that ship with the harness, such as read, edit and bash. */
 function baseTools(root: string): Set<string> {
-  const files = ts.sys.readDirectory(resolve(root, 'packages'), ['.ts'], ['**/*.d.ts'], ['*/tool-*/src/**/*'])
-  return new Set(files.flatMap(file => [...readFileSync(file, 'utf8').matchAll(/\bname: '(\w+)'/gu)].map(match => match[1])))
+  const files = ts.sys.readDirectory(resolve(root, 'packages'), ['.ts'], ['**/*.d.ts'], [
+    '*/tool-*/src/**/*', 'boot/plugin-manager/src/tools.ts',
+  ])
+  const names = new Set<string>()
+  for (const file of files) {
+    for (const [, name] of readFileSync(file, 'utf8').matchAll(/\bname: '(\w+)'/gu)) {
+      if (name) names.add(name)
+    }
+  }
+  return names
 }
 
 function rows(markdown: string) {
   const methods = new Map<string, string[]>()
   const tools = new Map<string, string[]>()
   for (const line of markdown.split(/\r?\n/u)) {
-    const match = /^\|\s*`([\w.]+)`\s*\|(.+)\|\s*$/u.exec(line)
-    if (!match) continue
-    const [, name, data] = match
+    const [, name, data] = /^\|\s*`([\w.]+)`\s*\|(.+)\|\s*$/u.exec(line) ?? []
+    if (!name || !data) continue
     const table = name.includes('.') ? methods : tools
     if (table.has(name)) throw new Error(`${REGISTRY} 重复登记 ${name}`)
     table.set(name, data.split('|').map(value => value.trim()))
