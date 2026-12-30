@@ -66,7 +66,6 @@ test('新画布使用普通会话输入框，示例只写入草稿', async () =>
     }
     await expect(chat.getByRole('button', { name: /访问模式/ })).toBeEnabled()
     await expect(button('选择知识库')).toHaveCount(0)
-    await expect(button('选择预设提示词')).toHaveCount(0)
     await expect(chat.getByRole('button', { name: /选择模型/ })).toBeEnabled()
     const original = await input.elementHandle()
     const fileInput = card.locator('input[type=file]')

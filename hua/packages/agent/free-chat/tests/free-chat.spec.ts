@@ -1,5 +1,4 @@
 import { mkdirSync, renameSync, writeFileSync } from 'node:fs'
-import { brandString } from '@deepseek-ai/dsh-brand'
 import { dirname, join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import { agentEvents, type Agent } from '@deepseek-ai/dsh-agent'
@@ -10,7 +9,6 @@ import * as Jsonl from '@deepseek-ai/dsh-session-persistence-jsonl'
 import TokenMeter from '@deepseek-ai/dsh-token-meter'
 import { openTestDatabase } from '@hua/db'
 import * as knowledge from '@hua/knowledge'
-import * as presets from '@hua/prompt-presets'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import { MockAdapter, textResponse } from '../../../../../packages/core/agent-loop/tests/mock-adapter.ts'
 import * as freeChat from '../src/index.ts'
@@ -30,7 +28,6 @@ function fixture(maxTokens = 2048, maxFiles = 100) {
     await ctx.plugin(TokenMeter)
     ctx.provide('huaDb', database)
     await ctx.plugin(knowledge, { maxFiles })
-    await ctx.plugin(presets)
     await ctx.plugin(freeChat, { maxTokens })
     await mountAgentLoopTestHarness(ctx)
     ctx.systemPrompt.section({ name: 'persona', order: 1, text: '固定身份' })
@@ -80,7 +77,6 @@ it('shows only local titles and paths, without a collection selection or keyword
   const messages = await contexts(agent)
   expect(messages).toHaveLength(2)
   for (const message of messages) {
-    expect(message.source).toMatchObject({ collectionId: null, entryIds: [], presetId: null })
     expect(body(message)).toContain('{"title":"灯塔","path":"知识库/场景/灯塔.md"}')
     expect(body(message)).not.toMatch(/地标|雪山/)
   }
@@ -94,17 +90,12 @@ it('shows only local titles and paths, without a collection selection or keyword
   expect(systems.every(system => JSON.stringify(system) === JSON.stringify(systems[0]))).toBe(true)
 })
 
-it('replays the logged catalog and ignores legacy collection ids while refreshing paths for new input', async () => {
+it('replays the logged catalog and refreshes paths for new input', async () => {
   const open = fixture()
   const first = await open()
   const folder = join(first.cwd, '知识库')
   mkdirSync(folder)
   writeFileSync(join(folder, '灯塔.md'), '港口 旧址')
-  const { id } = first.ctx.promptPresets.create({ name: '镜头', category: '分镜', template: '请用{{风格}}写分镜。' })
-  const binding = first.ctx.freeChat.setPreset(sessionId, { id, values: { 风格: '黑白' } })
-  first.agent.session.append('hua/free-chat-binding', { sessionId, binding: {
-    ...binding, collectionId: brandString<knowledge.CollectionId>('旧集合'),
-  } }, { ignorable: true })
   await send(first.agent, '港口')
   const [recorded] = await contexts(first.agent)
   expect.assert(recorded)
@@ -112,13 +103,11 @@ it('replays the logged catalog and ignores legacy collection ids while refreshin
   expect(body(recorded)).not.toContain('港口 旧址')
   expect(first.adapter.requests[0]?.messages).toContainEqual(recorded)
   const history = first.agent.session.deriveMessages()
-  first.ctx.promptPresets.delete(id)
   renameSync(join(folder, '灯塔.md'), join(folder, '新址.txt'))
   expect(await first.ctx.sessions.flush(first.agent.session)).toBe(true)
   await first.close()
 
-  const { ctx, agent, adapter } = await open(true)
-  expect(ctx.freeChat.getBinding(sessionId)).toEqual(binding)
+  const { agent, adapter } = await open(true)
   expect(agent.session.deriveMessages()).toEqual(history)
   await send(agent, '港口')
   expect(adapter.requests[0]?.messages.slice(0, history.length)).toEqual(history)
@@ -131,7 +120,6 @@ it('replays the logged catalog and ignores legacy collection ids while refreshin
   const text = body(refreshed)
   expect(text).toContain('知识库/新址.txt')
   expect(text).not.toContain('灯塔')
-  expect(text).toContain('请用黑白写分镜。')
 })
 
 it('reports file count and token truncation without splitting a path', async () => {
@@ -152,27 +140,12 @@ it('reports file count and token truncation without splitting a path', async () 
   }
 })
 
-it('preserves the selected preset when the catalog cannot fit the remaining budget', async () => {
-  const { ctx, agent, cwd } = await fixture(48)()
+it('omits the catalog when even the truncation notice exceeds the budget', async () => {
+  const { agent, cwd } = await fixture(1)()
   mkdirSync(join(cwd, '知识库'))
-  writeFileSync(join(cwd, '知识库', '风景.md'), 'wind')
-  const { id } = ctx.promptPresets.create({ name: '提示', category: '场景', template: '{{描述}}' })
-  const binding = ctx.freeChat.setPreset(sessionId, { id, values: { 描述: 'a'.repeat(93) } })
-  const before = agent.session.seq
-  expect(() => ctx.freeChat.setPreset(sessionId, { id, values: {} })).toThrow(presets.PromptPresetError)
-  expect(() => ctx.freeChat.setPreset(sessionId, { id, values: { 描述: 'a'.repeat(256) } })).toThrow(
-    expect.objectContaining({ code: 'HUA_FREE_CHAT_PRESET_LIMIT' }))
-  expect(agent.session.seq).toBe(before)
-  expect(ctx.freeChat.getBinding(sessionId)).toEqual(binding)
-  await send(agent, 'wind ' + 'long'.repeat(512))
-  const [message] = await contexts(agent)
-  expect.assert(message)
-  expect(body(message)).toContain('a'.repeat(93))
-  expect(body(message)).not.toContain('wind')
-  expect(body(message).isWellFormed()).toBe(true)
-  expect(ctx.tokenMeter.estimateMessage(message)).toBeLessThanOrEqual(48)
-  ctx.freeChat.setPreset(sessionId, null)
-  expect(ctx.freeChat.getBinding(sessionId).preset).toBeNull()
+  writeFileSync(join(cwd, '知识库', '灯塔.md'), '港口')
+  await send(agent, '查找灯塔')
+  expect(await contexts(agent)).toEqual([])
 })
 
 it('skips rejected, cancelled, and non-user steps', async () => {

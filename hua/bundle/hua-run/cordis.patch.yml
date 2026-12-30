@@ -365,9 +365,6 @@
 - id: hua-ui-playbooks
   disabled: true
 
-- id: hua-ui-free-chat
-  disabled: true
-
 - id: hua-ui-tasks
   disabled: true
 

@@ -48,7 +48,6 @@ export const KNOWN_SESSION_EVENT_TYPES: ReadonlySet<string> = new Set([
   'hua/facts-injected',
   'hua/facts-read-failed',
   'hua/facts-watermark',
-  'hua/free-chat-binding',
   'hua/generation-permission',
   'hua/reference-request',
   'hua/spend-authorized',

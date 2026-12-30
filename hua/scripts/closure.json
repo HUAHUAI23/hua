@@ -2022,6 +2022,16 @@
       "reason": "hua/bundle/hua-run is a Hua workspace package"
     },
     {
+      "name": "@hua/hua-web",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "hua/bundle/hua-web is a Hua workspace package"
+    },
+    {
       "name": "@hua/ids",
       "sections": [
         "dependencies",
@@ -2120,16 +2130,6 @@
         "devDependencies"
       ],
       "reason": "hua/packages/content/prompt-packs is a Hua workspace package"
-    },
-    {
-      "name": "@hua/prompt-presets",
-      "sections": [
-        "dependencies",
-        "optionalDependencies",
-        "peerDependencies",
-        "devDependencies"
-      ],
-      "reason": "hua/packages/agent/prompt-presets is a Hua workspace package"
     },
     {
       "name": "@hua/provider-callers",
@@ -2372,16 +2372,6 @@
       "reason": "hua/packages/client/ui-documents is a Hua workspace package"
     },
     {
-      "name": "@hua/ui-free-chat",
-      "sections": [
-        "dependencies",
-        "optionalDependencies",
-        "peerDependencies",
-        "devDependencies"
-      ],
-      "reason": "hua/packages/client/ui-free-chat is a Hua workspace package"
-    },
-    {
       "name": "@hua/ui-hello",
       "sections": [
         "dependencies",
@@ -2492,8 +2482,8 @@
       "reason": "hua/packages/generation/usage is a Hua workspace package"
     }
   ],
-  "workspacePackageCount": 525,
-  "reachablePackageCount": 516,
+  "workspacePackageCount": 524,
+  "reachablePackageCount": 515,
   "removablePackageCount": 0,
   "retainedSuspiciousPackageCount": 81,
   "reachablePackages": [
@@ -2524,6 +2514,10 @@
     {
       "name": "@hua/hua-run",
       "path": "hua/bundle/hua-run"
+    },
+    {
+      "name": "@hua/hua-web",
+      "path": "hua/bundle/hua-web"
     },
     {
       "name": "@hua/e2e",
@@ -2572,10 +2566,6 @@
     {
       "name": "@hua/preset-general",
       "path": "hua/packages/agent/presets"
-    },
-    {
-      "name": "@hua/prompt-presets",
-      "path": "hua/packages/agent/prompt-presets"
     },
     {
       "name": "@hua/skills",
@@ -2656,10 +2646,6 @@
     {
       "name": "@hua/ui-documents",
       "path": "hua/packages/client/ui-documents"
-    },
-    {
-      "name": "@hua/ui-free-chat",
-      "path": "hua/packages/client/ui-free-chat"
     },
     {
       "name": "@hua/ui-hello",
