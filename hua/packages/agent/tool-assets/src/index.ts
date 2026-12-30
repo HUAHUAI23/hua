@@ -10,7 +10,7 @@ import type { AssetId, AssetInput, AssetScope, AssetView, ResolvedRef } from '@h
 import { assetNames } from '@hua/story-assets/types'
 import { AssetActions, AssetError } from '@hua/story-assets'
 
-import { registerGeneration } from './generate.ts'
+import { registerGeneration, resultPolicy } from './generate.ts'
 import { deletionPreview } from './references.ts'
 
 export const name = 'hua-tool-assets'
@@ -202,6 +202,7 @@ export function apply(ctx: Context): void {
           voices: { type: 'array', required: true, items: { type: 'string' } },
           images: { type: 'array', required: true, items: { type: 'object', additionalProperties: false, properties: {
             ref: { type: 'string', required: true }, variantRef: { type: 'string', required: true }, mediaId: { type: 'string', required: true },
+            candidateReason: { type: 'string' }, outdatedReasons: { type: 'array', items: { type: 'string' } },
             caption: { type: 'string' }, isPrimary: { type: 'boolean', required: true },
           } } },
         } },
@@ -218,8 +219,9 @@ export function apply(ctx: Context): void {
         const asset = ctx.storyAssets.get(target.assetId)
         const variants = target.kind === 'asset' ? asset.variants
           : asset.variants.filter(item => item.id === target.variantId)
-        const images = target.kind === 'image' ? asset.images.filter(item => item.id === target.imageId)
-          : asset.images.filter(image => variants.some(variant => variant.id === image.variantId))
+        const allImages = [...asset.images, ...asset.candidates ?? []]
+        const images = target.kind === 'image' ? allImages.filter(item => item.id === target.imageId)
+          : allImages.filter(image => variants.some(variant => variant.id === image.variantId))
         const detail = {
           ref: assetNames(ctx.storyAssets.list(scope)).display(`@${asset.refKey}`), type: asset.type, name: asset.name,
           ...(asset.description ? { description: asset.description } : {}),
@@ -228,6 +230,8 @@ export function apply(ctx: Context): void {
           voices: [...asset.voices],
           images: images.map(item => ({
             ref: item.refKey, variantRef: variants.find(variant => variant.id === item.variantId)?.refKey ?? '',
+            ...(item.candidateReason && { candidateReason: item.candidateReason }),
+            ...(item.outdatedReasons && { outdatedReasons: [...item.outdatedReasons] }),
             mediaId: item.mediaId, ...(item.caption ? { caption: item.caption } : {}), isPrimary: item.isPrimary,
           })),
         }
@@ -237,7 +241,9 @@ export function apply(ctx: Context): void {
           ...detail.videos.map(clip => ['预览视频', clip.mediaId, clip.mime, String(clip.durationMs) + 'ms', String(clip.bytes) + 'B'].join(' ')),
           ...detail.voices.map((id, index) => (index === 0 ? '主声音 ' : '声音 ') + id),
           ...detail.images.map(image => [
-            image.isPrimary ? '主图' : '图片', image.ref, image.variantRef, image.mediaId,
+            image.candidateReason === 'selection_changed' ? '候选图（提交后主图已变）' : image.candidateReason ? '候选图' : image.isPrimary ? '主图' : '图片',
+            ...(image.outdatedReasons ? ['可能过期（' + image.outdatedReasons.map(reason => reason === 'style' ? '画面风格已变' : '造型描述已变').join('、') + '）'] : []),
+            image.ref, image.variantRef, image.mediaId,
             ...(image.caption ? [summarize(image.caption)] : []),
           ].join(' ')),
         ].join('\n')
@@ -394,10 +400,10 @@ export function apply(ctx: Context): void {
         if (variant && asset.variants.some(item => item.inheritsFromVariantId === variant.id)) {
           throw new AssetToolError('HUA_ASSET_CONFLICT', '其他状态仍继承此状态，无法删除。')
         }
-        const { token, references } = deletionPreview(ctx, asset, variant)
+        const { token, references, imageCount } = deletionPreview(ctx, asset, variant)
         const label = variant ? `「${asset.name}」的状态「${variant.title}」(${variant.refKey})` : `「${asset.name}」`
         if (token !== args.confirmation) {
-          const impact = variant ? `及其 ${asset.images.filter(image => image.variantId === variant.id).length} 张图片绑定` : '及其状态和图片绑定'
+          const impact = variant ? `及其 ${imageCount} 张图片绑定` : '及其状态和图片绑定'
           const summary = [`将删除${label}${impact}。`,
             ...(references.length ? references : ['未找到引用分镜或节点。']),
             `请告知用户影响范围，确认后传入 confirmation=${token}。`].join('\n')
@@ -469,7 +475,7 @@ export function apply(ctx: Context): void {
     name: 'prepare_asset_node',
     description: '在当前画布定位或新建预填的图片生成节点。提供资产或状态引用。不会发起生成或收费。',
     hua: { ...draft, produces: ['canvas'] },
-    parameters: { ref: { ...ref, description: '资产或状态引用。' } },
+    parameters: { ref: { ...ref, description: '资产或状态引用。' }, resultPolicy },
     output: {
       schema: { type: 'object', additionalProperties: false, properties: {
         canvasId: text, nodeId: text, created: { type: 'boolean', required: true },
@@ -482,7 +488,7 @@ export function apply(ctx: Context): void {
         const target = resolve(ctx, canvasScope(ctx, canvasId), args.ref)
         if (target.kind === 'image') throw new AssetToolError('HUA_ASSET_REF_INVALID', '请传入资产或状态引用。')
         return Promise.resolve(actions.openImageNode({
-          canvasId, assetId: target.assetId,
+          canvasId, assetId: target.assetId, ...(args.resultPolicy && { resultPolicy: args.resultPolicy }),
           ...(target.kind === 'variant' && { variantId: target.variantId }),
         }, agentOrigin(exec)))
       } catch (error) {
@@ -525,9 +531,12 @@ export function apply(ctx: Context): void {
         try {
           const target = resolve(ctx, scopeFor(ctx, agentFor(exec)), args.ref)
           if (target.kind !== 'image') throw new AssetToolError('HUA_ASSET_REF_INVALID', '请用 asset_read 获取图片引用。')
-          if (adopt) ctx.storyAssets.updateImage(target.imageId, { isPrimary: true })
-          else ctx.storyAssets.removeImage(target.imageId)
-          return Promise.resolve({ ref: args.ref, summary: adopt ? `已将 ${args.ref} 设为主图。` : `已移除图片 ${args.ref}。` })
+          if (adopt) {
+            const image = ctx.storyAssets.updateImage(target.imageId, { isPrimary: true })
+            return Promise.resolve({ ref: image.refKey, summary: `已将 ${image.refKey} 设为主图。` })
+          }
+          ctx.storyAssets.removeImage(target.imageId)
+          return Promise.resolve({ ref: args.ref, summary: `已移除图片 ${args.ref}。` })
         } catch (error) {
           throw serviceFailure(error, operation)
         }
@@ -537,13 +546,13 @@ export function apply(ctx: Context): void {
 
   register(defineHuaTool({
     name: 'adopt_asset_image',
-    description: '将用户选中的已有资产图片设为所属状态的主图。',
+    description: '采用候选图或将已有资产图片设为所属状态的主图，保留旧图。',
     hua: imageWrite,
     ...imageChange('adopt_asset_image'),
   }))
   register(defineHuaTool({
     name: 'remove_asset_image',
-    description: '从所属状态移除指定图片的绑定，保留媒体原件。',
+    description: '放弃候选图或移除指定图片的绑定，保留媒体原件。',
     hua: imageWrite,
     ...imageChange('remove_asset_image'),
   }))

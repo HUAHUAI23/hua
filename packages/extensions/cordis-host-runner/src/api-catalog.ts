@@ -6762,6 +6762,14 @@ export const EVENT_API: readonly EventApiEntry[] = [
     parameters: [{ name: 'change', description: 'The affected asset, its scope, and the write operation.' }],
   },
   {
+    name: 'hua/style-profiles/image-changed',
+    mode: 'emit',
+    signature: '\'hua/style-profiles/image-changed\'(scope: StyleProfileScope): void',
+    summary: 'Image prompts changed after a committed style save.',
+    description: 'Image prompts changed after a committed style save.',
+    parameters: [{ name: 'scope', description: 'Canvas or project owning the profile.' }],
+  },
+  {
     name: 'hua/task/describe-result',
     mode: 'bail',
     signature: '\'hua/task/describe-result\'(task: GenTask): { readonly summary: string readonly result: Readonly<Record<string, string>> } | undefined',

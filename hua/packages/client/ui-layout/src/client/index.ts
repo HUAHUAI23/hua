@@ -53,7 +53,7 @@ export interface CanvasAssetLinks {
   readonly canvasId: CanvasId
   readonly target: NodeId | undefined
   readonly usage: ReadonlyMap<string, readonly CanvasAssetUse[]>
-  readonly imageProducer: (variant: AssetVariantId, images: readonly { variantId: AssetVariantId; mediaId: MediaObjectId }[]) => NodeId | undefined
+  readonly imageProducer: (variant: AssetVariantId, bindings?: readonly { variantId: AssetVariantId; nodeId: NodeId }[]) => NodeId | undefined
   readonly highlight: (ids: readonly NodeId[]) => void
   readonly attach: (target: NodeId, mediaObjectId: MediaObjectId, name: string) => void
 }

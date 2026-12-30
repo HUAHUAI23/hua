@@ -1,8 +1,9 @@
 /** Host service for scoped characters, scenes, props and their visual references. */
 import { brandString, type Branded } from '@deepseek-ai/dsh-brand'
 import { HarnessError } from '@deepseek-ai/dsh-error'
+import type { SqliteSession } from '@hua/db'
 import type { AssetVideo, TaskInitiator } from '@hua/contracts'
-import { uuidv7, type AssetVariantId, type CanvasId, type MediaObjectId, type NodeId, type ProjectId } from '@hua/ids'
+import { uuidv7, type AssetVariantId, type CanvasId, type GenTaskId, type MediaObjectId, type NodeId, type ProjectId } from '@hua/ids'
 
 /** Stable asset identity across renames. */
 export type AssetId = Branded<'HuaStoryAssetId'>
@@ -86,6 +87,8 @@ export interface AssetView {
 
 /** The reserved state key "base" identifies the default variant. */
 export interface AssetVariant extends VariantInput {
+  /** Changes even when the user switches away and back. */
+  readonly selectionVersion?: number
   readonly id: VariantId
   readonly assetId: AssetId
   readonly refKey: string
@@ -103,6 +106,16 @@ export interface UpdateImageInput {
   readonly isPrimary?: boolean
 }
 
+export type ImageResultPolicy = 'primary' | 'additional' | 'candidate'
+
+/** Inputs captured before dispatch. */
+export interface ImageRequest {
+  readonly resultPolicy: ImageResultPolicy
+  readonly selectionVersion: number
+  readonly descriptionRevision: string
+  readonly styleRevision: string
+}
+
 /** A media binding owned by exactly one variant. */
 export interface AssetImage {
   readonly id: AssetImageId
@@ -114,6 +127,8 @@ export interface AssetImage {
   /** Remote details identify annotated output even after the source node is removed. */
   readonly annotated?: true
   readonly isPrimary: boolean
+  readonly candidateReason?: 'candidate' | 'selection_changed'
+  readonly outdatedReasons?: readonly ('description' | 'style')[]
 }
 
 export interface VideoRequest {
@@ -135,6 +150,9 @@ export interface AssetDetail extends AssetView {
   readonly voices: readonly MediaObjectId[]
   readonly variants: readonly AssetVariant[]
   readonly images: readonly AssetImage[]
+  /** Excluded from manifests, covers and automatic storyboard references. */
+  readonly candidates?: readonly AssetImage[]
+  readonly imageNodes?: readonly { nodeId: NodeId; variantId: VariantId; resultPolicy: ImageResultPolicy }[]
 }
 
 /** Restricts a scope to one category. */
@@ -251,6 +269,14 @@ export interface StoryAssets {
    */
   deleteVariant(id: VariantId): void
   /**
+   * Commit ordered outputs once per task, including the primary change.
+   * @param link - Synchronously records the first result ID, including on replay. Failure aborts the write. In-memory providers omit the session.
+   */
+  applyImageResults(variantId: VariantId, taskId: GenTaskId, request: ImageRequest, outputs: readonly MediaObjectId[],
+    link?: (id: AssetImageId, session?: SqliteSession) => void): void
+  /** Remember the policy for subsequent runs. A node already owned by another variant raises HUA_ASSET_CONFLICT. */
+  setImageNode(variantId: VariantId, nodeId: NodeId, resultPolicy: ImageResultPolicy): void
+  /**
    * @param variantId - target state.
    * @param mediaId - image from the media store.
    * @param opts - caption for a new image and optional primary selection.
@@ -320,6 +346,7 @@ export interface SaveAssetVariantRequest {
 
 /** Request to locate an existing image-generation node for an asset/variant or create one on the canvas. */
 export interface OpenAssetImageNodeRequest {
+  readonly resultPolicy?: ImageResultPolicy
   /** Target canvas where the image-generation node lives or should be created. */
   readonly canvasId: CanvasId
   /** Asset being generated or located. */

@@ -37,6 +37,7 @@ export function AssetCover({ actions, asset, links, canvasId, open, reference, t
     ?? data.images.find(image => image.isPrimary) ?? data.images[0])
   const available = cover && broken !== cover.mediaId
   const target = links?.target
+  const producer = data && links?.imageProducer(data.defaultVariantId, data.imageNodes)
   return <li className={css.coverCard} onMouseEnter={() => { setHover(true) }} onMouseLeave={() => { setHover(false) }}
     data-used={uses.length > 0 || undefined} data-testid={'hua-asset-card-' + asset.refKey}>
     <button type="button" className={css.coverOpen} onClick={() => { setHover(false); open(asset.id) }} draggable={!!available}
@@ -62,7 +63,7 @@ export function AssetCover({ actions, asset, links, canvasId, open, reference, t
       : data && !available && canvasId && <button type="button" className={css.reference}
         disabled={!actions.openImageNode || generate.isPending}
         onClick={() => { generate.mutate({ canvasId, assetId: asset.id }) }}>
-          {t(links?.imageProducer(data.defaultVariantId, data.images) ? 'viewImageNode' : 'generateReference')}
+          {t(producer ? 'viewImageNode' : 'generateReference')}
         </button>}
     {generate.isError && <span role="alert">{t('openImageNodeError')}</span>}
     {available && (target

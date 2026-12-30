@@ -10,7 +10,7 @@ import { apply as applyCanvas, CanvasRemoteController, Config as CanvasConfig } 
 import { openTestDatabase } from '@hua/db'
 import { apply as applyMedia, Config as MediaConfig } from '@hua/media-store'
 import { TaskInitiatorSchema, type CanvasNode } from '@hua/contracts'
-import { newCanvasId, newMediaObjectId, newNodeId, newProjectId, newSlotItemId, type CanvasId, type MediaObjectId, type NodeId } from '@hua/ids'
+import { newCanvasId, newGenTaskId, newMediaObjectId, newNodeId, newProjectId, newSlotItemId, type CanvasId, type MediaObjectId, type NodeId } from '@hua/ids'
 import type { ImportOptions, MediaObject, MediaStoreHost } from '@hua/media-store'
 import { createFakeStoryAssets, newVariantId, type AssetScope } from '@hua/story-assets'
 import {
@@ -502,6 +502,31 @@ describe('AssetActionsRemote (Host)', () => {
     const result = service.openImageNode({ canvasId, assetId: asset.id })
     expect(result.created).toBe(true)
     expect(service.openImageNode({ canvasId, assetId: asset.id })).toEqual({ ...result, created: false })
+  })
+
+  it.each(['explicit', 'bound'])('keeps shared output on its %s owner and opens another node for the second asset', mode => {
+    const { service, storyAssets, canvasId, nodes } = createHostFixture()
+    const scope: AssetScope = { kind: 'canvas', id: canvasId }
+    const a = storyAssets.upsert(scope, { type: 'character', name: 'A' }, { author: 'person' })
+    const b = storyAssets.upsert(scope, { type: 'character', name: 'B' }, { author: 'person' })
+    const media = newMediaObjectId()
+    for (const asset of [a, b]) storyAssets.addImage(asset.defaultVariantId, media)
+    const source = newNodeId()
+    nodes.push({
+      id: source, createdBy: 'person', frame: { position: { x: 0, y: 0 } },
+      data: {
+        nodeType: 'image_generation', title: 'Shared', prompt: '', params: {}, mediaSlots: {},
+        ...(mode === 'explicit' && { assetVariantId: a.defaultVariantId }),
+        mediaView: { versions: [{ taskId: newGenTaskId(), mediaIds: [media] }] },
+      },
+    })
+    if (mode === 'bound') storyAssets.setImageNode(a.defaultVariantId, source, 'candidate')
+    const second = service.openImageNode({ canvasId, assetId: b.id, resultPolicy: 'additional' })
+    expect(second.created).toBe(true)
+    expect(second.nodeId).not.toBe(source)
+    expect(service.openImageNode({ canvasId, assetId: a.id }).nodeId).toBe(source)
+    expect(storyAssets.get(a.id).imageNodes?.[0]?.resultPolicy).toBe(mode === 'bound' ? 'candidate' : 'primary')
+    expect(storyAssets.get(b.id).imageNodes).toEqual([{ nodeId: second.nodeId, variantId: b.defaultVariantId, resultPolicy: 'additional' }])
   })
 
   it('locates an existing image_generation node that already contains a bound variant mediaId', () => {

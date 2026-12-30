@@ -1295,6 +1295,7 @@ export const TYPE_LINK_EXEMPTIONS: Readonly<Record<string, string>> = {
   ReferenceChanged: 'hua/packages/content/reference-video/README.md',
   RefProgress: 'hua/packages/content/reference-video/README.md',
   StoryAssetsChange: 'hua/packages/content/story-assets/README.md',
+  StyleProfileScope: 'hua/packages/content/style-profiles/README.md',
   RemoteConfigSnapshot: 'packages/boot/remote-config/README.md',
   AnyConnectorAccountView: 'generic connector account view is owned by packages/client/ui-connector-account/README.md',
   ConnectorAccountRegistration: 'Plugins page account registration is owned by packages/client/ui-connector-account/README.md',

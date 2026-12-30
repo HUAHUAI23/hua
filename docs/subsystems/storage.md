@@ -683,6 +683,23 @@ An asset write committed.
 
 Source: [`hua/packages/content/story-assets/src/contract.ts`](../../hua/packages/content/story-assets/src/contract.ts)
 
+<a id="huastyle-profilesimage-changed--emit"></a>
+
+#### `hua/style-profiles/image-changed` — emit
+
+Image prompts changed after a committed style save.
+
+```ts cordis-catalog
+/**
+ * Image prompts changed after a committed style save.
+ * @mode emit
+ * @param scope - Canvas or project owning the profile.
+ */
+'hua/style-profiles/image-changed'(scope: StyleProfileScope): void
+```
+
+Source: [`hua/packages/content/style-profiles/src/index.ts`](../../hua/packages/content/style-profiles/src/index.ts)
+
 <a id="huataskdescribe-result--bail"></a>
 
 #### `hua/task/describe-result` — bail

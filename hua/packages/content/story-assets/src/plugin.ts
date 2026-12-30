@@ -1,7 +1,8 @@
 /** 注册模块迁移和 Host 服务。 */
 import type { Context } from '@deepseek-ai/cordis'
+import { installBindings } from './bindings.ts'
 import { STORY_ASSET_MIGRATIONS } from './migrations.ts'
-import type { StoryAssetsChange } from './contract.ts'
+import type { AssetId, StoryAssetsChange } from './contract.ts'
 import { StoryAssetsController } from './controller.ts'
 import { storyAssetProjectScope } from './scope.ts'
 import { createStoryAssets } from './store.ts'
@@ -38,7 +39,13 @@ export function apply(ctx: Context): void {
       ctx.logger.error(error)
     }
   }
-  const assets = createStoryAssets(ctx.huaDb, ctx.mediaStore, publish)
+  const assets = createStoryAssets(ctx.huaDb, ctx.mediaStore, publish, scope => ctx.get('styleProfiles')?.read(scope)?.image)
+  ctx.on('hua/style-profiles/image-changed', scope => {
+    const affected = ctx.huaDb.read(db => db.all(`SELECT DISTINCT asset_id FROM story_asset_images
+      WHERE scope_kind=? AND scope_id=? AND deleted_at IS NULL AND style_revision IS NOT NULL`, [scope.kind, scope.id]))
+    for (const row of affected) publish({ kind: 'upsert', scope, assetId: row.asset_id as AssetId })
+  })
   ctx.provide('storyAssets', assets)
   new StoryAssetsController(ctx, assets)
+  ctx.inject(['canvas', 'genTasks', 'styleProfiles', 'storyAssets', 'huaDb'], installBindings)
 }
