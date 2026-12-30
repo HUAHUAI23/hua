@@ -67,6 +67,8 @@ export type GenerationVendor = z.input<typeof metadata> & {
   /** 插件编写时所用的接口版本。与 Host 不一致时拒绝整批注册。 */
   readonly apiVersion: typeof VENDOR_API_VERSION
   readonly models: readonly { readonly spec: PluginSpec; readonly callers: readonly ModelCaller[] }[]
+  /** 复用已有模型的渠道。每种格式各提供一个调用器，key 为原模型键。 */
+  readonly channels?: readonly ModelCaller[]
   readonly probe?: GenerationProbe | z.input<typeof listing>
 }
 
@@ -77,6 +79,7 @@ interface Registration {
   readonly keyHeader?: string
   readonly probe?: GenerationProbe | z.input<typeof listing>
   readonly keys: ReadonlySet<string>
+  readonly active: (key: string) => boolean
 }
 
 function invalid(message: string): never {
@@ -145,14 +148,14 @@ export class GenerationVendors {
 
   serves(record: ConnectionRecord, key: string): boolean {
     const registration = this.get(record.vendor)
-    if (!key.startsWith(`${record.kind}/`) || !registration?.keys.has(key)) return false
+    if (!key.startsWith(`${record.kind}/`) || !registration?.active(key)) return false
     const use = registration.vendor.offers[record.kind]
     return !!use && (use.format === record.format || use.relayFormat === record.format)
       && (!record.models.length || record.models.includes(key))
   }
 
   register(input: GenerationVendor, generation: GenerationService, catalog?: ModelCatalog): () => void {
-    const { apiVersion, models, probe: test, ...data } = input
+    const { apiVersion, models, channels = [], probe: test, ...data } = input
     // 先核对版本，其他版本的字段含义可能不同。插件是未经类型检查的 JavaScript。
     const version: unknown = apiVersion
     if (version !== VENDOR_API_VERSION) {
@@ -187,11 +190,35 @@ export class GenerationVendors {
     const probe = typeof test === 'function' ? test : listing.optional().safeParse(test)
     if (typeof probe !== 'function' && !probe.success) invalid('无效的连接测试声明')
     const checkedProbe = typeof probe === 'function' ? probe : probe.data
-    if (!Array.isArray(input.models) || !models.length) invalid('请为厂商提供至少一个模型')
-    for (const kind of Object.keys(vendor.offers)) {
-      if (!models.some(model => model.spec.kind === kind)) invalid(`厂商缺少 ${kind} 模型`)
+    if (!Array.isArray(input.models) || (input.channels !== undefined && !Array.isArray(input.channels)) || (!models.length && !channels.length)) {
+      invalid('请为厂商提供至少一个模型或已有模型的渠道')
     }
     const entries = models.map(({ spec, callers }) => ({ spec: modelSpec(spec, vendor, callers, qualifyModelNames), callers }))
+    const keys = new Set<string>(entries.map(({ spec }) => spec.key))
+    const channelKeys = new Map<string, ModelSpec['key']>()
+    for (const caller of channels) {
+      if (!z.looseObject({ key: name, format }).safeParse(caller).success || caller.key === '*' || typeof caller.start !== 'function' || !generation.models.has(caller.key)) {
+        invalid('中转渠道需要已注册的模型和调用器')
+      }
+      const spec = generation.models.get(caller.key)
+      const use = spec.kind === 'audio' ? undefined : vendor.offers[spec.kind]
+      if (!use || !caller.format || (caller.format !== use.format && caller.format !== use.relayFormat)) invalid('中转渠道的用途或格式不匹配')
+      channelKeys.set(spec.key, spec.key)
+      keys.add(spec.key)
+    }
+    for (const [key] of channelKeys) {
+      const use = key.startsWith('image/') ? vendor.offers.image : vendor.offers.video
+      for (const format of [use?.format, use?.relayFormat]) {
+        if (format && !channels.some(caller => caller.key === key && caller.format === format)) invalid('中转渠道缺少调用器')
+      }
+    }
+    for (const kind of Object.keys(vendor.offers)) {
+      if (![...keys].some(key => key.startsWith(`${kind}/`))) invalid(`厂商缺少 ${kind} 模型`)
+    }
+    const active = (key: string) => {
+      const channel = channelKeys.get(key)
+      return channel ? generation.models.has(channel) : keys.has(key)
+    }
     const dispose: Array<() => void> = []
     const remove = () => { for (const undo of dispose.splice(0).reverse()) undo() }
     try {
@@ -199,8 +226,13 @@ export class GenerationVendors {
         dispose.push(generation.models.register(spec))
         for (const caller of callers) dispose.push(generation.registerCaller(caller.format, spec.key, caller))
       }
-      if (catalog) dispose.push(catalog.merge(entries.map(({ spec }) => catalogEntryFromSpec(spec))))
-      this.#registered.set(vendor.id, { vendor, offers, ...(icon && { icon }), ...(keyHeader && { keyHeader }), ...(checkedProbe && { probe: checkedProbe }), keys: new Set(entries.map(entry => entry.spec.key)) })
+      for (const caller of channels) {
+        if (caller.key === '*') invalid('中转渠道必须指定模型')
+        dispose.push(generation.models.registerFormat(caller.key, caller.format))
+        dispose.push(generation.registerCaller(caller.format, caller.key, caller))
+      }
+      if (catalog && entries.length) dispose.push(catalog.merge(entries.map(({ spec }) => catalogEntryFromSpec(spec))))
+      this.#registered.set(vendor.id, { vendor, offers, ...(icon && { icon }), ...(keyHeader && { keyHeader }), ...(checkedProbe && { probe: checkedProbe }), keys, active })
       dispose.push(() => { this.#registered.delete(vendor.id) })
       return remove
     } catch (error) {

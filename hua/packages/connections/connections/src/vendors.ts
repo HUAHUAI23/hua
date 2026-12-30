@@ -157,7 +157,7 @@ export function connectionVendorViews(generationModels: readonly ModelInfo[], pl
         models: kind === 'llm'
           ? chatModels(offer)
           : generationModels
-              .filter(model => model.kind === kind && String(model.key).startsWith(`${kind}/${id}/`))
+              .filter(model => model.kind === kind && (plugins?.get(id)?.keys.has(model.key) ?? String(model.key).startsWith(`${kind}/${id}/`)))
               .map(model => ({ id: String(model.key), name: model.displayName })),
       }]
     }),

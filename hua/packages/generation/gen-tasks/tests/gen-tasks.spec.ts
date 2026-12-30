@@ -799,7 +799,7 @@ describe('@hua/gen-tasks', () => {
     const key = ModelKeySchema.parse(`${kind}/river/demo`)
     const connection = { ...binding, kind, pluginVendor: true as const, vendor: 'river', models: [key] }
 
-    async function setup() {
+    async function setup(channelAvailable?: () => boolean) {
       const { service, deps, media, store } = await fixture()
       service.dispose()
       vi.useFakeTimers({ now: 1000, toFake: ['setTimeout', 'clearTimeout', 'Date'] })
@@ -818,6 +818,7 @@ describe('@hua/gen-tasks', () => {
           ...deps, now: Date.now, config: { defaultDeadlineMs: 100, pollBackoffMs: [10] },
           createToken: () => String(++token), callFinished, releaseConnection, resolveRoute, estimate,
           modelKind: () => installed ? kind : undefined,
+          ...(channelAvailable && { channelAvailable }),
           validate(draft) {
             if (!installed) throw new GenerationError('Vendor disabled', 'HUA_GEN_MODEL_NOT_FOUND')
             return { ...validate(draft), kind, media: draft.media ?? [] }
@@ -898,6 +899,30 @@ describe('@hua/gen-tasks', () => {
       expect(restarted.get(id)).toMatchObject({ status: 'running', providerTaskId: 'accepted' })
       expect(start).toHaveBeenCalledOnce()
       expect(callFinished).toHaveBeenCalledOnce()
+    })
+
+    it('only pauses the bound channel and resumes polling the accepted id after a restart', async () => {
+      let enabled = true
+      const { tasks, open, create, start, poll } = await setup(() => enabled)
+      const { id } = create()
+      await vi.advanceTimersByTimeAsync(0)
+      tasks.vendorChanged({ keys: [key], channel: 'other', available: false })
+      expect(tasks.get(id)?.modelDisplay?.unavailable).toBeFalsy()
+      enabled = false
+      tasks.vendorChanged({ keys: [key], channel: 'river', available: false })
+      expect(tasks.get(id)?.modelDisplay?.unavailable).toBe(true)
+      tasks.dispose()
+      const restarted = open()
+      await vi.advanceTimersByTimeAsync(0)
+      restarted.vendorChanged({ keys: [key], available: true })
+      await vi.advanceTimersByTimeAsync(10)
+      expect(restarted.get(id)?.modelDisplay?.unavailable).toBe(true)
+      expect(poll).not.toHaveBeenCalled()
+      enabled = true
+      restarted.vendorChanged({ keys: [key], channel: 'river', available: true })
+      await vi.advanceTimersByTimeAsync(10)
+      expect(poll.mock.calls[0]?.[1].providerTaskId).toBe('accepted')
+      expect(start).toHaveBeenCalledOnce()
     })
 
     it('reports a pause and its end to subscribers in order without changing the saved status', async () => {

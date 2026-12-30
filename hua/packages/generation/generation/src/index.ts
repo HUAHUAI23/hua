@@ -411,6 +411,26 @@ export type ModelCaller = ProviderModelCaller
 /** Model registry owned by the Generation Service. */
 export class ModelRegistry {
   readonly #models = new Map<string, ModelSpec>()
+  readonly #channels = new Map<ModelKey, Set<ApiFormat>>()
+
+  /**
+   * 为现有模型增加独立渠道，不改写原插件的参数、价格或格式。
+   * @param key 已注册的模型。
+   * @param format 仅该渠道使用的报文格式。
+   * @returns 移除该格式的清理函数。
+   */
+  registerFormat(key: ModelKey, format: ApiFormat): () => void {
+    const spec = this.get(key)
+    const formats = this.#channels.get(key) ?? new Set<ApiFormat>()
+    if (!format || spec.apiFormats?.includes(format) || formats.has(format)) {
+      throw new GenerationError('模型的渠道格式无效或重复', 'HUA_GEN_INVALID_REGISTRATION')
+    }
+    formats.add(format)
+    this.#channels.set(key, formats)
+    return () => {
+      if (formats.delete(format) && !formats.size && this.#channels.get(key) === formats) this.#channels.delete(key)
+    }
+  }
 
   /** Register one ModelSpec and return its disposer. */
   register(spec: ModelSpec): () => void {
@@ -431,12 +451,13 @@ export class ModelRegistry {
   get(key: ModelKey): ModelSpec {
     const spec = this.#models.get(String(key))
     if (spec === undefined) throw new GenerationError(`Unknown generation model: ${String(key)}`, 'HUA_GEN_MODEL_NOT_FOUND')
-    return spec
+    const formats = this.#channels.get(key)
+    return formats ? { ...spec, apiFormats: [...(spec.apiFormats ?? []), ...formats] } : spec
   }
 
   /** List registered specs, optionally restricted by output kind. */
   list(kind?: GenerationKind): readonly ModelSpec[] {
-    const models = [...this.#models.values()]
+    const models = [...this.#models.values()].map(spec => this.get(spec.key))
     return kind === undefined ? models : models.filter(spec => spec.kind === kind)
   }
 
@@ -446,7 +467,7 @@ export class ModelRegistry {
   }
 
   /** Remove all registrations during plugin disposal. */
-  clear(): void { this.#models.clear() }
+  clear(): void { this.#models.clear(); this.#channels.clear() }
 }
 
 /** Caller registry keyed by API format and model, with explicit wildcard fallback. */

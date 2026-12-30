@@ -99,3 +99,53 @@ it.each([
   }
   expect(ctx.modelCatalog.list()).toHaveLength(count)
 })
+
+it('shares the model between channels, rolls back invalid formats and removes only the relay', async () => {
+  const { database, cleanup } = openTestDatabase()
+  const ctx = new Context()
+  onTestFinished(async () => { await ctx.fiber.dispose(); cleanup() })
+  ctx.provide('huaDb', database)
+  await ctx.plugin(generation)
+  await ctx.plugin(catalog)
+  await ctx.plugin(connections)
+  const owner = await ctx.plugin(images)
+  const remote = new connections.ConnectionsRemoteController(ctx)
+  const [model] = ctx.generation.listModels()
+  const key = model!.key
+  const format = 'relay-images'
+  const baseUrl = 'https://relay.test'
+  const start = vi.fn(async () => ({ status: 'running' as const, providerTaskId: 'relay-id' }))
+  const caller = { key, format, start }
+  const relay: connections.GenerationVendor = {
+    apiVersion: 1, id: 'relay', name: 'Relay', keyUrl: baseUrl, models: [],
+    offers: { image: { format, families: 'Pictures', baseUrl } }, channels: [caller],
+  }
+  const register = (overrides: Partial<connections.GenerationVendor> = {}) =>
+    ctx.connections.registerGenerationVendor({ ...relay, ...overrides })
+  expect(() => register({ channels: [caller, caller] })).toThrow()
+  expect(() => register({ channels: [{ ...caller, format: 'other' }] })).toThrow()
+  expect(() => register({ channels: [{ ...caller, key: '*' }] })).toThrow()
+  expect(() => ctx.generation.callers.resolve(format, key)).toThrow()
+  const remove = register()
+  expect(ctx.modelCatalog.list()).toHaveLength(1)
+  expect(ctx.generation.listModels()).toHaveLength(1)
+  expect(remote.vendors().find(row => row.id === 'relay')?.offers[0]?.models).toEqual([{ id: key, name: model!.displayName }])
+  const connection = ctx.connections.upsert({
+    id: newConnectionId(), vendor: 'relay', source: 'byok', kind: 'image', format, baseUrl, upstream: 'Relay',
+    models: [], enabled: true, weight: 1, health: 'healthy', healthScore: 1,
+  })
+  const request = { model: key, source: 'byok' as const, kind: 'image' as const }
+  expect(ctx.connections.select(request)).toEqual(connection)
+  const task = ctx.generation.validate({ model: key, params: { prompt: 'sunrise' } })
+  const route = { source: 'byok' as const, connectionId: connection.id, format, transport: { request: vi.fn() } }
+  expect(await ctx.generation.submit(task, route)).toMatchObject({ providerTaskId: 'relay-id' })
+  await owner.dispose()
+  expect(ctx.connections.selector.candidates(request)).toEqual([])
+  await ctx.plugin(images)
+  expect(ctx.connections.select(request)).toEqual(connection)
+  remove()
+  expect(ctx.connections.selector.candidates(request)).toEqual([])
+  expect(ctx.generation.listModels()).toEqual([model])
+  expect(() => ctx.generation.submit(task, route)).toThrow()
+  expect(start).toHaveBeenCalledOnce()
+})

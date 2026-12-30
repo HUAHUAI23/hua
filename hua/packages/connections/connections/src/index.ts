@@ -663,9 +663,9 @@ declare module '@deepseek-ai/cordis' {
     /**
      * A generation plugin registered or removed all its models.
      * @mode emit
-     * @param event Changed model keys and whether they are now available.
+     * @param event Changed model keys and availability. A channel change only affects that vendor’s connections.
      */
-    'hua/connections/vendor-changed'(event: { keys: readonly string[]; available: boolean }): void
+    'hua/connections/vendor-changed'(event: { keys: readonly string[]; available: boolean; channel?: string }): void
     /**
      * The connection changed health state or cloud model availability.
      * @mode emit
@@ -1058,7 +1058,12 @@ export function apply(ctx: Context, config?: Config): void {
       if (!generation) throw new GenerationError('注册厂商前请加载生成服务', 'HUA_GEN_INVALID_REGISTRATION')
       const remove = selector.vendors.register(input, generation, ctx.get('modelCatalog'))
       const keys = input.models.map(model => String(model.spec.key))
-      ctx.emit('hua/connections/vendor-changed', { keys, available: true })
+      const channels = [...new Set(input.channels?.map(caller => String(caller.key)))]
+      const notify = (available: boolean) => {
+        if (keys.length) ctx.emit('hua/connections/vendor-changed', { keys, available })
+        if (channels.length) ctx.emit('hua/connections/vendor-changed', { keys: channels, available, channel: input.id })
+      }
+      notify(true)
       let active = true
       return () => {
         if (!active) return
@@ -1067,7 +1072,7 @@ export function apply(ctx: Context, config?: Config): void {
         for (const record of selector.list()) {
           if (record.kind !== 'llm' && record.vendor === input.id) probes.get(record.id)?.abort()
         }
-        ctx.emit('hua/connections/vendor-changed', { keys, available: false })
+        notify(false)
       }
     },
     registerCloudConnection: options => cloud.register(options),

@@ -173,6 +173,8 @@ export interface GenTaskDependencies {
   readonly reportConnectionFailure: (selection: ConnectionRecord, errorCode: GenerationError['code']) => void
   readonly releaseConnection: (selection: ConnectionRecord) => void
   readonly listConnections: (kind: ValidatedGeneration['kind']) => readonly ConnectionRecord[]
+  /** 当前插件仍提供该连接绑定的模型和格式。 */
+  readonly channelAvailable?: (connection: ConnectionRecord, model: string) => boolean
   /** Online identity only. Absent in profiles without an authenticated cloud gateway. */
   readonly currentCloudBinding?: () => CloudTaskBinding | null
   readonly resolveRoute: GenerationRouteResolver['resolve']
@@ -566,15 +568,16 @@ export class GenTasksService implements GenTasks {
   /** 未发送的任务重新排队，发送中的等待回执，已受理的按原任务号恢复轮询。
    * @param event 本次注册或移除的模型。
    */
-  vendorChanged(event: { keys: readonly string[]; available: boolean }): void {
+  vendorChanged(event: { keys: readonly string[]; available: boolean; channel?: string }): void {
     if (this.#disposed) return
     if (!event.available) {
       for (const id of this.#preparing.keys()) {
         const task = this.requireTask(id)
-        if (event.keys.includes(task.model)) this.#pauseForVendor(task)
+        if (!event.channel && event.keys.includes(task.model)) this.#pauseForVendor(task)
       }
       for (const [id, attempt] of this.#active) {
-        if (!event.keys.includes(attempt.validated.model)) continue
+        if (!event.keys.includes(attempt.validated.model)
+          || (event.channel && attempt.connection.vendor !== event.channel)) continue
         const task = this.requireTask(id)
         if (task.status === 'submitting' && attempt.submission === 'unsent') this.#requeueUnsent(task, attempt)
         else if (task.status !== 'running') continue
@@ -582,7 +585,7 @@ export class GenTasksService implements GenTasks {
       }
       for (const id of this.#downloads.keys()) {
         const task = this.requireTask(id)
-        if (task.source === 'cloud' && task.status === 'downloading' && event.keys.includes(task.model)) {
+        if (!event.channel && task.source === 'cloud' && task.status === 'downloading' && event.keys.includes(task.model)) {
           this.#pauseForVendor(task)
         }
       }
@@ -590,6 +593,12 @@ export class GenTasksService implements GenTasks {
     }
     for (const [id, waiting] of this.#waitingForVendor) {
       if (!event.keys.includes(waiting.model)) continue
+      const task = this.requireTask(id)
+      const kind = task.model.split('/')[0]
+      if (kind !== 'image' && kind !== 'video') continue
+      const bound = this.dependencies.listConnections(kind).find(record => record.id === task.connectionId)
+      if (event.channel && bound && bound.vendor !== event.channel) continue
+      if (bound?.pluginVendor && this.dependencies.channelAvailable?.(bound, task.model) === false) continue
       clearTimeout(waiting.deadline)
       this.#waitingForVendor.delete(id)
       this.#showModel(id, false)
@@ -617,7 +626,8 @@ export class GenTasksService implements GenTasks {
     if (!(error instanceof GenerationError) || error.code !== 'HUA_GEN_MODEL_NOT_FOUND') return false
     const [kind, vendor] = task.model.split('/')
     if (kind !== 'image' && kind !== 'video') return false
-    if (task.source === 'byok' && !this.dependencies.listConnections(kind).some(record => record.pluginVendor && record.vendor === vendor
+    if (task.source === 'byok' && !this.dependencies.listConnections(kind).some(record => record.pluginVendor
+      && (record.vendor === vendor || task.connectionId === record.id || record.models.includes(task.model))
       && record.enabled && (!record.models.length || record.models.includes(task.model))
       && (task.connectionId === undefined || record.id === task.connectionId))) return false
     this.#pauseForVendor(task)
@@ -985,6 +995,9 @@ export class GenTasksService implements GenTasks {
     const connection = this.dependencies.listConnections(validated.kind).find(entry => entry.id === task.connectionId)
     if (!connection?.enabled || connection.source !== task.source || connection.kind !== validated.kind) {
       throw new GenerationError('Bound connection unavailable', 'HUA_GEN_CONNECTION_MISSING')
+    }
+    if (connection.pluginVendor && this.dependencies.channelAvailable?.(connection, task.model) === false) {
+      throw new GenerationError('Bound channel unavailable', 'HUA_GEN_MODEL_NOT_FOUND')
     }
     if (connection.kind !== 'video' || connection.source !== 'byok' || task.status === 'queued') return connection
     const row = this.dependencies.database.read(db => db.get(
@@ -1696,7 +1709,8 @@ export class GenTasksService implements GenTasks {
   async #poll(task: GenTask, attempt: Attempt, providerTaskId: string, next: number): Promise<void> {
     const { id } = task
     if (this.#active.get(id) !== attempt) return
-    if ((task.source === 'cloud' || attempt.connection.pluginVendor) && this.dependencies.modelKind && !this.dependencies.modelKind(task.model)) {
+    if (((task.source === 'cloud' || attempt.connection.pluginVendor) && this.dependencies.modelKind && !this.dependencies.modelKind(task.model))
+      || (attempt.connection.pluginVendor && this.dependencies.channelAvailable?.(attempt.connection, task.model) === false)) {
       this.#pauseForVendor(task)
       return
     }
@@ -2266,6 +2280,7 @@ export function apply(ctx: Context, config: Config): void {
     reportConnectionFailure: (selection, errorCode) => { ctx.connections.selector.reportFailure(selection, errorCode) },
     releaseConnection: selection => { ctx.connections.selector.release(selection) },
     listConnections: kind => ctx.connections.list(kind),
+    channelAvailable: (record, model) => ctx.connections.selector.vendors.serves(record, model),
     currentCloudBinding: () => {
       const account = ctx.get('huaAccount')
       return account?.state().phase === 'signed-in' ? account.current() : null

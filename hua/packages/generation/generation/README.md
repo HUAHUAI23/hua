@@ -34,6 +34,8 @@ GEN 提供图片、视频和音频生成的 Host 服务定义。它维护 `Model
 
 ## 扩展
 
+已有模型的中转渠道通过 `models.registerFormat` 临时扩展可用报文格式。停用渠道时同时释放格式与调用器，原厂商继续拥有唯一的模型定义。
+
 厂商插件通过 `ctx.connections.registerGenerationVendor` 注册 `ModelSpec` 与 `ModelCaller`，公共目录随插件启停更新。`ctx.generation.validate` 的结果可直接交给 TSK 保存和提交。
 
 直接模式的云端请求只取得账号绑定。未报价记录带有 direct 标记，金额占位值不表示免费或实际费用。
