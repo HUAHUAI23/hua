@@ -253,9 +253,14 @@ test('作品网格在两种桌面宽度下与顶栏右侧对齐', async () => {
     await expect(page.getByRole('menu')).toBeHidden()
     for (const width of [1440, 1920]) {
       await app.resizeWindow(width, width === 1440 ? 900 : 1080)
-      const right = await page.getByTestId('playbooks-new-script-button').evaluate(button => button.getBoundingClientRect().right)
-      const edge = await page.getByTestId('playbooks-script-grid').evaluate(grid =>
-        Math.max(...Array.from(grid.children, card => card.getBoundingClientRect().right)))
+      const { right, edge } = await page.getByTestId('playbooks-workspace').evaluate(workspace => {
+        const button = workspace.querySelector('[data-testid="playbooks-new-script-button"]')!
+        const grid = workspace.querySelector('[data-testid="playbooks-script-grid"]')!
+        return {
+          right: button.getBoundingClientRect().right,
+          edge: Math.max(...Array.from(grid.children, card => card.getBoundingClientRect().right)),
+        }
+      })
       expect(Math.abs(right - edge)).toBeLessThanOrEqual(1)
       await captureThemes(page, `works-${String(width)}`)
     }
@@ -901,13 +906,16 @@ async function expectWritingAlignment(page: Page) {
   const pane = page.getByTestId('playbooks-conversation-pane')
   const card = pane.getByTestId('writing-card')
   const input = pane.locator('[data-composer-card]')
-  const bounds = await input.boundingBox()
-  const row = await card.boundingBox()
-  expect(bounds).not.toBeNull()
-  expect(row).toMatchObject({ x: bounds!.x, width: bounds!.width })
-  const shadow = await input.evaluate(element => getComputedStyle(element).boxShadow)
-  expect(shadow).not.toBe('none')
-  await expect(card).toHaveCSS('box-shadow', shadow)
+  await expect(card).toBeVisible()
+  await expect(input).toBeVisible()
+  // 从画布进入作品时侧栏仍可能在移动，同一帧内比较两处的边缘和阴影。
+  const boxes = await card.or(input).evaluateAll(elements => elements.map(element => {
+    const { x, width } = element.getBoundingClientRect()
+    return { x, width, shadow: getComputedStyle(element).boxShadow }
+  }))
+  expect(boxes).toHaveLength(2)
+  expect(boxes[0].shadow).not.toBe('none')
+  expect(boxes[0]).toEqual(boxes[1])
 }
 
 test('助手写作失败只显示一条记录，关闭状态后可从步骤找回', async () => {
@@ -940,14 +948,19 @@ test('助手写作失败只显示一条记录，关闭状态后可从步骤找�
     await expect(status).toBeVisible()
     await expect(status.getByRole('button', { name: '重试', exact: true })).toBeEnabled()
     await expect(detail.getByRole('navigation', { name: '轮次导航' })).toHaveCount(0)
-    for (const row of [record, status]) {
-      const step = await row.getByText('创意诊断与受众共鸣', { exact: true }).boundingBox()
-      const reason = await row.getByText('模型没有返回正文，请重试或更换模型', { exact: true }).boundingBox()
-      const gap = reason!.x - step!.x - step!.width
-      expect(gap).toBeGreaterThanOrEqual(0)
-      expect(gap).toBeLessThanOrEqual(12)
-    }
-    await captureThemes(page, 'failed', () => expectWritingAlignment(page))
+    await captureThemes(page, 'failed', async () => {
+      await expectWritingAlignment(page)
+      for (const row of [record, status]) {
+        const step = row.getByText('创意诊断与受众共鸣', { exact: true })
+        const reason = row.getByText('模型没有返回正文，请重试或更换模型', { exact: true })
+        await expect(step).toBeVisible()
+        await expect(reason).toBeVisible()
+        const gap = await step.or(reason).evaluateAll(([title, message]) =>
+          message.getBoundingClientRect().left - title.getBoundingClientRect().right)
+        expect(gap).toBeGreaterThanOrEqual(0)
+        expect(gap).toBeLessThanOrEqual(12)
+      }
+    })
     await expect(record).toContainText('模型没有返回正文，请重试或更换模型')
     await expect(status).toContainText('模型没有返回正文，请重试或更换模型')
     await status.getByRole('button', { name: '关闭写作状态' }).click()
