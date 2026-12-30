@@ -189,7 +189,7 @@ export async function apply(ctx: Context): Promise<() => Promise<void>> {
     const tests = createConnectionTests()
     ctx.inject(['remote.pluginManager'], registerGenerationPlugins)
     ctx.inject(['remote.connections'], scope => { registerBilling(scope, tests) })
-    ctx.inject(['remote.connections', 'remote.generation'], scope => { registerModelsSection(scope, tests) })
+    ctx.inject(['remote.connections', 'remote.generation', 'remote.mediaReview'], scope => { registerModelsSection(scope, tests) })
     ctx.inject(['remote.huaUsage'], registerUsageSection)
     ctx.inject(['remote.promptPacks'], registerPromptModulesSection)
     ctx.inject(['remote.huaExtensions', 'remote.mcpManager'], registerExtensions)
