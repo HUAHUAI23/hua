@@ -15,9 +15,25 @@ import { TaskStore, type TaskActions } from '../src/client/task-store.ts'
 import { TaskEntry, type TaskEntryProps } from '../src/client/TaskEntry.tsx'
 import { TaskNotices } from '../src/client/TaskNotices.tsx'
 
-beforeEach(() => { localStorage.clear() })
+// jsdom has no layout. The Electron test exercises clipping and scrolling.
+let intersectionRatio = 1
+let report: (target: Element) => void
+beforeEach(() => {
+  localStorage.clear()
+  intersectionRatio = 1
+  HTMLElement.prototype.scrollIntoView = vi.fn()
+  vi.stubGlobal('IntersectionObserver', class {
+    constructor(callback: (entries: Partial<IntersectionObserverEntry>[]) => void) {
+      report = target => { callback([{ target, isIntersecting: intersectionRatio > 0, intersectionRatio }]) }
+    }
+    observe(target: Element) { report(target) }
+    disconnect() {}
+  })
+})
 afterEach(() => {
   cleanup()
+  Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView')
+  vi.unstubAllGlobals()
   vi.useRealTimers()
   vi.restoreAllMocks()
 })
@@ -478,6 +494,27 @@ describe('completion notices', () => {
     expect(row(other)).toBeTruthy()
     expect(row(last)).toBeTruthy()
     expect(notices()).toEqual([])
+  })
+
+  it('ignores clipped results and late visibility reports after closing the list', async () => {
+    const [failed, completed] = [makeItem(), makeItem()]
+    const bench = setup([failed, completed])
+    await mount(bench, { language: 'en' })
+    bench.emit(settle(failed, 'failed'))
+    bench.emit(settle(completed, 'succeeded'))
+    intersectionRatio = 0.1
+    fireEvent.click(entry()!)
+    const status = row(failed).querySelector('[data-task-result]')!
+    const late = report
+    expect(notices()).toHaveLength(2)
+    fireEvent.keyDown(document, { key: 'Escape' })
+    intersectionRatio = 1
+    act(() => { late(status) })
+    expect(notices()).toHaveLength(2)
+    expect(bench.store.getSnapshot().seen.size).toBe(0)
+    fireEvent.click(entry()!)
+    expect(notices()).toEqual([])
+    expect(bench.store.getSnapshot().seen.size).toBe(1)
   })
 
   it('lists every unread failure beyond the recent tasks until the list is opened again', async () => {

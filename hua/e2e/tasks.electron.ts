@@ -36,7 +36,6 @@ async function startVendor() {
     '窗前': ['image/jpeg', await readFile(art('window'))],
     '雨夜': ['video/mp4', await streetVideo()],
   }
-  const names = Object.keys(files)
   const waiting = new Map<string, ((ok: boolean) => void)>()
   const videos = new Map<string, boolean | undefined>()
   const submitted: string[] = []
@@ -58,7 +57,7 @@ async function startVendor() {
       const chunks: Buffer[] = []
       for await (const chunk of request) chunks.push(chunk as Buffer)
       const { prompt } = JSON.parse(Buffer.concat(chunks).toString('utf8')) as { prompt: string }
-      const name = names.find(item => prompt.includes(item))
+      const [name] = prompt.split('，')
       if (!name) { json(400, {}); return }
       submitted.push(name)
       if (pathname === '/v1/videos') {
@@ -250,18 +249,95 @@ test('侧栏任务入口显示进行中的任务，完成、失败和定位都�
       await expect(reopened.locator('.react-flow__node').first()).toBeVisible()
       await expect(reopened.locator('[data-hua-tasks-entry], [data-hua-tasks-toast]')).toHaveCount(0)
       expect(vendor.submitted).toEqual(['海岸', '窗前', '雨夜', '窗前', '海岸'])
-    }, {
-      mediaImport: true,
-      patch: `
+    }, vendorOptions(vendor.origin))
+  } finally {
+    await vendor.close()
+  }
+})
+
+function vendorOptions(origin: string) {
+  return {
+    mediaImport: true,
+    patch: `
 - id: hua-image-replay
   disabled: true
 - insert:
     - id: hua-tasks-vendor
       name: ${JSON.stringify(join(import.meta.dirname, 'tasks-vendor.mjs'))}
       config:
-        origin: ${JSON.stringify(vendor.origin)}
+        origin: ${JSON.stringify(origin)}
 `,
-    })
+  }
+}
+
+test('任务列表只把滚动区内的结果记为已读，历史和合并提示也保留未看到的失败', async () => {
+  test.setTimeout(240_000)
+  const vendor = await startVendor()
+  try {
+    await withApp(async app => {
+      const { page } = app
+      await app.resizeWindow(1440, 900)
+      await useChinese(page)
+      await app.openCanvas()
+      // 留一条更早的成功结果，让默认列表有「查看全部历史」入口。
+      await generate(page, 'image', '海岸', '海岸竖幅')
+      await vendor.finish('海岸')
+      const entry = page.locator('[data-hua-tasks-entry="sidebar"] > button')
+      await expect(page.locator('[data-hua-tasks-entry="leading"] > button')).toHaveAttribute('data-generating', '0')
+      const names = Array.from({ length: 19 }, (_, i) => `雨夜${i}`)
+      for (const name of names) await generate(page, 'video', name, '雨夜的街道')
+      await expandSidebar(page)
+      await page.getByRole('button', { name: '你的画布', exact: true }).click()
+      await expect(page.locator('[data-canvas-surface]')).toHaveCount(0)
+      const list = page.locator('[data-hua-tasks-list]')
+      const failures = list.locator('li[data-task-status=failed]')
+      const notice = page.locator('[data-notice-status=failed]')
+      const unread = async (count: number) => {
+        await expect(entry).toHaveAttribute('data-attention', String(count))
+        await expect(notice).toContainText(`${count} 个任务需要处理`)
+      }
+      for (const name of names.slice(0, 8)) await vendor.finish(name, false)
+      await unread(8)
+      await entry.click()
+      await expect(failures).toHaveCount(8)
+      await expect(failures.first()).not.toBeInViewport()
+      await unread(8)
+      await vendor.finish(names[8]!, false)
+      await expect(failures).toHaveCount(9)
+      await expect(failures.first()).not.toBeInViewport()
+      await unread(9)
+
+      // 滚动到只显示两条失败，核对本机写入的已读记录。
+      await failures.nth(1).evaluate(row => row.scrollIntoView({ block: 'end' }))
+      await expect(failures.nth(1)).toBeInViewport()
+      await expect(failures.nth(2)).not.toBeInViewport()
+      await unread(7)
+      const ids = await failures.evaluateAll(rows => rows.map(row => row.getAttribute('data-task-id')))
+      const seen = await page.evaluate((): string[] => JSON.parse(localStorage.getItem('hua.tasks.seen-failures') ?? '[]'))
+      expect(seen.map(key => key.split(':')[0])).toEqual(ids.slice(0, 2))
+      await page.keyboard.press('Escape')
+      await entry.click()
+      await expect(failures).toHaveCount(9)
+      await expect(failures.last()).toHaveAttribute('data-task-id', ids[8]!)
+      await unread(7)
+
+      await list.locator('[data-action=toggle-history]').click()
+      await expect(list).toHaveAttribute('data-hua-tasks-list', 'history')
+      await unread(7)
+      await list.locator('[data-filter-tab=attention]').click()
+      await expect(failures.last()).not.toBeInViewport()
+      await expect.poll(async () => Number(await entry.getAttribute('data-attention'))).toBeLessThan(7)
+      const remaining = Number(await entry.getAttribute('data-attention'))
+      expect(remaining).toBeGreaterThan(1)
+      await unread(remaining)
+      const visible = ids.length - remaining
+      await expect(failures.nth(visible - 1).locator('[data-task-result]')).toBeInViewport({ ratio: 0.5 })
+      await expect(failures.nth(visible).locator('[data-task-result]')).not.toBeInViewport({ ratio: 0.5 })
+      await notice.locator('[data-action=toast-locate]').click()
+      await expect(list).toHaveAttribute('data-hua-tasks-list', 'recent')
+      await expect(failures.nth(visible)).toBeInViewport()
+      await expect.poll(async () => Number(await entry.getAttribute('data-attention'))).toBeLessThan(remaining)
+    }, vendorOptions(vendor.origin))
   } finally {
     await vendor.close()
   }

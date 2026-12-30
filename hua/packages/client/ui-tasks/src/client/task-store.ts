@@ -33,7 +33,7 @@ export interface TaskState {
   readonly busy: ReadonlySet<GenTaskId>
   /** Outcome keys of viewed failures. */
   readonly seen: ReadonlySet<string>
-  /** Outcome keys of the failures the open list was the first to show. They stay listed until it is opened again. */
+  /** Outcomes opened from a notice or first read here stay in the list for this visit. */
   readonly listed: ReadonlySet<string>
   /** True once this launch had a task to report, which keeps the entry available. */
   readonly used: boolean
@@ -130,9 +130,12 @@ export class TaskStore {
     }
   }
 
-  /** @param at - Visible entry that anchors the list. It starts with recent tasks and every unread failure. */
-  open(at: TaskListAnchor): void {
-    this.#set({ openAt: at, visit: this.#state.visit + 1, listed: new Set(), succeeded: [] })
+  /**
+   * @param at - Visible entry that anchors the list.
+   * @param notice - Results to reveal when the user follows a notice.
+   */
+  open(at: TaskListAnchor, notice: readonly TaskQueueItem[] = []): void {
+    this.#set({ openAt: at, visit: this.#state.visit + 1, listed: new Set(notice.map(outcomeKey)) })
   }
 
   /** @param tasks - Tasks the user now sees. Their notices close and their failures are read. */

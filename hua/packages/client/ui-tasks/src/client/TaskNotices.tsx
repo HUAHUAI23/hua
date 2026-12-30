@@ -125,7 +125,7 @@ export function TaskNotices({ store, t }: TaskNoticesProps) {
       })}>
       {kind === 'succeeded' && !many && task.media.length > 0 ? <Thumbnail task={task} /> : <span className={css.noticeMark} aria-hidden="true" />}
       <button type="button" className={css.noticeAction} data-action="toast-locate" title={reason ? `${text}\n${reason}` : text}
-        onClick={() => { if (located) store.locate(task); else store.open(visibleAnchor()) }}>
+        onClick={() => { if (located) store.locate(task); else store.open(visibleAnchor(), tasks) }}>
         <span>{text}</span>
         {reason && <span className={css.noticeReason} data-notice-reason>{reason}</span>}
         <small>{t(located ? 'noticeLocate' : 'noticeView')}</small>

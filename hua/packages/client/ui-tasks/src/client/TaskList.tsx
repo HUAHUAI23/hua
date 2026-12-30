@@ -35,6 +35,7 @@ interface TaskListProps {
 }
 
 const RECENT_COUNT = 6
+const MIN_STATUS_VISIBILITY = 0.5
 const TABS = [
   { id: 'all', label: 'filterAll' },
   { id: 'active', label: 'filterActive' },
@@ -66,10 +67,36 @@ export function TaskList({ store, state, t, onClose }: TaskListProps) {
   // Unread failures and pending decisions are listed however old they are.
   const recent = settled.filter((task, index) => index < RECENT_COUNT
     || needsAttention(task, state.seen) || state.listed.has(outcomeKey(task)))
-  const shown = history ? filtered : [...active, ...recent]
   const hidden = useDocumentHidden()
-  // Before paint, so that no notice flashes for a row that is already on screen.
-  useLayoutEffect(() => { if (!hidden && !document.hidden) store.viewed(shown) })
+  const notice = useRef(state.listed)
+  useLayoutEffect(() => {
+    if (hidden || !root.current) return
+    const results = root.current.querySelectorAll<HTMLElement>('[data-task-result]')
+    if (notice.current.size) {
+      const first = Array.from(results).find(({ dataset }) => dataset.taskResult && notice.current.has(dataset.taskResult))
+      first?.closest('li')?.scrollIntoView({ block: 'start' })
+      notice.current = new Set()
+    }
+    // The status fits even when a long error makes the row taller than the popover.
+    // The viewport root includes clipping by both the list and its outer popover.
+    const outcomes = new Map(tasks.map(task => [outcomeKey(task), task]))
+    const observer = new IntersectionObserver(entries => {
+      if (document.hidden || store.getSnapshot().tasks !== tasks) return
+      const visible: TaskQueueItem[] = []
+      for (const entry of entries) {
+        if (!entry.isIntersecting || entry.intersectionRatio < MIN_STATUS_VISIBILITY) continue
+        const key = entry.target.getAttribute('data-task-result')
+        const task = key && outcomes.get(key)
+        if (task) visible.push(task)
+      }
+      if (visible.length) store.viewed(visible)
+    }, { threshold: MIN_STATUS_VISIBILITY })
+    for (const result of results) observer.observe(result)
+    return () => {
+      observer.disconnect()
+      outcomes.clear()
+    }
+  }, [store, tasks, history, filter, hidden])
 
   return <div ref={root} className={css.panel} tabIndex={-1} data-hua-tasks-list={history ? 'history' : 'recent'}>
     <header className={css.header}>
@@ -165,7 +192,7 @@ function TaskRow({ task, t, busy, store }: {
       <div className={css.titleLine}>
         {located ? <button type="button" className={css.locate} data-action="locate" title={`${t('actionLocate')} · ${name}`}
           onClick={() => { store.locate(task) }}>{name}</button> : <span className={css.name}>{name}</span>}
-        <span className={css.status}>{status}</span>
+        <span className={css.status} data-task-result={isTaskActive(task.status) ? undefined : outcomeKey(task)}>{status}</span>
       </div>
       <div className={css.place}>{task.canvasTitle ?? t('sourceDeleted')}</div>
       <div className={css.details}>{details.join(' · ')}</div>
