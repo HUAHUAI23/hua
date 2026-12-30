@@ -536,6 +536,31 @@ it('points to group members and dependencies when the target becomes invalid at 
   expect(create).not.toHaveBeenCalled()
 })
 
+it.each([false, true])('一镜获准后同组新增同名镜头，原报价不能派发两镜，直接生成 %s', async direct => {
+  const { ctx, id, agent, a, b, groupId, invoke, run, create } = await setup()
+  ctx.huaPolicy.setDirect(agent.session, direct)
+  ctx.canvas.apply(id, [{ op: 'remove_node', nodeId: b }], person)
+  const ask = vi.spyOn(ctx.approval, 'request').mockResolvedValue('allowed-once')
+  const approve = ctx.huaSpendPolicy.approve.bind(ctx.huaSpendPolicy)
+  const admitted = vi.spyOn(ctx.huaSpendPolicy, 'approve').mockImplementationOnce(async (exec, estimate) => {
+    const decision = await approve(exec, estimate)
+    const { created } = ctx.canvas.apply(id, [{
+      op: 'add_node', tempId: 'other', node: { nodeType: 'image_generation', title: 'A', model: openAIImageSpec.key, prompt: '另一个镜头' },
+    }], person)
+    ctx.canvas.apply(id, [{ op: 'attach_to_group', groupId, nodeIds: [created.other!] }], person)
+    return decision
+  })
+  expect(await invoke({ groupId })).toMatchObject({ error: { info: { code: 'HUA_SPEND_NOT_APPROVED' } } })
+  expect(admitted).toHaveBeenCalledOnce()
+  expect(admitted.mock.calls[0]?.[1].amount).toBe(0.042)
+  expect(ctx.canvas.read(id).nodes.filter(node => node.frame.parentId === groupId && node.data.nodeType === 'image_generation')).toHaveLength(2)
+  expect(run).not.toHaveBeenCalled()
+  expect(create).not.toHaveBeenCalled()
+  expect(await invoke({ groupId, memberIds: [a] })).toMatchObject({ isError: false, value: { nodeCount: 1 } })
+  expect(create.mock.calls.map(([task]) => task.origin.nodeId)).toEqual([a])
+  expect(ask).toHaveBeenCalledTimes(direct ? 0 : 2)
+})
+
 it('quotes and runs only selected group members, rejecting invalid subsets before approval', async () => {
   const { ctx, id, a, b, groupId, note, invoke, create, run } = await setup()
   const ask = vi.spyOn(ctx.approval, 'request').mockResolvedValue('allowed-once')

@@ -254,6 +254,48 @@ it.each([false, true])('同一调用并发进入只占一次预算，重复回�
   expect(fake.submit).toHaveBeenCalledOnce()
 })
 
+it.each([false, true])('整组部分成功按实际金额结算，重试只占用失败项的预算，直接生成 %s', async direct => {
+  const fake = provider()
+  const { ctx, agent, a, b, invoke, expectRemaining, ask, usage } = await scene(fake, 0.084)
+  agent.session.append('turn/start', { turn: 1 })
+  ctx.huaPolicy.setDirect(agent.session, direct)
+  const canvasId = ctx.canvas.canvasForSession(sessionId)
+  assert.isDefined(canvasId)
+  const { created } = ctx.canvas.apply(canvasId, [
+    { op: 'group', tempId: 'batch', kind: 'flow_group', nodeIds: [a, b] },
+  ], { author: 'person', clientId: 'batch' })
+  const bytes = Buffer.from(imagenOutput.bytesBase64Encoded, 'base64')
+  const { id: mediaObjectId } = await ctx.mediaStore.importStream(ReadableStream.from([bytes]), { purpose: 'generation_output' })
+  const success = { status: 'succeeded', outputs: [{ mediaObjectId }], usage: { images: 1, actualAmount: 0.025 } } as const
+  const retry = Promise.withResolvers<Awaited<ReturnType<typeof fake.submit>>>()
+  fake.submit.mockResolvedValueOnce(success)
+    .mockRejectedValueOnce(new GenerationError('rejected', 'HUA_GEN_PROVIDER_FAILED', { submissionRejected: true }))
+    .mockReturnValueOnce(retry.promise)
+  expect(await invoke('flow_run', { groupId: created.batch }, 'batch')).toMatchObject({ isError: false })
+  await vi.waitFor(() => {
+    expect(ctx.genTasks.list({ statuses: ['succeeded'] })).toHaveLength(1)
+    expect(ctx.genTasks.list({ statuses: ['failed'] })).toHaveLength(1)
+  })
+  const [done] = ctx.genTasks.list({ statuses: ['succeeded'] })
+  const [failed] = ctx.genTasks.list({ statuses: ['failed'] })
+  assert.isDefined(done)
+  assert.isDefined(failed)
+  expectRemaining(0.059)
+  expect(await invoke('retry_task', { taskId: done.id }, 'skip')).toMatchObject({ isError: true })
+  expect(await invoke('retry_task', { taskId: failed.id }, 'retry')).toMatchObject({ isError: false })
+  await vi.waitFor(() => { expect(fake.submit).toHaveBeenCalledTimes(3) })
+  expectRemaining(0.017)
+  retry.resolve(success)
+  await vi.waitFor(() => { expect(ctx.genTasks.get(failed.id)?.status).toBe('succeeded') })
+  expect(ctx.genTasks.get(done.id)).toEqual(done)
+  expect(ctx.genTasks.get(failed.id)?.attempt).toBe(2)
+  expect(usage()).toHaveLength(2)
+  expect(usage()).toContainEqual(expect.objectContaining({ metric: 'call', calls: 1, costRef: 0 }))
+  expect(usage()).toContainEqual(expect.objectContaining({ metric: 'image', calls: 2, costRef: 0.05, currency: 'USD' }))
+  expectRemaining(0.034)
+  expect(ask).toHaveBeenCalledTimes(direct ? 0 : 2)
+})
+
 it('reserves the fifth group member after flow_run returns and transfers it when the first image settles', async () => {
   const fake = provider()
   const first = Promise.withResolvers<Awaited<ReturnType<typeof fake.submit>>>()
@@ -338,6 +380,9 @@ it.each([false, true])('looks up an unconfirmed submission without sending the p
   expect(after.ctx.genTasks.list()).toMatchObject([{ id: taskId, status: 'unknown', attempt: 1, estimate: task.estimate }])
   after.expectRemaining(0.958)
   expect(await after.invoke('check_task', { taskId }, 'check')).toMatchObject({ value: { taskId, status: 'unknown' } })
+  expect(await after.invoke('retry_task', { taskId }, 'unsafe-retry')).toMatchObject({
+    isError: true, error: { info: { code: 'HUA_TASK_STATE_CONFLICT' } },
+  })
   expect(await after.notices()).toEqual([{ taskId, statusVersion: task.statusVersion + 1 }])
   expect(after.requests()).toHaveLength(1)
   expect(JSON.stringify(after.requests()[0]?.messages)).toContain('请勿自动重试')
