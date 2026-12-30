@@ -6,12 +6,13 @@ import { Button, CloseButton } from '@hua/ui-kit/client'
 import { mediaOriginalUrl } from '@hua/ui-media/client'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { Connection, PanelActions } from './actions.ts'
+import type { CompileTarget } from './compile.tsx'
 import { Editor, type DraftCache } from './editor.tsx'
 import css from './card.module.css'
 
 type Copy = Pick<PropsLocale<'huaReference'>, 't'>
 type BriefDraft = { base: ReferenceBrief; edit: BriefEdit }
-export type Target = { session: string; id: string; drafts: DraftCache; brief?: BriefDraft; leave?: () => boolean }
+export type Target = CompileTarget & { session: string; id: string; drafts: DraftCache; brief?: BriefDraft; leave?: () => boolean }
 type Props = Copy & { actions: PanelActions; target: Target; close?: () => void }
 const layers = ['style', 'camera', 'structure', 'narrative', 'cast'] as const
 const fields = ['cast', 'style', 'structure', 'narrative'] as const
@@ -136,8 +137,8 @@ function Breakdown({ api, target, t }: Copy & { api: Connection; target: Target 
     {snapshot.limitations.map(note => <small key={note}>{note}</small>)}
     {!active && <Brief api={api} target={target} value={brief} t={t} disabled={offline} />}
     <h3>{t('shots')}</h3>
-    {partial && snapshot.shots.map(shot => <div key={shot.id} className={css.shot}>
-      <button type="button" onClick={() => { seek(shot.startMs) }}>{shot.id} · {shot.startMs / 1000}–{shot.endMs / 1000}s</button>
+    {partial && snapshot.shots.map((shot, index) => <div key={shot.id} className={css.shot}>
+      <button type="button" onClick={() => { seek(shot.startMs) }}>{t('shotNumber', { n: index + 1 })} · {shot.startMs / 1000}–{shot.endMs / 1000}s</button>
       <div>{shot.action}</div>
     </div>)}
     {!snapshot.unreadableDraft && !active && <Editor api={api} id={id} t={t} target={target}

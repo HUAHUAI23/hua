@@ -44,7 +44,7 @@ const dict = {
   image: '生成图片', addLocalUpload: '本地上传', succeeded: '已完成', viewHistory: '任务历史',
 }
 
-function svgDataUrl(label, bg1, bg2) {
+async function imageDataUrl(label, bg1, bg2, mime) {
   const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="320" height="200">'
     + '<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1">'
     + '<stop offset="0%" stop-color="' + bg1 + '"/>'
@@ -56,7 +56,14 @@ function svgDataUrl(label, bg1, bg2) {
     + '<path d="M0 172 105 132 196 170 320 132V200H0Z" fill="#000" opacity=".36"/>'
     + '<text x="16" y="178" fill="#fff" font-family="sans-serif" font-size="12">' + label + '</text>'
     + '</svg>'
-  return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg)
+  const image = new Image()
+  image.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg)
+  await image.decode()
+  const canvas = document.createElement('canvas')
+  canvas.width = image.width
+  canvas.height = image.height
+  canvas.getContext('2d').drawImage(image, 0, 0)
+  return canvas.toDataURL(mime)
 }
 
 const nodeId = newNodeId()
@@ -66,8 +73,8 @@ const t2 = newGenTaskId()
 const m1 = newMediaObjectId()
 const m2 = newMediaObjectId()
 const thumbs = {
-  [m1]: svgDataUrl('清晨庭院 · 薄雾', '#315265', '#10171e'),
-  [m2]: svgDataUrl('清晨庭院 · 晨光', '#774646', '#201418'),
+  [m1]: await imageDataUrl('清晨庭院 · 薄雾', '#315265', '#10171e', 'image/png'),
+  [m2]: await imageDataUrl('清晨庭院 · 晨光', '#774646', '#201418', 'image/webp'),
 }
 
 const doc = new Y.Doc()
@@ -97,7 +104,7 @@ function addNode(id, title, x, versions) {
   doc.getMap('nodeAttributions').set(id, { author: 'plan', action: 'created', seq: 1, planRunId: 'plan-1' })
   return data
 }
-const data = addNode(nodeId, '清晨庭院', 0, [{ taskId: t1, mediaIds: [m1] }, { taskId: t2, mediaIds: [m2] }])
+const data = addNode(nodeId, '清晨庭院 1.5.jpg', 0, [{ taskId: t1, mediaIds: [m1] }, { taskId: t2, mediaIds: [m2] }])
 addNode(pendingId, '下一镜', 460, [])
 let seq = 1
 let sendFrame
@@ -237,7 +244,7 @@ describe.skipIf(!chromium)('VersionGallery browser verification', () => {
         page.on?.('pageerror', err => { errors.push(String(err)) })
         for (const theme of ['light', 'dark']) {
           await page.goto(`${baseUrl}/${theme}`, { waitUntil: 'networkidle' })
-          const card = 'article[aria-label="清晨庭院"]'
+          const card = 'article[aria-label="清晨庭院 1.5.jpg"]'
           await page.waitForSelector(card, { timeout: 10000 })
           expect(await page.evaluate(() => document.querySelectorAll('a[download]').length)).toBe(0)
           await page.click(card)
@@ -245,7 +252,9 @@ describe.skipIf(!chromium)('VersionGallery browser verification', () => {
           await page.waitForSelector('[data-node-toolbar] a[download]')
           await page.waitForSelector('[data-node-toolbar] button[aria-label="标注"]')
           const original = await page.evaluate(() => document.querySelector('a[download]')?.getAttribute('href'))
+          expect(await page.evaluate(() => document.querySelector('a[download]')?.getAttribute('download'))).toBe('清晨庭院 1.5.webp')
           await page.click('button[aria-label="切换到 v1"]')
+          await page.waitForSelector('a[download="清晨庭院 1.5.png"]', { timeout: 5000 })
           await page.waitForSelector('button[aria-label="切换到 v1"][aria-pressed=true]')
           await page.waitForFunction(() => {
             const dock = document.querySelector('[data-canvas-dock][data-passive="false"]')
@@ -256,7 +265,7 @@ describe.skipIf(!chromium)('VersionGallery browser verification', () => {
             const dock = document.querySelector('[data-canvas-dock]')!
             return {
               href: document.querySelector('a[download]')?.getAttribute('href'),
-              src: document.querySelector('article[aria-label="清晨庭院"] img')?.getAttribute('src'),
+              src: document.querySelector('article[aria-label="清晨庭院 1.5.jpg"] img')?.getAttribute('src'),
               overlap: strip.getBoundingClientRect().bottom > dock.getBoundingClientRect().top,
               inDock: dock.contains(strip),
               plans: document.querySelectorAll('button[data-author="plan"]').length,

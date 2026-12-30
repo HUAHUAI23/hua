@@ -6,7 +6,7 @@ import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import { HarnessError } from '@deepseek-ai/dsh-error'
 import { CanvasError } from '@hua/canvas'
 import type { CanvasService } from '@hua/canvas'
-import type { CanvasNode, MediaSlotSource, ModelKey, PriceSpec } from '@hua/contracts'
+import type { CanvasNode, MediaSlotSource, ModelKey, PriceSpec, VideoDurationLimit } from '@hua/contracts'
 import { MediaObjectIdSchema, ModelKeySchema, PriceSpecSchema } from '@hua/contracts'
 import type { CanvasId, MediaObjectId, NodeId } from '@hua/ids'
 import { z } from 'zod'
@@ -21,7 +21,11 @@ import {
   type ProviderStart,
   type ProviderTaskMedia,
 } from '@hua/provider-callers'
+import { modelParamsUi } from './canvas-defaults.ts'
 import { submittedParams, type CloudQuoter, type CloudQuoteTerms } from './quote.ts'
+
+export { durationHint } from './canvas-defaults.ts'
+export { frameDetails, modelParamsUi, resolveCanvasGeneration, withCanvasDefaults, sourceFrameUi } from './canvas-defaults.ts'
 
 export {
   CloudQuoteError, quoteExpired, quoteStillValid, quoteTerms, submittedParams, taskQuote,
@@ -165,6 +169,7 @@ export interface ModelParamField {
   readonly max?: number
   readonly step?: number
   readonly options?: readonly ModelParamOption[]
+  readonly durationLimits?: readonly VideoDurationLimit[]
 }
 
 /** Output frame picker metadata across resolution and aspect-ratio axes. */
@@ -848,6 +853,7 @@ function cloneParamsUi(ui: ModelParamsUi): ModelParamsUi {
     defaults: { ...ui.defaults },
     fields: ui.fields.map(field => ({
       ...field,
+      ...(field.durationLimits && { durationLimits: structuredClone(field.durationLimits) }),
       ...(field.options === undefined ? {} : { options: field.options.map(option => ({ ...option })) }),
     })),
     ...(ui.frame === undefined ? {} : {
@@ -879,7 +885,7 @@ function modelView(spec: ModelSpec): ModelInfo {
       ...(spec.pricingProfile.billingMetric === undefined ? {} : { billingMetric: spec.pricingProfile.billingMetric }),
       ...(spec.pricingProfile.tiers === undefined ? {} : { tiers: [...spec.pricingProfile.tiers] }),
     },
-    ...(spec.ui === undefined ? {} : { ui: cloneParamsUi(spec.ui) }),
+    ...(spec.ui || spec.kind === 'video' ? { ui: cloneParamsUi(modelParamsUi(spec)) } : {}),
   }
 }
 

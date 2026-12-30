@@ -1,4 +1,5 @@
 /** 视频、配乐、字幕共用一条时间轴。 */
+import { VideoPoster } from '@hua/ui-kit/client'
 import { useEffect, useRef, useState, type PointerEvent } from 'react'
 import type { ComposeDraft, ComposeIssue } from '@hua/compose/types'
 import type { TranslateFn } from './locales.ts'
@@ -171,8 +172,8 @@ export function ComposeTimeline({ draft, selected, select, edit, move, source, a
                 const next = to < index ? group.previousElementSibling : group.nextElementSibling
                 next?.querySelector<HTMLButtonElement>('[aria-pressed]')?.focus()
               }}>
-              <img src={mediaUrl(clip.mediaId, true)} draggable={false} alt="" />
-              <span style={{ paddingLeft: inset(left), paddingRight: inset(right) }}>
+              <VideoPoster src={mediaUrl(clip.mediaId, true)} original={mediaUrl(clip.mediaId)} />
+              <span className={css.clipInfo} style={{ paddingLeft: inset(left), paddingRight: inset(right) }}>
                 <strong>{title}</strong>{seconds(clip.outMs - clip.inMs, t)}
               </span>
             </button>

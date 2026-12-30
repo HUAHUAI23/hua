@@ -152,7 +152,7 @@ export async function createChainToolHost(options: ChainTestOptions = {}) {
   }
   await ctx.plugin(canvas)
   const sourceFor = vi.fn(() => options.quotaSource?.() ?? 'byok')
-  ctx.provide('connections', { sourceFor } satisfies Pick<Context['connections'], 'sourceFor'>)
+  ctx.provide('connections', { sourceFor, selector: { candidates: () => [{}] } })
 
   const documents = options.restore?.documents ?? createFakeDocuments()
   const storyAssets = createFakeStoryAssets()
@@ -301,6 +301,7 @@ export async function createChainToolHost(options: ChainTestOptions = {}) {
     ctx.provide('generation', {
       spec: (key: ModelKey) => ({
         key, kind: 'video', displayName: '视频', apiFormats: [],
+        ui: { defaults: { durationSeconds: 5 }, fields: [{ key: 'durationSeconds', label: 'Duration', kind: 'integer', section: 'basic', min: 4, max: 8 }] },
         capabilities: { outputKind: 'video' }, pricing: { currency: 'CNY' },
       }),
     })

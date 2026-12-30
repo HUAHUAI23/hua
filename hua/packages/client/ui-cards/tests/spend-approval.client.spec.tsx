@@ -208,7 +208,8 @@ describe('SpendApprovalCard', () => {
     const thumbnail = { mediaId: newMediaObjectId(), video: true }
     const targets = { canvasId, title: 'Episode', ordinal: 2, nodes: [
       { nodeId: first, name: 'Shot', ordinal: 1, video: false },
-      { nodeId: second, name: 'Shot', ordinal: 2, video: true, thumbnail },
+      { nodeId: second, name: 'Shot', ordinal: 2, video: true, thumbnail,
+        settings: { model: 'Seedance 2.0', resolution: '720p', ratio: '16:9', duration: 6, count: 1 } },
     ] }
     const submit = vi.fn(async () => {})
     const locate = vi.fn(async () => false)
@@ -216,12 +217,23 @@ describe('SpendApprovalCard', () => {
       canAnswer={() => true} onAllowOnce={submit} onReject={submit} t={t} targets={targets} locate={locate} />)
     expect(view.getByText('Episode (2)')).toBeTruthy()
     expect(view.getByText('Shot (1)')).toBeTruthy()
+    expect(view.container.textContent).toContain('Seedance 2.0 · 720p · 16:9 · 6 ' + (language === 'zh' ? '秒' : 's'))
     expect(view.container.textContent).not.toContain(first)
     expect(view.container.textContent).not.toContain('flow_run')
     const image = view.container.querySelector('img')!
     expect(image.src).toContain(`${thumbnail.mediaId}?v=poster`)
-    fireEvent.error(image)
-    expect(view.container.querySelector('img')).toBeNull()
+    vi.useFakeTimers()
+    try {
+      fireEvent.error(image)
+      expect(view.container.querySelector('img')).toBeNull()
+      act(() => { vi.advanceTimersByTime(1000) })
+      const retried = view.container.querySelector('img')!
+      expect(retried.src).toBe(image.src)
+      fireEvent.load(retried)
+      expect(view.container.querySelector('[data-video-poster="ready"]')).toBeTruthy()
+    } finally {
+      vi.useRealTimers()
+    }
     await act(async () => { fireEvent.click(view.getByText('Shot (2)')) })
     expect(locate).toHaveBeenCalledExactlyOnceWith(canvasId, second)
     expect(view.getByText(t('unavailable'))).toBeTruthy()
@@ -240,6 +252,26 @@ describe('SpendApprovalCard', () => {
     expect(view.getByText('重试生成')).toBeTruthy()
     expect(view.container.textContent).not.toContain(id)
     expect(view.container.querySelector('[title]')).toBeNull()
+  })
+
+  it.each(['en', 'zh'] as const)('shows single-node settings once in %s while retaining other price fields', lang => {
+    const t = createLocale(lang)
+    const dict = lang === 'en' ? en : zh
+    const targets = shot('sh_dock 首帧')
+    const settings = { model: 'GPT Image 1', resolution: '1536x1024', ratio: '3:2', count: 1 }
+    const view = render(<SpendApprovalCard requestKey="approval:10" callId="call-pending" action="generate_image"
+      targets={{ ...targets, nodes: [{ ...targets.nodes[0]!, settings }] }} model={settings.model}
+      spec={{ size: settings.resolution, quality: 'high' }} estimate={{ amount: 0.25, currency: 'USD' }}
+      sessionSpent={{ amount: 0.4, currency: 'USD' }} quotaSource="byok" canAnswer={() => true}
+      onAllowOnce={vi.fn(async () => {})} onAllowSession={vi.fn(async () => {})} onReject={vi.fn(async () => {})} t={t} />)
+    expect(view.getAllByText(/GPT Image 1/)).toHaveLength(1)
+    expect(view.getAllByText(/1536x1024/)).toHaveLength(1)
+    expect(view.getByText(dict.specQuality + ' ' + dict.specHigh)).toBeTruthy()
+    expect(view.container.textContent).not.toMatch(/sh_dock|high|generate_image/)
+    expect(view.container.textContent).toContain(dict.approvalFirstFrame)
+    for (const label of [dict.approvalFieldEstimate, dict.approvalFieldSessionSpent, dict.approvalFieldSource]) {
+      expect(view.getByText(label)).toBeTruthy()
+    }
   })
 
   it.each(['en', 'zh'] as const)('renders %s pending card with action, target, model, estimate, quota source, and 3 actions', (lang) => {

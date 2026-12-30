@@ -6,6 +6,8 @@ import type { NodeId } from '@hua/ids'
 
 /** 单次运行的模型参数，由工具定义约束可用字段。 */
 export interface RunArgs {
+  downstream?: boolean
+  userOverride?: boolean
   nodeId?: string
   groupId?: string
   memberIds?: readonly string[]

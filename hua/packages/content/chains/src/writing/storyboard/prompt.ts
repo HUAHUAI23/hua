@@ -40,7 +40,7 @@ const zhOutputProtocol = `## 输出协议
 只返回下面的固定分镜协议，不要输出 JSON、XML 标签或正文之外的解释。每个 \`---\` 后面的正文是自由分镜提示词，可以包含资产清单中存在的@名称。
 每个 #shot 是一次视频生成单元：
 - 头部固定写作 \`#shot <正整数序号> [sh_xxxx]\`（可选附 \` - <简短标题>\`）。序号必须唯一且按顺序递增；稳定镜号 \`[sh_xxxx]\` 为 \`sh_\` 后 4-8 位小写字母或数字，整份分镜内不得重复。
-- \`duration: <n>s\` 必填且为正整数秒，禁止写 \`default\`。
+- \`duration: <n>s\` 必填且为正整数秒，禁止写 \`default\`。有 videoTiming 时，新写和修订都按每镜内容从 seconds 选时长，用参考图的镜头从 referenceImageSeconds 选。
 - 承接上一镜尾帧时写可选头字段 \`continues: sh_xxxx | <接续依据>\`，目标必须是排在当前镜头之前的已存在镜号，不得自指、后向引用或成环。
 - 需要标明剧本场次或参考镜头来源时写可选单行头字段 \`source: <来源说明>\`。
 - 单元内构图另起一行，以「【构图N｜a–b秒｜景别与机位】」开头，区间用整数秒且首尾相接覆盖整个 duration；台词保留原文与顺序，单独成行。
@@ -68,7 +68,7 @@ const enOutputProtocol = `## Output protocol
 Return only the fixed storyboard protocol below without JSON, XML wrapper tags, or commentary outside the shots. The body after each \`---\` is free storyboard prompt prose and may contain @names from the asset manifest.
 Each #shot is one video-generation unit:
 - Start each shot on its own line with \`#shot <positive integer> [sh_xxxx]\` (optional \` - <short title>\`). Display ordinals must be unique and ordered; each stable shot id \`[sh_xxxx]\` uses \`sh_\` plus 4-8 lowercase letters or digits and must be unique across the storyboard.
-- \`duration: <n>s\` is required as positive whole seconds; do not write \`default\`.
+- \`duration: <n>s\` is required as positive whole seconds; do not write \`default\`. When videoTiming is present, choose each new or revised shot length from seconds according to its content. Use referenceImageSeconds for shots with reference images.
 - When continuing an earlier shot's last frame, add an optional \`continues: sh_xxxx | <basis>\` header referencing an earlier shot in the same storyboard; never reference itself, a missing shot, a later shot, or form a cycle.
 - Add an optional single-line \`source: <source>\` header to record the script passage or reference-shot basis.
 - Start each composition on its own line with \`[Comp N | a–bs | framing and camera]\` using contiguous whole seconds covering the full duration; keep dialogue verbatim on its own line.

@@ -67,7 +67,8 @@ export function modelPluginAssistant(vendor: Vendor) {
       if (!results.length) return { name: 'canvas_add_nodes', input: { nodes: [{
         nodeType: 'image_generation', title: '雪山', model: 'image/river/still', prompt: '黑白电影质感，云雾绕着雪山',
       }] } }
-      if (results.length > 1) return '试生成已提交，结果会显示在画布的「雪山」节点上。'
+      if (results.length === 1) return { name: 'canvas_set_default', input: { kind: 'image', model: 'image/river/still' } }
+      if (results.length > 2) return '试生成已提交，结果会显示在画布的「雪山」节点上。'
       const nodeId = /[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}(?= \[image_generation\])/.exec(results[0] ?? '')?.[0]
       if (!nodeId) throw new Error('新建节点没有返回 ID')
       return { name: 'generate_image', input: { nodeId } }

@@ -57,7 +57,7 @@ export function apply(ctx: Context, config: object = {}): void {
     scope.provide('chainSpend', chainSpend)
     scope.provide('playbookChains', playbookChains)
   })
-  ctx.inject(['canvas', 'chains'], scope => { new ChainsController(scope) })
+  ctx.inject(['canvas', 'chains', 'chainPreview'], scope => { new ChainsController(scope) })
   ctx.inject(['jobs'], scope => {
     const jobs = new ChainJobs(scope)
     scope.effect(() => () => { jobs.dispose() }, 'chain jobs')

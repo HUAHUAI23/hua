@@ -466,8 +466,18 @@ describe('VideoGenerationCard continuation tail-frame preview', () => {
         continuationPreview={{ edgeId, sourceNodeId: sourceId, sourceTitle: '镜头 1', mediaId: m1 }}
       />,
     )
-    const img = screen.getByAltText('接 镜头 1')
-    fireEvent.error(img)
+    vi.useFakeTimers()
+    try {
+      for (const delay of [1000, 3000, 10000]) {
+        const img = screen.getByAltText('接 镜头 1')
+        fireEvent.error(img)
+        act(() => { vi.advanceTimersByTime(delay) })
+        expect(screen.getByAltText('接 镜头 1')).not.toBe(img)
+      }
+      fireEvent.error(screen.getByAltText('接 镜头 1'))
+    } finally {
+      vi.useRealTimers()
+    }
     expect(screen.getByTestId('video-continuation-preview').getAttribute('data-continuation-state')).toBe('error')
     expect(screen.getByTestId('video-continuation-hint').textContent).toBe('尾帧预览不可用')
   })

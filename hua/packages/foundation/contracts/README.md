@@ -18,6 +18,8 @@ Hua 跨模块共享的 zod schema 与推导类型（任务 F7a）。外部输入
 
 ## 约定
 
+- `isPlanItemBlocked` 统一判断插入限制。阻塞引用、错误诊断或 `duration_clamped` 任一项存在时，整图只可预览。`availableDurationSeconds` 是当前镜头模式的可选秒数，`shotTiming` 从报告读取请求和实际时长。
+
 - 这里描述读写时的普通 JSON 值。Y.Doc 的存储方式（嵌套 `Y.Map`、`prompt`/`text` 使用 `Y.Text`、位置单独存放）由 CNV 负责。
 - `NodePatch` 至少包含一个可编辑字段，每个字段整体替换，`null` 表示清除；`nodeType` 必须与目标节点一致。Agent 工具可修改的字段由 TOOL-CNV 收窄。
 - 生图节点可在创建时指定 `assetVariantId`，标识该节点产出参考图的目标造型。修改提示词或输入图片不改变这个目标。

@@ -147,6 +147,7 @@ async function scene(fake: ReturnType<typeof provider>, budget = 1, deadline?: n
   const { canvas } = env.ctx
   const { id } = canvas.create({ title: '恢复分镜' })
   canvas.bindSession(id, sessionId)
+  canvas.apply(id, [{ op: 'set_generation_default', kind: 'image', choice: { model: openAIImageSpec.key, params: {} } }], { author: 'person', clientId: 'director' })
   const { created: { a, b } } = canvas.apply(id, ['a', 'b'].map(tempId => ({
     op: 'add_node', tempId, node: {
       nodeType: 'image_generation', title: tempId, prompt: tempId, model: openAIImageSpec.key,
@@ -163,6 +164,7 @@ async function groupScene(fake: ReturnType<typeof provider>) {
   const person = { author: 'person', clientId: 'general' } as const
   const { id } = ctx.canvas.create({ title: '并发预算' })
   ctx.canvas.bindSession(id, sessionId)
+  ctx.canvas.apply(id, [{ op: 'set_generation_default', kind: 'image', choice: { model: openAIImageSpec.key, params: {} } }], person)
   const { created } = ctx.canvas.apply(id, Array.from({ length: 6 }, (_, i) => ({
     op: 'add_node' as const, tempId: `n${i}`, node: {
       nodeType: 'image_generation' as const, title: `镜头${i}`, prompt: '雨', model: openAIImageSpec.key,
@@ -189,6 +191,7 @@ it('画三张不同角度的猫，直接生成不询问，切回确认后整组�
   const person = { author: 'person', clientId: 'local' } as const
   const { id } = ctx.canvas.create({ title: '猫的三个角度' })
   ctx.canvas.bindSession(id, sessionId)
+  ctx.canvas.apply(id, [{ op: 'set_generation_default', kind: 'image', choice: { model: openAIImageSpec.key, params: {} } }], person)
   const { created } = ctx.canvas.apply(id, ['正面', '侧面', '背面'].map(angle => ({
     op: 'add_node' as const, tempId: angle, node: {
       nodeType: 'image_generation' as const, title: angle, prompt: '猫的' + angle, model: openAIImageSpec.key,
@@ -272,6 +275,7 @@ it.each([false, true])('视频已发出但尚未返回回执时重放不再审�
   const { ctx, invoke, ask, agent } = await boot(fake, undefined, null)
   const { id } = ctx.canvas.create({ title: '视频重放' })
   ctx.canvas.bindSession(id, sessionId)
+  ctx.canvas.apply(id, [{ op: 'set_generation_default', kind: 'video', choice: { model: spec.key, params: {} } }], { author: 'person', clientId: 'canvas' })
   const { created: { nodeId } } = ctx.canvas.apply(id, [{
     op: 'add_node', tempId: 'nodeId', node: { nodeType: 'video_generation', title: '视频', prompt: '湖面', model: spec.key },
   }], { author: 'person', clientId: 'canvas' })

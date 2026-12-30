@@ -1,7 +1,7 @@
 import { nodeSize } from './node-size.ts'
 import * as Y from 'yjs'
 import type { Node } from '@xyflow/react'
-import type { CanvasOrigin } from '@hua/canvas/types'
+import type { CanvasGenerationChoice, CanvasGenerationDefaults, CanvasOrigin } from '@hua/canvas/types'
 import type { CanvasDelta } from '@hua/canvas-yjs/types'
 import { CanvasEdgeSchema, CanvasNodeSchema, type CanvasEdge, type CanvasNode } from '@hua/contracts'
 import type { NodeId } from '@hua/ids'
@@ -36,6 +36,7 @@ export type Card = Node<CardData, string>
 
 /** Immutable snapshot of React Flow nodes and edges derived from the Y.Doc mirror. */
 export interface Graph {
+  readonly generationDefaults?: CanvasGenerationDefaults
   nodes: Card[]
   edges: CanvasFlowEdge[]
   readonly changedNodeIds?: readonly string[]
@@ -263,7 +264,11 @@ export class Mirror {
     if (edgesChanged) {
       for (const listener of this.#edgeListeners) listener()
     }
+    const meta = this.#doc.getMap<CanvasGenerationChoice>('meta')
+    const image = meta.get('generation.image')
+    const video = meta.get('generation.video')
     return {
+      ...((image || video) && { generationDefaults: { ...(image && { image }), ...(video && { video }) } }),
       nodes: Array.from(this.#cards.values()),
       edges,
       changedNodeIds,

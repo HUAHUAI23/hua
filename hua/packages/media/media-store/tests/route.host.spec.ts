@@ -183,6 +183,39 @@ it('serves the poster, tail frame and thumbnail of a video from shared, cached d
   expect((await get({}, 'GET', path + '?v=poster&rev=0')).status).toBe(404)
 })
 
+it('recovers a failed tail sample independently of a cached cover and keeps FFmpeg staging paths short', async () => {
+  const { ctx, object, get, run } = await fixture(true)
+  const png = await sharp({ create: { width: 40, height: 30, channels: 3, background: 'red' } }).png().toBuffer()
+  const probe = vi.spyOn(ctx.ffmpeg, 'probe').mockResolvedValue({ format: {}, streams: [{ duration: '1' }] })
+  onTestFinished(() => { probe.mockRestore() })
+  const samples: string[] = []
+  run.mockImplementation(async args => {
+    const output = args.at(-1)
+    if (!output) throw new Error('Missing output')
+    if (output === '-') return 'frame:0    pts:0       pts_time:0\nlavfi.signalstats.YAVG=255\n'
+    if (output.endsWith('.gray')) {
+      samples.push(output)
+      if (samples.length === 1) throw new HarnessError('FFmpeg failed', 'HUA_FFMPEG_FAILED')
+      await writeFile(output, Buffer.alloc(128 * 128, 128))
+    } else {
+      await writeFile(output, png)
+    }
+    return ''
+  })
+  const cover = ctx.mediaStore.urlFor(object.id, 'poster')
+  expect((await get({}, 'GET', cover)).status).toBe(200)
+  const tail = ctx.mediaStore.urlFor(object.id, 'tail_frame')
+  const response = await get({}, 'GET', tail)
+  expect(response.status).toBe(200)
+  expect(Buffer.from(await response.arrayBuffer())).toEqual(png)
+  expect(new Set(samples).size).toBe(2)
+  for (const path of samples) expect(path).not.toContain('tail_frame-')
+  run.mockClear()
+  expect((await get({}, 'GET', cover)).status).toBe(200)
+  expect((await get({}, 'GET', tail)).status).toBe(200)
+  expect(run).not.toHaveBeenCalled()
+})
+
 it('tells a missing FFmpeg from an undecodable video and keeps the original playable', async () => {
   const { ctx, data, object, get, run } = await fixture(true)
   for (const [error, status, code] of [

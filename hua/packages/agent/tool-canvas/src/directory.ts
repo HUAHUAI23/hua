@@ -22,7 +22,7 @@ export function directoryTools(ctx: Context) {
   return [
     defineHuaTool({
       name: 'list_canvases',
-      description: '默认列出本工作区画布的 ID、标题、所属工作区和当前项。用户指定已有画布或需要定位成片项目时，先查找再用 open_canvas 选择。',
+      description: '列出工作区画布和当前项。定位已有画布或成片项目后用 open_canvas 选择。',
       parameters: { all: { type: 'boolean', description: '列出全部工作区的画布。普通对话跨工作区操作前须切换对话。' } },
       hua: { sideEffect: 'read', kind: 'instant', produces: ['canvas-list'] },
       output: {
@@ -38,7 +38,7 @@ export function directoryTools(ctx: Context) {
     }),
     defineHuaTool({
       name: 'create_canvas',
-      description: '按标题创建空画布并选作本会话的操作目标。普通创作会自动建图，仅在需要单独新建时调用。作品会话有多个工作区时，先请用户指定目标并用 open_canvas 选图。',
+      description: '单独新建并选中空画布。普通创作自动建图。作品跨工作区先请用户指定并用 open_canvas 选图。',
       parameters: { title: text },
       hua: { sideEffect: 'draft', kind: 'instant', produces: ['canvas'] },
       output,
@@ -82,7 +82,7 @@ export function directoryTools(ctx: Context) {
     }),
     defineHuaTool({
       name: 'open_canvas',
-      description: '按 list_canvases 返回的 ID 选择本会话后续操作的画布。保留原主会话和历史，不切换用户页面。',
+      description: '按 ID 选本会话操作的画布，保留原主会话和历史，不切换页面。',
       parameters: { canvasId: text },
       hua: { sideEffect: 'draft', kind: 'instant', produces: ['canvas'] },
       output,

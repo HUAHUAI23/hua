@@ -9,7 +9,7 @@ import type {
   CanvasCropPosition,
   CanvasCropRect,
 } from '@hua/canvas/types'
-import type { EdgeInit, GenTaskStatus, LocalUploadMedia, ModelKey, NodeMediaSlots, SelectedOutput } from '@hua/contracts'
+import type { EdgeInit, GenTaskStatus, LocalUploadMedia, ModelKey, NodeMediaSlots, SelectedOutput, VideoDurationLimit } from '@hua/contracts'
 import type { CanvasId, EdgeId, GenTaskId, MediaObjectId, NodeId } from '@hua/ids'
 import type { VideoInputChange } from './video-input.ts'
 
@@ -42,6 +42,7 @@ export interface ModelParamField {
   readonly max?: number
   readonly step?: number
   readonly options?: readonly ModelParamOption[]
+  readonly durationLimits?: readonly VideoDurationLimit[]
 }
 
 /** Output frame picker metadata across resolution and aspect-ratio axes. */

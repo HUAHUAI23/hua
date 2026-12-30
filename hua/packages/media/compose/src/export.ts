@@ -2,16 +2,18 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { localTaskOwner, type LocalTaskScope } from '@hua/gen-tasks'
 import type { CanvasId, MediaObjectId, NodeId } from '@hua/ids'
+import { mediaFileName, reserveMediaName } from '@hua/media-store/library-types'
 import { extensions, type MediaObject } from '@hua/media-store'
 import { beginTransfer } from '@hua/restart-guard'
 import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { constants, createReadStream } from 'node:fs'
-import { chmod, copyFile, link, lstat, mkdir, open, readdir, rename, rm, stat } from 'node:fs/promises'
-import { dirname, isAbsolute, join } from 'node:path'
+import { chmod, copyFile, link, lstat, mkdir, open, readdir, rm, stat } from 'node:fs/promises'
+import { basename, dirname, extname, isAbsolute, join } from 'node:path'
 import { pipeline } from 'node:stream/promises'
 import { promisify } from 'node:util'
 import { ComposeError, type ComposeTaskId } from './contract.ts'
+import type { ComposeSaveResult } from './types.ts'
 import type { EditList } from './edl.ts'
 
 const run = promisify(execFile)
@@ -113,6 +115,36 @@ export interface ComposeMaterialsExportResult {
 export function composeTaskCanvas(scope: LocalTaskScope, edl: EditList): CanvasId | undefined {
   const owner = localTaskOwner(scope)
   return owner.kind === 'canvas' ? owner.id : edl.canvasId
+}
+
+/**
+ * @param ctx - 画布所在的 Host。
+ * @param scope - 已核验的任务归属。
+ * @param canvasId - 任务记录的来源画布。
+ * @returns 仍属于该任务范围的画布标题。
+ */
+export function movieCanvasTitle(ctx: Context, scope: LocalTaskScope, canvasId: CanvasId): string | undefined {
+  try {
+    const canvas = ctx.get('canvas')?.get(canvasId)
+    const owner = localTaskOwner(scope)
+    if (canvas && canvas.projectId === (owner.kind === 'project' ? owner.id : undefined)) return canvas.title.trim()
+  } catch (error) {
+    if (!(error instanceof Error && 'code' in error && error.code === 'HUA_CANVAS_NOT_FOUND')) throw error
+  }
+  return undefined
+}
+
+/**
+ * @param ctx - 合成任务和画布所在的 Host。
+ * @param scope - 已核验的任务归属。
+ * @param taskId - 已完成的成片任务。
+ * @returns 以任务来源画布命名的 MP4，画布已删除时使用片段标题或通用名称。
+ */
+export function movieFileName(ctx: Context, scope: LocalTaskScope, taskId: ComposeTaskId): string {
+  const edl = ctx.compose.edl(scope, taskId)
+  const canvasId = composeTaskCanvas(scope, edl)
+  const title = canvasId && movieCanvasTitle(ctx, scope, canvasId)
+  return mediaFileName(title || edl.clips[0]?.title || '成片', 'video/mp4')
 }
 
 interface McpManagerLike {
@@ -232,6 +264,27 @@ async function publishCopy(tempPath: string, destPath: string): Promise<void> {
   }
 }
 
+/**
+ * @param temporary - 已写完并验证长度的同目录临时副本。
+ * @param target - 保存对话框或会话授权目录内的目标路径。
+ * @param signal - 中止后不再申请下一个名称。
+ * @returns 独占写入的实际文件名，已有同名文件时追加序号。
+ */
+export async function publishMovie(temporary: string, target: string, signal: AbortSignal): Promise<string> {
+  const extension = extname(target)
+  const stem = basename(target, extension)
+  for (let serial = 0; ; serial++) {
+    signal.throwIfAborted()
+    const name = serial ? `${stem} (${serial})${extension}` : basename(target)
+    try {
+      await publishCopy(temporary, join(dirname(target), name))
+      return name
+    } catch (error) {
+      if (!(error instanceof Error && 'code' in error && error.code === 'EEXIST')) throw error
+    }
+  }
+}
+
 async function assertAbsent(filePath: string): Promise<void> {
   try {
     await lstat(filePath)
@@ -293,7 +346,7 @@ async function writeMediaCopy(
   }
 }
 
-async function chooseTarget(signal: AbortSignal) {
+async function chooseTarget(signal: AbortSignal, name: string) {
   const options = { signal, windowsHide: true }
   if (process.platform === 'win32') {
     return (await run('powershell.exe', ['-NoProfile', '-STA', '-Command', `
@@ -301,21 +354,23 @@ async function chooseTarget(signal: AbortSignal) {
       [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
       Add-Type -AssemblyName System.Windows.Forms
       $dialog = New-Object System.Windows.Forms.SaveFileDialog
-      $dialog.FileName = 'video.mp4'
+      $dialog.FileName = $env:HUA_MOVIE_NAME
       $dialog.Filter = 'MP4|*.mp4'
-      $dialog.OverwritePrompt = $true
+      $dialog.OverwritePrompt = $false
       if ($dialog.ShowDialog() -eq 'OK') { [Console]::Write($dialog.FileName) }
-    `], options)).stdout
+    `], { ...options, env: { ...process.env, HUA_MOVIE_NAME: name } })).stdout
   }
   if (process.platform === 'darwin') {
-    return (await run('/usr/bin/osascript', ['-e', `try
-      return POSIX path of (choose file name default name "video.mp4")
-    on error number -128
-      return ""
-    end try`], options)).stdout.replace(/\n$/, '')
+    return (await run('/usr/bin/osascript', ['-e', `on run argv
+      try
+        return POSIX path of (choose file name default name (item 1 of argv))
+      on error number -128
+        return ""
+      end try
+    end run`, name], options)).stdout.replace(/\n$/, '')
   }
   try {
-    return (await run('zenity', ['--file-selection', '--save', '--confirm-overwrite', '--filename=video.mp4'], options)).stdout.replace(/\n$/, '')
+    return (await run('zenity', ['--file-selection', '--save', '--filename=' + name], options)).stdout.replace(/\n$/, '')
   } catch (error) {
     if (error instanceof Error && 'code' in error && error.code === 1) return ''
     throw error
@@ -413,7 +468,7 @@ export async function exportComposeMaterials(
   const totalCount = clipSources.length + trackSources.length
   const padWidth = Math.max(2, String(totalCount).length)
 
-  const plans: Array<{ readonly media: MediaObject; readonly item: ExportedComposeMaterialItem }> = []
+  const plans: Array<{ readonly media: MediaObject; item: ExportedComposeMaterialItem }> = []
   for (const [itemIndex, entry] of clipSources.entries()) {
     const index = plans.length + 1
     const title = entry.clip.title ?? clipTitles[itemIndex] ?? `片段 ${String(itemIndex + 1)}`
@@ -482,8 +537,10 @@ export async function exportComposeMaterials(
     await mkdir(targetDir, { recursive: true })
     await assertAbsent(join(targetDir, COMPOSE_MANIFEST_FILE_NAME))
     if (srt !== undefined) await assertAbsent(join(targetDir, COMPOSE_SUBTITLE_FILE_NAME))
+    const names = new Set((await readdir(targetDir)).map(name => name.normalize('NFC').toLowerCase()))
     for (const plan of plans) {
-      await assertAbsent(join(targetDir, plan.item.fileName))
+      const fileName = reserveMediaName(names, plan.item.fileName, plan.media.mime)
+      plan.item = { ...plan.item, fileName }
     }
 
     await using _transfer = beginTransfer(ctx)
@@ -603,12 +660,13 @@ export async function exportComposeMaterialsWithDialog(
  * @param signal - 客户端断开时中断复制。
  * @param choose - 返回用户确认的路径，取消时返回空串。
  * @param ctx - 复制成片期间注册重启检查的 Host 上下文。
- * @returns 对话框取消或原子替换成功。
+ * @param name - 对话框中建议的文件名。
+ * @returns 对话框取消或独占写入后的实际文件名，不含目录。
  */
-export async function exportMovie(source: string, bytes: number, signal: AbortSignal, choose = chooseTarget, ctx?: Context): Promise<'saved' | 'cancelled'> {
+export async function exportMovie(source: string, bytes: number, signal: AbortSignal, choose = chooseTarget, ctx?: Context, name = '成片.mp4'): Promise<ComposeSaveResult> {
   try {
-    const target = await choose(signal)
-    if (!target) return 'cancelled'
+    const target = await choose(signal, name)
+    if (!target) return { kind: 'cancelled' }
     if (!isAbsolute(target)) throw new ComposeError('HUA_COMPOSE_EXPORT_FAILED')
     await using _transfer = ctx && beginTransfer(ctx)
     const temporary = join(dirname(target), `.hua-${randomUUID()}.tmp`)
@@ -617,12 +675,11 @@ export async function exportMovie(source: string, bytes: number, signal: AbortSi
       await pipeline(createReadStream(source), file.createWriteStream(), { signal })
       if ((await stat(temporary)).size !== bytes) throw new ComposeError('HUA_COMPOSE_EXPORT_FAILED')
       signal.throwIfAborted()
-      await rename(temporary, target)
+      return { kind: 'saved', fileName: await publishMovie(temporary, target, signal) }
     } finally {
       await file.close()
       await rm(temporary, { force: true })
     }
-    return 'saved'
   } catch (cause) {
     throw new ComposeError('HUA_COMPOSE_EXPORT_FAILED', { cause })
   }

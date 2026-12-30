@@ -99,7 +99,9 @@ async function createHost(sessionBudget: number, realAttachments = false) {
   await ctx.plugin(canvas)
   if (realAttachments) ctx.provide('storyAssets', createFakeStoryAssets())
   else ctx.provide('storyAssets', { resolveRef: vi.fn((_scope, token) => token === '@char_lin') })
-  ctx.provide('connections', { sourceFor: () => 'byok', resolveSource: () => 'byok' })
+  ctx.provide('connections', {
+    sourceFor: () => 'byok', resolveSource: () => 'byok', selector: { candidates: () => [{}] },
+  })
   ctx.provide('ffmpeg', {
     resolve: vi.fn(),
     probe: async () => ({ format: { duration: '6', format_name: 'mp4' }, streams: [{ codec_type: 'video', width: 64, height: 32 }] }),

@@ -56,6 +56,7 @@ function fixture(models: string[] = []) {
       yield 'catalog' as const
       if (!signal.aborted) await new Promise<void>(resolve => { signal.addEventListener('abort', () => { resolve() }, { once: true }) })
     },
+    readPlan: vi.fn<Connection['readPlan']>(), adjustDurations: vi.fn<Connection['adjustDurations']>(),
     insert: vi.fn<Connection['insert']>(), preview: vi.fn<Connection['preview']>(),
     canvasId: id, compile: vi.fn<Connection['compile']>(),
     release: vi.fn(),
@@ -220,18 +221,18 @@ it('一次点击只编译选中的已存手改，不携带原片或抽帧', asyn
     status: 'succeeded', runId: brandString<ChainRunId>('run'), receipts: [], diagnostics: [], usage,
     candidate: { chain: 'shots_compile', graph: { items: [{
       identity: { kind: 'shot', documentId: base.documentId, shotId: shot.shotId }, inputFingerprint: 'a'.repeat(64), nodes: [], edges: [],
-      report: { adjustments: [], blockedRefs: [], issues: [{ severity: 'error', code: 'MODEL_LIMIT', message: '需调整时长' }] },
+      report: { adjustments: [], blockedRefs: [], issues: [{ severity: 'error', code: 'automatic_duration_required', message: 'R2' }] },
     }] } },
   })
   const view = render(panel)
-  fireEvent.click(await view.findByText('R2', { selector: 'button[aria-pressed]' }))
+  fireEvent.click(await view.findByText('镜头 1', { selector: 'button[aria-pressed]' }))
   fireEvent.change(view.getByLabelText(zh.videoModel), { target: { value: 'video' } })
   fireEvent.change(view.getByLabelText(zh.imageModel), { target: { value: 'image' } })
   expect(api.compile).not.toHaveBeenCalled()
   fireEvent.change(view.getByLabelText(zh.videoModel), { target: { value: 'video2' } })
   fireEvent.click(view.getByText(zh.startCompile))
   expect(api.compile).toHaveBeenCalledOnce()
-  await view.findByText(/需调整时长/)
+  await view.findByText(zh.shotAuto)
   expect(view.getByText(zh.insert).matches(':disabled')).toBe(true)
   const request = api.compile.mock.calls[0]![0]
   expect(request.intent).toEqual({
@@ -289,7 +290,7 @@ it('新运行清除旧差异并忽略迟到的比较，只采纳和编译重新�
   fireEvent.click(view.getByText(zh.changes))
   await view.findByText(/视频提示词 · 新候选/)
   fireEvent.click(view.getByText(zh.save))
-  fireEvent.click(await view.findByText('R3'))
+  fireEvent.click(await view.findByText('镜头 1', { selector: 'button[aria-pressed]' }))
   const edits = [{ kind: 'adopt', runId: 'B', shotId: 'R3' }]
   expect(api.compare).toHaveBeenLastCalledWith('ref', 3, edits)
   expect(api.save).toHaveBeenCalledWith('ref', 3, edits)
@@ -313,7 +314,7 @@ it('原卡重开时显示最新取消状态和上次成功的可编辑分镜，�
   await view.findByText(zh.candidate)
   expect(view.getByText(/已取消 · 0\/2 批/)).toBeTruthy()
   expect(view.getByDisplayValue('手动改稿')).toBeTruthy()
-  expect(view.queryByText('R2 · 4.25–5.3s')).toBeNull()
+  expect(view.queryByText('镜头 1 · 4.25–5.3s')).toBeNull()
 })
 
 it('空分镜在第二批失败后仍可只读定位首批镜头，不能采纳', async () => {
@@ -328,7 +329,7 @@ it('空分镜在第二批失败后仍可只读定位首批镜头，不能采纳'
   await view.findByText(/1\/2 批/)
   const video = view.getByLabelText(zh.preview) as HTMLVideoElement
   const play = vi.spyOn(video, 'play').mockResolvedValue(undefined)
-  fireEvent.click(view.getByText('R2 · 4.25–5.3s'))
+  fireEvent.click(view.getByText('镜头 1 · 4.25–5.3s'))
   expect(play).toHaveBeenCalledOnce()
   expect(video.currentTime).toBe(4.25)
   expect(view.getByText('推近')).toBeTruthy()
@@ -375,6 +376,69 @@ it.each(['保存', '拆分'])('刷新同一绑定后旧%s返回，离开仍提�
   reopened.unmount()
 })
 
+it.each([false, true])('参考片整批就近调整混合时长，重验后再单独插入，其他阻塞为 %s', async blocked => {
+  const { panel, api } = fixture()
+  const base = await api.readEditor('ref')
+  const shots = [2, 3, 6].map((_, i) => ({ ...base.shots[0]!, shotId: ShotIdSchema.parse('R' + String(i + 1)) }))
+  api.readEditor.mockResolvedValue({ ...base, shots })
+  const runId = brandString<ChainRunId>('run')
+  function result(adjusted: boolean): Awaited<ReturnType<Connection['adjustDurations']>> {
+    return {
+      status: 'succeeded', runId, receipts: [], diagnostics: [], usage: { amount: 0, currency: 'CNY', metrics: {} },
+      candidate: { chain: 'shots_compile', graph: { items: shots.map(({ shotId }, i) => {
+        const before = [2, 3, 6][i]!
+        return {
+          identity: { kind: 'shot', documentId: base.documentId, shotId }, inputFingerprint: 'a'.repeat(64), edges: [],
+          nodes: [{ key: PlanNodeKeySchema.parse(shotId + '-video'), nodeType: 'video_generation', title: '渡口',
+            prompt: '雨夜推近', model: ModelKeySchema.parse('video'), params: {}, bindings: [] }],
+          report: {
+            mode: 'text_to_video', durationSeconds: Math.max(4, before),
+            availableDurationSeconds: i === 2 ? Array.from({ length: 12 }, (_, n) => n + 4) : [4, 6, 8],
+            adjustments: adjusted || before >= 4 ? [] : [{ code: 'duration_clamped', before, after: 4 }],
+            issues: blocked && i === 2 ? [{ severity: 'error', code: 'missing_first_frame_model' }] : [], blockedRefs: [],
+          },
+        }
+      }) } },
+    }
+  }
+  api.compile.mockResolvedValue(result(false))
+  api.adjustDurations.mockResolvedValue(result(true))
+  api.insert.mockResolvedValue({ canvasId: api.canvasId, orphanNodeIds: [], seq: 5, items: [] })
+  const view = render(panel)
+  for (const index of shots.keys()) fireEvent.click(await view.findByText('镜头 ' + String(index + 1), { selector: 'button[aria-pressed]' }))
+  fireEvent.change(view.getByLabelText(zh.videoModel), { target: { value: 'video' } })
+  fireEvent.click(view.getByText(zh.startCompile))
+  await view.findByText(zh.adjustDurations)
+  api.readPlan.mockResolvedValue(result(false))
+  fireEvent.click(view.getByText(zh.refresh))
+  await waitFor(() => { expect(api.readPlan).toHaveBeenCalledExactlyOnceWith(runId) })
+  const adjust = await view.findByText(zh.adjustDurations)
+  expect(api.compile).toHaveBeenCalledOnce()
+  expect(view.getByText(zh.insert).matches(':disabled')).toBe(true)
+  expect(view.getByText(/镜头 1 · 渡口 · 文字生成视频 · 时长需要调整/)).toBeTruthy()
+  expect(view.getByText(/要求 6 秒 · 可选 4–15 秒/)).toBeTruthy()
+  expect(view.container.textContent?.includes(zh.shotFrame)).toBe(blocked)
+  expect(view.container.textContent).not.toMatch(/duration_clamped|text_to_video|missing_first_frame_model|阻塞/)
+  expect(view.getByText(/要求 2 秒 · 可选 4、6、8 秒 · 最近可用 4 秒/)).toBeTruthy()
+  expect(view.getByText(/要求 3 秒 · 可选 4、6、8 秒 · 最近可用 4 秒/)).toBeTruthy()
+  fireEvent.click(adjust)
+  await waitFor(() => { expect(view.queryByText(zh.adjustDurations)).toBeNull() })
+  expect(api.adjustDurations).toHaveBeenCalledExactlyOnceWith(runId)
+  api.readPlan.mockResolvedValue(result(true))
+  fireEvent.click(view.getByText(zh.refresh))
+  await waitFor(() => { expect(api.readPlan).toHaveBeenCalledTimes(2) })
+  await view.findByText(/要求 6 秒/)
+  expect(view.getAllByText(/要求 4 秒/)).toHaveLength(2)
+  expect(view.getByText(/要求 6 秒/)).toBeTruthy()
+  expect(api.insert).not.toHaveBeenCalled()
+  expect(view.getByText(zh.insert).matches(':disabled')).toBe(blocked)
+  if (!blocked) {
+    fireEvent.click(view.getByText(zh.insert))
+    await view.findByText(zh.inserted)
+    expect(api.insert).toHaveBeenCalledExactlyOnceWith(runId)
+  }
+})
+
 it.each(['group', 'node', 'stale', 'fingerprint', 'pending'])('确认后只按回执定位，重试不重复编译，过期需重编 %s', async mode => {
   const { panel, api } = fixture()
   const base = await api.readEditor('ref')
@@ -403,7 +467,7 @@ it.each(['group', 'node', 'stale', 'fingerprint', 'pending'])('确认后只按�
     }],
   })
   const view = render(panel)
-  fireEvent.click(await view.findByText('R2', { selector: 'button[aria-pressed]' }))
+  fireEvent.click(await view.findByText('镜头 1', { selector: 'button[aria-pressed]' }))
   fireEvent.change(view.getByLabelText(zh.videoModel), { target: { value: 'video' } })
   fireEvent.click(view.getByText(zh.startCompile))
   await view.findByText('雨夜推近')
@@ -429,6 +493,6 @@ it.each(['group', 'node', 'stale', 'fingerprint', 'pending'])('确认后只按�
   expect(view.getByText(zh.preserved)).toBeTruthy()
   expect(view.getByText(zh.staleOutput)).toBeTruthy()
   expect(api.preview).not.toHaveBeenCalled()
-  fireEvent.click(view.getByText('R2 · ' + zh.goCanvas))
+  fireEvent.click(view.getByText('镜头 1 · ' + zh.goCanvas))
   expect(api.preview).toHaveBeenCalledWith(mode === 'group' ? groupId : nodeId)
 })

@@ -62,8 +62,9 @@ function validateShotCase(fixture: CompilerFixtureCase, shot: FixtureShotCase, k
   if (expected.status === 'blocked') {
     assert(!expected.insertable, `${prefix}: blocked shot must set insertable=false`)
     assert(
-      expected.blockedRefs.length > 0 || expected.issues.some(issue => issue.severity === 'error'),
-      `${prefix}: blocked shot must record blockedRefs or an error issue`,
+      expected.blockedRefs.length > 0 || expected.issues.some(issue => issue.severity === 'error')
+        || expected.adjustments.some(item => item.code === 'duration_clamped'),
+      `${prefix}: blocked shot must record blockedRefs, an error issue or a clamped duration`,
     )
   } else {
     assert(expected.insertable, `${prefix}: planned shot must set insertable=true`)

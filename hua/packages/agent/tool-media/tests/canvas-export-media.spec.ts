@@ -400,13 +400,16 @@ it('orders plain canvas nodes by 2D canvas reading order when no storyboard meta
   // 不支持硬链接的磁盘改用复制发布，仍不覆盖已有文件。
   disk.hardLinks = false
   onTestFinished(() => { disk.hardLinks = true })
+  await mkdir(join(workspace, 'external-disk'))
+  await writeFile(join(workspace, 'external-disk', '01-左侧海报.png'), 'original')
   const copied = await executeModelToolFixture(ctx, {
     name: 'canvas_export_media', agent, callId: ToolCallId('export-no-links'),
     arguments: { directory: 'external-disk' }, signal: new AbortController().signal,
   })
   expect(copied.isError).toBe(false)
-  expect((await readdir(join(workspace, 'external-disk'))).sort()).toEqual(['01-左侧海报.png', '02-右侧海报.png', 'manifest.json'])
-  expect(await readFile(join(workspace, 'external-disk', '01-左侧海报.png'))).toEqual(pngA)
+  expect((await readdir(join(workspace, 'external-disk'))).sort()).toEqual(['01-左侧海报 (1).png', '01-左侧海报.png', '02-右侧海报.png', 'manifest.json'])
+  expect(await readFile(join(workspace, 'external-disk', '01-左侧海报.png'), 'utf8')).toBe('original')
+  expect(await readFile(join(workspace, 'external-disk', '01-左侧海报 (1).png'))).toEqual(pngA)
   if (!res.isError) {
     const val = res.value as unknown as toolMedia.CanvasExportMediaResult
     expect(val.order).toBe('canvas')
