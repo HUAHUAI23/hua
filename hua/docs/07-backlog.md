@@ -334,6 +334,9 @@
 | CONN-PATH | 图片与视频中转连接支持自定义接口路径 [#1250](https://github.com/HUAHUAI23/hua/issues/1250) | 4 | — |
 | GEN-DEF | 助手遵守画布的默认模型与分辨率，并在生成前对齐 [#1260](https://github.com/HUAHUAI23/hua/issues/1260) | 5 | KBL-1 |
 | CNV-GRP | 两种分组合并成一种 [#1263](https://github.com/HUAHUAI23/hua/issues/1263) | 5 | — |
+| WLK-1 | 大图显示、视频封面、侧栏播放与导出文件名 [#1265](https://github.com/HUAHUAI23/hua/issues/1265) | 5 | — |
+| WLK-2 | 生成中查看提示词，重做音频节点与助手标记 [#1266](https://github.com/HUAHUAI23/hua/issues/1266) | 5 | — |
+| WLK-3 | 任务条改为侧栏入口与短提示 [#1267](https://github.com/HUAHUAI23/hua/issues/1267) | 4 | — |
 | MRV-1 | 素材备案服务、适配器接口与提交前准备阶段 [#1251](https://github.com/HUAHUAI23/hua/issues/1251) | 5 | MNA-4 |
 | MRV-2 | 火山官方素材备案与本地素材中转 [#1252](https://github.com/HUAHUAI23/hua/issues/1252) | 5 | MRV-1 |
 | MRV-3 | 备案设置、生成进度与被拦后的重试 [#1253](https://github.com/HUAHUAI23/hua/issues/1253) | 4 | MRV-2、CONN-PATH |
