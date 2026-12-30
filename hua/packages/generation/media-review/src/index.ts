@@ -61,6 +61,8 @@ export interface ReviewRequest {
   model: string
   media: readonly MediaInput[]
   onProgress?: (ready: number, total: number) => void
+  /** 等待适配器重新注册，恢复后即使就绪数不变也再次报告进度。 */
+  onPause?: () => void
   candidates: () => readonly ConnectionRecord[]
   signal: AbortSignal
 }
@@ -327,6 +329,8 @@ export class MediaReviewService implements TaskMediaReview {
         const paused = pin && !bindings.registrations.has(pin.adapter) && choices.some(row =>
           bindings.host.connections.list('video').some(connection => bindings.matches(row, connection)))
         if (paused || candidates.some(row => !bindings.registrations.has(row.adapter))) {
+          reported = -1
+          request.onPause?.()
           await this.#wait(signal)
           continue
         }

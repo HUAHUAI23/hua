@@ -662,8 +662,10 @@ describe('@hua/gen-tasks', () => {
       // 等待插件计入准备期限，单次查询仍须在普通请求时限内完成。
       await vi.advanceTimersByTimeAsync(deadlineAt - Date.now() - 10_000)
       expect(inspect).not.toHaveBeenCalled()
+      expect(tasks.get(id)?.modelDisplay?.unavailable).toBe(true)
       enable()
       await vi.waitFor(() => { expect(inspect).toHaveBeenCalledOnce() })
+      expect(tasks.get(id)?.modelDisplay).toMatchObject({ unavailable: false, review: { ready: 0, total: 1 } })
       await vi.advanceTimersByTimeAsync(deadlineAt - Date.now() - 100)
       gate.resolve({ state: 'ready', ref: 'asset://verified' })
       await vi.advanceTimersByTimeAsync(0)

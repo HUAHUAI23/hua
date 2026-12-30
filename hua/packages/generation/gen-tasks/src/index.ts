@@ -1188,6 +1188,9 @@ export class GenTasksService implements GenTasks {
     const request = { model: validated.model, kind: validated.kind, source: task.source }
     return mediaReview.prepare({
       taskId: task.id, model: validated.model, media: validated.media, signal,
+      onPause: () => {
+        if (!signal.aborted && this.#stillQueued(task)) this.#showModel(task.id, true)
+      },
       onProgress: (ready, total) => {
         if (signal.aborted || !this.#stillQueued(task)) return
         this.#modelDisplay.set(task.id, { revision: ++this.#displayRevision, unavailable: false, review: { ready, total } })

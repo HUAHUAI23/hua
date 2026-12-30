@@ -19,6 +19,8 @@ type Vendor = Awaited<ReturnType<typeof startRiverVendor>>
 const ASK = {
   connect: '帮我接入这个模型',
   image: '密钥填好了，试生成一张雪山',
+  pauseReview: '审核还在进行，现在停用 River',
+  resumeReview: '打开 River 继续刚才的备案',
   disable: '先停用 River 插件',
   enable: '重新启用 River 插件',
   remove: '把 River 插件卸载掉',
@@ -111,6 +113,8 @@ export function modelPluginAssistant(vendor: Vendor) {
       if (!nodeId) throw new Error('新建节点没有返回 ID')
       return { name: 'generate_image', input: { nodeId } }
     },
+    [ASK.pauseReview]: manage({ action: 'set_bundle', enabled: false }, '已暂停素材备案。'),
+    [ASK.resumeReview]: manage({ action: 'set_bundle', enabled: true }, '已恢复素材备案。'),
     [ASK.disable]: manage({ action: 'set_bundle', enabled: false }, '已停用。连接和密钥都还在。'),
     [ASK.enable]: manage({ action: 'set_bundle', enabled: true }, '已重新启用。'),
     [ASK.remove]: manage({ action: 'remove_bundle' }, '已卸载。生成过的内容、连接和密钥都保留。'),
@@ -253,14 +257,14 @@ export async function connectAndGenerate(page: Page, vendor: Vendor) {
   await composer.getByTestId('node-run-button').click()
   if (vendor.relay) {
     await expect.poll(() => vendor.inspections.length).toBeGreaterThan(0)
-    await say(ASK.disable, '已停用。')
+    await say(ASK.pauseReview, '已暂停素材备案。')
     const count = vendor.inspections.length
     vendor.approveAsset()
-    await expect(node('video').getByTestId('node-run-bar')).toContainText(/素材备案中 0\/1|已暂停/)
+    await expect(node('video').getByTestId('node-run-bar')).toContainText('已暂停')
     await captureThemes(page, 'mrv-5-paused')
     expect(vendor.inspections).toHaveLength(count)
     expect(vendor.submissions).toHaveLength(1)
-    await say(ASK.enable, '已重新启用。')
+    await say(ASK.resumeReview, '已恢复素材备案。')
   }
   await expect.poll(() => vendor.polled.length).toBeGreaterThan(0)
   await expect(node('video').getByTestId('node-run-bar')).toContainText('生成中')
