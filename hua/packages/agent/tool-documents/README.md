@@ -17,6 +17,8 @@
 
 用 `list_doc_versions` 按 `offset` 和 `limit` 分页查看历史，用 `check_doc_sources` 核对当前版本的上游变化。`restore_doc_version` 需要 `documentId`、历史 `version` 和当前 `expectedVersion`，成功后追加一版并保留原依据。冲突时先重读当前版本并确认恢复意图。
 
-## 自由对话
+## 知识库
 
-[知识库](../knowledge/README.md)由工作区文件工具维护。助手按需使用 `glob`、`grep`、`read` 查找与读取，按用户要求使用 `write`、`edit` 写入。
+助手用 `knowledge_list` 列出有效库和资料，用 `knowledge_search` 查找、`knowledge_read` 分段读取。结果及 `hua.knowledge.passages.v1` 展示数据包含同一批原文段落。每次调用由 Host 重新计算范围，调用方不能传入其他会话或工作区 ID。
+
+`knowledge_create` 建库，发起对话用 `knowledge_reference` 设置引用。未引用的库必须由用户在本轮消息中指明全名，无需引号。只提到“未公开续集”时，不能借此引用另一个名为“未公开”的库。`knowledge_add` 新建资料或文件夹，`knowledge_save` 按读取版本保存，`knowledge_move` 移动或改名，`knowledge_remove` 移入回收站，`knowledge_deleted` 列出可恢复的项目，`knowledge_restore` 恢复一项，`knowledge_always` 设置每次都参考。均为本机操作。

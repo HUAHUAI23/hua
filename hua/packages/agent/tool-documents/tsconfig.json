@@ -10,6 +10,7 @@
     { "path": "../../../../packages/util/brand" },
     { "path": "../../../../packages/util/error" },
     { "path": "../agent-kit" },
+    { "path": "../knowledge" },
     { "path": "../../content/documents" },
     { "path": "../../foundation/ids" }
   ]

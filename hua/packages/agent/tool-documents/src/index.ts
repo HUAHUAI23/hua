@@ -10,6 +10,8 @@ import type {} from '@hua/canvas'
 import { assetNames } from '@hua/story-assets/types'
 import { isUuidV7, type CanvasId, type ProjectId } from '@hua/ids'
 
+import { registerKnowledgeTools } from './knowledge.ts'
+
 export const name = 'hua-tool-documents'
 export const inject = ['huaTools', 'documents', 'canvasSelection', 'canvas', 'storyAssets']
 
@@ -155,6 +157,7 @@ const changeOutput = {
  * @param ctx - 决定工具可见范围并提供文档服务的上下文。
  */
 export function apply(ctx: Context): void {
+  ctx.inject(['knowledge', 'knowledgeFiles'], registerKnowledgeTools)
   const documents = ctx.documents
   function ownedId(value: string, exec: ToolExecution) {
     const id = parseId(value)

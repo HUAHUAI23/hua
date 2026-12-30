@@ -2,10 +2,10 @@
 /** 页面操作：空状态、新建、导入、整理、删除撤销、搜索、冲突和离开前保存。 */
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { newProjectId } from '@hua/ids'
-import type { KnowledgeText, KnowledgeVersion } from '@hua/knowledge/types'
+import type { CollectionId, KnowledgeText, KnowledgeVersion } from '@hua/knowledge/types'
 import { afterEach, expect, it, vi } from 'vitest'
 import { KnowledgePage } from '../src/client/KnowledgePage.tsx'
-import { zh } from '../src/client/locales.ts'
+import { en, zh } from '../src/client/locales.ts'
 import type { KnowledgeActions, KnowledgeTranslate } from '../src/client/types.ts'
 
 afterEach(cleanup)
@@ -16,7 +16,7 @@ function fail(code: string) {
   return Object.assign(new Error(code), { code })
 }
 
-function mount(initial: Record<string, string> = {}, override: Partial<KnowledgeActions> = {}) {
+function mount(initial: Record<string, string> = {}, override: Partial<KnowledgeActions> = {}, translate = t) {
   let counter = 0
   const files = new Map<string, KnowledgeText>()
   const folders = new Set<string>()
@@ -35,7 +35,7 @@ function mount(initial: Record<string, string> = {}, override: Partial<Knowledge
       workspaces: [{ projectId, title: 'default-workspace', registered: true }, { projectId: other, title: '短片', registered: true }],
     }),
     list: async scope => ({
-      entries: scope.projectId === other ? [] : [
+      entries: 'projectId' in scope && scope.projectId === other ? [] : [
         ...[...folders].map(path => ({ path, kind: 'folder' as const })), ...[...files.keys()].map(path => ({ path, kind: 'file' as const })),
       ],
       truncated: false,
@@ -79,7 +79,9 @@ function mount(initial: Record<string, string> = {}, override: Partial<Knowledge
       return path.slice(6)
     },
     search: async (_scope, query) => ({
-      items: [...files].filter(([, file]) => file.text.includes(query)).map(([path, file]) => ({ path, snippet: file.text })), truncated: false,
+      items: [...files].filter(([, file]) => file.text.includes(query)).map(([path, file]) => ({
+        path, snippet: file.text, passage: { libraryId: 'test' as CollectionId, path, ...file, start: 0, end: file.text.length, relevance: 1 },
+      })), truncated: false,
     }),
     watch: (_scope, changed) => {
       notify = changed
@@ -91,7 +93,7 @@ function mount(initial: Record<string, string> = {}, override: Partial<Knowledge
     },
     ...override,
   }
-  render(<KnowledgePage actions={actions} t={t} />)
+  render(<KnowledgePage actions={actions} t={translate} />)
   return { files, put, changed: () => { notify() }, leave: (resume: () => void) => { leave?.(resume) } }
 }
 
@@ -129,9 +131,22 @@ it('follows the main workspace, ignoring a late directory and saving edits befor
   expect(files.get('知识库/灯塔.md')?.text).toBe('改')
 })
 
+for (const [locale, copy] of Object.entries({ en, zh })) {
+  it(`explains which library the page edits before selecting a workspace in ${locale}`, async () => {
+    mount({}, { workspaces: async () => ({ workspaces: [] }) }, key => copy[key])
+    expect(await screen.findByText(copy.noWorkspaceHint)).toBeTruthy()
+  })
+
+  it(`suggests switching an unavailable workspace in ${locale}`, async () => {
+    mount({}, { list: () => Promise.reject(fail('knowledge/workspace-unavailable')) }, key => copy[key])
+    expect(await screen.findByText(copy.errorWorkspace)).toBeTruthy()
+  })
+}
+
 it('starts empty, pastes text into a new source and opens it', async () => {
   const { files } = mount()
   await screen.findByText('还没有资料')
+  expect(screen.getByText(zh.emptyHint)).toBeTruthy()
   fireEvent.click(screen.getByRole('button', { name: '新建' }))
   fireEvent.click(await screen.findByRole('menuitem', { name: '粘贴文字' }))
   const dialog = await screen.findByRole('dialog', { name: '粘贴文字' })
