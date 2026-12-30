@@ -1,4 +1,4 @@
-import { generationPause } from '@hua/ui-kit/client'
+import { generationPause, useVideoPoster } from '@hua/ui-kit/client'
 import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import { type CanvasNode, type NodeMediaView } from '@hua/contracts'
 import type { MediaObjectId } from '@hua/ids'
@@ -88,8 +88,6 @@ export const VideoGenerationCard = memo(function VideoGenerationCard({
   nodes,
   edges,
 }: CanvasNodeUiProps) {
-  const [posterFailed, setPosterFailed] = useState(false)
-  const [tailFrameFailed, setTailFrameFailed] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [cancelling, setCancelling] = useState(false)
   const [localCancellingRunId, setLocalCancellingRunId] = useState<string | undefined>(undefined)
@@ -107,17 +105,13 @@ export const VideoGenerationCard = memo(function VideoGenerationCard({
   const data = node.data.nodeType === 'video_generation' ? node.data : null
   const mediaId = data ? resolveVideoMediaId(data.mediaView) : undefined
   const posterUrl = mediaId ? urlFor(mediaId, 'poster') : undefined
+  const poster = useVideoPoster(posterUrl)
   const tailFrameUrl = continuationPreview?.mediaId
     ? urlFor(continuationPreview.mediaId, 'tail_frame')
     : undefined
 
-  useEffect(() => {
-    setPosterFailed(false)
-  }, [posterUrl])
-
-  useEffect(() => {
-    setTailFrameFailed(false)
-  }, [tailFrameUrl])
+  const tailFrame = useVideoPoster(tailFrameUrl)
+  const tailFrameFailed = tailFrame.status === 'fallback'
 
   useEffect(() => {
     setConfirmedUnknownKey(undefined)
@@ -257,39 +251,37 @@ export const VideoGenerationCard = memo(function VideoGenerationCard({
     }
   }
 
-  const posterContent = posterUrl && !posterFailed ? (
-    <img
-      className={css.videoPoster}
-      src={posterUrl}
-      alt={data.title}
-      loading="lazy"
-      decoding="async"
-      draggable={false}
-      onError={() => { setPosterFailed(true) }}
-    />
-  ) : (
-    <div className={css.videoPlaceholder} data-testid="video-poster-placeholder">
-      <span>
-        {posterFailed
-          ? t('videoPosterUnavailable')
-          : isError
-            ? t('videoFailed')
-            : t('videoEmpty')}
-      </span>
-    </div>
-  )
+  const posterContent = () => {
+    if (!posterUrl || !mediaId) {
+      return <div className={css.videoPlaceholder} data-testid="video-poster-placeholder">
+        <span>{t(isError ? 'videoFailed' : 'videoEmpty')}</span>
+      </div>
+    }
+    if (poster.status === 'fallback') {
+      return <video className={css.videoPoster} src={urlFor(mediaId, 'original')} muted playsInline preload="auto"
+        aria-label={data.title} />
+    }
+    return <>
+      <img key={poster.key} className={css.videoPoster} src={posterUrl} alt={data.title}
+        loading="lazy" decoding="async" draggable={false} data-loading={poster.status !== 'ready'}
+        onLoad={poster.onLoad} onError={poster.onError} />
+      {poster.status !== 'ready' && <span role="status" className={css.posterLoading}>{t('videoPosterLoading')}</span>}
+    </>
+  }
 
   const continuationTitle = continuationPreview?.sourceTitle ?? ''
   const continuationLabel = continuationPreview ? t('continuationOf', { node: continuationTitle }) : undefined
   const continuationThumb = tailFrameUrl && !tailFrameFailed ? (
     <img
+      key={tailFrame.key}
       className={css.continuationThumb}
       src={tailFrameUrl}
       alt={continuationLabel ?? t('continuationTailFrame')}
       loading="lazy"
       decoding="async"
       draggable={false}
-      onError={() => { setTailFrameFailed(true) }}
+      onLoad={tailFrame.onLoad}
+      onError={tailFrame.onError}
     />
   ) : (
     <div className={css.continuationThumbPlaceholder} data-testid="video-continuation-placeholder">
@@ -380,7 +372,7 @@ export const VideoGenerationCard = memo(function VideoGenerationCard({
       )}
 
       <div className={css.videoPosterFrame}>
-        {posterContent}
+        {posterContent()}
         {/* Only the play button opens the viewer: a click elsewhere on the picture selects the node. */}
         {onOpenMedia && mediaId && (
           <button
@@ -396,7 +388,7 @@ export const VideoGenerationCard = memo(function VideoGenerationCard({
                   mediaId,
                   kind: 'video',
                   title: data.title,
-                  ...(posterUrl && !posterFailed ? { posterSrc: posterUrl } : {}),
+                  ...(posterUrl && poster.status === 'ready' ? { posterSrc: posterUrl } : {}),
                   ...(runtime?.durationMs !== undefined ? { durationMs: runtime.durationMs } : {}),
                 }],
                 index: 0,

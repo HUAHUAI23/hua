@@ -1,4 +1,5 @@
 /** Horizontal history of generation outputs and uploads below a canvas node. */
+import { VideoPoster } from '@hua/ui-kit/client'
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { observeElementRect, useVirtualizer } from '@tanstack/react-virtual'
 import type { LocalUploadMedia, NodeMediaView, SelectedOutput } from '@hua/contracts'
@@ -104,10 +105,11 @@ function OutputStrip<T extends Thumbnail>({ items, effectiveKey, urlFor, t, sele
             data-testid={`version-select-${item.key}`} aria-pressed={index === active}
             aria-label={`${t('selectVersion')} ${formatVersionLabel(item)}`}
             onClick={event => { event.stopPropagation(); void choose(item) }}>
-            {item.kind === 'audio' || broken.has(mediaId)
+            {item.kind === 'video' && <VideoPoster src={urlFor(mediaId, 'thumb')} alt={formatVersionLabel(item)} />}
+            {item.kind !== 'video' && (item.kind === 'audio' || broken.has(mediaId)
               ? <span aria-hidden="true">{formatVersionLabel(item)}</span>
               : <img src={urlFor(mediaId, 'thumb')} alt="" loading="lazy" draggable={false}
-                  onError={() => { setBroken(current => new Set(current).add(mediaId)) }} />}
+                  onError={() => { setBroken(current => new Set(current).add(mediaId)) }} />)}
           </button>
         })}
       </div>

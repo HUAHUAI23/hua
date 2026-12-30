@@ -1,6 +1,6 @@
 /** Task history is local to the selected node. Only the pinned output and prompt are shared. */
 import { useEffect, useState } from 'react'
-import { CloseButton } from '@hua/ui-kit/client'
+import { CloseButton, VideoPoster } from '@hua/ui-kit/client'
 import { IconCheckOutlineRegular, IconCloseOutlineRegular, IconClockOutlineRegular, IconLoadingOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { NodeMediaView, SelectedOutput } from '@hua/contracts'
 import type { CanvasId, MediaObjectId } from '@hua/ids'
@@ -88,7 +88,9 @@ export function NodeHistoryRail({ node, canvasId, t, urlFor, load, runtime, sele
           const mediaId = mediaIds[index]
           return mediaId && <button key={index} type="button" aria-pressed={index === pinned} disabled={disabled || pending}
             aria-label={`${t('selectVersion')} ${index + 1}`} onClick={() => { void choose({ taskId: task.taskId, index }, task.prompt) }}>
-            <Thumbnail mediaId={mediaId} urlFor={urlFor} t={t} />
+            {node.data.nodeType === 'video_generation'
+              ? <VideoPoster src={urlFor(mediaId, 'thumb')} alt={t('thumbUnavailable')} />
+              : <Thumbnail mediaId={mediaId} urlFor={urlFor} t={t} />}
           </button>
         }
         return <article key={task.taskId} data-history-task={task.taskId} data-pinned={pinned !== undefined}>

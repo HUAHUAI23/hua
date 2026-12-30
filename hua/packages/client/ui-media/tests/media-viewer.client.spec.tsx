@@ -115,6 +115,34 @@ describe('ImageViewer', () => {
     expect(resetButton.hasAttribute('disabled')).toBe(true)
   })
 
+  it('fits portrait pixels, anchors the wheel and follows resizing only in fit mode', () => {
+    let resize: (height: number) => void = () => { throw new Error('Missing viewport') }
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(update: (entries: { contentRect: { width: number; height: number } }[]) => void) {
+        resize = height => { update([{ contentRect: { width: 1200, height } }]) }
+      }
+      observe() {}
+      disconnect() {}
+    })
+    onTestFinished(() => { vi.unstubAllGlobals() })
+    const view = render(<ImageViewer item={{ mediaId: newMediaObjectId(), kind: 'image' }} t={createTranslator('en')} />)
+    const img = view.getByRole('img')
+    Object.defineProperties(img, { naturalWidth: { value: 1776 }, naturalHeight: { value: 2368 } })
+    fireEvent.load(img)
+    act(() => { resize(592) })
+    const label = view.getByTestId('hua-media-zoom')
+    expect(label.textContent).toBe('25%')
+    const viewport = view.getByTestId('hua-media-image-viewport')
+    vi.spyOn(viewport, 'getBoundingClientRect').mockReturnValue(new DOMRect(10, 20, 1200, 600))
+    fireEvent.wheel(viewport, { deltaY: -1, clientX: 710, clientY: 300 })
+    expect(img.style.transform).toBe('translate3d(-100px, 20px, 0) scale(0.5)')
+    fireEvent.click(view.getByRole('button', { name: en.actualSize }))
+    act(() => { resize(296) })
+    expect(label.textContent).toBe('100%')
+    fireEvent.click(view.getByRole('button', { name: en.zoomReset }))
+    expect(img.style.transform).toBe('translate3d(0px, 0px, 0) scale(0.125)')
+  })
+
   it('shows error state on image failure and retries with the same route-valid original URL', () => {
     const t = createTranslator('en')
     const id = newMediaObjectId()

@@ -995,11 +995,11 @@ describe('TextPreview — workspace navigator Factories', () => {
     const h = harness({ 1: page(1, ['a'], true) })
     const base = h.props()
     const info = base.useTabInfo()
-    const address = 'dsh-resource://file/session/s-1/work/clip.mp4'
+    const address = 'dsh-resource://file/session/s-1/work/clip.avi'
     const useTabInfo: TextPreviewProps['useTabInfo'] = () => (
       { ...info, tab: { ...info.tab, contentId: address, navigation: { ...info.tab.navigation, address } } }
     )
-    const video: DocumentPreviewDefinition = { id: 'video', extensions: ['mp4'], title: () => 'Video', loading: 'text-pages' }
+    const video: DocumentPreviewDefinition = { id: 'video', extensions: ['avi'], title: () => 'Video', loading: 'text-pages' }
     const none: TextPreviewProps['useDocumentPreviews'] = select => select([])
     const some: TextPreviewProps['useDocumentPreviews'] = select => select([video])
     const props = { ...base, useTabInfo }

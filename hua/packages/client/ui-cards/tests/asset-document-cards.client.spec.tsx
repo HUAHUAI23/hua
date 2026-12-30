@@ -157,11 +157,11 @@ describe('AssetChangedCard', () => {
     const img = await view.findByRole('img', { name: 'Lin' })
     fireEvent.error(img)
     expect(view.getByText(en.thumbUnavailable)).toBeTruthy()
-    expect(view.getByText(mediaId)).toBeTruthy()
+    expect(view.queryByText(mediaId)).toBeNull()
 
     fireEvent.click(view.getByRole('button', { name: en.retryThumb }))
     const retried = await view.findByRole('img', { name: 'Lin' })
-    expect(retried.getAttribute('src')).toBe(`/hua/media/${mediaId}?v=thumb&rev=1&retry=1`)
+    expect(retried.getAttribute('src')).toBe(`/hua/media/${mediaId}?v=thumb&rev=1`)
   })
 
   it('shows unavailable notice for deleted assets and falls back on unknown version', async () => {

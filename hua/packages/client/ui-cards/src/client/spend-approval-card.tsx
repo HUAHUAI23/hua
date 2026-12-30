@@ -1,4 +1,5 @@
 /** Interactive spend approval composer card and read-only Session history card. */
+import { VideoPoster } from '@hua/ui-kit/client'
 import type { ChatNode } from '@deepseek-ai/dsh-client-ui-chat/client'
 import type { ComposerChainProps } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
@@ -183,9 +184,13 @@ function displayName(name: string, ordinal?: number) {
 function TargetThumbnail({ node }: { node: ApprovalTargets['nodes'][number] }) {
   const [failed, setFailed] = useState(false)
   const media = node.thumbnail
+  if (media?.video) {
+    const original = '/hua/media/' + media.mediaId
+    return <VideoPoster className={css.targetThumb} src={original + '?v=poster'} original={original} />
+  }
   if (media && !failed) {
     return <img className={css.targetThumb} alt="" loading="lazy" onError={() => { setFailed(true) }}
-      src={`/hua/media/${media.mediaId}?v=${media.video ? 'poster' : 'thumb&rev=1'}`} />
+      src={`/hua/media/${media.mediaId}?v=thumb&rev=1`} />
   }
   return <svg className={css.targetThumb} aria-hidden="true" viewBox="0 0 32 32" fill="none" stroke="currentColor" strokeWidth="1.5">
     <rect x="6" y="8" width="20" height="16" rx="3" />

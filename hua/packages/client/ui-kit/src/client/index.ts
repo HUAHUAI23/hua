@@ -15,6 +15,8 @@ export {
 } from './Select.tsx'
 export { ProjectCard, ProjectGrid, ProjectMenu, ProjectTime } from './ProjectCard.tsx'
 export { LibraryCard, PromptModuleList, PromptPreview, type LibraryCardProps, type EditableModule, type ModuleListProps } from './PromptLibrary.tsx'
+export { VideoPoster } from './VideoPoster.tsx'
+export { useVideoPoster } from './video-poster.ts'
 export { generationEn, generationZh, generationPause, kitEn, kitZh, type KitLocaleKey, type KitTranslate } from './copy.ts'
 
 /**

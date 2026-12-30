@@ -284,7 +284,7 @@ it('独立画布可从上传视频选片、预检、提交与导出，拒绝画�
   await compose.start(scope, taskId)
   compose.settle(scope, taskId, { status: 'succeeded', outputMediaId: newMediaObjectId() })
   expect(await invoke('export_movie', { taskId, directory: 'exports' })).toMatchObject({ isError: false })
-  expect(await readFile(join(cwd, 'exports', taskId + '.mp4'), 'utf8')).toBe('clip')
+  expect(await readFile(join(cwd, 'exports', 'Canvas.mp4'), 'utf8')).toBe('clip')
 })
 
 it('exports only owned completed movies inside the workspace and keeps an existing file', async () => {
@@ -302,11 +302,15 @@ it('exports only owned completed movies inside the workspace and keeps an existi
   await compose.start(projectId, taskId)
   compose.settle(projectId, taskId, { status: 'succeeded', outputMediaId: newMediaObjectId() })
   expect(await invoke('export_movie', { taskId, directory: '..' })).toMatchObject({ isError: true })
-  const path = join('exports', taskId + '.mp4')
+  const path = join('exports', 'Canvas.mp4')
   expect(await invoke('export_movie', args)).toMatchObject({ isError: false, value: { path, taskId } })
   expect(await readFile(join(cwd, path), 'utf8')).toBe('clip')
   await writeFile(join(cwd, path), 'keep')
-  expect(await invoke('export_movie', args)).toMatchObject({ isError: true, error: { info: { code: 'HUA_MEDIA_EXPORT_EXISTS' } } })
+  const copies = await Promise.all([invoke('export_movie', args), invoke('export_movie', args)])
+  for (const copy of copies) expect(copy).toMatchObject({ isError: false })
+  for (const name of ['Canvas (1).mp4', 'Canvas (2).mp4']) {
+    expect(await readFile(join(cwd, 'exports', name), 'utf8')).toBe('clip')
+  }
   expect(await readFile(join(cwd, path), 'utf8')).toBe('keep')
   tasks.set(taskId, localTask(taskId, SessionId('foreign')))
   expect(await invoke('export_movie', { taskId, directory: 'other' })).toMatchObject({ isError: true })

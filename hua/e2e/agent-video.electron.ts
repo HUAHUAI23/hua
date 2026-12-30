@@ -345,7 +345,7 @@ test('新建独立画布，导入两段视频，成片后重启并另存为', as
     })
     expect(existsSync(join(materials, 'subtitles.srt'))).toBe(false)
     await restored.getByRole('button', { name: '另存为…' }).click()
-    await expect(restored.getByText('已保存', { exact: true })).toBeVisible()
+    await expect(restored.getByText('已保存 movie.mp4', { exact: true })).toBeVisible()
     await captureThemes(resumed, 'canvas-movie')
     await restored.getByRole('button', { name: '继续修改' }).click()
     await expect(restored.getByLabel('起点', { exact: true })).toHaveValue('0.2')
@@ -567,6 +567,7 @@ test('普通新会话生图、修改并生成视频，全程保留对话页面',
         await card.getByRole('button', { name: '查看大图' }).click()
         await expect(page.getByTestId('hua-media-viewer')).toBeVisible()
         await page.keyboard.press('Escape')
+        await expect(card.getByRole('link', { name: '下载' })).toHaveAttribute('download', /^窗边\.(?:png|jpg|webp)$/u)
         await card.getByRole('link', { name: '下载' }).click()
         await expect.poll(() => existsSync(join(app.home, 'download.png'))).toBe(true)
       } else {

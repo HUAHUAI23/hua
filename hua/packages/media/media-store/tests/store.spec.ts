@@ -433,6 +433,25 @@ it('scales a video thumbnail from the shared poster, aborts with its last subscr
   expect(rows()).toEqual(['poster', 'thumb'].map(kind => ({ kind, status: 'ready', error_code: null })))
 })
 
+it('releases a busy poster slot before retrying once for the player and thumbnail together', async () => {
+  const { home, database, bytes } = await fixture()
+  const ffmpeg = frameSource()
+  const store = new Store(database, home, Config({ deriveConcurrency: 2, deriveTimeoutMs: 500 }), ffmpeg)
+  const service = new Derivatives(store, vi.fn())
+  onTestFinished(() => service.dispose())
+  const [a, b, c] = await Promise.all(['A', 'B', 'C'].map(suffix =>
+    store.importStream(stream(Buffer.from('0000ftypmp42' + suffix)), upload)))
+  if (!a || !b || !c) throw new Error('Missing video')
+  const poster = { kind: 'poster' } as const
+  const results = Promise.all([service.derive(a.id, poster), service.derive(b.id, poster),
+    service.derive(b.id, { kind: 'thumb' }), service.derive(c.id, poster)])
+  await vi.waitFor(() => { expect(ffmpeg.run).toHaveBeenCalledTimes(2) })
+  ffmpeg.frame = bytes
+  await expect(results).resolves.toMatchObject([{ kind: 'poster' }, { kind: 'poster' }, { kind: 'thumb' }, { kind: 'poster' }])
+  expect(ffmpeg.run).toHaveBeenCalledTimes(8)
+  expect(ffmpeg.run.mock.calls[2]?.[0]).toContain(store.pathFor(c.id))
+})
+
 it('limits active frame extraction and advances the queue after a deadline', async () => {
   const { home, database, bytes } = await fixture()
   const ffmpeg = frameSource()
@@ -440,7 +459,7 @@ it('limits active frame extraction and advances the queue after a deadline', asy
   const a = await store.importStream(stream(Buffer.from('0000ftypmp42A')), upload)
   const b = await store.importStream(stream(Buffer.from('0000ftypmp42B')), upload)
   const service = new Derivatives(store, vi.fn())
-  const first = service.derive(a.id, { kind: 'thumb' })
+  const first = service.derive(a.id, { kind: 'frames', timesMs: [0] })
   const second = service.derive(b.id, { kind: 'thumb' })
   await ffmpeg.started.promise
   expect(ffmpeg.run).toHaveBeenCalledOnce()
