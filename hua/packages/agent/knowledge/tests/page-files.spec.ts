@@ -1,27 +1,13 @@
 /** 知识库页面在真实目录上的浏览、保存、整理、恢复和变化通知。 */
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { Context } from '@deepseek-ai/cordis'
-import { LocalFileSystem } from '@deepseek-ai/dsh-fs-local'
 import { newProjectId } from '@hua/ids'
-import { expect, it, onTestFinished } from 'vitest'
-import { KnowledgeFilesController } from '../src/files.ts'
+import { expect, it } from 'vitest'
+import { libraryFixture } from './setup.ts'
 
 const { signal } = new AbortController()
 
-async function setup(limits: Partial<{ maxScanEntries: number; maxFileBytes: number; maxSearchResults: number }> = {}) {
-  const workspace = mkdtempSync(join(tmpdir(), 'hua-knowledge-page-'))
-  onTestFinished(() => { rmSync(workspace, { recursive: true, force: true }) })
-  const projectId = newProjectId()
-  const ctx = new Context()
-  onTestFinished(async () => { await ctx.fiber.dispose() })
-  await ctx.plugin(LocalFileSystem, { cwd: workspace })
-  ctx.provide('canvas', { workspaces: () => [{ projectId, path: workspace, title: 'A', sessionIds: [] }] } as never)
-  const files = new KnowledgeFilesController(ctx, { maxScanEntries: 100, maxFileBytes: 1000, maxSearchResults: 5, ...limits })
-  const at = (path: string) => join(workspace, path)
-  return { files, scope: { projectId }, workspace, at }
-}
+const setup = libraryFixture
 
 it('creates the folder on first use, lists nested entries and hides links, dot entries and other formats', async () => {
   const { files, scope, at } = await setup()
@@ -144,10 +130,10 @@ it('restores the deleted item when files took the names of its folder or parents
 it('finds names and text, and reports when results are cut', async () => {
   const { files, scope } = await setup({ maxSearchResults: 1 })
   await files.create(scope, { kind: 'file', folder: '知识库', name: 'Harbor', text: '第一行\n夜里的 Lighthouse 亮着' })
-  expect(await files.search(scope, 'LIGHTHOUSE', signal)).toEqual({
+  expect(await files.search(scope, 'LIGHTHOUSE', signal)).toMatchObject({
     items: [{ path: '知识库/Harbor.md', snippet: '夜里的 Lighthouse 亮着' }], truncated: false,
   })
-  expect(await files.search(scope, 'harbor', signal)).toEqual({ items: [{ path: '知识库/Harbor.md' }], truncated: false })
+  expect(await files.search(scope, 'harbor', signal)).toMatchObject({ items: [{ path: '知识库/Harbor.md', passage: { relevance: 0.5 } }], truncated: false })
   await files.create(scope, { kind: 'file', folder: '知识库', name: 'Harbor 2' })
   expect(await files.search(scope, 'harbor', signal)).toMatchObject({ truncated: true })
   expect(await files.search(scope, ' ', signal)).toEqual({ items: [], truncated: false })

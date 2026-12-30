@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import { SESSION_FORMAT_VERSION } from '../../../packages/core/session/lib/index.js'
 import { AssistantStreamAccumulator } from '../../../packages/llm/llm/lib/types/assistant-stream.js'
 
-export const inject = ['workspaceRegistry', 'canvas', 'sessionPersistence']
+export const inject = ['workspaceRegistry', 'canvas', 'sessionPersistence', 'knowledge']
 
 function transcript(index, turns, start) {
   const events = []
@@ -77,8 +77,10 @@ async function conversations(store, spaces) {
 
 async function populate(ctx, home) {
   const [first] = ctx.canvas.workspaces()
-  const knowledge = join(first.path, '知识库')
-  await mkdir(knowledge)
+  const library = ctx.knowledge.createLibrary({ name: '外景地' })
+  ctx.knowledge.reference({ kind: 'workspace', id: first.projectId }, library.id, true)
+  const knowledge = join(ctx.knowledge.root, library.id, '知识库')
+  await mkdir(knowledge, { recursive: true })
   for (let i = 1; i <= 500; i++) {
     const note = `# 外景地 ${i}\n` + '海港东侧的防波堤在涨潮时封闭，拍摄前确认潮汐表。\n'.repeat(20)
     await writeFile(join(knowledge, `外景地-${i}.md`), note + (i === 500 ? '潮位编号 REL4999 蓝色浮标' : ''))

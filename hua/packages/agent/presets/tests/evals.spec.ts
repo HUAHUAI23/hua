@@ -17,15 +17,15 @@ import { host, policyConfig, route } from './host.ts'
 
 const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
 
-// M1 回放实测值上浮约 10%。首轮共用同一预设，累计输入和工具结果按各用例的调用路径分别限额。
-const firstTokenLimit = 9_500
+// M1 回放首轮和累计输入留约 1% 余量。首轮共用同一预设，累计输入和工具结果按各用例的调用路径分别限额。
+const firstTokenLimit = 10_250
 const tokenLimits = {
-  direct: { input: 9_500, toolResults: 0, facts: 54 },
-  canvas: { input: 48_350, toolResults: 220, facts: 54 },
-  approved: { input: 9_500, toolResults: 25, facts: 54 },
-  declined: { input: 19_000, toolResults: 18, facts: 54 },
-  overBudget: { input: 19_000, toolResults: 22, facts: 54 },
-  view: { input: 19_100, toolResults: 81, facts: 59 },
+  direct: { input: 10_250, toolResults: 0, facts: 54 },
+  canvas: { input: 52_000, toolResults: 220, facts: 54 },
+  approved: { input: 10_250, toolResults: 25, facts: 54 },
+  declined: { input: 20_500, toolResults: 18, facts: 54 },
+  overBudget: { input: 20_500, toolResults: 22, facts: 54 },
+  view: { input: 20_600, toolResults: 81, facts: 59 },
 }
 
 function checkTokens(name: string, metric: string, current: number, limit: number) {

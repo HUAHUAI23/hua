@@ -110,16 +110,16 @@
 | `assetActions.removeMedia` | 本人操作 | — | 全局移除涉及所有工作区的上传引用，按 ui-refresh §5 限本人确认，助手只有当前工作区权限。 |
 | `assetActions.saveVariant` | 已有工具 | `create_variant`、`update_variant` | A2 · 独立新增状态、改状态标题，返回状态引用 |
 | `assetActions.openImageNode` | 已有工具 | `prepare_asset_node` | A3 · 取或建预填节点，返回节点 ID，不触发 #817 的付费生成 |
-| `knowledgeFiles.list` | 底座工具 | `glob` | 列出文件夹和资料，助手每次请求还会收到知识库清单 |
-| `knowledgeFiles.read` | 底座工具 | `read` | 读取同一文件 |
-| `knowledgeFiles.search` | 底座工具 | `glob`、`grep` | 按名称和正文搜索 |
+| `knowledgeFiles.list` | 已有工具 | `knowledge_list` | 只列出当前对话范围内的资料和文件夹 |
+| `knowledgeFiles.read` | 已有工具 | `knowledge_read` | 带版本和位置的原文，可续读 |
+| `knowledgeFiles.search` | 已有工具 | `knowledge_search` | 按名称和正文搜索，保留命中段落 |
 | `knowledgeFiles.watch` | 纯显示状态 | — | 文件变化通知 |
-| `knowledgeFiles.write` | 底座工具 | `write`、`edit` | 修改同一文件，与页面使用同一把写锁，双方都检查版本 |
-| `knowledgeFiles.create` | 底座工具 | `write`、`bash` | 新建资料用 `write`，新建文件夹用 `bash` |
-| `knowledgeFiles.move` | 底座工具 | `bash` | 对同一文件夹重命名与移动 |
-| `knowledgeFiles.trash` | 底座工具 | `bash` | 移到 `知识库/.trash/<毫秒时间>-<层数>-<随机后缀>/<原路径>`，格式见[知识库说明](../../packages/agent/knowledge/README.md) |
-| `knowledgeFiles.listDeleted` | 底座工具 | `bash` | 列出 `知识库/.trash` |
-| `knowledgeFiles.restore` | 底座工具 | `bash` | 从 `知识库/.trash` 移回 |
+| `knowledgeFiles.write` | 已有工具 | `knowledge_save` | 共用写锁和版本冲突检查 |
+| `knowledgeFiles.create` | 已有工具 | `knowledge_add` | 新建文件夹、添加或导入文本 |
+| `knowledgeFiles.move` | 已有工具 | `knowledge_move` | 库内移动和改名，不覆盖 |
+| `knowledgeFiles.trash` | 已有工具 | `knowledge_remove` | 移入本库回收站 |
+| `knowledgeFiles.listDeleted` | 已有工具 | `knowledge_deleted` | 列出可恢复的文件和文件夹 |
+| `knowledgeFiles.restore` | 已有工具 | `knowledge_restore` | 恢复一项，不覆盖 |
 | `promptPacks.catalog` | 已有工具 | `prompt_pack_list` | 包目录、当前选择和切换版本 |
 | `promptPacks.readPackage` | 已有工具 | `prompt_pack_read` | 按包、链和语言读取有序模块，含停用项 |
 | `promptPacks.preview` | 已有工具 | `prompt_pack_preview` | 系统协议、启用模块和输出要求 |
@@ -223,6 +223,8 @@
 | `huaEntitlements.watch` | 纯显示状态 | — | 会员与余额刷新通知 |
 | `huaEntitlements.watchOrders` | 纯显示状态 | — | 订单变化通知 |
 
+KBL-1 已提供的 Host 方法中，`knowledge.libraries`、`knowledge.createLibrary`、`knowledge.updateLibrary`、`knowledge.deleteLibrary`、`knowledge.restoreLibrary` 管理库信息，`knowledge.references` 和 `knowledge.reference` 管理引用，`knowledge.pinned` 和 `knowledgeFiles.setAlways` 管理每次都参考的资料，`knowledgeFiles.passage` 读取段落。客户端首次调用时逐项移入上表。
+
 ## 3. 现有工具 → 目标工具
 
 按 [AGT-TOOLS §1](AGT-TOOLS.md#1-规则) 逐个判断。原子动作保留，混合动作拆开，重叠的合并。目标名为建议的模型入口，同名只提供一次。单纯调整命名随所属模块迁移，旧名仅供历史卡片解析。新增工具在此登记领域、动作名和产出。
@@ -274,6 +276,18 @@
 | `list_doc_versions` | 文档 | 是 | `list_doc_versions` | 历史版本及依据 |
 | `restore_doc_version` | 文档 | 是 | `restore_doc_version` | 追加的版本号与依据 |
 | `check_doc_sources` | 文档 | 是 | `check_doc_sources` | 上游版本差异 |
+| `knowledge_add` | 知识库 | 是 | `knowledge_add` | 添加一份资料或文件夹，返回实际路径 |
+| `knowledge_always` | 知识库 | 是 | `knowledge_always` | 设置每次都参考 |
+| `knowledge_create` | 知识库 | 是 | `knowledge_create` | 新建本地知识库，返回库标识 |
+| `knowledge_deleted` | 知识库 | 是 | `knowledge_deleted` | 本库可恢复项目 |
+| `knowledge_list` | 知识库 | 是 | `knowledge_list` | 对话内的库和资料清单 |
+| `knowledge_move` | 知识库 | 是 | `knowledge_move` | 库内移动，返回新路径 |
+| `knowledge_read` | 知识库 | 是 | `knowledge_read` | 原文、版本、位置和续读起点 |
+| `knowledge_reference` | 知识库 | 是 | `knowledge_reference` | 设置当前对话、工作区或作品的引用，新增范围须用户指名 |
+| `knowledge_remove` | 知识库 | 是 | `knowledge_remove` | 移入本库回收站，返回恢复路径 |
+| `knowledge_restore` | 知识库 | 是 | `knowledge_restore` | 恢复资料或文件夹，返回实际路径 |
+| `knowledge_save` | 知识库 | 是 | `knowledge_save` | 核对版本后保存，返回新版本 |
+| `knowledge_search` | 知识库 | 是 | `knowledge_search` | 匹配的原文段落、版本、位置和相关度 |
 | `doc_list` | 文档 | 是 | `list_docs` | 文档摘要列表 |
 | `doc_read` | 文档 | 是 | `read_doc` | 指定版本的正文和依据 |
 | `doc_create` | 文档 | 是 | `create_doc` | 文档 ID 和首版 |
