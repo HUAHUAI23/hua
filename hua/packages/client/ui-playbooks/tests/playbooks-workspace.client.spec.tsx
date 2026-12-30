@@ -73,6 +73,28 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
     await waitFor(() => { expect(screen.queryByText('Voyage')).toBeNull() })
   })
 
+  it.each([true, false])('空的「全部工作区」只在有当前工作区（%s）时提供新建作品', async hasCurrent => {
+    const { actions, openCanvas } = createFakeWorkbench([])
+    const project = newProjectId()
+    const directory = async () => ({
+      items: [], views: [], ...(hasCurrent && { currentProjectId: project }),
+      workspaces: [{ projectId: project, title: 'Harbor', registered: true }],
+    })
+    render(<PlaybooksWorkspace documentCopy={documentCopy} actions={{ ...actions, directory }}
+      queryClient={createPlaybooksQueryClient()} t={createTranslator()} />)
+    if (hasCurrent) await screen.findByTestId('playbooks-scripts-empty')
+    else await screen.findByTestId('playbooks-no-scope')
+    fireEvent.click(screen.getByRole('button', { name: /Filter by workspace Current workspace/ }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: en.allWorkspaces }))
+    const empty = within(await screen.findByTestId('playbooks-scripts-empty'))
+    expect(empty.getByText(hasCurrent ? en.activeEmptyHint : en.activeEmptyNoScopeHint)).toBeTruthy()
+    expect(empty.getAllByRole('button')).toHaveLength(1)
+    expect(screen.queryByTestId('playbooks-new-script-button') !== null).toBe(hasCurrent)
+    fireEvent.click(empty.getByRole('button', { name: hasCurrent ? en.newScript : en.backToCanvas }))
+    expect(screen.queryByTestId('create-script-modal') !== null).toBe(hasCurrent)
+    expect(openCanvas).toHaveBeenCalledTimes(hasCurrent ? 0 : 1)
+  })
+
   it('从作品菜单改名、归档、取消归档和确认删除保留原文', async () => {
     const id = newCanvasId()
     const scope = { kind: 'canvas', id } as const

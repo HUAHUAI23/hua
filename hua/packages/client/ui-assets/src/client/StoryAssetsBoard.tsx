@@ -217,9 +217,10 @@ function StoryAssetsBoardContent({
     [assets, search, typeFilter],
   )
   const showGuide = !!drawer && (assets.length === 0 || (typeFilter !== 'all' && !counts[typeFilter]))
+  const checksScript = showGuide && !!selectedCanvas && !!actions.hasScript
   const script = useQuery({
     queryKey: ['hua', 'story-assets', 'script', selectedCanvas?.id, selectedCanvas?.projectId],
-    enabled: showGuide && !!selectedCanvas && !!actions.hasScript,
+    enabled: checksScript,
     queryFn: () => selectedCanvas && actions.hasScript ? actions.hasScript(selectedCanvas) : false,
     staleTime: 0,
   })
@@ -294,15 +295,28 @@ function StoryAssetsBoardContent({
 
   const hasFilters = typeFilter !== 'all' || search.trim().length > 0
   const canOpenDetail = actions.getAsset !== undefined
+  // 引导里只放一个主操作，另一条添加路径放在抽屉标题栏。
+  const guideShown = showGuide && activeScope !== null && assetsQuery.isSuccess
+  // 剧本检查返回前不显示这两个按钮，避免主次互换时点到另一个操作。
+  const pathsReady = !checksScript || script.isFetchedAfterMount
+  const [guideAction, headerAction] = script.data
+    ? ['extract', 'manualCreate'] as const : ['manualCreate', 'extract'] as const
+  const addButton = (action: 'extract' | 'manualCreate', variant: 'primary' | 'ghost') =>
+    <Button key={action} variant={variant} disabled={action === 'manualCreate' && !canCreate}
+      onClick={action === 'manualCreate' ? openCreate : extractAssets}>
+      {t(action)}
+    </Button>
+
   const Container = drawer ? 'div' : 'main'
 
   return (
     <Container className={css.board} data-testid="hua-assets-board">
       {drawer ? !selectedAsset && <header className={css.drawerHeader}>
         <h2>{t('drawerTitle')}</h2>
-        {assets.length > 0 && <button type="button" className={css.primaryButton} disabled={!canCreate}
+        {!guideShown && assets.length > 0 && <button type="button" className={css.primaryButton} disabled={!canCreate}
           onClick={openCreate}>{t('drawerNew')}</button>}
         <CloseButton label={t('drawerClose')} onClick={drawer.close} />
+        {guideShown && pathsReady && <div className={css.drawerAlternative}>{addButton(headerAction, 'ghost')}</div>}
       </header> : <header className={css.header}>
         <div className={css.titleBlock}>
           <div className={css.titleRow}>
@@ -468,11 +482,7 @@ function StoryAssetsBoardContent({
                   } as const)[typeFilter])}
                   description={t('drawerEmpty')}
                   action={<>
-                    {(script.data ? ['extract', 'manualCreate'] as const : ['manualCreate', 'extract'] as const).map((action, index) =>
-                      <Button key={action} variant={index ? 'ghost' : 'primary'} disabled={action === 'manualCreate' && !canCreate}
-                        onClick={action === 'manualCreate' ? openCreate : extractAssets}>
-                        {t(action)}
-                      </Button>)}
+                    {pathsReady && addButton(guideAction, 'primary')}
                     {script.isError && <p role="alert">{t('scriptCheckFailed')} <button type="button" className={css.secondaryButton}
                       onClick={() => { void script.refetch() }}>{t('retry')}</button></p>}
                   </>} />

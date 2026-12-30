@@ -58,12 +58,26 @@
 | 中文 | ![资产 · 搜索无结果 中文亮色](assets-search-zh-light.png) | ![资产 · 搜索无结果 中文暗色](assets-search-zh-dark.png) |
 | 英文 | ![资产 · 搜索无结果 英文亮色](assets-search-en-light.png) | ![资产 · 搜索无结果 英文暗色](assets-search-en-dark.png) |
 
-## 角色与场景面板
+## 角色与场景面板 · 没有剧本
 
 | | 亮色 | 暗色 |
 |---|---|---|
-| 中文 | ![角色与场景面板 中文亮色](story-assets-zh-light.png) | ![角色与场景面板 中文暗色](story-assets-zh-dark.png) |
-| 英文 | ![角色与场景面板 英文亮色](story-assets-en-light.png) | ![角色与场景面板 英文暗色](story-assets-en-dark.png) |
+| 中文 | ![角色与场景面板 · 没有剧本 中文亮色](story-assets-zh-light.png) | ![角色与场景面板 · 没有剧本 中文暗色](story-assets-zh-dark.png) |
+| 英文 | ![角色与场景面板 · 没有剧本 英文亮色](story-assets-en-light.png) | ![角色与场景面板 · 没有剧本 英文暗色](story-assets-en-dark.png) |
+
+## 角色与场景面板 · 有剧本
+
+| | 亮色 | 暗色 |
+|---|---|---|
+| 中文 | ![角色与场景面板 · 有剧本 中文亮色](story-assets-script-zh-light.png) | ![角色与场景面板 · 有剧本 中文暗色](story-assets-script-zh-dark.png) |
+| 英文 | ![角色与场景面板 · 有剧本 英文亮色](story-assets-script-en-light.png) | ![角色与场景面板 · 有剧本 英文暗色](story-assets-script-en-dark.png) |
+
+## 角色与场景面板 · 空分类（有剧本）
+
+| | 亮色 | 暗色 |
+|---|---|---|
+| 中文 | ![角色与场景面板 · 空分类（有剧本） 中文亮色](story-assets-category-zh-light.png) | ![角色与场景面板 · 空分类（有剧本） 中文暗色](story-assets-category-zh-dark.png) |
+| 英文 | ![角色与场景面板 · 空分类（有剧本） 英文亮色](story-assets-category-en-light.png) | ![角色与场景面板 · 空分类（有剧本） 英文暗色](story-assets-category-en-dark.png) |
 
 ## 知识库 · 没有资料
 

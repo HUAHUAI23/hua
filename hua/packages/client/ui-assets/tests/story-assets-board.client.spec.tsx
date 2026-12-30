@@ -1208,17 +1208,33 @@ it('pins the drawer to the requested project canvas, including when the canvas d
   expect(actions.listAssets).not.toHaveBeenCalledWith({ kind: 'canvas', id: other.id })
 })
 
-it.each([true, false])('prioritizes extraction only with a script (%s) and creates in the empty category', async hasScript => {
+it.each([true, false])('offers one guide action and the other in the header with a script (%s)', async hasScript => {
   const canvas = { id: newCanvasId(), title: 'Episode', projectId: newProjectId(), createdAt: 1, updatedAt: 1 }
   const { actions, store } = createFakeActions([canvas])
   const queryClient = createStoryAssetsQueryClient()
   onTestFinished(() => { queryClient.clear() })
-  const check = vi.fn(async () => hasScript)
+  const answer = Promise.withResolvers<boolean>()
+  const check = vi.fn(() => answer.promise)
+  const insert = vi.fn()
   const view = render(<StoryAssetsBoard actions={{ ...actions, hasScript: check, getAsset: async id => store.get(id) }}
-    canvasId={canvas.id} drawer={{ close: vi.fn(), insert: vi.fn() }} queryClient={queryClient} t={createTranslator('zh')} />)
-  const guide = within(await view.findByTestId('hua-assets-empty'))
-  await waitFor(() => { expect(guide.getAllByRole('button')[0]?.textContent).toBe(hasScript ? zh.extract : zh.manualCreate) })
-  expect(check).toHaveBeenCalledWith(canvas)
+    canvasId={canvas.id} drawer={{ close: vi.fn(), insert }} queryClient={queryClient} t={createTranslator('zh')} />)
+  const primary = hasScript ? zh.extract : zh.manualCreate
+  const secondary = hasScript ? zh.manualCreate : zh.extract
+  const expectPaths = async (testId: string) => {
+    const guide = within(await view.findByTestId(testId))
+    await waitFor(() => { expect(guide.getAllByRole('button').map(button => button.textContent)).toEqual([primary]) })
+    expect(view.getAllByRole('button', { name: secondary })).toHaveLength(1)
+    expect(guide.queryByRole('button', { name: secondary })).toBeNull()
+    expect(view.queryByRole('button', { name: zh.drawerNew })).toBeNull()
+    fireEvent.click(view.getByRole('button', { name: zh.extract }))
+    expect(insert).toHaveBeenLastCalledWith(zh.extractRequest)
+  }
+  await view.findByTestId('hua-assets-empty')
+  await waitFor(() => { expect(check).toHaveBeenCalledWith(canvas) })
+  expect(view.queryByRole('button', { name: zh.extract })).toBeNull()
+  expect(view.queryByRole('button', { name: zh.manualCreate })).toBeNull()
+  await act(async () => { answer.resolve(hasScript) })
+  await expectPaths('hua-assets-empty')
   expect(view.queryByRole('searchbox')).toBeNull()
   expect(view.queryByRole('tablist')).toBeNull()
   const scope = { kind: 'project', id: canvas.projectId } as const
@@ -1226,6 +1242,7 @@ it.each([true, false])('prioritizes extraction only with a script (%s) and creat
   await act(async () => { await queryClient.invalidateQueries({ queryKey: storyAssetsKeys.scopeLists(scope) }) })
   fireEvent.click(await view.findByRole('tab', { name: zh.typeProp }))
   expect(await view.findByText('还没有道具')).toBeTruthy()
-  fireEvent.click(view.getByText(zh.manualCreate))
+  await expectPaths('hua-assets-empty-filtered')
+  fireEvent.click(view.getByRole('button', { name: zh.manualCreate }))
   expect(within(await view.findByRole('dialog')).getByText(zh.typeProp)).toBeTruthy()
 })

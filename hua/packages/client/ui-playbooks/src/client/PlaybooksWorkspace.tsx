@@ -549,8 +549,11 @@ function PlaybooksWorkspaceInner({
                   action={<Button onClick={clearSearch}>{t('clearSearch')}</Button>}
                   testId="playbooks-search-empty" />
               ) : !archived && !visibleScripts.length && !scriptsQuery.hasNextPage ? (
-                <EmptyState icon={<IconListPenOutlineRegular />} title={t('activeEmpty')} description={t('activeEmptyHint')}
-                  action={<Button variant="primary" onClick={createFromSearch}>{t('newScript')}</Button>}
+                <EmptyState icon={<IconListPenOutlineRegular />} title={t('activeEmpty')}
+                  description={t(activeScope ? 'activeEmptyHint' : 'activeEmptyNoScopeHint')}
+                  action={activeScope
+                    ? <Button variant="primary" onClick={createFromSearch}>{t('newScript')}</Button>
+                    : <Button variant="primary" onClick={openCanvas}>{t('backToCanvas')}</Button>}
                   testId="playbooks-scripts-empty" />
               ) : (
                 <ProjectGrid count={visibleScripts.length} testId="playbooks-script-grid" t={t}>
