@@ -1,0 +1,252 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>知识库</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+a{color:#1f1e1b}a:hover{color:#4176e6}
+button,input,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+button:focus-visible,input:focus-visible{outline:2px solid #4176e6;outline-offset:2px}
+.q{background:transparent;border:0}.q:hover{background:#ebe9e3}
+.o{background:#fff;border:1px solid #dedbd3}.o:hover{background:#f6f5f1}
+.p{background:#1f1e1b;color:#fff;border:0}.p:hover{background:#3a3833}
+.cv{transition:transform .18s}.bk:hover .cv{transform:translateY(-4px)}
+@media (prefers-reduced-motion:reduce){.cv{transition:none}.bk:hover .cv{transform:none}}
+</style>
+</helmet>
+<div style="height: 100vh; min-height: 720px; display: flex; background: #faf9f6; color: #1f1e1b; font-family: 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', system-ui, sans-serif; font-size: 14px; line-height: 1.6; overflow: hidden; position: relative">
+
+<nav aria-label="主导航" style="flex: none; width: 204px; box-sizing: border-box; padding: 14px 10px; display: flex; flex-direction: column; gap: 2px; background: #f3f1ec">
+<div style="display: flex; align-items: center; gap: 8px; padding: 0 8px 14px; font-size: 16px; font-weight: 600"><svg aria-hidden="true" width="22" height="22" viewBox="0 0 100 100"><path fill="#1f1e1b" d="M26 6a20 20 0 0 1 20 20v20H26a20 20 0 0 1 0-40Z"/><path fill="#e0452c" transform="translate(5 -5) rotate(90 50 50)" d="M26 6a20 20 0 0 1 20 20v20H26a20 20 0 0 1 0-40Z"/><path fill="#1f1e1b" transform="rotate(180 50 50)" d="M26 6a20 20 0 0 1 20 20v20H26a20 20 0 0 1 0-40Z"/><path fill="#1f1e1b" transform="rotate(270 50 50)" d="M26 6a20 20 0 0 1 20 20v20H26a20 20 0 0 1 0-40Z"/></svg>hua</div>
+<sc-for list="{{nav}}" as="n" hint-placeholder-count="5">
+<button class="q" onClick="{{n.go}}" style="height: 36px; padding: 0 8px; border-radius: 8px; display: flex; align-items: center; gap: 10px; text-align: left; background: {{n.bg}}"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="{{n.d}}"/></svg>{{n.label}}</button>
+</sc-for>
+<div style="padding: 18px 8px 6px; font-size: 13px; color: #66635b">最近会话</div>
+<button class="q" onClick="{{goChat}}" style="height: 36px; padding: 0 8px; border-radius: 8px; text-align: left; background: {{chatBg}}">第三场 雾中渡口</button>
+<button class="q" onClick="{{goChat}}" style="height: 36px; padding: 0 8px; border-radius: 8px; text-align: left">片头风格试画</button>
+<div style="flex: 1"></div>
+<button class="q" style="height: 36px; padding: 0 8px; border-radius: 8px; text-align: left">设置</button>
+</nav>
+
+<sc-if value="{{isHome}}" hint-placeholder-val="{{true}}">
+<main style="flex: 1; min-width: 0; overflow-y: auto; padding: 32px 40px 48px">
+<div style="max-width: 1160px; margin: 0 auto; display: flex; flex-direction: column; gap: 28px">
+<header style="display: flex; flex-wrap: wrap; align-items: flex-end; gap: 16px">
+<div style="flex: 1 1 260px"><h1 style="margin: 0; font-size: 26px; font-weight: 600; line-height: 1.3">知识库</h1><p style="margin: 6px 0 0; color: #66635b">把设定、参考和规范放在一起，让助手创作时有据可依。</p></div>
+<button class="p" onClick="{{openNew}}" style="height: 40px; padding: 0 18px; border-radius: 10px">新建知识库</button>
+</header>
+<div style="display: flex; flex-wrap: wrap; gap: 12px; align-items: center">
+<label style="flex: 1 1 320px; display: flex; align-items: center; gap: 10px; height: 44px; box-sizing: border-box; padding: 0 14px; border: 1px solid #dedbd3; border-radius: 12px; background: #ffffff"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="#66635b" stroke-width="1.5" stroke-linecap="round"><path d="M9 15a6 6 0 1 0 0-12 6 6 0 0 0 0 12ZM13.5 13.5 17 17"/></svg><input id="find" value="{{query}}" onChange="{{typeQuery}}" aria-label="搜索所有知识库" placeholder="想找什么？可以直接描述，例如：渡口晚上是什么样子" autocomplete="off" style="flex: 1; min-width: 0; border: 0; background: transparent; font-size: 15px; outline: none"></label>
+<div style="display: flex; padding: 3px; border-radius: 10px; background: #eeebe3">
+<sc-for list="{{tabs}}" as="t" hint-placeholder-count="3"><button onClick="{{t.pick}}" style="height: 36px; padding: 0 14px; border: 0; border-radius: 8px; background: {{t.bg}}">{{t.label}}</button></sc-for>
+</div>
+</div>
+
+<sc-if value="{{searching}}" hint-placeholder-val="{{false}}">
+<section aria-label="搜索结果" style="display: flex; flex-direction: column; gap: 4px">
+<div style="color: #66635b; font-size: 13px; padding-bottom: 6px">{{hitText}}</div>
+<sc-for list="{{hits}}" as="h" hint-placeholder-count="3">
+<button class="q" onClick="{{h.open}}" style="display: flex; gap: 16px; align-items: flex-start; padding: 14px 12px; border-radius: 12px; text-align: left"><svg aria-hidden="true" width="44" height="56" viewBox="0 0 300 380" style="flex: none; border-radius: 4px"><rect width="300" height="380" fill="{{h.k.bg}}"/><path d="{{h.k.d1}}" fill="{{h.k.c1}}"/><path d="{{h.k.d2}}" fill="{{h.k.c2}}"/><path d="{{h.k.d3}}" fill="{{h.k.c3}}"/></svg><span style="display: flex; flex-direction: column; gap: 2px"><span style="font-size: 15px">{{h.text}}</span><span style="font-size: 13px; color: #66635b">{{h.from}}</span></span></button>
+</sc-for>
+</section>
+</sc-if>
+
+<sc-if value="{{browsing}}" hint-placeholder-val="{{true}}">
+<section aria-label="全部知识库" style="display: grid; grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); gap: 36px 26px">
+<sc-for list="{{books}}" as="b" hint-placeholder-count="6">
+<button class="bk" onClick="{{b.open}}" style="padding: 0; border: 0; background: transparent; text-align: left; display: flex; flex-direction: column; gap: 12px">
+<span class="cv" style="display: block; position: relative; width: 100%; border-radius: 4px 12px 12px 4px; overflow: hidden; box-shadow: 0 1px 0 #d2cec4, 0 10px 22px -14px rgba(31,30,27,.45)">
+<svg aria-hidden="true" viewBox="0 0 300 380" style="display: block; width: 100%"><rect width="300" height="380" fill="{{b.bg}}"/><path d="{{b.d1}}" fill="{{b.c1}}"/><path d="{{b.d2}}" fill="{{b.c2}}"/><path d="{{b.d3}}" fill="{{b.c3}}"/><rect width="14" height="380" fill="#1f1e1b" opacity=".13"/><rect x="14" width="2" height="380" fill="#ffffff" opacity=".28"/></svg>
+</span>
+<span style="display: flex; flex-direction: column; gap: 2px"><span style="font-size: 16px; font-weight: 600">{{b.name}}</span><span style="font-size: 13px; color: #66635b">{{b.meta}}</span><span style="font-size: 13px; color: #66635b">{{b.used}}</span></span>
+</button>
+</sc-for>
+</section>
+</sc-if>
+</div>
+</main>
+</sc-if>
+
+<sc-if value="{{isBook}}" hint-placeholder-val="{{false}}">
+<main style="flex: 1; min-width: 0; display: flex; flex-direction: column">
+<header style="flex: none; padding: 20px 32px 20px; display: flex; flex-wrap: wrap; gap: 20px; align-items: center; border-bottom: 1px solid #e2dfd7">
+<button class="q" onClick="{{goHome}}" aria-label="返回知识库" style="width: 36px; height: 36px; border-radius: 8px; font-size: 20px; line-height: 1">‹</button>
+<svg aria-hidden="true" width="66" height="84" viewBox="0 0 300 380" style="flex: none; border-radius: 3px 7px 7px 3px"><rect width="300" height="380" fill="{{cur.bg}}"/><path d="{{cur.d1}}" fill="{{cur.c1}}"/><path d="{{cur.d2}}" fill="{{cur.c2}}"/><path d="{{cur.d3}}" fill="{{cur.c3}}"/><rect width="16" height="380" fill="#1f1e1b" opacity=".13"/></svg>
+<div style="flex: 1 1 300px; display: flex; flex-direction: column; gap: 8px"><div style="display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px"><h1 style="margin: 0; font-size: 22px; font-weight: 600; line-height: 1.3">{{cur.name}}</h1><span style="font-size: 13px; color: #66635b">{{cur.meta}}</span></div>
+<div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font-size: 13px"><span style="color: #66635b">正在使用</span>
+<sc-for list="{{users}}" as="u" hint-placeholder-count="2"><button class="o" onClick="{{u.off}}" aria-label="{{u.aria}}" style="height: 32px; padding: 0 10px; border-radius: 8px">{{u.name}} ×</button></sc-for>
+<button class="q" onClick="{{addUser}}" style="height: 32px; padding: 0 10px; border-radius: 8px; color: #2a56b4">＋ 用到其他工作区</button></div></div>
+<button class="o" onClick="{{goChat}}" style="height: 40px; padding: 0 16px; border-radius: 10px">用它开始对话</button>
+<button class="p" onClick="{{addDoc}}" style="height: 40px; padding: 0 16px; border-radius: 10px">添加资料</button>
+</header>
+<div style="flex: 1; min-height: 0; display: flex; flex-wrap: wrap; overflow-y: auto">
+<section aria-label="资料" style="flex: 1 1 420px; min-width: 0; box-sizing: border-box; padding: 16px 20px 24px 32px; display: flex; flex-direction: column; gap: 2px">
+<div style="display: flex; justify-content: space-between; padding: 0 12px 8px; font-size: 13px; color: #66635b"><span>资料</span><span>每次都参考</span></div>
+<sc-for list="{{docs}}" as="f" hint-placeholder-count="5">
+<div style="display: flex; align-items: center; border-radius: 12px; background: {{f.bg}}">
+<button class="q" onClick="{{f.open}}" style="flex: 1; min-width: 0; padding: 12px; border-radius: 12px; text-align: left; display: flex; flex-direction: column"><span style="font-weight: 600">{{f.name}}</span><span style="font-size: 13px; color: #66635b">{{f.sum}}</span></button>
+<button onClick="{{f.flip}}" role="switch" aria-checked="{{f.on}}" aria-label="{{f.aria}}" style="flex: none; width: 60px; height: 44px; border: 0; background: transparent; display: grid; place-items: center"><span style="display: block; width: 36px; height: 20px; border-radius: 10px; box-sizing: border-box; padding: 2px; background: {{f.track}}"><span style="display: block; width: 16px; height: 16px; border-radius: 8px; background: #ffffff; margin-left: {{f.knob}}"></span></span></button>
+</div>
+</sc-for>
+<button class="q" onClick="{{addDoc}}" style="margin-top: 12px; padding: 20px; border: 1px dashed #bfbab0; border-radius: 12px; color: #66635b">把文件或整个文件夹拖到这里，也可以粘贴文字</button>
+<p style="margin: 12px 12px 0; font-size: 13px; color: #66635b">打开「每次都参考」的资料会完整带给助手，适合必须遵守的设定。其余资料由助手在需要时查找。</p>
+</section>
+<article aria-label="资料内容" style="flex: 1 1 420px; min-width: 0; box-sizing: border-box; padding: 32px 40px; background: #ffffff; border-left: 1px solid #e2dfd7">
+<h2 style="margin: 0 0 4px; font-size: 20px; font-weight: 600">{{doc.name}}</h2>
+<p style="margin: 0 0 20px; font-size: 13px; color: #66635b">点一下文字就能修改，自动保存</p>
+<sc-for list="{{doc.body}}" as="p" hint-placeholder-count="3"><p style="margin: 0 0 16px; font-size: 16px; line-height: 1.85; max-width: 34em">{{p}}</p></sc-for>
+</article>
+</div>
+</main>
+</sc-if>
+
+<sc-if value="{{isChat}}" hint-placeholder-val="{{false}}">
+<section aria-label="对话" style="flex: 1 1 560px; min-width: 0; display: flex; flex-direction: column">
+<header style="flex: none; height: 56px; box-sizing: border-box; padding: 0 24px; display: flex; align-items: center; gap: 10px"><h1 style="margin: 0; font-size: 15px; font-weight: 600">第三场 雾中渡口</h1><span style="font-size: 13px; color: #66635b">山谷短片</span></header>
+<div style="flex: 1; min-height: 0; overflow-y: auto; padding: 16px 24px">
+<div style="max-width: 720px; margin: 0 auto; display: flex; flex-direction: column; gap: 22px">
+<div style="align-self: flex-end; max-width: 80%; padding: 10px 16px; border-radius: 14px; background: #eeebe3">写第三场的开头，林岚夜里到渡口等船。</div>
+<div style="display: flex; flex-direction: column; gap: 14px; font-size: 15px; line-height: 1.85">
+<p style="margin: 0">雾压得很低。渡口只点着一盏煤油灯，灯罩熏黑了半边，照不到栈桥的尽头。</p>
+<p style="margin: 0">林岚把藏青外套的领子竖起来，右手一直揣在兜里，捏着那只停在九点十分的怀表。水声里没有桨声。</p>
+<div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center"><span style="font-size: 13px; color: #66635b">参考了</span>
+<sc-for list="{{cites}}" as="c" hint-placeholder-count="2"><button class="o" onClick="{{c.open}}" aria-pressed="{{c.on}}" style="height: 36px; padding: 0 12px 0 6px; border-radius: 8px; display: flex; align-items: center; gap: 8px; font-size: 13px; background: {{c.fill}}"><svg aria-hidden="true" width="18" height="23" viewBox="0 0 300 380" style="border-radius: 2px"><rect width="300" height="380" fill="{{c.k.bg}}"/><path d="{{c.k.d1}}" fill="{{c.k.c1}}"/><path d="{{c.k.d2}}" fill="{{c.k.c2}}"/><path d="{{c.k.d3}}" fill="{{c.k.c3}}"/></svg>{{c.label}}</button></sc-for>
+</div>
+</div>
+</div>
+</div>
+<div style="flex: none; padding: 0 24px 24px">
+<div style="max-width: 720px; margin: 0 auto; position: relative">
+<sc-if value="{{picking}}" hint-placeholder-val="{{false}}">
+<div role="dialog" aria-label="选择知识库" style="position: absolute; z-index: 5; left: 0; bottom: calc(100% + 8px); width: min(420px, 100%); box-sizing: border-box; padding: 14px; border: 1px solid #dedbd3; border-radius: 14px; background: #ffffff; box-shadow: 0 12px 32px rgba(31,30,27,.12); display: flex; flex-direction: column; gap: 2px">
+<div style="display: flex; align-items: center; justify-content: space-between; padding: 0 6px 6px"><span style="font-weight: 600">这个对话用哪些知识库</span><button class="q" onClick="{{togglePick}}" aria-label="关闭" style="width: 32px; height: 32px; border-radius: 8px; font-size: 18px; line-height: 1">×</button></div>
+<sc-for list="{{picks}}" as="k" hint-placeholder-count="4">
+<button class="q" onClick="{{k.flip}}" role="switch" aria-checked="{{k.on}}" style="padding: 8px 6px; border-radius: 10px; display: flex; align-items: center; gap: 12px; text-align: left"><svg aria-hidden="true" width="32" height="41" viewBox="0 0 300 380" style="flex: none; border-radius: 3px"><rect width="300" height="380" fill="{{k.bg}}"/><path d="{{k.d1}}" fill="{{k.c1}}"/><path d="{{k.d2}}" fill="{{k.c2}}"/><path d="{{k.d3}}" fill="{{k.c3}}"/></svg><span style="flex: 1; min-width: 0"><span style="display: block">{{k.name}}</span><span style="display: block; font-size: 13px; color: #66635b">{{k.why}}</span></span><span style="display: block; width: 36px; height: 20px; border-radius: 10px; box-sizing: border-box; padding: 2px; background: {{k.track}}"><span style="display: block; width: 16px; height: 16px; border-radius: 8px; background: #ffffff; margin-left: {{k.knob}}"></span></span></button>
+</sc-for>
+<button class="q" onClick="{{openNew}}" style="margin-top: 4px; height: 40px; padding: 0 8px; border-radius: 10px; text-align: left; color: #2a56b4">＋ 新建知识库</button>
+</div>
+</sc-if>
+<div style="box-sizing: border-box; padding: 10px; border: 1px solid #dedbd3; border-radius: 16px; background: #ffffff; box-shadow: 0 4px 16px rgba(20,22,26,.06); display: flex; flex-direction: column; gap: 8px">
+<input id="say" aria-label="对助手说" placeholder="继续写，或说说想怎么改" autocomplete="off" style="border: 0; padding: 6px 8px; background: transparent; font-size: 15px; outline: none">
+<div style="display: flex; align-items: center; gap: 6px"><button class="q" aria-label="添加附件" style="width: 36px; height: 36px; border-radius: 10px; font-size: 20px; line-height: 1">+</button>
+<button class="q" onClick="{{togglePick}}" aria-expanded="{{picking}}" style="height: 36px; padding: 0 10px; border-radius: 10px; display: flex; align-items: center; gap: 10px; background: {{pickBg}}"><span style="display: flex; padding-left: 8px"><sc-for list="{{using}}" as="k" hint-placeholder-count="2"><svg aria-hidden="true" width="17" height="22" viewBox="0 0 300 380" style="margin-left: -8px; border-radius: 2px; box-shadow: 0 0 0 1.5px #ffffff"><rect width="300" height="380" fill="{{k.bg}}"/><path d="{{k.d1}}" fill="{{k.c1}}"/><path d="{{k.d2}}" fill="{{k.c2}}"/><path d="{{k.d3}}" fill="{{k.c3}}"/></svg></sc-for></span>{{useText}}</button>
+<span style="flex: 1"></span><button class="p" aria-label="发送" style="width: 40px; height: 40px; border-radius: 12px; display: grid; place-items: center"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 15V3M4 8l5-5 5 5"/></svg></button></div>
+</div>
+</div>
+</div>
+</section>
+<sc-if value="{{hasCite}}" hint-placeholder-val="{{false}}">
+<aside aria-label="原文" style="flex: 0 1 440px; min-width: 300px; margin: 8px 8px 8px 0; box-sizing: border-box; padding: 24px 28px; border: 1px solid #e2dfd7; border-radius: 14px; background: #ffffff; overflow-y: auto">
+<div style="display: flex; align-items: flex-start; gap: 12px"><div style="flex: 1"><h2 style="margin: 0; font-size: 18px; font-weight: 600">{{cite.doc}}</h2><p style="margin: 2px 0 0; font-size: 13px; color: #66635b">{{cite.lib}}</p></div><button class="q" onClick="{{closeCite}}" aria-label="关闭原文" style="width: 36px; height: 36px; border-radius: 8px; font-size: 18px; line-height: 1">×</button></div>
+<p style="margin: 22px 0 0; font-size: 15px; line-height: 1.9; color: #66635b">{{cite.pre}}</p>
+<p style="margin: 14px 0; padding: 12px 14px; border-radius: 10px; background: #edf2fd; font-size: 15px; line-height: 1.9">{{cite.hit}}</p>
+<p style="margin: 0 0 22px; font-size: 15px; line-height: 1.9; color: #66635b">{{cite.post}}</p>
+<button class="o" onClick="{{cite.go}}" style="height: 40px; padding: 0 16px; border-radius: 10px">在知识库中打开</button>
+</aside>
+</sc-if>
+</sc-if>
+
+<sc-if value="{{creating}}" hint-placeholder-val="{{false}}">
+<div style="position: absolute; z-index: 10; inset: 0; padding: 24px; display: grid; place-items: center; background: rgba(31,30,27,.32)">
+<form onSubmit="{{create}}" role="dialog" aria-label="新建知识库" style="width: min(640px, 100%); box-sizing: border-box; padding: 28px; border-radius: 14px; background: #ffffff; display: flex; flex-wrap: wrap; gap: 28px">
+<svg role="img" aria-label="封面预览" viewBox="0 0 300 380" style="flex: 0 0 190px; width: 190px; height: 241px; border-radius: 4px 12px 12px 4px"><rect width="300" height="380" fill="{{pre.bg}}"/><path d="{{pre.d1}}" fill="{{pre.c1}}"/><path d="{{pre.d2}}" fill="{{pre.c2}}"/><path d="{{pre.d3}}" fill="{{pre.c3}}"/><rect width="14" height="380" fill="#1f1e1b" opacity=".13"/></svg>
+<div style="flex: 1 1 280px; min-width: 0; display: flex; flex-direction: column; gap: 16px">
+<h2 style="margin: 0; font-size: 20px; font-weight: 600">新建知识库</h2>
+<label style="display: flex; flex-direction: column; gap: 6px">名称<input id="nm" value="{{newName}}" onChange="{{typeName}}" placeholder="例如：雨夜 角色设定" autocomplete="off" style="height: 44px; box-sizing: border-box; padding: 0 12px; border: 1px solid #dedbd3; border-radius: 8px; font-size: 15px"></label>
+<div style="display: flex; flex-direction: column; gap: 6px"><span>封面</span><div style="display: flex; flex-wrap: wrap; gap: 8px"><sc-for list="{{covers}}" as="c" hint-placeholder-count="6"><button type="button" onClick="{{c.pick}}" aria-label="{{c.aria}}" aria-pressed="{{c.on}}" style="padding: 0; border: 0; background: transparent; border-radius: 5px; line-height: 0; box-shadow: {{c.ring}}"><svg aria-hidden="true" width="38" height="48" viewBox="0 0 300 380" style="border-radius: 4px"><rect width="300" height="380" fill="{{c.bg}}"/><path d="{{c.d1}}" fill="{{c.c1}}"/><path d="{{c.d2}}" fill="{{c.c2}}"/><path d="{{c.d3}}" fill="{{c.c3}}"/></svg></button></sc-for></div></div>
+<button type="button" class="q" style="padding: 18px; border: 1px dashed #bfbab0; border-radius: 12px; color: #66635b">拖入文件或文件夹，也可以稍后再加</button>
+<div style="display: flex; justify-content: flex-end; gap: 8px"><button type="button" class="o" onClick="{{closeNew}}" style="height: 40px; padding: 0 16px; border-radius: 10px">取消</button><button type="submit" class="p" style="height: 40px; padding: 0 18px; border-radius: 10px">创建</button></div>
+</div>
+</form>
+</div>
+</sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"start":{"editor":"enum","options":["home","book","chat","pick","cite","new"],"default":"home"},"$preview":{"width":1440,"height":900}}'>
+const o = (x, y, r) => `M${x - r} ${y}a${r} ${r} 0 1 0 ${2 * r} 0a${r} ${r} 0 1 0 ${-2 * r} 0Z`;
+const petal = (x, y, s, t) => { const e = x + s, b = y + s, r = s / 2; return [
+  `M${x + r} ${y}H${x + r}A${r} ${r} 0 0 1 ${e} ${y + r}V${b}H${x + r}A${r} ${r} 0 0 1 ${x + r} ${y}Z`,
+  `M${x + r} ${y}A${r} ${r} 0 0 1 ${x + r} ${b}H${x}V${y + r}A${r} ${r} 0 0 1 ${x + r} ${y}Z`,
+  `M${x} ${y}H${x + r}A${r} ${r} 0 0 1 ${x + r} ${b}A${r} ${r} 0 0 1 ${x} ${y + r}Z`,
+  `M${e} ${y}V${y + r}A${r} ${r} 0 0 1 ${x + r} ${b}A${r} ${r} 0 0 1 ${x + r} ${y}Z`][t]; };
+const arch = (x, y, w, h) => `M${x} ${y + h}V${y + w / 2}a${w / 2} ${w / 2} 0 0 1 ${w} 0V${y + h}Z`;
+const BOOKS = [
+  { id: 'world', name: '山谷世界观', n: 5, cloud: 0, ws: ['山谷短片', '雨夜'], bg: '#d9dfd0', c1: '#e0452c', d1: o(204, 112, 44), c2: '#7f9a86', d2: 'M0 270A150 150 0 0 1 300 270V380H0Z', c3: '#24463d', d3: 'M0 380V300A120 120 0 0 1 180 380ZM140 380A110 110 0 0 1 300 286V380Z' },
+  { id: 'cast', name: '角色设定', n: 8, cloud: 0, ws: ['山谷短片'], bg: '#e9c9b4', c1: '#7c2f22', d1: 'M60 380V300A90 90 0 0 1 240 300V380Z', c2: '#fbf3ea', d2: o(150, 156, 62), c3: '#1f1e1b', d3: 'M84 156A66 66 0 0 1 216 156V120A66 66 0 0 0 84 120Z' },
+  { id: 'style', name: '画风手册', n: 12, cloud: 0, ws: ['雨夜'], bg: '#1f3a5f', c1: '#f3f1ec', d1: petal(38, 78, 108, 0) + petal(38, 192, 108, 3), c2: '#e8a33d', d2: petal(154, 78, 108, 1), c3: '#6f9ac8', d3: petal(154, 192, 108, 2) },
+  { id: 'town', name: '一九三〇年代小镇', n: 23, cloud: 0, ws: [], bg: '#c9a24b', c1: '#5a2a1f', d1: arch(40, 90, 96, 290) + arch(164, 90, 96, 290), c2: '#f4e3b8', d2: arch(58, 116, 60, 120) + arch(182, 116, 60, 120), c3: '#c9a24b', d3: 'M84 100H92V240H84ZM208 100H216V240H208ZM54 176H122V184H54ZM178 176H246V184H178Z' },
+  { id: 'brand', name: '品牌要求', n: 3, cloud: 0, ws: [], bg: '#f0ede5', c1: '#1f1e1b', d1: 'M60 90H240V270A180 180 0 0 1 60 90Z', c2: '#e0452c', d2: o(86, 244, 26) + 'M60 290H240V306H60Z', c3: '#bdb7a8', d3: 'M60 322H180V338H60Z' },
+  { id: 'lens', name: '镜头语言', n: 140, cloud: 1, ws: [], bg: '#4b3b5e', c1: '#b9a5cf', d1: o(150, 190, 112), c2: '#2a2036', d2: o(150, 190, 80), c3: '#e8a33d', d3: 'M150 190V142A48 48 0 0 1 198 190ZM150 190V238A48 48 0 0 1 102 190Z' },
+];
+const DOCS = [
+  { id: 'rule', name: '必须遵守的设定', sum: '年代、科技水平、不能出现的东西', body: ['故事发生在一九三〇年代的山谷小镇。没有电话，没有汽车，消息靠船和人带进来。', '镇上只有渡口和茶馆通宵点灯，用的是煤油灯，光偏黄，照不远。', '不要出现塑料、霓虹灯和现代服装。'] },
+  { id: 'dock', name: '渡口', sum: '白天和夜里的样子、栈桥、灯、船', body: ['渡口在镇子最南边，一条木栈桥伸进水里，走到头要一百二十步。', '夜里只点一盏煤油灯，挂在桥头的木柱上，灯罩熏黑了半边。雾天看不到栈桥的尽头。', '最后一班船九点离岸，过了时辰就要等到天亮。'] },
+  { id: 'folk', name: '镇上的人', sum: '船夫、茶馆老板、邮差和他们的关系', body: ['船夫老周不爱说话，只在付钱的时候抬头看人。', '茶馆老板娘记得每一个外乡人。'] },
+  { id: 'fog', name: '雾和天气', sum: '一年里什么时候起雾，雾怎么影响剧情', body: ['入秋以后几乎每晚起雾，十点以后最浓。', '雾里听得见水声，辨不出方向。'] },
+  { id: 'time', name: '大事年表', sum: '从建镇到故事开始', body: ['一九二一年，渡口建成。', '一九三三年秋天，故事开始。'] },
+];
+const CITES = [
+  { id: 'dock', b: 0, label: '山谷世界观 · 渡口', doc: '渡口', lib: '山谷世界观', pre: '渡口在镇子最南边，一条木栈桥伸进水里，走到头要一百二十步。', hit: '夜里只点一盏煤油灯，挂在桥头的木柱上，灯罩熏黑了半边。雾天看不到栈桥的尽头。', post: '最后一班船九点离岸，过了时辰就要等到天亮。' },
+  { id: 'lin', b: 1, label: '角色设定 · 林岚', doc: '林岚', lib: '角色设定', pre: '二十六岁，做过两年报馆校对，说话慢。', hit: '出门总穿藏青外套。紧张时右手揣进兜里，捏着父亲留下的怀表，表停在九点十分。', post: '不会游泳，从来没告诉过别人。' },
+];
+const HITS = [
+  { t: '夜里只点一盏煤油灯，挂在桥头的木柱上，灯罩熏黑了半边。雾天看不到栈桥的尽头。', f: '渡口', b: 0, w: '渡口夜晚灯样子雾船' },
+  { t: '入秋以后几乎每晚起雾，十点以后最浓。雾里听得见水声，辨不出方向。', f: '雾和天气', b: 0, w: '渡口夜晚雾天气样子' },
+  { t: '出门总穿藏青外套。紧张时右手揣进兜里，捏着父亲留下的怀表。', f: '林岚', b: 1, w: '林岚外套怀表衣服穿' },
+];
+const NAV = [['画布', 'M4 4h5v5H4zM11 11h5v5h-5zM9 6.5h4.5V11', ''], ['文字创作', 'M4 3h9l3 3v11H4zM7 9h6M7 12h4', ''], ['资产', 'M10 3l7 4-7 4-7-4zM3 11l7 4 7-4', ''], ['知识库', 'M5 3h10v14H5zM8 3v14M11 7h2', 'home'], ['插件', 'M8 4h4v4h4v4h-4v4H8v-4H4V8h4z', '']];
+class Component extends DCLogic {
+  constructor(p) { super(p); this.state = { q: '', tab: 0, book: 'world', doc: 'dock', pin: { rule: true }, off: {}, on: { style: true }, extra: [], ws: {}, name: '', cover: 0 }; }
+  renderVals() {
+    const s = this.state, set = v => this.setState(v), start = this.props.start ?? 'home';
+    const view = s.view ?? ({ book: 'book', chat: 'chat', pick: 'chat', cite: 'chat' }[start] ?? 'home');
+    const all = [...BOOKS, ...s.extra];
+    const wsOf = b => s.ws[b.id] ?? b.ws;
+    const books = all.filter(b => !s.tab || (s.tab === 2) === !!b.cloud).map(b => ({ ...b, meta: `${b.n} 份资料${b.cloud ? ' · 云端' : ''}`, used: wsOf(b).length ? `${wsOf(b).join('、')} 在用` : '还没有工作区使用', open: () => set({ view: 'book', book: b.id }) }));
+    const b0 = all.find(b => b.id === s.book) ?? all[0];
+    const q = s.q.trim(), hits = q ? HITS.filter(h => [...q].some(c => h.w.includes(c)) || h.t.includes(q)) : [];
+    const auto = b => wsOf(b).includes('山谷短片');
+    const on = b => s.on[b.id] ?? (s.off[b.id] ? false : auto(b));
+    const sw = v => ({ track: v ? '#1f1e1b' : '#8f8a7e', knob: v ? '16px' : '0px' });
+    const using = all.filter(on);
+    const cid = 'cite' in s ? s.cite : start === 'cite' ? 'dock' : null, c = CITES.find(x => x.id === cid);
+    const picking = s.pick ?? start === 'pick';
+    const list = b0.id === 'world' ? DOCS : [];
+    const d0 = list.find(d => d.id === s.doc) ?? { name: '还没有打开资料', body: ['这是示例知识库。「山谷世界观」里有可以点开的内容。'] };
+    return {
+      nav: NAV.map(([label, d, go]) => ({ label, d, bg: go && view !== 'chat' ? '#e6e3db' : 'transparent', go: () => go && set({ view: 'home' }) })),
+      chatBg: view === 'chat' ? '#e6e3db' : 'transparent',
+      isHome: view === 'home', isBook: view === 'book', isChat: view === 'chat',
+      goHome: () => set({ view: 'home' }), goChat: () => set({ view: 'chat', pick: false }),
+      query: s.q, typeQuery: e => set({ q: e.target.value }), searching: !!q, browsing: !q,
+      hitText: hits.length ? `找到 ${hits.length} 段相关内容` : '没有找到相关内容，换个说法试试',
+      hits: hits.map(h => ({ text: h.t, from: `${BOOKS[h.b].name} · ${h.f}`, k: BOOKS[h.b], open: () => set({ view: 'book', book: BOOKS[h.b].id, doc: h.f === '渡口' ? 'dock' : 'fog' }) })),
+      tabs: ['全部', '本机', '云端'].map((label, i) => ({ label, bg: s.tab === i ? '#ffffff' : 'transparent', pick: () => set({ tab: i }) })),
+      books, cur: { ...b0, meta: `${b0.n} 份资料${b0.cloud ? ' · 云端' : ' · 存在本机'}` },
+      users: wsOf(b0).map(name => ({ name, aria: `不再用于${name}`, off: () => set({ ws: { ...s.ws, [b0.id]: wsOf(b0).filter(x => x !== name) } }) })),
+      addUser: () => { const n = ['山谷短片', '雨夜', '产品海报'].find(x => !wsOf(b0).includes(x)); if (n) set({ ws: { ...s.ws, [b0.id]: [...wsOf(b0), n] } }); },
+      addDoc: () => {},
+      docs: list.map(d => ({ ...d, bg: d.id === d0.id ? '#eeebe3' : 'transparent', on: !!s.pin[d.id], aria: `${d.name}：每次都参考`, ...sw(s.pin[d.id]), open: () => set({ doc: d.id }), flip: () => set({ pin: { ...s.pin, [d.id]: !s.pin[d.id] } }) })),
+      doc: d0,
+      cites: CITES.map(x => ({ ...x, k: BOOKS[x.b], on: cid === x.id, fill: cid === x.id ? '#edf2fd' : '#ffffff', open: () => set({ cite: cid === x.id ? null : x.id, pick: false }) })),
+      hasCite: !!c, cite: c ? { ...c, go: () => set({ view: 'book', book: BOOKS[c.b].id, doc: c.id }) } : {}, closeCite: () => set({ cite: null }),
+      picking, togglePick: () => set({ pick: !picking }), pickBg: picking ? '#eeebe3' : 'transparent',
+      using, useText: using.length ? `知识库 ${using.length}` : '知识库',
+      picks: all.map(b => ({ ...b, on: on(b), ...sw(on(b)), why: auto(b) ? '工作区「山谷短片」默认使用' : on(b) ? '只在这个对话使用' : `${b.n} 份资料${b.cloud ? ' · 云端' : ''}`, flip: () => set({ on: { ...s.on, [b.id]: !on(b) } }) })),
+      creating: s.creating ?? start === 'new', openNew: () => set({ creating: true, pick: false }), closeNew: () => set({ creating: false }),
+      newName: s.name, typeName: e => set({ name: e.target.value }), pre: BOOKS[s.cover],
+      covers: BOOKS.map((b, i) => ({ ...b, aria: `封面 ${i + 1}`, on: s.cover === i, ring: s.cover === i ? '0 0 0 2px #ffffff, 0 0 0 4px #1f1e1b' : 'none', pick: () => set({ cover: i }) })),
+      create: e => { e.preventDefault(); const id = 'n' + s.extra.length; set({ creating: false, view: 'home', name: '', extra: [...s.extra, { ...BOOKS[s.cover], id, name: s.name.trim() || '未命名知识库', n: 0, cloud: 0, ws: [] }] }); },
+    };
+  }
+}
+</script>
+</body>
+</html>
