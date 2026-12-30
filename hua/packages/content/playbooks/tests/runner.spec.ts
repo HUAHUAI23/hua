@@ -358,6 +358,46 @@ describe('持久单步写作运行与候选决策', () => {
       expect(execute).toHaveBeenCalledOnce()
     })
 
+    it.each(['failed', 'interrupted'] as const)('空正文 %s 后重启，重试按原要求重新估价并只派发一次', async status => {
+      const { runner, work, makeRunner, execute, estimateSpy, policy, method, sourceDoc } = setup({ method: v2 })
+      const step = stepOf(work)
+      const authorRequest = '只用第一人称，结尾留悬念'
+      const initial = { ...step, authorRequest }
+      const failure = {
+        status, errorCode: status === 'failed' ? 'HUA_CHAIN_OUTPUT_INVALID' : 'HUA_CHAIN_INTERRUPTED',
+        usage: defaultCost, diagnostics: [],
+      } as const
+      execute.mockResolvedValueOnce(failure).mockResolvedValueOnce(failure)
+      const first = runner.run(initial, runner.estimate(initial).id, reqId())
+      await vi.waitFor(() => { expect(runner.reconcile(first.id).state).toBe(status) })
+
+      const reopened = makeRunner(undefined, true)
+      const retry = { ...step, retryFrom: first.id }
+      const other = reopened.update(stepOf(reopened.create(work.scope, {
+        title: work.title, methodId: method.id, source: { documentId: sourceDoc.id, version: 1 },
+      })), { kind: 'setEpisodeCount', count: 1, confirmed: false })
+      expect(() => reopened.estimate({ ...stepOf(other), retryFrom: first.id })).toThrow(plyError('HUA_PLY_NOT_FOUND'))
+      expect(() => reopened.estimate({ ...retry, episode: 2 })).toThrow(plyError('HUA_PLY_NOT_FOUND'))
+      expect(() => reopened.estimate({ ...retry, stepId: polishStep })).toThrow(plyError('HUA_PLY_NOT_FOUND'))
+      expect(() => reopened.estimate({ ...retry, authorRequest: '替换' })).toThrow(plyError('HUA_PLY_MISSING_INPUT'))
+      expect(() => reopened.estimate({ ...retry, continueFrom: first.id })).toThrow(plyError('HUA_PLY_MISSING_INPUT'))
+      policy.ceiling = { ...defaultCost, amount: 7 }
+      const quote = reopened.estimate(retry)
+      expect(quote.ceiling.amount).toBe(7)
+      expect(estimateSpy.mock.calls.at(-1)![0].intent).toMatchObject({ authorRequest })
+      const key = reqId()
+      const second = reopened.run(quote.step, quote.id, key)
+      await vi.waitFor(() => { expect(reopened.reconcile(second.id).state).toBe(status) })
+      expect(execute.mock.calls[1]![0].intent).toMatchObject({ authorRequest })
+      const again = makeRunner(undefined, true)
+      expect(again.run(quote.step, quote.id, key).id).toBe(second.id)
+      expect(() => reopened.run(quote.step, quote.id, reqId())).toThrow(plyError('HUA_PLY_NOT_FOUND'))
+      expect(execute).toHaveBeenCalledTimes(2)
+      const next = again.estimate({ ...step, retryFrom: second.id })
+      expect(next.id).not.toBe(quote.id)
+      expect(estimateSpy.mock.calls.at(-1)![0].intent).toMatchObject({ authorRequest })
+    })
+
     it('停止后保留并可在重启后接着写，写好后不再显示', async () => {
       const { runner, work, makeRunner, previews, execute } = setup({ method: v2 })
       const step = stepOf(work)
@@ -527,7 +567,8 @@ describe('持久单步写作运行与候选决策', () => {
       const broken = start('@char_lin 出场\n')
       expect(runner.read(work.id).unfinished).toMatchObject({ text: '@char_lin 出场\n', continuable: false })
       expect(() => runner.estimate({ ...step, continueFrom: broken })).toThrow(plyError('HUA_PLY_MISSING_INPUT'))
-      start('')
+      const cancelled = start('')
+      expect(() => runner.estimate({ ...step, retryFrom: cancelled })).toThrow(plyError('HUA_PLY_NOT_FOUND'))
       expect(runner.read(work.id)).not.toHaveProperty('unfinished')
     })
 
@@ -549,6 +590,7 @@ describe('持久单步写作运行与候选决策', () => {
       for (const current of [runner, makeRunner(undefined, true)]) {
         const view = current.read(work.id)
         expect(view.unfinished).toEqual({ runId: run.id, state: 'failed', text: '修正后他把船靠岸。', continuable: true })
+        expect(() => current.estimate({ ...step, retryFrom: run.id })).toThrow(plyError('HUA_PLY_NOT_FOUND'))
         expect(view.activeRun).toBeNull()
         expect(view).not.toHaveProperty('candidateVersions')
         expect(view.checkpoints).toEqual(work.checkpoints)

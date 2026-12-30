@@ -61,6 +61,8 @@ export type Step = Edit & Position & {
   readonly candidate?: { readonly runId: RunId; readonly text?: string }
   /** 保留这次停下的写作已写出的正文，从断点按本轮要求接着写。 */
   readonly continueFrom?: RunId
+  /** 仅重试当前位置未写出正文的失败或中断运行。要求由 Host 从该运行读取。 */
+  readonly retryFrom?: RunId
 }
 
 /** 步骤只读取显式选择的材料，逐集依赖取同集的已采纳稿。 */

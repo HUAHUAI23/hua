@@ -416,6 +416,7 @@ export function ScriptDetailShell({
   const working = isWriting(activeRun)
   const stopped = working ? undefined : focused?.stoppedRun ?? focused?.unfinished ?? writing.stopped
   const stoppedId = stopped?.runId
+  const retry = useHandler(() => { if (stoppedId) void writing.retry(stoppedId) })
   const dismissStatus = useHandler(() => { setDismissed(stoppedId) })
   const selectStep = useHandler((position: Position) => {
     if (stoppedId && samePosition(position, activeFocus)) {
@@ -466,7 +467,7 @@ export function ScriptDetailShell({
           <Button disabled={writingDisabled} onClick={continueWritten} variant="ghost">{t('continueWritten')}</Button>
         </>
       ) : canRetry ? (
-        <Button disabled={writingDisabled} onClick={rewrite} variant="primary">{t('retry')}</Button>
+        <Button disabled={writingDisabled} onClick={retry} variant="primary">{t('retry')}</Button>
       ) : null}
       <button aria-label={t('dismissWriting')} className={styles.iconButton} onClick={dismissStatus} title={t('dismissWriting')} type="button">
         <IconCloseOutlineRegular aria-hidden="true" size={16} />

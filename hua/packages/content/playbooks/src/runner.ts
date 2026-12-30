@@ -218,6 +218,7 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
   }
 
   function authorRequestHash(step: Step) {
+    if (step.retryFrom !== undefined) return canonicalDigest({ retryFrom: step.retryFrom })
     if (step.continueFrom !== undefined) return canonicalDigest([step.candidate ?? null, step.authorRequest ?? null, step.continueFrom])
     if (step.candidate) return canonicalDigest([step.candidate, step.authorRequest ?? null])
     return step.authorRequest === undefined ? null : canonicalDigest(step.authorRequest)
@@ -242,22 +243,24 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
   }
 
   function prepareStep(step: Step, allowRunningAutoWrite = false) {
-    const { work, opening } = storage(() => database.read(db => {
+    const { work, opening, retry } = storage(() => database.read(db => {
       const loaded = script(db, step.scriptId)
       if (allowRunningAutoWrite) loaded.autoWrite = null
       loaded.adopted = adoptedRevisions(db, loaded.id)
-      if (step.continueFrom === undefined) return { work: loaded, opening: undefined }
+      const sourceId = step.continueFrom ?? step.retryFrom
+      if (sourceId === undefined) return { work: loaded }
       const location = runLocation(loaded.episodeKeys, step)
-      const stopped = findRunById(db, step.continueFrom)
+      const stopped = findRunById(db, sourceId)
       if (!stopped || stopped.scriptId !== loaded.id || stopped.episodeKey !== location.episodeKey
         || stopped.position.stageId !== location.stageId || stopped.position.stepId !== location.stepId
         || unfinishedRun(db, loaded.id, location)?.runId !== stopped.id) throw new PlaybookError('HUA_PLY_NOT_FOUND')
+      if (step.retryFrom !== undefined) return { work: loaded, retry: stopped }
       return { work: loaded, opening: readOpening(stopped, step) }
     }))
     const route = options.resolveRoute?.(work.method.scope, locate(work.slots, step).definition.model)
-    if (route?.mode !== 'step') return quoteStep(work, step, options.chains, route, opening)
+    if (route?.mode !== 'step') return quoteStep(work, step, options.chains, route, opening, retry)
     const model = { provider: route.provider, model: route.model }
-    return quoteStep(work, step, { estimate: request => options.chains.estimate(request, undefined, model), outcome: id => options.chains.outcome(id) }, route, opening)
+    return quoteStep(work, step, { estimate: request => options.chains.estimate(request, undefined, model), outcome: id => options.chains.outcome(id) }, route, opening, retry)
   }
 
   function markState(
@@ -979,7 +982,7 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
             episodeKey: runLocation(work.episodeKeys, step).episodeKey,
             opening: null,
             autoOrigin: currentAuto.origin,
-            authorRequestHash: null,
+            authorRequest: null, authorRequestHash: null,
             id: runId,
             scriptId: work.id,
             requestId: reqId,
@@ -1288,7 +1291,7 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
           episodeKey: runLocation(work.episodeKeys, firstStep).episodeKey,
           opening: null,
           autoOrigin: initiator,
-          authorRequestHash: null,
+          authorRequest: null, authorRequestHash: null,
           id: runId,
           scriptId: work.id,
           requestId: stepReqId,
@@ -1461,6 +1464,10 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
           return { created: false as const, stored: prior, scope: work.method.scope }
         }
         work.checkStep(step)
+        const location = runLocation(work.episodeKeys, step)
+        if (step.retryFrom !== undefined && unfinishedRun(db, work.id, location)?.runId !== step.retryFrom) {
+          throw new PlaybookError('HUA_PLY_NOT_FOUND')
+        }
         const currentSlot = locate(work.slots, step)
         work.checkQuote(currentSlot, quote)
         if (step.continueFrom) {
@@ -1477,7 +1484,8 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
           })
         }
         const stored = insertQueuedRun(db, {
-          notes, episodeKey: runLocation(work.episodeKeys, step).episodeKey, opening: request.intent.step?.written?.text ?? null,
+          notes, episodeKey: location.episodeKey, opening: request.intent.step?.written?.text ?? null,
+          authorRequest: request.intent.authorRequest ?? null,
           autoOrigin, authorRequestHash: authorRequestHash(step),
           id, scriptId: work.id, requestId, quote, expectedRevision: step.expectedRevision, now: Date.now(),
         })

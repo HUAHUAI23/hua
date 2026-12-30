@@ -913,6 +913,8 @@ async function expectWritingAlignment(page: Page) {
 test('助手写作失败只显示一条记录，关闭状态后可从步骤找回', async () => {
   test.setTimeout(120_000)
   const request = '帮我写故事梗概'
+  const authorRequest = '只用第一人称，结尾留悬念'
+  const writingPrompts: string[] = []
   const notices: string[] = []
   let retry = false
   await withApp(async app => {
@@ -955,12 +957,20 @@ test('助手写作失败只显示一条记录，关闭状态后可从步骤找�
     await expect(record).toHaveCount(1)
     expect(notices[0]).toContain('模型没有返回正文，请重试或更换模型')
     await expect(detail.getByText('写作未成功，请检查模型后重试。')).toHaveCount(0)
+    // 空响应可能触发链内重试，单独计数作者点击后发出的模型请求。
+    const beforeRetry = writingPrompts.length
+    expect(beforeRetry).toBeGreaterThan(0)
     retry = true
     await status.getByRole('button', { name: '重试', exact: true }).click()
     await expect(detail.getByTestId('manuscript-panel')).toContainText('守夜人找到了密信。')
+    expect(writingPrompts).toHaveLength(beforeRetry + 1)
+    for (const prompt of writingPrompts) expect(prompt).toContain(authorRequest)
   }, {
     llm: options => createScriptedLlmServer({ apiKey: options.apiKey }, blocks => {
-      if (blocks.some(block => block.type === 'text' && block.text?.includes(story))) return retry ? '守夜人找到了密信。' : ''
+      if (blocks.some(block => block.type === 'text' && block.text?.includes(story))) {
+        writingPrompts.push(blocks.map(block => block.text).join('\n'))
+        return retry ? '守夜人找到了密信。' : ''
+      }
       const index = blocks.findLastIndex(block => block.text === request)
       if (index < 0) return options.defaultReply
       const context = writingContext(blocks.slice(index))
@@ -970,7 +980,7 @@ test('助手写作失败只显示一条记录，关闭状态后可从步骤找�
       }
       if (!context) return '没有收到当前步骤'
       return { name: 'playbook_run', input: {
-        scriptId: context.scriptId, expectedRevision: context.expectedRevision, position: context.position, requestId: 'failed-synopsis',
+        scriptId: context.scriptId, expectedRevision: context.expectedRevision, position: context.position, authorRequest, requestId: 'failed-synopsis',
       } }
     }),
   })

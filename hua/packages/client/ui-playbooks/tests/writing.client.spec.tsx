@@ -500,20 +500,46 @@ describe('写作', () => {
     expect(screen.queryByText(/CNY/)).toBeNull()
   })
 
-  it.each([['failed', zh.writeInvalid], ['interrupted', zh.writeInterrupted]] as const)('写作 %s 后说明原因并可再试', async (status, copy) => {
-    const { open, settle, work, execute } = setup()
+  it.each([
+    ['failed', zh.writeInvalid, '直接'],
+    ['interrupted', zh.writeInterrupted, '直接'],
+    ['failed', zh.writeInvalid, '重开作品后'],
+    ['interrupted', zh.writeInterrupted, '关闭状态从步骤找回后'],
+  ] as const)('写作 %s 后说明原因，%s，%s重试沿用本轮要求', async (status, copy, path) => {
+    const { open, settle, work, execute, composer, actions, playbooks } = setup()
+    const estimate = vi.spyOn(actions, 'estimate')
+    const authorRequest = '只用第一人称，结尾留悬念'
     execute.mockResolvedValueOnce({
       status, errorCode: status === 'failed' ? 'HUA_CHAIN_OUTPUT_INVALID' : 'HUA_CHAIN_INTERRUPTED',
       usage: { currency: 'CNY', amount: 1, metrics: { calls: 1 } }, diagnostics: [],
     })
-    await open()
+    const panel = await open()
+    fireEvent.change(composer(), { target: { value: authorRequest } })
     fireEvent.click(primary())
     await waitFor(() => { expect(steps()[0]!.dataset.status).toBe('writing') })
     await settle(work.id, status)
     await screen.findByText(copy)
+    expect(composer().value).toBe('')
     expect(primary()).toMatchObject({ textContent: '开始写作：故事梗概', disabled: false })
-    fireEvent.click(within(screen.getByTestId('writing-card')).getByRole('button', { name: zh.retry }))
+    const stopped = playbooks.read(work.id).stoppedRun!
+    if (path === '重开作品后') {
+      panel.unmount()
+      await open()
+    } else if (path === '关闭状态从步骤找回后') {
+      fireEvent.click(button(zh.dismissWriting))
+      expect(screen.queryByText(copy)).toBeNull()
+      fireEvent.click(steps()[0]!)
+    }
+    await screen.findByText(copy)
+    fireEvent.change(composer(), { target: { value: '给下一轮的草稿' } })
+    const retry = within(screen.getByTestId('writing-card')).getByRole('button', { name: zh.retry })
+    fireEvent.click(retry)
+    fireEvent.click(retry)
     await waitFor(() => { expect(execute).toHaveBeenCalledTimes(2) })
+    expect(execute.mock.calls[1]![0].intent).toMatchObject({ authorRequest })
+    expect(estimate).toHaveBeenCalledTimes(2)
+    expect(estimate.mock.calls[1]![0]).toMatchObject({ scriptId: work.id, ...at.outline, retryFrom: stopped.runId })
+    expect(composer().value).toBe('给下一轮的草稿')
     await waitFor(() => { expect(screen.queryByText(copy)).toBeNull() })
   })
 
@@ -902,6 +928,7 @@ describe('写作过程', () => {
     fireEvent.click(button(zh.restartWriting))
     await waitFor(() => { expect(run).toHaveBeenCalledTimes(1) })
     expect(run.mock.calls[0]![0]).not.toHaveProperty('continueFrom')
+    expect(run.mock.calls[0]![0]).not.toHaveProperty('retryFrom')
     expect(run.mock.calls[0]![0]).not.toHaveProperty('authorRequest')
     expect(composer().value).toBe('待补充的要求')
   })

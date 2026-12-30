@@ -281,6 +281,7 @@ export function insertQueuedRun(
     readonly quote: Quote
     readonly episodeKey: number | null
     readonly opening: string | null
+    readonly authorRequest: string | null
     readonly authorRequestHash: string | null
     readonly autoOrigin: TaskInitiator | null
     readonly expectedRevision: number
@@ -301,7 +302,7 @@ export function insertQueuedRun(
     position_json, inputs_json, target_json, author_request_hash, author_request, auto_origin_json, candidate_json, partial_text, state, dispatch_started
   ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', 0)`, [
     id, now, now, scriptId, requestId, quote.requestDigest, expectedRevision,
-    positionJson, inputsJson, targetJson, entry.authorRequestHash, quote.step.authorRequest ?? null, entry.autoOrigin && JSON.stringify(entry.autoOrigin),
+    positionJson, inputsJson, targetJson, entry.authorRequestHash, entry.authorRequest, entry.autoOrigin && JSON.stringify(entry.autoOrigin),
     candidate ? JSON.stringify(candidate) : null, entry.opening,
   ])
   const inserted = findRunById(db, id)

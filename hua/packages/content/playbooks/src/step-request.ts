@@ -24,6 +24,8 @@ export function isActiveRunState(state: RunState): boolean {
 
 /** @param step - 明确指定的运行 ID 不可为空，否则不得退回从头写作。 */
 export function checkRunIds(step: Step): void {
+  if (step.retryFrom !== undefined && (!step.retryFrom.trim() || step.authorRequest !== undefined
+    || step.continueFrom !== undefined || step.candidate !== undefined)) throw new PlaybookError('HUA_PLY_MISSING_INPUT')
   if ((step.continueFrom !== undefined && !step.continueFrom.trim()) || (step.candidate && !step.candidate.runId.trim())) {
     throw new PlaybookError('HUA_PLY_MISSING_INPUT')
   }
@@ -159,6 +161,7 @@ export interface PreparedStepQuote {
  * @param chains - 提供估价能力的 CHN 服务。
  * @param route - 本次估价绑定的实际模型和选择方式。
  * @param opening - 接着写时保留的开头，由调用方按 `step.continueFrom` 读取。
+ * @param retry - 当前位置最近一次运行，重试时核对状态并读取原要求。
  * @returns 不可变的冻结报价及对应请求。
  */
 export function quoteStep(
@@ -167,7 +170,10 @@ export function quoteStep(
   chains: Pick<Chains, 'estimate' | 'outcome'>,
   route?: Quote['route'],
   opening?: WrittenOpening,
+  retry?: { readonly id: RunId; readonly state: RunState; readonly authorRequest: string | null; readonly partialText: string | null },
 ): PreparedStepQuote {
+  if (step.retryFrom !== undefined && (!retry || retry.id !== step.retryFrom || retry.partialText
+    || (retry.state !== 'failed' && retry.state !== 'interrupted'))) throw new PlaybookError('HUA_PLY_NOT_FOUND')
   script.checkStep(step)
   const slot = locate(script.slots, step)
   let prepared: ReturnType<ScriptState['prepare']>
@@ -185,7 +191,7 @@ export function quoteStep(
         candidate = reviseCandidate(original, step.candidate.text ?? original, active.notes, active.request)
       }
     }
-    prepared = script.prepare(slot, step.authorRequest, candidate, opening)
+    prepared = script.prepare(slot, retry ? retry.authorRequest ?? undefined : step.authorRequest, candidate, opening)
   } catch (cause) {
     throw mapRunError(cause)
   }
@@ -214,6 +220,7 @@ export function quoteStep(
     ...(step.authorRequest !== undefined && { authorRequest: step.authorRequest }),
     ...(step.candidate && { candidate: step.candidate }),
     ...(step.continueFrom !== undefined && { continueFrom: step.continueFrom }),
+    ...(step.retryFrom !== undefined && { retryFrom: step.retryFrom }),
   }
   const checkpoint = step.candidate ? 'required' : slot.definition.checkpoint ?? 'required'
   const requestDigest = canonicalDigest([edit, request, materials, ceiling, checkpoint, ...(route ? [route] : [])])

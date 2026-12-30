@@ -36,6 +36,7 @@ export interface RunOptions {
 interface Entry {
   readonly script: ScriptState
   readonly slot: Slot
+  readonly authorRequest: string | null
   readonly quote: Quote
   readonly key: string
   readonly autoOrigin: TaskInitiator | null
@@ -156,7 +157,7 @@ export function createRuns(
     entry.script.active = isActiveRunState(state) ? {
       view: next, quote: entry.quote,
       ...(entry.notes && { notes: entry.notes }),
-      ...(entry.quote.step.authorRequest && { request: entry.quote.step.authorRequest }),
+      ...(entry.authorRequest && { request: entry.authorRequest }),
     } : null
     if (entry.quote.step.candidate && ['failed', 'cancelled', 'interrupted'].includes(state)) {
       const base = lookup(entry.quote.step.candidate.runId)
@@ -181,9 +182,16 @@ export function createRuns(
     return result
   }
 
+  function latest(script: ScriptState, position: RunView['position']) {
+    return [...runs.values()].findLast(entry => entry.script === script && samePosition(entry.view.position, position))
+  }
+
   function estimate(script: ScriptState, step: Step) {
     checkRunIds(step)
-    const prepared = quoteStep(script, step, chains)
+    const last = step.retryFrom !== undefined ? latest(script, step) : undefined
+    const prepared = quoteStep(script, step, chains, undefined, undefined, last && {
+      id: last.view.id, state: last.view.state, authorRequest: last.authorRequest, partialText: null,
+    })
     quotes.set(prepared.quote.id, prepared.quote)
     return prepared
   }
@@ -211,7 +219,10 @@ export function createRuns(
     const id = brandString<RunId>(uuidv7())
     const view: RunView = { id, scriptId: script.id, position: slot.position, quoteId, requestId, state: 'queued' }
     const autoOrigin = quote.checkpoint === 'auto_if_ready' ? options.origin() : null
-    const entry: Entry = { script, slot, quote, autoOrigin, archived: false, notes, key: runIdempotencyKey(id), view, applying: false }
+    const entry: Entry = {
+      script, slot, quote, authorRequest: request.intent.authorRequest ?? null, autoOrigin,
+      archived: false, notes, key: runIdempotencyKey(id), view, applying: false,
+    }
     runs.set(id, entry)
     requests.set(requestKey, entry)
     transition(entry, 'queued')
@@ -236,7 +247,7 @@ export function createRuns(
       return uncertain(entry, ids)
     }
     const cp = script.append(slot, receipt, quote.materials, view.id)
-    script.adopted.set(cp.id, { request: quote.step.authorRequest ?? null, notes: entry.notes })
+    script.adopted.set(cp.id, { request: entry.authorRequest, notes: entry.notes })
     const result = transition(entry, 'adopted', ids)
     committed(script, cp)
     return result
@@ -400,7 +411,7 @@ export function createRuns(
     const reqId = brandString<RequestId>(`auto:${auto.id}:${String(auto.completedSteps + 1)}:${id}`)
     const view: RunView = { id, scriptId: script.id, position: slot.position, quoteId: quote.id, requestId: reqId, state: 'queued' }
     const entry: Entry = {
-      script, slot, quote, autoOrigin: origin, archived: false, notes, key: runIdempotencyKey(id), view, applying: false,
+      script, slot, quote, authorRequest: null, autoOrigin: origin, archived: false, notes, key: runIdempotencyKey(id), view, applying: false,
     }
     runs.set(id, entry)
     requests.set(JSON.stringify([script.id, reqId]), entry)
@@ -665,7 +676,7 @@ export function createRuns(
       const versions = [...runs.values()].reverse().flatMap(entry =>
         entry.archived && entry.script === script && entry.view.chainRunId && samePosition(entry.view.position, view.focus)
           ? [{ runId: entry.view.id, chainRunId: entry.view.chainRunId, revision: entry.quote.step.expectedRevision }] : [])
-      const last = [...runs.values()].findLast(entry => entry.script === script && samePosition(entry.view.position, view.focus))?.view
+      const last = latest(script, view.focus)?.view
       const state = last?.state
       const stoppedRun: import('./types.ts').ScriptView['stoppedRun'] = last && (state === 'failed' || state === 'cancelled' || state === 'interrupted' || state === 'unknown')
         ? { runId: last.id, state, ...(last.reason && { reason: last.reason }) } : undefined

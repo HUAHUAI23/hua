@@ -50,6 +50,7 @@ export interface Writing {
   readonly reconnect: () => void
   readonly dismiss: () => void
   readonly write: (request?: string) => Promise<boolean>
+  readonly retry: (runId: RunId) => Promise<boolean>
   /** 保留停下的运行已写出的正文，按要求从断点接着写。 */
   readonly continueFrom: (runId: RunId, request?: string) => Promise<boolean>
   readonly stop: () => void
@@ -191,9 +192,9 @@ export function useWriting({ actions, place, sessionId, view, reload, navigate }
     }
   }
 
-  async function start(target: ScriptView, position: Position, request?: string, continueFrom?: RunId): Promise<void> {
+  async function start(target: ScriptView, position: Position, request?: string, source?: { continueFrom: RunId } | { retryFrom: RunId }): Promise<void> {
     const quote = await actions.estimate({
-      ...(continueFrom !== undefined && { continueFrom }),
+      ...source,
       ...(target.activeRun?.state === 'awaiting_checkpoint' && {
         candidate: { runId: target.activeRun.id, ...(request && candidateEdited && candidate !== undefined && { text: candidate }) },
       }),
@@ -252,11 +253,18 @@ export function useWriting({ actions, place, sessionId, view, reload, navigate }
         await start(view, view.focus, request)
       })
     },
+    retry: async runId => {
+      if (!view || busy) return false
+      return submit(view.focus, async () => {
+        setLast(undefined)
+        await start(view, view.focus, undefined, { retryFrom: runId })
+      })
+    },
     continueFrom: async (runId, request) => {
       if (!view) return false
       return submit(view.focus, async () => {
         setLast(undefined)
-        await start(view, view.focus, request, runId)
+        await start(view, view.focus, request, { continueFrom: runId })
       })
     },
     stop: () => {
