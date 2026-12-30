@@ -1,4 +1,4 @@
-import { beginConnection, moveToHandle } from './helpers/canvas.ts'
+import { beginConnection, moveToHandle, replaceUpload } from './helpers/canvas.ts'
 import { expandSidebar } from './helpers/sidebar.ts'
 import { readFile } from 'node:fs/promises'
 import { MOCK_PNG_BASE64, SAMPLE_SHOT_MP4_PATH } from './fixtures/three-shot-media.ts'
@@ -1660,9 +1660,7 @@ test('节点右键保存当前图片到故事资产，避免重复保存', async
     const originalId = await node.getAttribute('data-id')
     const originalUrl = await node.locator('img').getAttribute('src')
     await expect(toolbar.getByRole('button', { name: /Saved to story assets|已保存到故事资产/ })).toBeDisabled()
-    const replace = page.waitForEvent('filechooser')
-    await toolbar.getByRole('button', { name: /Replace media|替换素材/ }).click()
-    await (await replace).setFiles({ name: 'new.png', mimeType: 'image/png', buffer: Buffer.from(MOCK_PNG_BASE64.shot2, 'base64') })
+    await replaceUpload(node, { name: 'new.png', mimeType: 'image/png', buffer: Buffer.from(MOCK_PNG_BASE64.shot2, 'base64') })
     await expect(node).toContainText('new.png')
     expect(await node.getAttribute('data-id')).toBe(originalId)
     // The file chooser may return with the pointer already over the replacement.

@@ -1,6 +1,6 @@
 /** Connecting images and shots to video nodes: the use is decided on drop and can be changed in the node form. */
 import { expect, test, type Locator, type Page } from 'playwright/test'
-import { beginConnection } from './helpers/canvas.ts'
+import { beginConnection, replaceUpload, selectUploadToolbar } from './helpers/canvas.ts'
 import { cropFixture } from './helpers/image-crop.ts'
 import { withApp } from './fixtures.ts'
 import { MOCK_PNG_BASE64 } from './fixtures/three-shot-media.ts'
@@ -161,10 +161,7 @@ test('上传素材替换两次后切回旧版，撤销与重启保留连线和�
     }
     await run(1, mediaIds[0])
     for (const [index, buffer] of [cropFixture(), Buffer.from(MOCK_PNG_BASE64.shot2, 'base64')].entries()) {
-      await upload.hover()
-      const picker = page.waitForEvent('filechooser')
-      await page.getByRole('button', { name: /Replace media|替换素材/ }).click()
-      await (await picker).setFiles({ name: 'harbour.png', mimeType: 'image/png', buffer })
+      await replaceUpload(upload, { name: 'harbour.png', mimeType: 'image/png', buffer })
       await expect(upload.locator('[data-node-version]')).toHaveText('v' + String(index + 2))
       await expect(upload).toHaveAttribute('data-id', id!)
       const updated = /^(Media updated|素材已更新)$/
@@ -202,8 +199,8 @@ test('上传素材替换两次后切回旧版，撤销与重启保留连线和�
     })
     await next.screenshot({ path: test.info().outputPath('upload-restored.png'), animations: 'disabled' })
 
-    await restored.hover()
-    await next.locator('[data-node-toolbar]').getByRole('button', { name: /^(Crop|裁切)$/ }).click()
+    const toolbar = await selectUploadToolbar(restored)
+    await toolbar.getByRole('button', { name: /^(Crop|裁切)$/ }).click()
     await next.locator('[data-crop-aspect="1:1"]').click()
     await expect(next.getByTestId('crop-dimensions')).toHaveText('720 × 720 px')
     await next.getByTestId('crop-confirm-button').click()
