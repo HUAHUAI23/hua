@@ -2,6 +2,7 @@
 
 /** English entries (sentence case). */
 export const kitEn = {
+  kitPlay: 'Play', kitPause: 'Pause', kitSeek: 'Seek', kitAudioFailed: 'Unable to play audio',
   kitRecent: 'Recently updated', kitLocale: 'en', kitToday: 'Today', kitYesterday: 'Yesterday',
   kitNoModules: 'No modules yet',
   kitModuleName: 'Module name',
@@ -31,6 +32,7 @@ export type KitLocaleKey = keyof typeof kitEn
 
 /** Simplified Chinese entries. */
 export const kitZh: Record<KitLocaleKey, string> = {
+  kitPlay: '播放', kitPause: '暂停', kitSeek: '播放进度', kitAudioFailed: '无法播放音频',
   kitRecent: '最近更新', kitLocale: 'zh-CN', kitToday: '今天', kitYesterday: '昨天',
   kitNoModules: '还没有模块',
   kitModuleName: '模块名称',

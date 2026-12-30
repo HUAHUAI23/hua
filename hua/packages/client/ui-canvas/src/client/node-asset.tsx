@@ -4,7 +4,7 @@ import { IconCheckOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/c
 import type { CanvasNode } from '@hua/contracts'
 import type { CanvasId, MediaObjectId } from '@hua/ids'
 import type { AssetId, AssetType, AssetView, VariantId } from '@hua/story-assets/types'
-import { Button, Dialog, Field, Notice, Select, TextArea, TextInput } from '@hua/ui-kit/client'
+import { AudioPlayer, Button, Dialog, Field, Notice, Select, TextArea, TextInput } from '@hua/ui-kit/client'
 import type { CanvasNodeUiProps } from './node-registry.ts'
 import { resolveEffectiveMediaId } from './version-gallery-model.ts'
 import css from './surface.module.css'
@@ -44,7 +44,7 @@ export function NodeAssetDialog({ kind, ...props }: DialogProps & { kind: 'image
   return kind === 'image' ? <ImageDialog {...props} /> : <RecordingDialog {...props} kind={kind} />
 }
 
-function RecordingDialog({ canvasId, mediaId, urlFor, t, actions, close, kind }: DialogProps & { kind: 'audio' | 'video' }) {
+function RecordingDialog({ canvasId, mediaId, title, urlFor, t, actions, close, kind }: DialogProps & { kind: 'audio' | 'video' }) {
   const video = kind === 'video'
   const heading = video ? 'saveVideo' : 'saveVoice'
   const [type, setType] = useState<AssetType>('character')
@@ -95,7 +95,7 @@ function RecordingDialog({ canvasId, mediaId, urlFor, t, actions, close, kind }:
     >
       {video
         ? <video className={css.recordingVideo} controls src={urlFor(mediaId)} poster={urlFor(mediaId, 'poster')} />
-        : <audio className={css.recordingAudio} controls src={urlFor(mediaId)} />}
+        : <AudioPlayer t={t} title={title} src={urlFor(mediaId)} />}
       {video && <Field label={t('assetType')}>
         <Select<AssetType>
           value={type}

@@ -6,6 +6,7 @@ import type { CanvasId, MediaObjectId, NodeId } from '@hua/ids'
 import type { MediaViewerOpenRequest } from '@hua/ui-media/client'
 import { IconPlayOutlineRegular, IconUploadOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { UploadGallery, VersionGallery } from './version-gallery.tsx'
+import { AudioPlayer } from '@hua/ui-kit/client'
 import { AgentBadge } from './agent-badge.tsx'
 import { effectiveNodeOutputCount, resolveNodeHandles } from './connection-policy.ts'
 import {
@@ -260,8 +261,7 @@ export function UploadCard({ id, node, selected, disabled, urlFor, onChooseUploa
       <div className={css.uploadPreview} data-media-kind={media.kind} onDoubleClick={openViewer}>
         {failed === media.mediaObjectId ? <span role="status">{t('previewFailed')}</span>
           : media.kind === 'audio'
-            ? <audio className="nodrag nopan nowheel" aria-label={title} controls preload="metadata" src={urlFor(media.mediaObjectId)}
-                onError={() => { setFailed(media.mediaObjectId) }} />
+            ? <AudioPlayer t={t} title={title} durationMs={media.durationMs} src={urlFor(media.mediaObjectId)} />
             : media.kind === 'video'
               ? <>
                 <video muted playsInline preload="metadata" src={urlFor(media.mediaObjectId)} onError={() => { setFailed(media.mediaObjectId) }} />
@@ -280,10 +280,10 @@ export function UploadCard({ id, node, selected, disabled, urlFor, onChooseUploa
               </>
               : <img src={urlFor(media.mediaObjectId, 'thumb')} alt={title} draggable={false} onError={() => { setFailed(media.mediaObjectId) }} />}
       </div>
-      <footer className={css.uploadCaption}>
+      {media.kind !== 'audio' && <footer className={css.uploadCaption}>
         <span title={title}>{title}</span>
         <span>{info}</span>
-      </footer>
+      </footer>}
     </>}
   </article>
 }

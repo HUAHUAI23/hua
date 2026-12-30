@@ -113,6 +113,7 @@ const sizePattern = /^(\d+(?:\.\d+)?)\s*[xX]\s*(\d+(?:\.\d+)?)$/
 export function nodeSize(data: CanvasNode['data'] | CanvasAddNode | Pick<Extract<CanvasNode['data'], { nodeType: 'local_upload' }>, 'nodeType' | 'media'>, fallback: { w: number; h: number } = canvasNodeSizes[data.nodeType]) {
   let ratio: number | undefined
   if (data.nodeType === 'local_upload') {
+    if (data.media?.kind === 'audio') return { w: 340, h: 112 }
     const { width, height } = data.media ?? {}
     if (width && height) ratio = Math.min(3.25, Math.max(0.5, width / height))
   } else if (data.nodeType === 'image_generation' || data.nodeType === 'video_generation') {

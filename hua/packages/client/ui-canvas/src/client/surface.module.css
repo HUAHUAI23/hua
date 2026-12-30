@@ -1481,7 +1481,9 @@ button.nodeRefChip { cursor: pointer; }
   white-space: nowrap;
 }
 .uploadCaption span:first-child { flex: 1; text-overflow: ellipsis; overflow: hidden; }
-.uploadPreview audio { width: 100%; min-width: 0; }
+.uploadPreview[data-media-kind=audio] { grid-template-columns: minmax(0, 1fr); font-weight: 400; }
+.uploadPreview [data-audio-player] { padding-top: 20px; }
+.uploadPreview [data-audio-player] [title] { margin-right: 64px; font-size: 16px; line-height: 20px; }
 
 .surface .miniMap {
   position: absolute;
@@ -1682,7 +1684,6 @@ button.nodeRefChip { cursor: pointer; }
 .contextMenu.nodeMenu { box-sizing: border-box; min-width: 0; width: min(256px, 100% - 16px); max-height: min(372px, 100% - 16px); overflow: auto; }
 .nodeMenu > small { padding: 6px 8px; line-height: 20px; font-size: 13px; color: var(--muted-ink); border-bottom: 1px solid var(--node-border); }
 .nodeMenu > * { flex-shrink: 0; }
-.recordingAudio { width: 100%; min-width: 0; }
 .recordingVideo { width: 100%; height: 176px; object-fit: contain; background: var(--dsw-alias-interactive-bg-hover); border-radius: var(--dsw-radius-md); }
 
 .surface .nodeToolbar button[data-labeled=true] { width: auto; max-width: 176px; padding-inline: 12px; font-size: 13px; font-weight: 600; }
@@ -1713,8 +1714,8 @@ button.nodeRefChip { cursor: pointer; }
 .groupModes > small { border-top: 1px solid var(--node-border); }
 .audioViewer { position: fixed; inset: 0; max-width: none; max-height: none; width: 100vw; height: 100dvh; box-sizing: border-box; border: 0; color: var(--dsw-alias-label-on-color); background: var(--dsw-alias-bg-mask-photo); }
 .audioViewer[open] { display: grid; place-items: center; }
-.audioViewer button { position: absolute; top: 12px; right: 20px; background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-primary); }
-.audioViewer audio { width: min(512px, 90vw); }
+.audioViewer > button { position: absolute; top: 12px; right: 20px; background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-primary); }
+.audioViewer [data-audio-player] { width: min(512px, 90vw); background: var(--dsw-alias-bg-base); border-radius: var(--dsw-radius-lg); }
 @keyframes spin { to { transform: rotate(360deg); } }
 .canvasDock {
   position: absolute;

@@ -141,6 +141,23 @@ it.each(['cancel', 'timeout', 'invalid'] as const)('removes staged frames on %s 
 })
 
 describe.runIf(existsSync('/usr/bin/ffmpeg') && existsSync('/usr/bin/ffprobe'))('managed synthetic MP4', { timeout: 30000 }, () => {
+  it('shares a bounded audio envelope between simultaneous players and caches silence and peaks', async () => {
+    const { store, service, home } = await fixture()
+    const ffmpeg = await managed(home)
+    store.ffmpeg = ffmpeg
+    const file = join(home, 'track.wav')
+    await ffmpeg.run(['-f', 'lavfi', '-i', 'sine=duration=15', '-af', 'adelay=15000', file])
+    const audio = await store.importFile(file, upload)
+    const run = vi.spyOn(ffmpeg, 'run')
+    const [first, second] = await Promise.all([service.audioPeaks(audio), service.audioPeaks(audio)])
+    expect(first).toHaveLength(96)
+    expect(first[0]).toBe(0)
+    expect(first.at(-1)).toBe(1)
+    expect(second).toBe(first)
+    expect(await service.audioPeaks(audio)).toBe(first)
+    expect(run).toHaveBeenCalledTimes(1)
+  })
+
   it('selects a full-size red tail frame when audio outlasts the video by two seconds', async () => {
     const { store, service, home } = await fixture()
     const ffmpeg = await managed(home)

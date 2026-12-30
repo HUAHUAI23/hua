@@ -6,7 +6,7 @@ import { useMutation } from '@tanstack/react-query'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { assetUses } from './asset-uses.ts'
 import type { CanvasAssetLinks } from '@hua/ui-layout/client'
-import { CloseButton, Select, ToolbarButton } from '@hua/ui-kit/client'
+import { AudioPlayer, CloseButton, Select, ToolbarButton } from '@hua/ui-kit/client'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { uuidv7, type CanvasId, type MediaObjectId } from '@hua/ids'
 import type {
@@ -1030,7 +1030,7 @@ export function AssetDetailPanel({
               <h3 className={css.sectionTitle}>{t('voicesTitle')}</h3>
               {detail.voices.map((mediaId, index) => (
                 <div key={mediaId} className={css.recording}>
-                  <audio controls preload="none" src={ASSET_MEDIA_ROUTE_PREFIX + '/' + mediaId} />
+                  <AudioPlayer t={t} title={`${asset.name} · ${index + 1}`} src={ASSET_MEDIA_ROUTE_PREFIX + '/' + mediaId} />
                   <div className={css.variantItemActions}>
                     {index === 0 ? <span className={css.typeBadge}>{t('primaryVoice')}</span> :
                       <button type="button" className={css.secondaryButton} disabled={voiceMutation.isPending}

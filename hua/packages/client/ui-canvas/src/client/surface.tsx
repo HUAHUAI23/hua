@@ -3,7 +3,7 @@ import { CanvasEdits } from './editor-draft.ts'
 import { ExpandEditor } from './expanded-editor.tsx'
 import { AssetNamesContext, PromptAssetsContext } from './asset-names.ts'
 import { alignSelectionPositions, canAlignSelection, type NodeAlignMode } from './node-alignment.ts'
-import { CloseButton, Field, FormDialog, TextInput } from '@hua/ui-kit/client'
+import { AudioPlayer, CloseButton, Field, FormDialog, TextInput } from '@hua/ui-kit/client'
 import type { ModelBilling } from '@hua/ui-settings-models/client'
 import { CanvasSettings, generationChoice } from './canvas-settings.tsx'
 import { paramsForMedia } from '../model-media.ts'
@@ -2381,7 +2381,7 @@ export function Surface({
     }} />
     {audio && <dialog ref={audioDialog} className={css.audioViewer} aria-label={audio.title} onClose={() => { setAudio(undefined) }}>
       <CloseButton label={t('close')} onClick={closeAudio} />
-      <audio aria-label={audio.title} src={urlFor(audio.mediaId)} controls autoPlay />
+      <AudioPlayer t={t} title={audio.title} src={urlFor(audio.mediaId)} autoPlay />
     </dialog>}
     {names === null && ((needsNames && showDraft) || graph?.nodes.some(({ data }) => typeof data.prompt === 'string' && data.prompt.includes('@'))) && <p className={css.notice} role="alert">{t('assetsFailed')}</p>}
     <CanvasEdits.Provider value={pendingEdits}>

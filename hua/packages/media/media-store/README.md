@@ -47,3 +47,5 @@ Host 在回环地址提供同源 `GET` 和 `HEAD /hua/media/<UUIDv7>`。用 `url
 标注派生记录原图与完整标注参数，和裁切共用导入事务。
 
 `mediaDerive.collage` 未指定目标节点时只读取图片头并返回预览布局。指定目标后，按节点、媒体顺序记录拼图来源，`imageLineage` 可按结果节点区分相同文件。默认最多 24 张、单边 16384 像素、总计 3200 万像素，分别由 maxCollageImages、maxCollageEdge 和 maxCollagePixels 设置。
+
+本地媒体路由的 `?v=waveform` 返回音频波形。Host 按内容摘要合并同时发起的解码请求，并缓存最近计算的 512 份结果。波形不可用时仍可播放原件。

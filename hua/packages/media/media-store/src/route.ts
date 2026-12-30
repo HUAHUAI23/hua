@@ -1,11 +1,12 @@
 import { isLoopbackHost, type WebResourceRoute } from '@deepseek-ai/dsh-host-webserver'
 import { MediaObjectIdSchema } from '@hua/contracts'
 import { VIDEO_REV } from '@hua/media-derive'
-import type { MediaDerive } from './derive.ts'
+import type { Derivatives, MediaDerive } from './derive.ts'
 import { MediaError, THUMB_REV, type ByteRange, type MediaVariant } from './types.ts'
 
 import type { Store } from './store.ts'
 
+type RouteDerivatives = MediaDerive & Partial<Pick<Derivatives, 'audioPeaks'>>
 type RouteStore = Pick<Store, 'checks' | 'get' | 'open'>
 const prefix = '/hua/media'
 /** Derivatives addressable through `v`, with the recipe revision that `rev` may pin. */
@@ -35,7 +36,7 @@ function matches(value: string | null, etag: string) {
 }
 
 /** The URL selects an immutable ID and a known recipe. No path component reaches the filesystem. */
-async function serve(request: Request, store: RouteStore, derivatives: MediaDerive) {
+async function serve(request: Request, store: RouteStore, derivatives: RouteDerivatives) {
   const url = new URL(request.url)
   if (!url.pathname.startsWith(prefix + '/')) return missing()
   const parsed = MediaObjectIdSchema.safeParse(url.pathname.slice(prefix.length + 1))
@@ -44,11 +45,18 @@ async function serve(request: Request, store: RouteStore, derivatives: MediaDeri
   const query = url.searchParams
   const variant = variants.get(query.get('v'))
   const rev = query.get('rev')
-  if (query.size && !variant) return missing()
+  const peaks = query.size === 1 && query.get('v') === 'waveform'
+  if (query.size && !variant && !peaks) return missing()
   if (variant && ((rev !== null && rev !== variant.rev) || query.size !== (rev === null ? 1 : 2))) return missing()
   await store.checks?.check(id)
   const object = store.get(id)
   if (!object) return missing()
+  if (peaks) {
+    if (!derivatives.audioPeaks || !object.mime.startsWith('audio/')) return missing()
+    const headers = { 'cache-control': 'private, max-age=31536000, immutable', 'content-type': 'application/json' }
+    return request.method === 'HEAD' ? new Response(null, { headers })
+      : Response.json(await derivatives.audioPeaks(object), { headers })
+  }
   const etag = '"sha256-' + object.sha256 + (variant ? `-${variant.kind}-v${variant.rev}` : '') + '"'
   const headers = new Headers({
     'accept-ranges': 'bytes',
@@ -87,7 +95,7 @@ async function serve(request: Request, store: RouteStore, derivatives: MediaDeri
 }
 
 /** Host admission checks trusted sources and credentials before dispatching GET or HEAD. */
-export function mediaRoute(host: string, store: RouteStore, derivatives: MediaDerive): WebResourceRoute {
+export function mediaRoute(host: string, store: RouteStore, derivatives: RouteDerivatives): WebResourceRoute {
   return {
     kind: 'prefix', path: prefix,
     auth: isLoopbackHost(host) ? 'required' : 'deny',

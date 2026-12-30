@@ -990,7 +990,7 @@
   object-fit: contain;
 }
 
-.recording :is(audio, video) {
+.recording :is([data-audio-player], video) {
   width: 100%;
   min-width: 0;
 }
