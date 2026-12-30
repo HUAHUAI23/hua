@@ -17,7 +17,6 @@ const WORKSPACE_VISIBLE_TIMEOUT_MS = 60_000
 const BASELINE_DSH_PATTERN = /deepseek|\bDSH\b|深度求索/iu
 const CANVAS_LOAD_ERROR_PATTERN = /Could not load canvases|无法加载画布/iu
 const CANVAS_CREATE_ERROR_PATTERN = /Could not create canvas|无法新建画布/iu
-const CANVAS_EMPTY_PATTERN = /^(Create a canvas to begin\.|新建画布以开始创作。)/u
 const CANVAS_EDITOR_HEADING_PATTERN = /^(Untitled canvas|未命名画布)\s+\d+$/u
 const CANVAS_SURFACE_READY_PATTERN = /Add an image or text node to begin|添加生图或文本节点以开始创作/u
 const EDITOR_CONTROLS_TIMEOUT_MS = 15_000
@@ -489,19 +488,16 @@ export async function smokeRenderer(executablePath, options = {}) {
               const canvasHome = page.locator('main')
               const headerButton = canvasHome.locator('header').getByRole('button', { name: createName })
               const visible = { state: 'visible', timeout: 60_000 }
-              // The list tile exists even while loading. Only a populated gallery has a header button.
+              // The tile appears disabled during loading and is available in both gallery states.
+              const tile = canvasHome.getByRole('list').getByRole('button', { name: createName, disabled: false })
               const homeStatus = await Promise.race([
-                headerButton.waitFor(visible).then(() => 'populated'),
-                canvasHome.locator('p', { hasText: CANVAS_EMPTY_PATTERN }).waitFor(visible).then(() => 'empty'),
+                tile.waitFor(visible).then(() => 'ready'),
                 page.getByText(CANVAS_LOAD_ERROR_PATTERN).first().waitFor(visible).then(() => 'load-error'),
               ])
               if (homeStatus === 'load-error') {
                 throw new Error('desktop runtime: canvas home displayed load error (Host canvas service unavailable)')
               }
-              const newCanvasButton = homeStatus === 'empty'
-                ? canvasHome.getByRole('list').getByRole('button', { name: createName })
-                : headerButton
-              await newCanvasButton.waitFor(visible)
+              const newCanvasButton = await headerButton.isVisible() ? headerButton : tile
               const homeText = await page.locator('body').innerText()
               assertNoCanvasOrBrandErrors(homeText, 'canvas home')
               if (options.screenshotPath !== undefined) {

@@ -64,11 +64,13 @@ function windowFixture(
   const headerClick = vi.fn(async () => {})
   function canvasButtons(header: boolean) {
     return {
-      getByRole(role: string, { name }: { name: RegExp }) {
+      getByRole(role: string, { name, disabled }: { name: RegExp; disabled?: boolean }) {
         if (role !== 'button' || !name.test('New canvas') || !name.test('新建画布')) throw new Error('Unexpected canvas button')
         return {
+          isVisible: async () => header && existingCanvas,
           waitFor: async () => {
-            if (header && !existingCanvas) await new Promise(() => {})
+            if (header || disabled !== false) throw new Error('Wait for the enabled New canvas tile')
+            if (loadError) await new Promise(() => {})
           },
           click: header ? headerClick : newCanvasClick,
         }
@@ -76,14 +78,9 @@ function windowFixture(
     }
   }
   const canvasHome = {
-    locator(selector: string, filter?: { hasText: RegExp }) {
-      if (selector === 'header') return canvasButtons(true)
-      if (selector !== 'p' || !filter?.hasText.test('Create a canvas to begin.') || !filter.hasText.test('新建画布以开始创作。')) {
-        throw new Error(`Unexpected canvas home selector: ${selector}`)
-      }
-      return { waitFor: async () => {
-        if (loadError || existingCanvas) await new Promise(() => {})
-      } }
+    locator(selector: string) {
+      if (selector !== 'header') throw new Error(`Unexpected canvas home selector: ${selector}`)
+      return canvasButtons(true)
     },
     getByRole: vi.fn((role: string) => {
       if (role !== 'list') throw new Error(`Unexpected canvas home role: ${role}`)
