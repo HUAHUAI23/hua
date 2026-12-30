@@ -52,8 +52,30 @@ async function boot(mode?: 'real' | 'mock') {
     const selected = selector.select({ kind, model, source: 'byok' })
     return ctx.generationRouteResolver.resolve(selected, newGenTaskId(), 'attempt-1', new AbortController().signal)
   }
-  return { service, plugin, http, resolve, route }
+  return { service, plugin, http, resolve, route, selector }
 }
+
+it('uses relay paths for Imagen and Veo including the operation name and confirmed cancellation', async () => {
+  const { service, http, route, selector } = await boot('real')
+  for (const record of selector.list()) selector.replace({ ...record, endpoints: record.kind === 'video'
+    ? { videoCreate: '/movie/{model}', videoQuery: '/query/{id}' } : { imageGeneration: '/draw/{model}' } })
+  const name = 'models/veo-3.1-generate-preview/operations/job'
+  http.mockResolvedValueOnce(Response.json({ predictions: [{ bytesBase64Encoded: 'YWJj', mimeType: 'image/png' }] }))
+    .mockResolvedValueOnce(Response.json({ name })).mockResolvedValueOnce(Response.json({}))
+    .mockResolvedValueOnce(Response.json({ name, done: true, error: { code: 1, status: 'CANCELLED' } }))
+  const params = { prompt: '湖面' }
+  const image = service.validate({ model: imagen, params })
+  await service.submit(image, await route(image))
+  const video = service.validate({ model: veo, params })
+  const context = await route(video)
+  await service.submit(video, context)
+  await service.callers.resolve(format, veo).cancelRelay!({ ...video, config: video.parsedConfig }, { ...context, providerTaskId: name })
+  expect(http.mock.calls.map(([request]) => {
+    expect.assert(request instanceof Request)
+    return [request.method, new URL(request.url).pathname]
+  })).toEqual([['POST', '/draw/imagen-4.0-generate-001'], ['POST', '/movie/veo-3.1-generate-preview'],
+    ['POST', '/query/' + name + ':cancel'], ['GET', '/query/' + name]])
+})
 
 it('unregisters every Google caller on unload and leaves catalog models available', async () => {
   const { service, plugin } = await boot()

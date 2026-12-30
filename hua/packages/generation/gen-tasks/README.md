@@ -52,7 +52,7 @@ Host 普通启动时扫描 queued、submitting、running 和 downloading 任务�
 
 submitting 只通过调用方可选的 `queryByToken(task, context)` 查询原回执。调用方使用 `context.submissionToken` 做只读查询，返回原 `ProviderStart`（含 `running`、`succeeded`、`cancelled`、`failed`）或 `undefined`。不支持查询、查不到回执或查询失败时，任务进入 unknown 并记录 `HUA_TASK_SUBMISSION_UNKNOWN`。只有用户明确确认 `retry(id, { confirmUnknown: true })` 才会再次提交。轮询或回执返回 `cancelled` 时直接将任务结算为 `cancelled`（`HUA_TASK_CANCELLED`），不把已取消当作生成失败；下载时同时校验可选的 `bytes`、`mimeType` 与 `sha256`，保留输出 `slot`。云端任务重启对账契约与可控内存协调器由 `reconcileCloudSubmittingTask`、`deriveCloudTaskDisplayPhase` 和 `FakeCloudTaskRecovery` 提供。
 
-Host 通过 ctx.generationRouteResolver 解析每次操作的凭据，任务库记录来源、连接 ID 和云端绑定，不保存凭据。恢复时按原 ID、来源和能力查找连接，禁止重新选路。路由返回的连接 ID、来源、格式及可选的 `baseUrl` 必须与连接快照一致，否则在请求发出前停止该操作。
+Host 通过 ctx.generationRouteResolver 解析每次操作的凭据，任务库记录来源、连接 ID 和云端绑定，不保存凭据。自带密钥的视频任务在每次提交时把地址、格式、路径和模型别名写入同一条尝试记录。重启后查询和取消使用该快照，原连接停用、换源或格式改变时停止请求。恢复时按原 ID、来源和能力查找连接，禁止重新选路。路由返回的连接 ID、来源、格式及可选的 `baseUrl` 必须与连接快照一致，否则在请求发出前停止该操作。
 
 只有任务发起 Agent 的 Session 能通过 `attachJob` 绑定 Job，个人任务不能绑定。后台任务按模型类型显示图片、视频或音频生成。成片任务显示「成片合成」。任务运行期间复用 Job，进入结算状态后释放监听。显式重试后需重新绑定。显式调用 `ctx.jobs.kill` 会请求取消任务，取消成功对应 `killed`。LocalJobRegistry 卸载 Agent 或 jobs 服务时传入的 `owner disposed` 和 `jobs service disposed` 只结束监听。持久任务继续运行，结算后照常写入待投递收据。
 

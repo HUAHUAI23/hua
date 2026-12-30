@@ -132,7 +132,7 @@ function failed(providerTaskId: string, errorMessage: string): ProviderPoll {
 }
 
 /**
- * Veo v1beta 的 models.operations 没有远端取消方法。省略 cancel 让 TSK 停止本地轮询并提示可能继续计费。
+ * Veo v1beta 的 models.operations 没有远端取消方法。仅配置了查询路径的中转会尝试 :cancel 并复查结果。
  * 输出只保存媒体 URI 和类型。受保护的 URI 需要下载端另行从绑定连接取得认证。
  */
 export class GoogleVeoCaller implements ModelCaller {
@@ -161,8 +161,8 @@ export class GoogleVeoCaller implements ModelCaller {
 
   async start(task: ProviderTask, context: ProviderCallContext): Promise<ProviderStart> {
     this.#check(task, context)
-    const model = encodeURIComponent(context.modelAliases?.[this.key] ?? this.#model)
-    const url = endpoint(context, `models/${model}:predictLongRunning`)
+    const model = context.modelAliases?.[this.key] ?? this.#model
+    const url = context.customEndpoint?.('videoCreate', model) ?? endpoint(context, `models/${encodeURIComponent(model)}:predictLongRunning`)
     const parsed = parameters.safeParse(task.config.params)
     if (!parsed.success) throw new ProviderCallerError('Invalid Veo parameters', 'HUA_GEN_INVALID_CONFIG')
     const { prompt, durationSeconds, ...params } = parsed.data
@@ -177,13 +177,31 @@ export class GoogleVeoCaller implements ModelCaller {
     return { status: 'running', providerTaskId: data.name, ...delay }
   }
 
+  async cancelRelay(task: ProviderTask, context: ProviderCallContext): Promise<void> {
+    this.#check(task, context)
+    const { providerTaskId, signal } = context
+    if (!providerTaskId || !this.#validName(providerTaskId, context)) {
+      throw new ProviderCallerError('Invalid Veo operation name', 'HUA_GEN_INVALID_CONFIG')
+    }
+    const model = context.modelAliases?.[this.key] ?? this.#model
+    const url = context.customEndpoint?.('videoCancel', model, providerTaskId)
+    if (!url) throw new ProviderCallerError('Missing relay cancellation URL', 'HUA_GEN_UNSUPPORTED')
+    const response = await context.transport.request(url, {
+      method: 'POST', body: '{}', headers: { 'content-type': 'application/json' }, redirect: 'error', ...(signal && { signal }),
+    })
+    await response.body?.cancel()
+    if (response.ok && (await this.poll(task, context)).status === 'cancelled') return
+    throw new ProviderCallerError('Veo cancellation unconfirmed', 'HUA_GEN_PROVIDER_RETRYABLE')
+  }
+
   async poll(task: ProviderTask, context: ProviderCallContext): Promise<ProviderPoll> {
     this.#check(task, context)
     const { providerTaskId } = context
     if (!providerTaskId || !this.#validName(providerTaskId, context)) {
       throw new ProviderCallerError('Invalid Veo operation name', 'HUA_GEN_INVALID_CONFIG')
     }
-    const { data, delay } = await request(context, endpoint(context, providerTaskId))
+    const url = context.customEndpoint?.('videoQuery', context.modelAliases?.[this.key] ?? this.#model, providerTaskId)
+    const { data, delay } = await request(context, url ?? endpoint(context, providerTaskId))
     // 只有原操作的明确失败回执才允许重新付费提交。解析失败只结束本地轮询。
     if (data.name !== providerTaskId) throw new ProviderCallerError('Mismatched Veo operation', 'HUA_GEN_PROVIDER_FAILED')
     if (data.error) {
@@ -191,6 +209,7 @@ export class GoogleVeoCaller implements ModelCaller {
         throw new ProviderCallerError('Invalid Veo failure receipt', 'HUA_GEN_PROVIDER_FAILED')
       }
       const cancelled = data.error.code === 1 || data.error.status === 'CANCELLED'
+      if (cancelled && context.customEndpoint) return { status: 'cancelled', providerTaskId }
       return failed(providerTaskId, cancelled ? 'Veo operation cancelled' : 'Veo operation failed')
     }
     if (!data.done) return { status: 'running', providerTaskId, ...delay }

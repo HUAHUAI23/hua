@@ -35,17 +35,18 @@ export function savedKey(credential: { readonly source: string; readonly value: 
  */
 export function byokTransport(record: ConnectionRecord, key: string, signal: AbortSignal,
   transport: HttpTransport, checkBinding: () => void): HttpTransport & {
-    customEndpoint: (operation: EndpointOperation, model: string, id?: string) => URL | undefined
+    customEndpoint: (operation: EndpointOperation | 'videoCancel', model: string, id?: string) => URL | undefined
   } {
   const base = new URL(record.baseUrl)
   const prefix = base.pathname.replace(/\/+$/, '')
   const resolved = new Set<string>()
   return {
     customEndpoint(operation, model, id) {
-      const template = record.endpoints?.[operation]
+      const template = record.endpoints?.[operation === 'videoCancel' ? 'videoQuery' : operation]
       if (!template) return undefined
       const url = new URL(base.origin)
       url.pathname = expandEndpointTemplate(template, model, id)
+      if (operation === 'videoCancel' && record.format === 'google-genai') url.pathname += ':cancel'
       resolved.add(url.href)
       return url
     },

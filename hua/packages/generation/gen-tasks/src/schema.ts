@@ -136,6 +136,11 @@ export const GEN_TASK_MIGRATIONS: readonly ModuleMigration[] = [{
     db.exec(`ALTER TABLE gen_tasks ADD COLUMN upstream_task_ids_json TEXT NOT NULL DEFAULT '[]'
       CHECK(json_valid(upstream_task_ids_json) AND json_type(upstream_task_ids_json)='array')`)
   },
+}, {
+  version: 11,
+  up(db) {
+    db.exec('ALTER TABLE gen_task_attempts ADD COLUMN video_route_json TEXT CHECK(video_route_json IS NULL OR json_valid(video_route_json))')
+  },
 }]
 
 /** SQLite schema for the TSK-owned local execution queue. */

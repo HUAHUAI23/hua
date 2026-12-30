@@ -1795,6 +1795,29 @@ describe('@hua/gen-tasks', () => {
     return { service, id, jobs, updateProgress, selectConnection, resolveRoute, submit, media, env, store: deps.mediaStore }
   }
 
+  it.each([true, false])('recovers the original video paths and alias after a relay edit (custom=%s)', async custom => {
+    const paths = { videoCreate: '/start', videoQuery: '/jobs/{model}/{id}' }
+    const connection = { ...videoBinding, format: 'volcengine-ark', ...(custom && { endpoints: paths, modelAliases: { [video]: 'original' } }) }
+    const poll = vi.fn<NonNullable<ModelCaller['poll']>>().mockResolvedValue({ status: 'running', providerTaskId: 'remote' })
+    const cancel = vi.fn<NonNullable<ModelCaller['cancel']>>().mockResolvedValue()
+    const { service, id, submit, resolveRoute } = await remote({ poll, cancel }, {
+      selectConnection: () => connection,
+      listConnections: () => [{ ...connection, baseUrl: connection.baseUrl + '/new', modelAliases: { [video]: 'updated' },
+        endpoints: { videoCreate: '/new', videoQuery: '/changed/{id}' } }],
+    })
+    service.dispose()
+    resolveRoute.mockClear()
+    const restored = new GenTasksService(service.dependencies)
+    try {
+      await vi.advanceTimersByTimeAsync(12)
+      expect(poll).toHaveBeenCalledOnce()
+      await restored.cancel(id)
+      expect(cancel).toHaveBeenCalledOnce()
+      expect(submit).toHaveBeenCalledOnce()
+      expect(resolveRoute.mock.calls.map(([record]) => record)).toEqual([connection, connection])
+    } finally { restored.dispose() }
+  })
+
   async function interruptedSubmission() {
     const { service, deps, env, media } = await fixture()
     const { id } = service.create(agentInput('owner'))

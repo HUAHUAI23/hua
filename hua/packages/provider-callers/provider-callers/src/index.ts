@@ -70,6 +70,8 @@ export interface ProviderCallContext {
   readonly transport: HttpTransport
   /** Validated endpoint prefix for the adapter's provider-specific path. */
   readonly baseUrl?: string
+  /** Resolve a configured relay URL on this route, or defer to the caller's own default. */
+  readonly customEndpoint?: (operation: 'imageGeneration' | 'imageEdit' | 'videoCreate' | 'videoQuery' | 'videoCancel', model: string, id?: string) => URL | undefined
   /** The upstream's own model names by model key, for relays that rename models. */
   readonly modelAliases?: Readonly<Record<string, string>>
   /** Local task identity, never sent automatically to a provider. */
@@ -150,6 +152,8 @@ export interface ModelCaller {
   readonly start: (task: ProviderTask, context: ProviderCallContext) => Promise<ProviderStart>
   /** Poll an asynchronous task when the provider supports it. */
   readonly poll?: (task: ProviderTask, context: ProviderCallContext) => Promise<ProviderPoll>
+  /** Only available on relays with a configured video query path. */
+  readonly cancelRelay?: (task: ProviderTask, context: ProviderCallContext) => Promise<void>
   /** Resolve only after the provider confirms cancellation. Reject an unknown outcome. */
   readonly cancel?: (task: ProviderTask, context: ProviderCallContext) => Promise<void>
 }
