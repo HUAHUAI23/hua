@@ -338,6 +338,7 @@
 | WLK-2 | 生成中查看提示词，重做音频节点与助手标记 [#1266](https://github.com/HUAHUAI23/hua/issues/1266) | 5 | — |
 | WLK-3 | 任务条改为侧栏入口与短提示 [#1267](https://github.com/HUAHUAI23/hua/issues/1267) | 4 | — |
 | WSP-FIX-3 | 启动恢复不改变工作区更新时间 [#1271](https://github.com/HUAHUAI23/hua/issues/1271) | 1 | — |
+| TST-FIX-17 | Intel Mac 文档转换卡住时没有自动重试 [#1278](https://github.com/HUAHUAI23/hua/issues/1278) | 1.5 | — |
 | MRV-1 | 素材备案服务、适配器接口与提交前准备阶段 [#1251](https://github.com/HUAHUAI23/hua/issues/1251) | 5 | MNA-4 |
 | MRV-2 | 火山官方素材备案与本地素材中转 [#1252](https://github.com/HUAHUAI23/hua/issues/1252) | 5 | MRV-1 |
 | MRV-3 | 备案设置、生成进度与被拦后的重试 [#1253](https://github.com/HUAHUAI23/hua/issues/1253) | 4 | MRV-2、CONN-PATH |
