@@ -15,6 +15,7 @@ export type {
   CanvasErrorCode,
   CanvasFilter,
   CanvasMeta,
+  CanvasDraft,
   CanvasManagement,
   CanvasIncomingEdge,
   CanvasOp,

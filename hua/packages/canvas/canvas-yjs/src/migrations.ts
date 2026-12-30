@@ -110,4 +110,13 @@ export const CANVAS_MIGRATIONS: readonly ModuleMigration[] = [{
     db.exec(`ALTER TABLE canvas_workspaces ADD COLUMN workspace_id TEXT;
       CREATE UNIQUE INDEX canvas_workspace_registration ON canvas_workspaces(workspace_id);`)
   },
+}, {
+  version: 13,
+  up(db) {
+    db.exec(`CREATE TABLE canvas_split_drafts (
+      batch_id TEXT NOT NULL REFERENCES canvas_splits(id), canvas_id TEXT NOT NULL REFERENCES canvases(id),
+      script_id TEXT NOT NULL, document_id TEXT NOT NULL, version INTEGER NOT NULL CHECK(version > 0),
+      created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, PRIMARY KEY(batch_id, canvas_id)
+    ) STRICT;`)
+  },
 }]

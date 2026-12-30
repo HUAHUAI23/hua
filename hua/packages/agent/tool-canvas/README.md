@@ -94,7 +94,7 @@ source hua/scripts/engineer-env.sh E1 >/dev/null && pnpm exec vitest run --maxWo
 
 `manage_canvas` 使用目录中的 ID 重命名、创建副本或删除。删除须取得用户确认并传入当前标题和 `confirmed: true`。
 
-`split_text_to_canvases` 从会话消息、已接收的文字附件、工作区文件或文字创作的原文与已采用文稿读取正文。交接定稿传入作品 id、documentId 和 version，交付版本变化时停止。独立作品会话按[制作工作区](../agent-kit/README.md)拆分各类原文。附件按本会话中的唯一文件名、附件 ID 或媒体 ID 查找，可传 messageSeq 限定消息。桌面附件须有会话接收记录。省略 parts 可分页，翻页或确认时保留 messageSeq、digest。每段传标题、从 1 起的行号或唯一短片段，包含 start 所在位置，不含 end，省略 end 到文末。遗漏按 Unicode 字符计数，区间左闭右开。重复来源先列出最近一批仍存在的画布，用户确认后用返回的 batchId 更新或另建。更新按原顺序匹配，段数须相同。返回 copyOnly 时只能另建。用 `undo_edit` 单传 batchId 整批撤销，保留其它有效选择。已撤销的画布视为未选中，再写入前请用 `open_canvas` 或 `create_canvas` 选择目标。
+`split_text_to_canvases` 从会话消息、已接收的文字附件、工作区文件或文字创作的原文与已采用文稿读取正文。交接定稿传入作品 id、documentId 和 version，交付版本变化时停止。画布只记录工具实际读到的定稿版本，预览和重复查询不改变关联。独立作品会话按[制作工作区](../agent-kit/README.md)拆分各类原文。附件按本会话中的唯一文件名、附件 ID 或媒体 ID 查找，可传 messageSeq 限定消息。桌面附件须有会话接收记录。省略 parts 可分页，翻页或确认时保留 messageSeq、digest。每段传标题、从 1 起的行号或唯一短片段，包含 start 所在位置，不含 end，省略 end 到文末。遗漏按 Unicode 字符计数，区间左闭右开。重复来源先列出最近一批仍存在的画布，用户确认后用返回的 batchId 更新或另建。更新按原顺序匹配，段数须相同。返回 copyOnly 时只能另建。用 `undo_edit` 单传 batchId 整批撤销，保留其它有效选择。已撤销的画布视为未选中，再写入前请用 `open_canvas` 或 `create_canvas` 选择目标。
 
 `canvas_update_node` 的 `annotate` 接受完整标注数组，与 `patch`、`crop` 互斥。标注按定向后的原图宽高归一化，不调用模型。
 

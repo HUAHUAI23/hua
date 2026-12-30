@@ -66,7 +66,9 @@ async function read(ctx: Context, exec: ToolExecution, projectId: ProjectId, sou
       if (!ref) invalid('请使用该作品的原文或已采用稿件的文档 ID。')
       const { content, document } = documents.read(ref.documentId, { version: ref.version })
       if (document.scope.kind !== 'project' || document.scope.id !== WRITING_SCOPE.id) invalid('请核对作品文档。')
-      return { text: content, key: 'work:' + scriptId + '/' + ref.documentId }
+      const draft = work.finalDrafts.find(item => item.documentId === ref.documentId && item.version === ref.version)
+      return { text: content, key: 'work:' + scriptId + '/' + ref.documentId,
+        ...(draft && { draft: { scriptId, documentId: draft.documentId, version: draft.version } }) }
     })
   }
   const events = await session.readEvents()
@@ -117,6 +119,7 @@ export async function readSource(ctx: Context, exec: ToolExecution, projectId: P
     if (!value.text.trim() || value.text.includes('\0')) invalid('请提供非空的 UTF-8 文字。')
     const hash = digest(value.text)
     return { text: value.text, digest: hash, sourceKey: digest('key' in value ? value.key : hash),
+      ...('draft' in value && { draft: value.draft }),
       ...('messageSeq' in value && { messageSeq: value.messageSeq }) }
   } catch (error) {
     exec.signal.throwIfAborted()

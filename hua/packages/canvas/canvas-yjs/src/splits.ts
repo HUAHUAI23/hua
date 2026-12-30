@@ -1,7 +1,7 @@
 /** 画布拆分记录。只保存定位信息、校验摘要和更新前的原文，撤销不依赖内存里的历史栈。 */
 import { hash, loadEntries, type SplitFiles } from './split-storage.ts'
 import type { CanvasMeta, CanvasOrigin, CanvasSnapshot, CanvasSplit, CanvasSplitResult } from '@hua/canvas'
-import { CanvasIdSchema, NodeIdSchema } from '@hua/contracts'
+import { CanvasIdSchema, DocumentIdSchema, NodeIdSchema, ScriptIdSchema } from '@hua/contracts'
 import type { SqliteSession } from '@hua/db'
 import { newCanvasId, uuidv7, type CanvasId, type NodeId } from '@hua/ids'
 import { z } from 'zod'
@@ -15,6 +15,23 @@ const entries = z.array(z.object({
 })).nonempty()
 type Entry = z.infer<typeof entries>[number]
 const active = `undone=0 AND NOT EXISTS (SELECT 1 FROM canvas_splits child WHERE child.previous_id=s.id AND child.undone=0)`
+
+const draftRow = z.object({
+  canvasId: CanvasIdSchema, scriptId: ScriptIdSchema, documentId: DocumentIdSchema, version: z.int().positive(),
+})
+
+/**
+ * @param db - 画布目录的只读事务。
+ * @returns 尚未撤销或被更新的批次所用定稿，不加载撤销正文。
+ */
+export function splitDrafts(db: SqliteSession) {
+  const rows = db.all(`SELECT d.canvas_id AS canvasId, d.script_id AS scriptId, d.document_id AS documentId, d.version
+    FROM canvas_split_drafts d JOIN canvas_splits s ON d.batch_id=s.id WHERE ${active}`)
+  return new Map(rows.map(row => {
+    const { canvasId, ...draft } = draftRow.parse(row)
+    return [canvasId, draft] as const
+  }))
+}
 
 interface Writer {
   get(id: CanvasId): CanvasMeta
@@ -86,6 +103,13 @@ export function split(db: SqliteSession, writer: Writer, input: CanvasSplit, ori
   db.run(`INSERT INTO canvas_splits (id,project_id,source_key,digest,session_id,call_id,previous_id,entries,created_at,updated_at)
     VALUES (?,?,?,?,?,?,?,?,?,?)`, [batchId, projectId, sourceKey, digest, origin.sessionId, origin.callId,
     update ? decision.batchId : null, files.store(db, JSON.stringify(items)), now, now])
+  if (input.draft) {
+    const { scriptId, documentId, version } = input.draft
+    for (const { canvasId } of items) {
+      db.run(`INSERT INTO canvas_split_drafts (batch_id,canvas_id,script_id,document_id,version,created_at,updated_at)
+        VALUES (?,?,?,?,?,?,?)`, [batchId, canvasId, scriptId, documentId, version, now, now])
+    }
+  }
   return result(update ? 'updated' : 'created', batchId, items)
 }
 

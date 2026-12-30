@@ -62,7 +62,7 @@
 | `headless/settle` | `serial` | [`packages/bundle/headless/src/index.ts:92`](../packages/bundle/headless/src/index.ts) | [`headless`](../packages/bundle/headless) (`serial`) | `cli-run` |
 | `hmr/change` | `emit` | [`packages/boot/hmr/src/index.ts:35`](../packages/boot/hmr/src/index.ts) | [`hmr`](../packages/boot/hmr) (`emit`) | - |
 | `hmr/reload` | `emit` | [`packages/boot/hmr/src/index.ts:40`](../packages/boot/hmr/src/index.ts) | [`hmr`](../packages/boot/hmr) (`emit`) | - |
-| `hua/canvas/membership-busy` | `bail` | [`hua/packages/canvas/canvas/src/index.ts:410`](../hua/packages/canvas/canvas/src/index.ts) | `canvas-yjs` (`bail`) | `flows` |
+| `hua/canvas/membership-busy` | `bail` | [`hua/packages/canvas/canvas/src/index.ts:420`](../hua/packages/canvas/canvas/src/index.ts) | `canvas-yjs` (`bail`) | `flows` |
 | `hua/canvas/run-cancel-requested` | `emit` | [`hua/packages/canvas/flows/src/contract.ts:202`](../hua/packages/canvas/flows/src/contract.ts) | `flows` (`emit`) | `tool-flows`, `ui-canvas` |
 | `hua/canvas/run-state` | `emit` | [`hua/packages/canvas/flows/src/contract.ts:208`](../hua/packages/canvas/flows/src/contract.ts) | `flows` (`emit`) | `flows`, `policy`, `tool-flows`, `ui-canvas`, `ui-cards` |
 | `hua/chains/applied` | `emit` | [`hua/packages/content/chains/src/applications.ts:188`](../hua/packages/content/chains/src/applications.ts) | `chains` (`emit`) | `chains`, `playbooks` |

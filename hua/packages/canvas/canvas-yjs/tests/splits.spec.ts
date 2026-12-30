@@ -1,7 +1,9 @@
 import { readdirSync, writeFileSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { SessionId } from '@deepseek-ai/dsh-session/types'
-import { newProjectId } from '@hua/ids'
+import { splitDrafts } from '../src/splits.ts'
+import { ScriptIdSchema, DocumentIdSchema } from '@hua/contracts'
+import { newProjectId, uuidv7 } from '@hua/ids'
 import { expect, it, onTestFinished } from 'vitest'
 import { openTestDatabase } from '../../../foundation/db/src/index.ts'
 import { CANVAS_MIGRATIONS, CanvasYjsProviderService, Config } from '../src/index.ts'
@@ -156,4 +158,22 @@ it('升级 v9 已有的超限记录时保留原批次 ID 和可撤销内容', ()
     expect(Buffer.byteLength(String(row.entries))).toBeLessThan(65536)
     expect(loadEntries(db, String(row.entries))).toEqual(JSON.parse(original))
   })
+})
+
+it('同一作品交给两个工作区，更新和撤销只影响目标批次的版本', () => {
+  const { database, provider, open } = setup()
+  const draft = { scriptId: ScriptIdSchema.parse(uuidv7()), documentId: DocumentIdSchema.parse(uuidv7()), version: 1 }
+  const first = provider.splitText({ ...input, draft }, origin)
+  const other = provider.splitText({ ...input, projectId: newProjectId(), draft }, { ...origin, callId: 'other' })
+  const next = { ...draft, version: 2 }
+  const updated = open().splitText({ ...input, draft: next, decision: { batchId: first.batchId, action: 'update' } },
+    { ...origin, callId: 'update' })
+  const links = database.read(splitDrafts)
+  for (const { canvasId } of first.canvases) expect(links.get(canvasId)).toEqual(next)
+  for (const { canvasId } of other.canvases) expect(links.get(canvasId)).toEqual(draft)
+  const restarted = open()
+  restarted.undoSplit(updated.batchId, origin)
+  expect(database.read(splitDrafts).get(first.canvases[0]!.canvasId)).toEqual(draft)
+  restarted.undoSplit(first.batchId, origin)
+  expect([...database.read(splitDrafts).keys()].sort()).toEqual(other.canvases.map(item => item.canvasId).sort())
 })
