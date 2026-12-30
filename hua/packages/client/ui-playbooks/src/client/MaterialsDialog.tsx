@@ -7,6 +7,7 @@ import {
 import { useQuery } from '@tanstack/react-query'
 import { Button, Dialog, Field, Notice, TextArea, TextInput, ToolbarButton } from '@hua/ui-kit/client'
 import { MAX_CREATIVE_NOTES_LENGTH } from '@hua/playbooks/types'
+import type { CanvasId } from '@hua/ids'
 import { StepPreview } from './StepPreview.tsx'
 import type { EpisodeSpec, Position, ScriptChange, ScriptView, StageDefinition, StageProgress, WorkMaterial } from '@hua/playbooks/types'
 import { mapPlaybookErrorKey, MAX_SCRIPT_TITLE_LENGTH } from './domain.ts'
@@ -59,8 +60,8 @@ function MaterialEntry({ id, open, t }: {
  * @param props - 当前作品和参考资料的读写操作。
  * @returns 顶栏入口与当前选中的资料窗口。
  */
-export function MaterialEntries(props: Omit<MaterialsProps, 'onClose'>) {
-  const { view, actions, navigate, t } = props
+export function MaterialEntries(props: Omit<MaterialsProps, 'onClose'> & { selectedCanvas?: CanvasId | undefined }) {
+  const { view, actions, selectedCanvas, navigate, t } = props
   const [panel, setPanel] = useState<keyof typeof entries>()
   const onClose = useHandler(() => { setPanel(undefined) })
   const episodic = view.method.stages.flatMap(stage => {
@@ -68,11 +69,11 @@ export function MaterialEntries(props: Omit<MaterialsProps, 'onClose'>) {
     return step ? [{ stage, stepId: step.id }] : []
   })
   const assets = useQuery({
-    queryKey: ['hua', 'playbooks', 'materials', view.scope],
+    queryKey: ['hua', 'playbooks', 'materials', view.id, selectedCanvas],
     refetchInterval: 10_000,
     refetchOnMount: 'always',
     refetchOnWindowFocus: true,
-    queryFn: () => actions.listStoryAssets(view.scope),
+    queryFn: () => actions.listStoryAssets(selectedCanvas),
   })
   const retry = useHandler(() => { void assets.refetch() })
   const people = assets.data?.filter(item => item.type === 'character') ?? []

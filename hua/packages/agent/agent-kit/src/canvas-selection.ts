@@ -8,6 +8,7 @@ import type {} from '@deepseek-ai/dsh-session-title'
 import { ToolArgsError } from '@deepseek-ai/dsh-tools'
 import { CanvasError, type CanvasMeta, type CanvasService } from '@hua/canvas'
 import { CanvasIdSchema } from '@hua/contracts'
+import { isWritingSession } from '@hua/documents/types'
 import { z } from 'zod'
 
 type Id = CanvasMeta['id']
@@ -36,17 +37,23 @@ function title(text: string): string {
   return text.replace(/\s+/gu, ' ').trim().slice(0, 80).toWellFormed()
 }
 
+function writingProject(canvas: CanvasService, selected?: Id) {
+  const registered = canvas.workspaces?.().filter(item => item.workspaceId) ?? []
+  if (selected) {
+    const project = canvas.get(selected).projectId
+    if (project && registered.some(item => item.projectId === project)) return project
+  } else if (registered.length === 1 && registered[0]) return registered[0].projectId
+  throw new ToolArgsError(['请先让用户指定制作工作区，再用 open_canvas 打开目标工作区的画布。'])
+}
+
 /**
  * @param ctx - 提供画布目录与会话选择的 Host。
- * @param session - 准备把稿件交给画布制作的作品会话。
- * @returns 已选画布的工作区，未选画布时只接受唯一已登记的工作区。不会绑定作品或创建画布。
+ * @param session - 发起制作的会话。
+ * @returns 普通会话使用所属工作区。作品会话使用已选画布所在或唯一已登记的工作区，无法确定时拒绝写入。
  */
 export function productionProject(ctx: Context, session: Session): CanvasMeta['projectId'] {
-  const selected = ctx.canvasSelection.current(ctx.canvas, session)
-  const workspaces = ctx.canvas.workspaces?.().filter(item => item.workspaceId) ?? []
-  if (!selected) return workspaces.length === 1 ? workspaces[0]?.projectId : undefined
-  const id = ctx.canvas.get(selected).projectId
-  return workspaces.find(item => item.projectId === id)?.projectId
+  if (!isWritingSession(session.id)) return ctx.canvas.projectForSession?.(session.id, session.header.cwd)
+  return writingProject(ctx.canvas, ctx.canvasSelection.current(ctx.canvas, session))
 }
 
 function available(canvas: CanvasService, id: Id, session: Session): CanvasMeta {
@@ -122,7 +129,7 @@ export async function installCanvasSelection(ctx: Context): Promise<void> {
       if (id) available(canvas, id, session)
       if (!id) {
         // 创建与追加都是同步操作，并发调用在下一次读取时已能看到选择。
-        const projectId = canvas.projectForSession?.(session.id, session.header.cwd)
+        const projectId = isWritingSession(session.id) ? writingProject(canvas) : canvas.projectForSession?.(session.id, session.header.cwd)
         id = canvas.create({ title: topic || '对话创作', ...(projectId && { projectId }) }).id
         select(session, id, 'automatic')
       }

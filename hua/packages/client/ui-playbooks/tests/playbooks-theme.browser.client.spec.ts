@@ -92,6 +92,7 @@ const actions = {
   ],
   retainSession: sessionId => ({
     sessionId, ready: Promise.resolve(), release() {},
+    binding: { session: { projections: { faceOf: () => ({ subscribe: () => () => {}, getSnapshot: () => canvasId }) } } },
   }),
   listCanvases: async () => [{ id: canvasId, title: '主画布 · 第一集', sessionId: 'writing' }],
   listScripts: async () => ({

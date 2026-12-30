@@ -4,7 +4,7 @@ import * as JsonlSessionPersistence from '@deepseek-ai/dsh-session-persistence-j
 import Storage from '@deepseek-ai/dsh-storage'
 import * as StorageDomain from '@deepseek-ai/dsh-storage-domain'
 import * as StorageJson from '@deepseek-ai/dsh-storage-json'
-import WorkspaceRegistry from '@deepseek-ai/dsh-workspace'
+import WorkspaceRegistry, { WorkspaceId } from '@deepseek-ai/dsh-workspace'
 import { Context } from '@deepseek-ai/cordis'
 import { mountAgentLoopTestDependencies, mountAgentLoopTestHarness } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { AttachmentId } from '@deepseek-ai/dsh-attachment'
@@ -904,6 +904,45 @@ it('binds generation prompts before applying a batch or patch and rejects ambigu
 })
 
 describe('会话操作画布', () => {
+  it('作品会话无明确工作区时拒绝显式建图、自动建图和拆分，选定画布后沿用其工作区', async () => {
+    const { ctx, agent, call } = await createCanvasToolHost(`writing-${uuidv7()}`, false)
+    const projects = ['甲', '乙'].map(title => ({
+      projectId: newProjectId(), title, path: '/' + title, sessionIds: [], workspaceId: WorkspaceId(title),
+    }))
+    ctx.canvas.workspaces = () => projects
+    const projectId = projects[1]!.projectId
+    const selected = ctx.canvas.create({ title: '已有', projectId })
+    const before = ctx.canvas.list()
+    const add = () => call('canvas_add_nodes', { nodes: [{ title: '镜头', text: '海边' }] })
+    const create = () => call('create_canvas', { title: '分镜' })
+    for (const result of [await create(), await add(),
+      await call('split_text_to_canvases', { source: { kind: 'work', id: uuidv7() } }),
+      await call('split_text_to_canvases', { source: { kind: 'message' } })]) {
+      expect(result.error?.message).toContain('打开目标工作区的画布')
+      expect(result.error?.info?.code).toBe('INVALID_ARGS')
+    }
+    expect(ctx.canvas.list()).toEqual(before)
+    expect(ctx.canvasSelection.current(ctx.canvas, agent.session)).toBeUndefined()
+    expect(await call('open_canvas', { canvasId: selected.id })).toMatchObject({ isError: false })
+    expect(await create()).toMatchObject({ value: { projectId } })
+    expect((await add()).isError).toBe(false)
+    expect(ctx.canvas.list({ projectId: projects[0]!.projectId })).toEqual([])
+  })
+
+  it('作品会话只在唯一登记的工作区自动建图，并发操作共用画布', async () => {
+    const { ctx, call } = await createCanvasToolHost(`writing-${uuidv7()}`, false)
+    const projectId = newProjectId()
+    ctx.canvas.workspaces = () => [
+      { projectId: newProjectId(), title: '同名', path: '/a', sessionIds: [] },
+      { projectId, title: '同名', path: '/b', workspaceId: WorkspaceId('b'), sessionIds: [] },
+    ]
+    const add = () => call('canvas_add_nodes', { nodes: [{ title: '镜头', text: '海边' }] })
+    for (const result of await Promise.all([add(), add()])) expect(result.isError).toBe(false)
+    const canvases = ctx.canvas.list({ projectId })
+    expect(canvases).toHaveLength(1)
+    expect(ctx.canvas.read(canvases[0]!.id).nodes).toHaveLength(2)
+  })
+
   it('create_canvas 等工作区登记后按当前会话归属创建并选中一张画布', async () => {
     const { ctx, harness, root } = await mountCanvasHost()
     await ctx.plugin(Storage)

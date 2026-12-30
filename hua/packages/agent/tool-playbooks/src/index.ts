@@ -8,7 +8,8 @@ import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import { defineHuaTool, huaToolText } from '@hua/agent-kit'
 import type {} from '@deepseek-ai/dsh-user-approval'
 import type {} from '@hua/connections'
-import type { BasisRef, DocumentScope } from '@hua/documents'
+import { DocumentError, type BasisRef, type DocumentScope } from '@hua/documents'
+import { isWritingSession } from '@hua/documents/types'
 import { autoWriteAmount, admitMaterialAttachment, BUILTIN_METHOD_ID, MAX_EPISODES, defaultMethod, exportMethod, previewMethodImport, PlaybookError, type AutoWriteId, type AutoWriteRequest, type CheckpointId, type ReopenManuscript, type ReopenTarget, type MethodId, type PlaybookErrorCode, type RequestId, type ScriptChange, type RunId, type ScriptId, type StageId } from '@hua/playbooks'
 import { checkKeys, create, definition, basis, document, episode, focus, integer, position, publish, text } from './input.ts'
 import { autoWriting, builtinLanguage, libraryMethod, lookup, preview, read, receipt, running, scoped } from './read.ts'
@@ -156,10 +157,36 @@ function estimate(ctx: Context, args: InferArgs<typeof runInput>, exec: ToolExec
   return { access, quote, quotaSource, requestId: brandString<RequestId>(args.requestId) }
 }
 
+function createFromDocument(ctx: Context, exec: ToolExecution, scope: DocumentScope, title: string, methodId: MethodId, source: BasisRef) {
+  let original
+  try {
+    original = ctx.documents.read(source.documentId)
+  } catch (cause) {
+    if (!(cause instanceof DocumentError)) throw cause
+    const code = cause.code === 'HUA_DOC_NOT_FOUND' ? 'HUA_PLY_NOT_FOUND' : 'HUA_PLY_STORAGE_FAILED'
+    throw new PlaybookError(code, { causeCode: cause.code }, { cause })
+  }
+  const doc = original.document
+  if (doc.scope.kind === scope.kind && doc.scope.id === scope.id) {
+    return ctx.playbooks.create(scope, { title, methodId, source })
+  }
+  const session = exec.agent?.session
+  if (!session || isWritingSession(session.id) || doc.scope.kind !== 'project'
+    || doc.scope.id !== ctx.get('canvas')?.projectForSession?.(session.id, session.header.cwd)) {
+    throw new PlaybookError('HUA_PLY_NOT_FOUND')
+  }
+  if (doc.kind === 'storyboard') throw new PlaybookError('HUA_PLY_MISSING_INPUT')
+  if (doc.currentVersion !== source.version) throw new PlaybookError('HUA_PLY_STALE_INPUT', {
+    changes: [{ ...source, position: null, currentVersion: doc.currentVersion }],
+  })
+  const requestId = brandString<RequestId>(`playbook_create:${session.id}:${exec.callId}`)
+  return ctx.playbooks.createFromText(scope, { title, methodId, text: original.content, requestId }, 'agent')
+}
+
 function register(ctx: Context): void {
   function instant<const S extends ParameterSchemaSpec>(
     tool: string, description: string, sideEffect: 'read' | 'draft', parameters: S,
-    execute: (args: InferArgs<S>, scope: DocumentScope) => Result | Promise<Result> | { reason: string, commit(exec: ToolExecution): Result | Promise<Result> } | { prepare(): Promise<void>, commit(): Result },
+    execute: (args: InferArgs<S>, scope: DocumentScope, exec: ToolExecution) => Result | Promise<Result> | { reason: string, commit(exec: ToolExecution): Result | Promise<Result> } | { prepare(): Promise<void>, commit(): Result },
     confirm?: (args: InferArgs<S>) => string,
   ) {
     const entry = defineHuaTool({
@@ -172,7 +199,7 @@ function register(ctx: Context): void {
           const input = structuredClone(args)
           if (confirm) await authorize(ctx, exec, access, confirm(input))
           const owner = exec.agent ? { owner: exec.agent } : undefined
-          const planned = await withAccess(access, () => execute(input, access.scope), undefined, owner)
+          const planned = await withAccess(access, () => execute(input, access.scope, exec), undefined, owner)
           if ('status' in planned) return { ...planned, scope: access.scope }
           if ('prepare' in planned) {
             await planned.prepare()
@@ -240,15 +267,15 @@ function register(ctx: Context): void {
       return { status: 'exported', methodId, json: file.slice(offset, end), ...(end < file.length && { next: { offset: end, ...(language && { language }) } }) }
     })
 
-  instant('playbook_create', '用内置短剧创作方法（23 步）或已发布方法、当前原文版本创建作品。到分集阶段才用 playbook_episode_count 确认总集数。', 'draft', create,
-    (args, scope) => {
+  instant('playbook_create', '用内置短剧创作方法（23 步）或已发布方法、当前原文版本创建作品。工作区原文会复制到文字创作，后续用返回的 document 读取副本。到分集阶段才用 playbook_episode_count 确认总集数。', 'draft', create,
+    (args, scope, exec) => {
       const { methodId, language, title, source } = args
       if (methodId !== undefined && language !== undefined) throw new PlaybookError('HUA_PLY_INVALID_METHOD')
       const id = methodId === undefined
         ? ctx.playbooks.publish(scope, { ...defaultMethod(language ?? 'zh-Hans'), purpose: 'builtin' }).id
         : brandString<MethodId>(methodId)
-      const work = ctx.playbooks.create(scope, { title, methodId: id, source: document(source) })
-      return { status: 'created', scriptId: work.id, revision: work.revision, position: { ...work.focus },
+      const work = createFromDocument(ctx, exec, scope, title, id, document(source))
+      return { status: 'created', scriptId: work.id, revision: work.revision, document: { ...work.source }, position: { ...work.focus },
         ...(work.suggestedEpisodeCount && { suggestedEpisodeCount: work.suggestedEpisodeCount }) }
     })
 

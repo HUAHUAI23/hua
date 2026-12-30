@@ -310,11 +310,13 @@ function registerPlaybooks(ctx: Context): void {
     readMethod: (id) => ctx.remote.playbooks.method(id).then(unwrap),
     publishMethod: (scope, definition) => ctx.remote.playbooks.publish(scope, definition).then(unwrap),
     // Remote 按声明的参数个数校验调用，省略的可选参数也要占位。
-    listStoryAssets: async scope => {
-      const canvas = scope.kind === 'canvas'
-        ? (await ctx.remote.canvas.list(undefined).then(unwrap)).items.find(item => item.id === scope.id)
-        : undefined
-      return ctx.remote.storyAssets.list(canvas?.projectId ? { kind: 'project', id: canvas.projectId } : scope, undefined).then(unwrap)
+    listStoryAssets: async selectedCanvas => {
+      const { items, workspaces } = await ctx.remote.canvas.list(undefined).then(unwrap)
+      const registered = workspaces?.filter(item => item.registered) ?? []
+      if (!selectedCanvas && registered.length !== 1) return []
+      const projectId = selectedCanvas ? items.find(item => item.id === selectedCanvas)?.projectId : registered[0]?.projectId
+      if (!projectId || !registered.some(item => item.projectId === projectId)) return []
+      return ctx.remote.storyAssets.list({ kind: 'project', id: projectId }, undefined).then(unwrap)
     },
     listSourceDocuments: (scope) => ctx.remote.documents.list(scope, undefined).then(unwrap),
     createFromText: async (scope, input) => {

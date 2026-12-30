@@ -23,7 +23,7 @@ const scope = {
   },
 } as const
 const kind = { type: 'string', enum: ['script', 'storyboard', 'text'] } as const
-const documentId = { type: 'string', required: true, description: 'doc_list 返回的文档 ID。' } as const
+const documentId = { type: 'string', required: true, description: '文档或作品工具返回的文档 ID。' } as const
 const version = { type: 'integer', required: true } as const
 const body = {
   content: { type: 'string', required: true, description: '新版本的完整正文。' },
@@ -61,9 +61,8 @@ function invalid(message: string): never {
 function documentProject(ctx: Context, exec: ToolExecution, kind?: DocumentKind) {
   const session = exec.agent?.session
   if (!session) return
-  if (!isWritingSession(session.id)) return ctx.canvas.projectForSession?.(session.id, session.header.cwd)
-  if (kind !== 'storyboard') return WRITING_SCOPE.id
-  return productionProject(ctx, session) ?? invalid('请先打开目标工作区的画布，再创建分镜。')
+  if (isWritingSession(session.id) && kind !== 'storyboard') return WRITING_SCOPE.id
+  return productionProject(ctx, session)
 }
 
 function parseScope(ctx: Context, exec: ToolExecution, value: InferArgs<typeof listParameters>['scope'], kind?: DocumentKind): DocumentScope {
@@ -162,6 +161,7 @@ export function apply(ctx: Context): void {
   function ownedId(value: string, exec: ToolExecution) {
     const id = parseId(value)
     const { scope, kind } = documents.read(id).document
+    if (kind !== 'storyboard' && scope.kind === WRITING_SCOPE.kind && scope.id === WRITING_SCOPE.id) return id
     const project = documentProject(ctx, exec, kind)
     if (project && (scope.kind !== 'project' || scope.id !== project)) throw new DocumentError('HUA_DOC_NOT_FOUND')
     return id

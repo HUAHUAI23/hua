@@ -14,6 +14,7 @@ export interface CreateDocumentFormValues {
 /** Props for `CreateDocumentModal`. */
 export interface CreateDocumentModalProps {
   readonly defaultKind: DocumentKind
+  readonly allowStoryboard?: boolean
   readonly isSubmitting: boolean
   readonly errorMessage?: string | undefined
   readonly t: TranslateFn
@@ -28,6 +29,7 @@ export interface CreateDocumentModalProps {
  */
 export function CreateDocumentModal({
   defaultKind,
+  allowStoryboard = true,
   isSubmitting,
   errorMessage,
   t,
@@ -84,7 +86,7 @@ export function CreateDocumentModal({
           onChange={setKind}
           options={[
             { value: 'script', label: t('kindScript') },
-            { value: 'storyboard', label: t('kindStoryboard') },
+            ...allowStoryboard ? [{ value: 'storyboard' as const, label: t('kindStoryboard') }] : [],
             { value: 'text', label: t('kindText') },
           ]}
           value={kind}

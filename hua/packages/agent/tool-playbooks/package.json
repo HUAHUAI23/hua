@@ -27,6 +27,7 @@
     "@hua/prompt-packs": "workspace:~",
     "@hua/story-assets": "workspace:~",
     "@hua/style-profiles": "workspace:~",
+    "@hua/tool-documents": "workspace:~",
     "@hua/usage": "workspace:~"
   },
   "dependencies": {

@@ -1673,7 +1673,7 @@ describe('位置与资料', () => {
   })
 
   it('旧版方法按作品分集和故事资产展示资料，沿用原有写作记录', async () => {
-    const { open, actions, adopt, work, playbooks, scope } = setup()
+    const { open, actions, adopt, work, playbooks } = setup()
     await adopt(at.outline)
     await adopt(at.cast)
     const listStoryAssets = vi.spyOn(actions, 'listStoryAssets').mockResolvedValue([
@@ -1693,7 +1693,7 @@ describe('位置与资料', () => {
     fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' })
     fireEvent.click(button(zh.storyBible))
     expect(within(await screen.findByRole('dialog', { name: zh.storyBible })).getByText('灯塔')).toBeTruthy()
-    expect(listStoryAssets).toHaveBeenCalledWith(scope)
+    expect(listStoryAssets).toHaveBeenCalledWith(undefined)
     fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' })
     fireEvent.click(stages()[0]!)
     await waitFor(() => { expect(steps()).toHaveLength(2) })

@@ -226,8 +226,9 @@ function breakWrites(home: string, write: string): () => void {
 }
 
 test('普通对话用默认方法新建并读取作品，从回执打开独立会话', async () => {
-  const request = '帮我写个剧本，叫雨夜灯塔'
+  const request = '帮我写个剧本，叫雨夜灯塔，核对原文并创建人物和场景'
   const done = '已核对作品'
+  const text = '雾中传来汽笛声。'
   await withApp(async ({ page }) => {
     await useChinese(page)
     await openFirstSession(page)
@@ -242,16 +243,31 @@ test('普通对话用默认方法新建并读取作品，从回执打开独立�
     await expect(pane.getByRole('textbox')).toBeVisible()
     await expect(pane).not.toContainText(request)
     await expect(page.locator('[data-row-key^="session:writing-"]')).toHaveCount(0)
+    for (const [name, asset] of [['人物', '守塔人'], ['设定集', '灯塔码头']] as const) {
+      await page.getByRole('button', { name, exact: true }).click()
+      const dialog = page.getByRole('dialog', { name })
+      await expect(dialog).toContainText(asset)
+      await page.keyboard.press('Escape')
+      await expect(dialog).toBeHidden()
+    }
   }, {
     llm: options => createScriptedLlmServer(options, blocks => {
       if (!blocks.some(block => block.text === request)) return options.defaultReply
       const calls = collectInvocations(blocks)
       const created = calls.find(call => call.name === 'playbook_create_from_text')
-      if (!created) return { name: 'playbook_create_from_text', input: { title, text: '雾中传来汽笛声。', requestId: 'lighthouse' } }
+      if (!created) return { name: 'playbook_create_from_text', input: { title, text, requestId: 'lighthouse' } }
       if (!created.ok) return created.text
       const read = calls.find(call => call.name === 'playbook_read')
       if (!read) return { name: 'playbook_read', input: { view: 'script', id: (JSON.parse(created.text) as { scriptId: string }).scriptId } }
-      return read.ok ? done : read.text
+      if (!read.ok) return read.text
+      const original = calls.find(call => call.name === 'doc_read')
+      if (!original) return { name: 'doc_read', input: (JSON.parse(read.text) as { source: { documentId: string, version: number } }).source }
+      if (!original.ok || (JSON.parse(original.text) as { content: string }).content !== text) return '未读到作品原文'
+      const assets = calls.filter(call => call.name === 'create_asset')
+      if (assets.some(call => !call.ok)) return '创建资产失败'
+      if (!assets.length) return { name: 'create_asset', input: { type: 'character', name: '守塔人' } }
+      if (assets.length === 1) return { name: 'create_asset', input: { type: 'scene', name: '灯塔码头' } }
+      return done
     }),
   })
 })

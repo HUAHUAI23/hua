@@ -1,7 +1,6 @@
 /** 定位与切片都使用同一份原文，位置从 1 起，结束位置不属于片段。 */
 import type { Context } from '@deepseek-ai/cordis'
 import { defineHuaTool, huaToolText, productionProject } from '@hua/agent-kit'
-import { isWritingSession } from '@hua/documents/types'
 import type { CanvasSplitResult } from '@hua/canvas'
 import { invalid, readSource } from './source.ts'
 import { canvasFailure, requireAgent } from './tool-utils.ts'
@@ -99,8 +98,7 @@ export function splitTool(ctx: Context) {
     },
     async execute(args, exec): Promise<Result> {
       const { session } = requireAgent(exec.agent)
-      const projectId = isWritingSession(session.id) && args.source.kind === 'work'
-        ? productionProject(ctx, session) : ctx.canvas.projectForSession?.(session.id, session.header.cwd)
+      const projectId = productionProject(ctx, session)
       if (!projectId || !ctx.canvas.splitText) invalid('请在已登记工作区的对话中拆分。')
       const { text, sourceKey, ...receipt } = await readSource(ctx, exec, projectId, args.source)
       exec.signal.throwIfAborted()

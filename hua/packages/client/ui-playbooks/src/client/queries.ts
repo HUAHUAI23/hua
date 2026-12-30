@@ -84,7 +84,7 @@ export interface ComposeActions {
 /** Host remote and client navigation operations consumed by `PlaybooksWorkspace`. */
 export interface PlaybooksActions {
   readonly compose?: ComposeActions
-  listStoryAssets(scope: DocumentScope): Promise<readonly Pick<AssetView, 'type' | 'name' | 'description' | 'refKey'>[]>
+  listStoryAssets(selectedCanvas: CanvasId | undefined): Promise<readonly Pick<AssetView, 'type' | 'name' | 'description' | 'refKey'>[]>
   listCanvases(): Promise<readonly PlaybookCanvasSummary[]>
   listScripts(scope: DocumentScope, page?: Page): Promise<PageOf<ScriptSummary>>
   readScript(id: ScriptId, focus?: Position): Promise<ScriptView>

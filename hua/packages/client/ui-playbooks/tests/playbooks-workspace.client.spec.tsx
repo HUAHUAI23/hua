@@ -9,7 +9,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import type { CreateDocumentInput, DocumentId, DocumentScope } from '@hua/documents'
 import { WRITING_SCOPE, writingSessionId } from '@hua/playbooks/types'
-import { newCanvasId, newMediaObjectId, uuidv7 } from '@hua/ids'
+import { newCanvasId, newMediaObjectId, newProjectId, uuidv7 } from '@hua/ids'
 import type {
   CreateFromTextInput,
   CreateScriptInput,
@@ -817,10 +817,19 @@ describe('ui-playbooks Cordis client plugin registration', () => {
     } as never)
 
     const mountRemote = vi.spyOn(runtime.remote, '$mount').mockResolvedValue(async () => {})
+    const projectId = newProjectId()
+    const workspaces = [{ title: 'Studio', projectId, registered: true }]
+    const listAssets = vi.fn(async (owner: DocumentScope) => ({
+      ok: true as const,
+      value: owner.kind === 'project' && owner.id === projectId ? [
+        { type: 'character', refKey: 'char_1', name: 'Lin' },
+        { type: 'scene', refKey: 'scene_1', name: 'Pier' },
+      ] : [],
+    }))
     const plan = vi.fn().mockResolvedValue({ ok: true, value: { kind: 'invalid', issues: [] } })
     runtime.remote.provideNamespaces({
       writingContext: { follow: vi.fn(async function* () { yield true }) },
-      storyAssets: { get: vi.fn(), manifest: vi.fn(), upsert: vi.fn() },
+      storyAssets: { list: listAssets, get: vi.fn(), manifest: vi.fn(), upsert: vi.fn() },
       chains: { watch: vi.fn(), outcome: vi.fn() },
       composeAudio: { list: vi.fn() },
       compose: { plan, validate: vi.fn(), create: vi.fn(), watch: async function* () { yield [] } },
@@ -838,7 +847,7 @@ describe('ui-playbooks Cordis client plugin registration', () => {
       canvas: {
         list: vi.fn(async () => ({
           ok: true as const,
-          value: { items: [{ id: canvasId, title: 'Plugin Canvas' }], views: [] },
+          value: { items: [{ id: canvasId, projectId, title: 'Plugin Canvas' }], workspaces, views: [] },
         })),
         edit: vi.fn(),
       },
@@ -871,8 +880,29 @@ describe('ui-playbooks Cordis client plugin registration', () => {
     }, MainHost)
 
     await runtime.mount(uiPlaybooks)
-    return { runtime, ctx, canvasId, plan, mountRemote, selectedPanels, scope, sessionId, waitForSession, listed }
+    return { runtime, ctx, canvasId, plan, mountRemote, selectedPanels, scope, sessionId, waitForSession, listed, workspaces, listAssets, projectId }
   }
+
+  it.each([true, false])('顶栏从制作工作区读取人物与设定集，多个同名工作区时等作品选图（多个 %s）', async multiple => {
+    const { runtime, canvasId, projectId, workspaces, listAssets, sessionId, listed } = await mountPlugin()
+    workspaces.unshift({ projectId: newProjectId(), title: 'Studio', registered: multiple })
+    await runtime.sessions.add({ id: sessionId })
+    listed.resolve(undefined)
+    const view = runtime.renderRoot()
+    fireEvent.click(await view.findByText('Plugin Seeded Script'))
+    await waitFor(() => { expect(runtime.sessions.retainInfo(sessionId).getSnapshot().referenceCount).toBeGreaterThan(0) })
+    if (multiple) {
+      expect(listAssets).not.toHaveBeenCalled()
+      expect(view.queryByRole('button', { name: en.characterStage })).toBeNull()
+      await act(() => runtime.sessions.setProjection(sessionId, 'huaCanvas', canvasId))
+    }
+    await view.findByRole('button', { name: en.characterStage })
+    expect(view.getByRole('button', { name: en.storyBible })).toBeTruthy()
+    expect(listAssets).toHaveBeenCalledWith({ kind: 'project', id: projectId }, undefined)
+    await act(() => runtime.sessions.setProjection(sessionId, 'huaCanvas', newCanvasId()))
+    await waitFor(() => { expect(view.queryByRole('button', { name: en.storyBible })).toBeNull() })
+    expect(view.queryByRole('button', { name: en.characterStage })).toBeNull()
+  })
 
   it.each(['hua/canvas/changed', 'connection/reset'] as const)('refreshes clips when %s arrives during the initial plan', async event => {
     const { runtime, ctx, canvasId, plan } = await mountPlugin()

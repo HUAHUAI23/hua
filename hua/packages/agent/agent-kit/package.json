@@ -37,6 +37,7 @@
     "@deepseek-ai/dsh-session-title": "workspace:~",
     "@hua/canvas": "workspace:~",
     "@hua/contracts": "workspace:~",
+    "@hua/documents": "workspace:~",
     "zod": "4.6.6"
   }
 }

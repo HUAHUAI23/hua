@@ -84,7 +84,7 @@ export function createFakeSessionRef(sessionId: SessionId, ready = Promise.resol
   }
   const session: Pick<SessionBinding['session'], 'sessionId' | 'projections'> = {
     sessionId,
-    projections: { faceOf: () => selection },
+    projections: { faceOf: key => key === 'huaCanvas' ? { ...selection, getSnapshot: () => null } : selection },
   }
   const binding = { sessionId, session } as SessionBinding
   const ref: SessionReference = {

@@ -14,7 +14,7 @@ import {
 } from './fixtures/three-shot-llm.ts'
 import { MOCK_PNG_BASE64 } from './fixtures/three-shot-media.ts'
 import { THREE_SHOT_VIDEO_MODEL_KEY } from './fixtures/three-shot-video-chain.ts'
-import { openFirstSession, useChinese } from './helpers/creation.ts'
+import { openFirstSession, sendMessage, useChinese } from './helpers/creation.ts'
 import { expectDecoded } from './helpers/media.ts'
 import { expandSidebar } from './helpers/sidebar.ts'
 
@@ -325,6 +325,8 @@ test('删集后发送旧交接要求，原定稿失效时说明原因，不改�
 test('按新工作区模型走通助手协作创作主线，中途重启后任务、画布与会话接续', async () => {
   test.setTimeout(300_000)
 
+  const chooseProduction = '请打开「未命名画布 1」，接下来在它所在的「雾港灯塔」工作区制作。'
+  const productionReady = '已选中雾港灯塔的制作画布。'
   const promptStoryboard = '请阅读第 2 集剧本，沿用本工作区已有的林岚和雾港灯塔写出两镜分镜，并生成第一镜首帧图片。'
   const promptVideos = '按分镜建立两段视频，第一镜用刚生成的首帧，第二镜接续第一镜尾帧，开始生成。'
   const promptCompose = '把工作区的海浪配乐.wav 导入做配乐，加上两句字幕（0 到 2 秒「灯塔窗前展开旧信」，2 到 4 秒「浓雾深处亮起船灯」），合成成片。'
@@ -363,6 +365,7 @@ test('按新工作区模型走通助手协作创作主线，中途重启后任�
     }
 
     const turnMarkers = [
+      chooseProduction,
       promptAgreeWorkspace,
       promptNewFilm,
       promptExport,
@@ -381,6 +384,16 @@ test('按新工作区模型走通助手协作创作主线，中途重启后任�
     const calls = collectInvocations(blocks.slice(turnStart))
     const failed = calls.find(call => call.failed)
     if (failed) return `工具调用失败：${failed.name} ${failed.text}`
+
+    if (turnRequest.includes(chooseProduction)) {
+      const list = calls.find(call => call.name === 'list_canvases')
+      if (!list) return { name: 'list_canvases', input: { all: true } }
+      const directory = JSON.parse(list.text) as { title: string, canvasId: string }[]
+      const matches = directory.filter(item => item.title === '未命名画布 1')
+      if (matches.length !== 1) return '无法确定制作画布。'
+      if (!calls.some(call => call.name === 'open_canvas')) return { name: 'open_canvas', input: { canvasId: matches[0]!.canvasId } }
+      return productionReady
+    }
 
     // 1) 文字创作定稿按集拆成三张画布
     if (turnRequest.includes('请制作《雾港灯塔》')) {
@@ -616,6 +629,7 @@ test('按新工作区模型走通助手协作创作主线，中途重启后任�
       await switchWorkspaceByPicker(app.page, '雾港灯塔')
       await expect(app.page.getByRole('button', { name: '选择工作区', exact: true })).toHaveText('雾港灯塔')
       await captureWalkthroughStep(app.page, '02-new-workspace')
+      await app.openCanvas()
 
       // 在文字创作写出带三集的剧本
       await authorThreeEpisodeWork(
@@ -625,6 +639,10 @@ test('按新工作区模型走通助手协作创作主线，中途重启后任�
         '第一集林岚在雾港栈桥拾起旧信；第二集林岚在灯塔顶层读信望见孤舟；第三集木船破雾靠岸。',
       )
       await captureWalkthroughStep(app.page, '03-writing-three-episodes', { dark: true })
+
+      const writingInput = app.page.getByTestId('playbooks-conversation-pane').getByRole('textbox')
+      await sendMessage(writingInput, chooseProduction)
+      await expect(app.page.getByText(productionReady, { exact: true })).toBeVisible()
 
       // 交给助手按集拆成三张画布
       const detail = app.page.getByTestId('playbook-script-detail')
@@ -638,7 +656,6 @@ test('按新工作区模型走通助手协作创作主线，中途重启后任�
       await captureWalkthroughStep(app.page, '04-handoff-dialog')
       await handoffDialog.getByRole('button', { name: '填入对话', exact: true }).click()
 
-      const writingInput = app.page.getByTestId('playbooks-conversation-pane').getByRole('textbox')
       await expect(writingInput).toContainText('请制作《雾港灯塔》')
       for (const episode of [1, 2, 3]) await expect(writingInput).toContainText(`第 ${String(episode)} 集（v1）`)
       await captureWalkthroughStep(app.page, '05-handoff-prefilled', { dark: true })
@@ -917,6 +934,7 @@ test('同一创作主线全部由人手动操作画布与成片，不经助手�
 
       // 5) 手动新建分镜文档，切到「第 2 集」沿用第 1 集角色、手动生图、手动连线生视频与尾帧接续
       await app.openDocumentsPanel()
+      await app.page.getByRole('combobox', { name: '文档范围' }).selectOption({ label: '雾港来信' })
       await app.page.getByRole('button', { name: '新建文档', exact: true }).click()
       const docModal = app.page.getByTestId('create-document-modal')
       await docModal.getByLabel('标题').fill('第 2 集手动分镜')

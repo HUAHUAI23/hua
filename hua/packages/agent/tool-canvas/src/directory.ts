@@ -1,7 +1,7 @@
 /** 选择只影响当前会话的后续工具，不导航到画布面板。 */
 import type { Context } from '@deepseek-ai/cordis'
 import { ToolArgsError } from '@deepseek-ai/dsh-tools'
-import { defineHuaTool, huaToolText } from '@hua/agent-kit'
+import { defineHuaTool, huaToolText, productionProject } from '@hua/agent-kit'
 import type { CanvasMeta } from '@hua/canvas'
 import { CanvasIdSchema } from '@hua/contracts'
 import { canvasFailure, requireAgent } from './tool-utils.ts'
@@ -23,7 +23,7 @@ export function directoryTools(ctx: Context) {
     defineHuaTool({
       name: 'list_canvases',
       description: '默认列出本工作区画布的 ID、标题、所属工作区和当前项。用户指定已有画布或需要定位成片项目时，先查找再用 open_canvas 选择。',
-      parameters: { all: { type: 'boolean', description: '列出全部工作区的画布。跨工作区操作前须切换对话。' } },
+      parameters: { all: { type: 'boolean', description: '列出全部工作区的画布。普通对话跨工作区操作前须切换对话。' } },
       hua: { sideEffect: 'read', kind: 'instant', produces: ['canvas-list'] },
       output: {
         schema: { type: 'array', items: entry },
@@ -38,7 +38,7 @@ export function directoryTools(ctx: Context) {
     }),
     defineHuaTool({
       name: 'create_canvas',
-      description: '按标题创建空画布并选作本会话的操作目标。普通创作会自动建图，仅在需要单独新建时调用。',
+      description: '按标题创建空画布并选作本会话的操作目标。普通创作会自动建图，仅在需要单独新建时调用。作品会话有多个工作区时，先请用户指定目标并用 open_canvas 选图。',
       parameters: { title: text },
       hua: { sideEffect: 'draft', kind: 'instant', produces: ['canvas'] },
       output,
@@ -47,11 +47,12 @@ export function directoryTools(ctx: Context) {
         if (!title.trim() || title.trim().length > 200) throw new ToolArgsError(['画布标题须为 1 至 200 个字符。'])
         try {
           await ctx.canvas.prepareWorkspace?.(exec.signal)
-          const projectId = ctx.canvas.projectForSession?.(session.id, session.header.cwd)
+          const projectId = productionProject(ctx, session)
           const { id } = ctx.canvas.create({ title: title.trim(), ...(projectId && { projectId }) })
           return describe(ctx.canvasSelection.select(ctx.canvas, session, id, 'create'))
         } catch (error) {
           exec.signal.throwIfAborted()
+          if (error instanceof ToolArgsError) throw error
           throw canvasFailure(error)
         }
       },

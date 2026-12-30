@@ -16,12 +16,13 @@ import * as chains from '@hua/chains'
 import type { ModelKey } from '@hua/contracts'
 import * as db from '@hua/db'
 import * as documents from '@hua/documents'
-import { uuidv7 } from '@hua/ids'
+import { newProjectId, uuidv7 } from '@hua/ids'
 import * as playbooks from '@hua/playbooks'
 import * as policy from '@hua/policy'
 import * as promptPacks from '@hua/prompt-packs'
 import { createFakeStoryAssets } from '@hua/story-assets'
 import { createFakeStyleProfiles } from '@hua/style-profiles'
+import * as documentTools from '@hua/tool-documents'
 import * as usage from '@hua/usage'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import * as tools from '../src/index.ts'
@@ -112,36 +113,82 @@ async function createRealToolHost(sessionBudgetCny: number | 'unlimited' = 0.45)
     const { agent } = await ctx.agents.create({
       sessionId: SessionId(name),
       agentOptions: ROUTE,
-      setup: async scoped => { await scoped.plugin(tools) },
+      setup: async scoped => {
+        await scoped.plugin(tools)
+        await scoped.plugin(documentTools)
+      },
     })
     const createdCanvas = ctx.canvas.create({ title: name })
     if (bind) ctx.canvas.bindSession(createdCanvas.id, agent.session.id)
     const scope = playbooks.WRITING_SCOPE
     let seq = 0
-    const invoke = (tool: string, args: object) => executeModelToolFixture(ctx, {
+    const invokeTool = (tool: string, args: object, callId = ToolCallId(`${name}-call-${++seq}`)) => executeModelToolFixture(ctx, {
       agent,
-      name: tool.endsWith('_task') ? tool : `playbook_${tool}`,
+      name: tool,
       arguments: args,
-      callId: ToolCallId(`${name}-call-${++seq}`),
+      callId,
       signal: new AbortController().signal,
     })
-    return { agent, canvasId: createdCanvas.id, scope, invoke }
+    const invoke = (tool: string, args: object) => invokeTool(tool.endsWith('_task') ? tool : `playbook_${tool}`, args)
+    return { agent, canvasId: createdCanvas.id, scope, invoke, invokeTool }
   }
 
   return { ctx, stream, openBoundAgent, jobs, wait }
 }
 
-it('普通对话用默认方法创建、读取作品和检查未知任务不建图', async () => {
+it.each([true, false])('普通对话用默认方法创建、读取作品和检查未知任务不建图（所属工作区 %s）', async registered => {
   const { ctx, openBoundAgent } = await createRealToolHost('unlimited')
   const chat = await openBoundAgent('no-target', false)
+  if (registered) vi.spyOn(ctx.canvas, 'projectForSession').mockReturnValue(newProjectId())
   expect(await chat.invoke('read', { view: 'scripts' })).toMatchObject({ isError: false, value: { items: [] } })
   const created = await chat.invoke('create_from_text', { title: '山林', text: '雾散了。', requestId: 'story' })
   expect(created.isError).toBe(false)
   const [work] = ctx.playbooks.list(chat.scope).items
   expect(work?.title).toBe('山林')
   expect(await chat.invoke('read', { view: 'script', id: work!.id })).toMatchObject({ isError: false })
+  const { source } = ctx.playbooks.read(work!.id)
+  expect(created.value).toMatchObject({ document: source })
+  expect(await chat.invokeTool('doc_read', source)).toMatchObject({ value: { content: '雾散了。' } })
+  const { documentId } = source
+  expect(await chat.invokeTool('doc_save', { documentId, content: '山路。', expectedVersion: 1 })).toMatchObject({ value: { version: 2 } })
+  expect(await chat.invokeTool('list_doc_versions', { documentId })).toMatchObject({ isError: false })
+  expect(await chat.invokeTool('check_doc_sources', { documentId })).toMatchObject({ value: { stale: false } })
+  expect(await chat.invokeTool('restore_doc_version', { ...source, expectedVersion: 2 })).toMatchObject({ value: { version: 3 } })
+  expect(ctx.documents.read(documentId).content).toBe('雾散了。')
+  expect(await chat.invokeTool('doc_list', {})).toMatchObject({ value: { documents: [] } })
   expect((await chat.invoke('check_task', { taskId: 'unknown' })).isError).toBe(true)
   expect(ctx.canvasSelection.current(ctx.canvas, chat.agent.session)).toBeUndefined()
+})
+
+it('普通对话仅从本工作区的最新非分镜文档复制原文，相同调用不重复建作品', async () => {
+  const { ctx, openBoundAgent } = await createRealToolHost('unlimited')
+  const { invokeTool, invoke, scope } = await openBoundAgent('local', false)
+  const workspace = { kind: 'project', id: newProjectId() } as const
+  vi.spyOn(ctx.canvas, 'projectForSession').mockReturnValue(workspace.id)
+  const input = { title: '同名', kind: 'script', content: '海边' } as const
+  expect(await invokeTool('doc_create', input)).toMatchObject({ isError: false })
+  const documentId = ctx.documents.list(workspace)[0]!.id
+  const foreign = ctx.documents.create({ ...workspace, id: newProjectId() }, { ...input, author: 'person' })
+  const shots = ctx.documents.create(workspace, { ...input, kind: 'storyboard', author: 'person' })
+  const args = (id: string, version = 1) => ({ title: input.title, source: { documentId: id, version } })
+  expect((await invokeTool('doc_read', { documentId: foreign.id })).error?.info?.code).toBe('HUA_DOC_NOT_FOUND')
+  expect((await invoke('create', args(foreign.id))).error?.info?.code).toBe('HUA_PLY_NOT_FOUND')
+  expect((await invoke('create', args(shots.id))).error?.info?.code).toBe('HUA_PLY_MISSING_INPUT')
+  ctx.documents.save(documentId, '夜海🌙', { expectedVersion: 1, author: 'person' })
+  expect((await invoke('create', args(documentId))).error?.info?.code).toBe('HUA_PLY_STALE_INPUT')
+  expect(ctx.documents.list(scope)).toHaveLength(0)
+  const create = () => invokeTool('playbook_create', args(documentId, 2), ToolCallId('copy'))
+  const [first, replay] = await Promise.all([create(), create()])
+  expect(first.isError).toBe(false)
+  expect(replay.value).toEqual(first.value)
+  const works = ctx.playbooks.list(scope).items
+  expect(works).toHaveLength(1)
+  const { source } = ctx.playbooks.read(works[0]!.id)
+  expect(first.value).toMatchObject({ document: source })
+  expect(ctx.documents.list(scope)).toMatchObject([{ id: source.documentId, currentVersion: 1 }])
+  ctx.documents.save(documentId, '日出', { expectedVersion: 2, author: 'person' })
+  expect(await invokeTool('doc_read', source)).toMatchObject({ value: { content: '夜海🌙' } })
+  expect(ctx.canvas.list()).toHaveLength(1)
 })
 
 it('真实 Host 装配下 Agent 工具完成发布、建剧、紧预算单次计费运行、采纳与交接，且换画布可读', async () => {
@@ -149,6 +196,8 @@ it('真实 Host 装配下 Agent 工具完成发布、建剧、紧预算单次计
   const { ctx, stream, openBoundAgent } = await createRealToolHost(0.2)
   const writer = await openBoundAgent('writer')
   const outsider = await openBoundAgent('outsider')
+  const project = newProjectId()
+  vi.spyOn(ctx.canvas, 'projectForSession').mockImplementation(id => id === outsider.agent.session.id ? project : undefined)
 
   const sourceDoc = ctx.documents.create(writer.scope, {
     kind: 'text',
@@ -211,6 +260,10 @@ it('真实 Host 装配下 Agent 工具完成发布、建剧、紧预算单次计
     meta: { status: 'adopted', revision: 3 },
   })
   const adoptedCp = ctx.playbooks.read(scriptId, step.position).checkpoints[0]!
+  const read = await outsider.invoke('read', { view: 'script', id: scriptId, position: step.position })
+  const manuscript = { documentId: adoptedCp.documentId, version: adoptedCp.version }
+  expect(read.value).toMatchObject({ document: manuscript })
+  expect(await outsider.invokeTool('doc_read', manuscript)).toMatchObject({ value: { content: '# 第一场 海上相遇\n\n渔火在雾中亮起。' } })
   expect(adoptedCp).toMatchObject({
     kind: 'adopt',
     seq: 1,
