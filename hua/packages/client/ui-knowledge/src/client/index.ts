@@ -58,6 +58,7 @@ function register(ctx: Context): void {
     pinned: library => books.pinned(library).then(unwrap),
     setAlways: (library, path, enabled) => files.setAlways(library, path, enabled).then(unwrap),
     list: scope => files.list(scope).then(unwrap),
+    opening: async (library, path, signal) => unwrap(await files.passage(library, path, {}, signal)).passage.text,
     read: (scope, path) => files.read(scope, path).then(unwrap),
     write: (scope, path, text, version) => files.write(scope, path, text, version).then(unwrap),
     create: (scope, draft) => files.create(scope, draft).then(unwrap),

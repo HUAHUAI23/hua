@@ -20,6 +20,7 @@ export interface KnowledgeActions {
   readonly pinned: (library: CollectionId) => Promise<readonly string[]>
   readonly setAlways: (library: CollectionId, path: string, enabled: boolean) => Promise<void>
   readonly list: (scope: KnowledgeScope) => Promise<KnowledgeTree>
+  readonly opening: (library: CollectionId, path: string, signal: AbortSignal) => Promise<string>
   readonly read: (scope: KnowledgeScope, path: string) => Promise<KnowledgeText>
   readonly write: (scope: KnowledgeScope, path: string, text: string, version: KnowledgeVersion | null) => Promise<KnowledgeSaved>
   readonly create: (scope: KnowledgeScope, draft: KnowledgeDraft) => Promise<string>

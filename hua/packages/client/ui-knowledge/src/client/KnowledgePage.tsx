@@ -389,7 +389,8 @@ function Sources({ selection, projects, actions, t, back, reload }: KnowledgePag
               {term ? !matches ? <p className={css.note} role="status">{t('loading')}</p>
                 : matches.items.length ? <Matches t={t} pinned={pinned} onPin={togglePin} pinBusy={pinBusy} items={matches.items} selected={state.path} onOpen={open} />
                   : <p className={css.note} role="status">{t('searchEmpty')}</p>
-                : <Tree pinned={pinned} onPin={togglePin} pinBusy={pinBusy} nodes={nodes} collapsed={collapsed} selected={state.path} onToggle={toggle} onOpen={open} onAction={act} t={t} />}
+                : <Tree libraryId={libraryId} opening={actions.opening} revision={revision}
+                  pinned={pinned} onPin={togglePin} pinBusy={pinBusy} nodes={nodes} collapsed={collapsed} selected={state.path} onToggle={toggle} onOpen={open} onAction={act} t={t} />}
               {(term ? matches?.truncated : tree.truncated) && <p className={css.note}>{t(term ? 'searchCut' : 'treeCut')}</p>}
             </div>
             <footer>

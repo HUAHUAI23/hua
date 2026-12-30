@@ -110,7 +110,14 @@
 | `assetActions.removeMedia` | 本人操作 | — | 全局移除涉及所有工作区的上传引用，按 ui-refresh §5 限本人确认，助手只有当前工作区权限。 |
 | `assetActions.saveVariant` | 已有工具 | `create_variant`、`update_variant` | A2 · 独立新增状态、改状态标题，返回状态引用 |
 | `assetActions.openImageNode` | 已有工具 | `prepare_asset_node` | A3 · 取或建预填节点，返回节点 ID，不触发 #817 的付费生成 |
+| `knowledge.libraries` | 已有工具 | `knowledge_list` | 助手只列出当前对话可见的库 |
+| `knowledge.createLibrary` | 已有工具 | `knowledge_create` | 新建知识库，返回库标识 |
+| `knowledge.references` | 纯显示状态 | — | 首页和库内页标注哪些工作区在用，助手只可查看当前对话的有效库 |
+| `knowledge.reference` | 已有工具 | `knowledge_reference` | 增减引用，助手限当前对话及所属工作区或作品 |
+| `knowledge.pinned` | 已有工具 | `knowledge_list` | 每份资料的 always 字段标明是否每次都参考 |
 | `knowledgeFiles.list` | 已有工具 | `knowledge_list` | 只列出当前对话范围内的资料和文件夹 |
+| `knowledgeFiles.setAlways` | 已有工具 | `knowledge_always` | 设置或取消每次都参考 |
+| `knowledgeFiles.passage` | 已有工具 | `knowledge_read` | 按位置读取原文段落，列表用开头一段显示摘要 |
 | `knowledgeFiles.read` | 已有工具 | `knowledge_read` | 带版本和位置的原文，可续读 |
 | `knowledgeFiles.search` | 已有工具 | `knowledge_search` | 按名称和正文搜索，保留命中段落 |
 | `knowledgeFiles.watch` | 纯显示状态 | — | 文件变化通知 |
@@ -223,7 +230,7 @@
 | `huaEntitlements.watch` | 纯显示状态 | — | 会员与余额刷新通知 |
 | `huaEntitlements.watchOrders` | 纯显示状态 | — | 订单变化通知 |
 
-KBL-1 已提供的 Host 方法中，`knowledge.libraries`、`knowledge.createLibrary`、`knowledge.updateLibrary`、`knowledge.deleteLibrary`、`knowledge.restoreLibrary` 管理库信息，`knowledge.references` 和 `knowledge.reference` 管理引用，`knowledge.pinned` 和 `knowledgeFiles.setAlways` 管理每次都参考的资料，`knowledgeFiles.passage` 读取段落。客户端首次调用时逐项移入上表。
+KBL-1 已提供的 Host 方法中，`knowledge.updateLibrary`、`knowledge.deleteLibrary`、`knowledge.restoreLibrary` 管理库信息。客户端首次调用时逐项移入上表。
 
 ## 3. 现有工具 → 目标工具
 

@@ -54,6 +54,7 @@ function mount(initial: Record<string, string> = {}, override: Partial<Knowledge
       ],
       truncated: false,
     }),
+    opening: async (_library, path) => files.get(path)?.text ?? '',
     read: async (_scope, path) => {
       const file = files.get(path)
       if (!file) throw fail('knowledge/missing')
@@ -265,6 +266,42 @@ it('searches every library by passage and saves edits before returning to the re
   fireEvent.click(screen.getByRole('button', { name: zh.back }))
   await screen.findByDisplayValue('亮着')
   expect(files.get('知识库/灯塔.md')?.text).toBe('改')
+})
+
+it('shows the first sentence under each file name and omits empty bodies and headings', async () => {
+  mount({
+    '知识库/港口/灯塔.md': '\uFEFF# 灯塔\r\n\r\n港口有雾。每晚鸣笛。',
+    '知识库/灯塔.txt': '  A light flashes. It is red.',
+    '知识库/空白.md': '  \n\t',
+    '知识库/标题.md': '# 标题\n',
+  })
+  await enter()
+  const rows = await screen.findAllByRole('button', { name: '灯塔' })
+  expect(rows).toHaveLength(2)
+  expect(await within(rows[0]!).findByText('港口有雾。')).toBeTruthy()
+  expect(await within(rows[1]!).findByText('A light flashes.')).toBeTruthy()
+  for (const name of ['空白', '标题', '港口']) {
+    expect(screen.getByRole('button', { name }).querySelector('small')).toBeNull()
+  }
+})
+
+it('ignores stale summaries and keeps files accessible when a preview fails', async () => {
+  const late = Promise.withResolvers<string>()
+  const opening = vi.fn<KnowledgeActions['opening']>().mockReturnValueOnce(late.promise)
+    .mockResolvedValueOnce('新内容！下一句。').mockRejectedValue(fail('knowledge/missing'))
+  const { changed } = mount({ '知识库/灯塔.md': '仍可打开' }, { opening })
+  await enter()
+  await waitFor(() => { expect(opening).toHaveBeenCalledTimes(1) })
+  act(changed)
+  const row = await screen.findByRole('button', { name: '灯塔' })
+  await within(row).findByText('新内容！')
+  expect(opening.mock.calls[0]![2].aborted).toBe(true)
+  await act(async () => { late.resolve('旧内容') })
+  expect(row.textContent).toBe('灯塔新内容！')
+  act(changed)
+  await waitFor(() => { expect(row.querySelector('small')).toBeNull() })
+  fireEvent.click(row)
+  expect((await editor() as HTMLTextAreaElement).value).toBe('仍可打开')
 })
 
 it('keeps a failed switch unchanged and accepts clipboard text outside the editor', async () => {

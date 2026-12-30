@@ -26,7 +26,7 @@
 .heading h1 {
   margin: 0;
   font-size: 22px;
-  font-weight: 500;
+  font-weight: 600;
 }
 
 .back span { display: none; }
@@ -140,8 +140,8 @@
 }
 
 .row[data-selected] { background: var(--dsw-alias-interactive-bg-hover); }
-.row[data-selected] .entry,
-.row[data-selected] .match > span { font-weight: 500; }
+.match > span,
+.results small { font-weight: 600; }
 
 .entry,
 .match,
@@ -169,7 +169,7 @@
   min-height: 48px;
 }
 
-.entry[data-file] { padding-inline-start: 14px; }
+.match[data-file] { min-height: 48px; padding-inline-start: 14px; }
 
 .entry span,
 .match span,
@@ -252,7 +252,7 @@
   overflow: hidden;
   margin: 0;
   font-size: 16px;
-  font-weight: 500;
+  font-weight: 600;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -339,7 +339,7 @@
   white-space: nowrap;
 }
 
-.deletedText strong { font-weight: 500; }
+.deletedText strong { font-weight: 600; }
 
 .deletedText span {
   color: var(--dsw-alias-label-secondary);
@@ -413,7 +413,7 @@
 
 .home h1 {
   font-size: 26px;
-  font-weight: 500;
+  font-weight: 600;
   margin: 0;
 }
 
@@ -480,7 +480,7 @@
 .books strong {
   display: block;
   font-size: 16px;
-  font-weight: 500;
+  font-weight: 600;
   margin-top: 14px;
 }
 

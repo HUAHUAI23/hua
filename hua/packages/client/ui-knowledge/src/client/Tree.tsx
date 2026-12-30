@@ -1,12 +1,12 @@
 /** 左侧目录与搜索结果。 */
-import { useCallback, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   IconChevronDownOutlineRegular, IconChevronRightOutlineRegular, IconEllipsisOutlineRegular, Menu, Switch,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
-import type { KnowledgeEntry, KnowledgeMatch } from '@hua/knowledge/types'
+import type { CollectionId, KnowledgeEntry, KnowledgeMatch } from '@hua/knowledge/types'
 import css from './knowledge.module.css'
 import { baseName, folderOf, ROOT, titleOf, type KnowledgeNode } from './text.ts'
-import type { KnowledgeTranslate } from './types.ts'
+import type { KnowledgeActions, KnowledgeTranslate } from './types.ts'
 import { useHandler } from './useHandler.ts'
 
 /** 目录项菜单中的操作。 */
@@ -48,6 +48,9 @@ function Pin({ path, pinned, pinBusy, onPin, t }: PinProps & { path: string }) {
 }
 
 interface TreeProps extends Omit<EntryMenuProps, 'entry'>, PinProps {
+  readonly libraryId: CollectionId
+  readonly opening: KnowledgeActions['opening']
+  readonly revision: number
   readonly nodes: readonly KnowledgeNode[]
   readonly collapsed: ReadonlySet<string>
   readonly selected: string | undefined
@@ -55,9 +58,47 @@ interface TreeProps extends Omit<EntryMenuProps, 'entry'>, PinProps {
   readonly onOpen: (path: string) => void
 }
 
+const sentences = new Intl.Segmenter('zh', { granularity: 'sentence' })
+
+function firstSentence(text: string) {
+  const line = text.split(/[\r\n]+/u).map(part => part.trim()).find(part => part && !/^#{1,6}(?:\s|$)/u.test(part))
+  return line ? sentences.segment(line).containing(0)?.segment.trim() : undefined
+}
+
+function FileButton({ path, selected, onOpen, opening, libraryId, revision }: Pick<TreeProps,
+  'selected' | 'onOpen' | 'opening' | 'libraryId' | 'revision'> & { path: string }) {
+  const button = useRef<HTMLButtonElement>(null)
+  const [visible, setVisible] = useState(typeof IntersectionObserver === 'undefined')
+  const [summary, setSummary] = useState<string>()
+  useEffect(() => {
+    if (!button.current || typeof IntersectionObserver === 'undefined') return
+    const observer = new IntersectionObserver(entries => { setVisible(entries.at(-1)?.isIntersecting === true) })
+    observer.observe(button.current)
+    return () => { observer.disconnect() }
+  }, [])
+  useEffect(() => {
+    if (!visible) return
+    const controller = new AbortController()
+    const { signal } = controller
+    void opening(libraryId, path, signal).then(text => {
+      if (!signal.aborted) setSummary(firstSentence(text))
+    }, () => {
+      // 摘要不可用时保留资料入口，打开资料时由编辑器报告读取错误。
+      if (!signal.aborted) setSummary(undefined)
+    })
+    return () => { controller.abort() }
+  }, [libraryId, opening, path, revision, visible])
+  const name = titleOf(path)
+  return <button ref={button} type="button" className={css.match} aria-current={path === selected || undefined}
+    aria-label={name} title={baseName(path)} data-file="" onClick={() => { onOpen(path) }}>
+    <span>{name}</span>
+    {summary && <small>{summary}</small>}
+  </button>
+}
+
 /** 文件夹可逐级收起，资料点一次即打开。 */
 export function Tree(props: TreeProps) {
-  const { nodes, collapsed, selected, onToggle, onOpen, t, onAction } = props
+  const { nodes, collapsed, selected, onToggle, t, onAction } = props
   return <ul>
     {nodes.map(node => {
       const { path, kind, children } = node
@@ -68,8 +109,7 @@ export function Tree(props: TreeProps) {
             ? <button type="button" className={css.entry} aria-expanded={!closed} title={baseName(path)} onClick={() => { onToggle(path) }}>
               {closed ? <IconChevronRightOutlineRegular size={14} aria-hidden="true" /> : <IconChevronDownOutlineRegular size={14} aria-hidden="true" />}
               <span>{baseName(path)}</span></button>
-            : <button type="button" className={css.entry} aria-current={path === selected || undefined} title={baseName(path)}
-              data-file="" onClick={() => { onOpen(path) }}><span>{titleOf(path)}</span></button>}
+            : <FileButton path={path} {...props} />}
           {kind === 'file' && <Pin path={path} {...props}/>}
           <EntryMenu entry={node} t={t} onAction={onAction} />
         </div>
