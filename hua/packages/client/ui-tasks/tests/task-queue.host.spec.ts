@@ -38,7 +38,7 @@ function setup(initial: readonly GenTask[] = []) {
   onTestFinished(async () => { await ctx.fiber.dispose() })
   const store = new Map<string, GenTask>(initial.map(task => [task.id, task]))
 
-  const list = vi.fn((filter?: { statuses?: readonly GenTask['status'][]; before?: { id: string; createdAt: number }; limit?: number }) => {
+  const list = vi.fn((filter?: { statuses?: readonly GenTask['status'][]; errorCode?: string; before?: { id: string; createdAt: number }; limit?: number }) => {
     let items = [...store.values()].toSorted((left, right) => right.createdAt - left.createdAt)
     const { before } = filter ?? {}
     if (before) items = items.filter(item => item.createdAt < before.createdAt)
@@ -46,6 +46,7 @@ function setup(initial: readonly GenTask[] = []) {
       const allowed = new Set(filter.statuses)
       items = items.filter(item => allowed.has(item.status))
     }
+    if (filter?.errorCode) items = items.filter(item => item.errorCode === filter.errorCode)
     return filter?.limit !== undefined ? items.slice(0, filter.limit) : items
   })
   const get = vi.fn((id: string) => store.get(id))
@@ -201,6 +202,48 @@ describe('TaskQueueRemote (Host)', () => {
     expect(last.items.map(item => item.taskId)).toEqual([tasks[0]!.id])
     expect(last).not.toHaveProperty('next')
     expect(() => remote.list({ before: newGenTaskId() })).toThrow(GenTaskError)
+  })
+
+  it('puts every open task and unretrieved result on the first page, beyond one database page', () => {
+    const recent = Array.from({ length: 100 }, (_, index) => createTask({ status: 'succeeded', createdAt: 10_000 + index }))
+    const open = Array.from({ length: 1_001 }, (_, index) => createTask({ status: index % 2 ? 'running' : 'unknown', createdAt: 1_000 + index }))
+    const lost = createTask({
+      status: 'failed', errorCode: 'HUA_TASK_DOWNLOAD_FAILED', source: 'cloud', cloudDisplay: { revision: 1, phase: 'download_failed' }, createdAt: 2,
+    })
+    const viewed = createTask({ status: 'failed', createdAt: 1 })
+    const { remote } = setup([...recent, ...open, lost, viewed])
+    const page = remote.list()
+    expect(new Set(page.items.map(item => item.taskId))).toEqual(new Set([...recent, ...open, lost].map(task => task.id)))
+    expect(page.items).toHaveLength(1_102)
+    expect(page.next).toBe(recent[0]!.id)
+  })
+
+  it('returns the tasks a caller already holds with their current state', () => {
+    const recent = Array.from({ length: 100 }, (_, index) => createTask({ status: 'succeeded', createdAt: 10_000 + index }))
+    const settled = (['succeeded', 'failed', 'cancelled'] as const).map((status, index) => createTask({ status, createdAt: index + 1 }))
+    const { remote } = setup([...recent, ...settled])
+    expect(remote.list().items).toHaveLength(100)
+    const known = [...settled, recent[0]!].map(task => task.id)
+    const { items, next } = remote.list({ known: [...known, newGenTaskId()] })
+    expect(items).toHaveLength(103)
+    expect(settled.map(task => items.find(item => item.taskId === task.id)?.status)).toEqual(['succeeded', 'failed', 'cancelled'])
+    expect(next).toBe(recent[0]!.id)
+  })
+
+  it('reports the conversation that started the current generation', () => {
+    const [first, second] = [SessionId('session-1'), SessionId('session-2')]
+    const { initiator: retryInitiator } = TaskOriginSchema.parse({
+      kind: 'canvas_node', canvasId: newCanvasId(), nodeId: newNodeId(), initiator: { author: 'agent', sessionId: second, callId: 'retry' },
+    })
+    if (retryInitiator.author !== 'agent') throw new Error('Expected an assistant')
+    const person = createTask({ createdAt: 3_000, updatedAt: 3_000 })
+    const agent = TaskOriginSchema.parse({ kind: 'canvas_node', canvasId: newCanvasId(), nodeId: newNodeId(), initiator: { author: 'agent', sessionId: first, callId: 'call' } })
+    const { remote } = setup([
+      person, createTask({ retryInitiator, createdAt: 2_000, updatedAt: 2_000 }),
+      createTask({ origin: agent, retryInitiator, createdAt: 1_000, updatedAt: 1_000 }), createTask({ origin: agent, createdAt: 500, updatedAt: 500 }),
+    ])
+    expect(remote.list().items.map(({ initiatorAuthor, sessionId }) => [initiatorAuthor, sessionId]))
+      .toEqual([['person', undefined], ['agent', second], ['agent', second], ['agent', first]])
   })
 
   it('cancels active tasks and rejects unknown task IDs', async () => {

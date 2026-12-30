@@ -2,12 +2,12 @@
 
 import type { GenTaskId } from '@hua/ids'
 import type { CanvasFocus, ViewingTarget } from '@hua/ui-layout/client'
-import type { TaskQueueEvent, TaskQueueItem, TaskQueuePage } from '../types.ts'
-import { isTaskActive, mergeTaskUpdate, outcomeKey } from './task-queue-model.ts'
+import type { TaskQueueEvent, TaskQueueItem, TaskQueueListRequest, TaskQueuePage } from '../types.ts'
+import { isTaskActive, mergeTaskUpdate, needsAttention, outcomeKey } from './task-queue-model.ts'
 
 /** Host calls and client events used by {@link TaskStore}. */
 export interface TaskActions {
-  readonly listTasks: (before?: GenTaskId) => Promise<TaskQueuePage>
+  readonly listTasks: (request: TaskQueueListRequest) => Promise<TaskQueuePage>
   readonly cancelTask: (taskId: GenTaskId) => Promise<TaskQueueItem | null>
   readonly retryTask: (taskId: GenTaskId, options?: { readonly confirmUnknown?: boolean; readonly downloadOnly?: boolean }) => Promise<TaskQueueItem>
   readonly watchTasks: (onEvent: (event: TaskQueueEvent) => void) => () => void
@@ -33,7 +33,13 @@ export interface TaskState {
   readonly busy: ReadonlySet<GenTaskId>
   /** Outcome keys of viewed failures. */
   readonly seen: ReadonlySet<string>
+  /** Outcome keys of the failures the open list was the first to show. They stay listed until it is opened again. */
+  readonly listed: ReadonlySet<string>
+  /** True once this launch had a task to report, which keeps the entry available. */
+  readonly used: boolean
   readonly openAt: TaskListAnchor | undefined
+  /** Changes with every {@link TaskStore.open}, so an open list returns to its recent tasks. */
+  readonly visit: number
   readonly confirming: { readonly task: TaskQueueItem; readonly from: TaskListAnchor | undefined } | undefined
   /** Completions since the last notice closed, oldest first. */
   readonly succeeded: readonly TaskQueueItem[]
@@ -65,7 +71,7 @@ export class TaskStore {
   ) {
     this.#state = {
       phase: 'loading', tasks: [], next: undefined, loadingMore: false, actionFailed: false,
-      busy: new Set(), seen: readSeen(storage), openAt: undefined, confirming: undefined, succeeded: [], failed: [],
+      busy: new Set(), seen: readSeen(storage), listed: new Set(), used: false, openAt: undefined, visit: 0, confirming: undefined, succeeded: [], failed: [],
     }
   }
 
@@ -91,12 +97,13 @@ export class TaskStore {
     }
   }
 
-  /** Read the newest page. Tasks that settled while disconnected are reported like live ones. */
+  /** Read the newest page and refresh every task held as unresolved. Those that settled while disconnected are reported like live ones. */
   async load(): Promise<void> {
     const request = ++this.#loads
     this.#set({ phase: 'loading', loadingMore: false })
     try {
-      const page = await this.actions.listTasks()
+      const known = this.#state.tasks.filter(({ status }) => status !== 'succeeded' && status !== 'cancelled').map(task => task.taskId)
+      const page = await this.actions.listTasks(known.length ? { known } : {})
       if (request !== this.#loads) return
       for (const task of page.items) this.#accept(task, false)
       this.#set({ phase: 'ready', next: page.next })
@@ -113,7 +120,7 @@ export class TaskStore {
     const request = this.#loads
     this.#set({ loadingMore: true, actionFailed: false })
     try {
-      const page = await this.actions.listTasks(next)
+      const page = await this.actions.listTasks({ before: next })
       if (request !== this.#loads) return
       for (const task of page.items) this.#accept(task, false)
       this.#set({ next: page.next, loadingMore: false })
@@ -123,10 +130,22 @@ export class TaskStore {
     }
   }
 
-  /** @param at - Visible entry that anchors the list. Opening it counts as viewing every listed failure. */
+  /** @param at - Visible entry that anchors the list. It starts with recent tasks and every unread failure. */
   open(at: TaskListAnchor): void {
-    this.#set({ openAt: at, failed: [], succeeded: [] })
-    this.#markSeen(this.#state.tasks.filter(task => task.status === 'failed'))
+    this.#set({ openAt: at, visit: this.#state.visit + 1, listed: new Set(), succeeded: [] })
+  }
+
+  /** @param tasks - Tasks the user now sees. Their notices close and their failures are read. */
+  viewed(tasks: readonly TaskQueueItem[]): void {
+    const ids = new Set(tasks.map(task => task.taskId))
+    const { seen, listed } = this.#state
+    const unread = tasks.filter(task => task.status === 'failed' && !seen.has(outcomeKey(task)))
+    if (!unread.length && ![...this.#state.succeeded, ...this.#state.failed].some(task => ids.has(task.taskId))) return
+    this.#set({
+      succeeded: this.#state.succeeded.filter(task => !ids.has(task.taskId)),
+      failed: this.#state.failed.filter(task => !ids.has(task.taskId)),
+      ...(unread.length && { seen: this.#read(unread), listed: new Set([...listed, ...unread.map(outcomeKey)]) }),
+    })
   }
 
   close = (): void => {
@@ -136,16 +155,16 @@ export class TaskStore {
   /** @param task - Task whose node becomes the canvas focus. */
   locate(task: TaskQueueItem): void {
     this.close()
-    this.dismiss(task.status === 'succeeded' ? 'succeeded' : 'failed')
+    this.viewed([task])
     this.actions.locateNode({ canvasId: task.canvasId, nodeId: task.nodeId })
   }
 
-  /** @param kind - Notice to close. Closing the failure notice counts as viewing it. */
+  /** @param kind - Notice to close. Closing one failure reads it. A merged notice names none, so its failures stay unread. */
   dismiss(kind: 'succeeded' | 'failed'): void {
     const closed = this.#state[kind]
     if (!closed.length) return
-    this.#set({ [kind]: [] })
-    if (kind === 'failed') this.#markSeen(closed)
+    if (closed.length === 1) this.viewed(closed)
+    else this.#set({ [kind]: [] })
   }
 
   cancel(task: TaskQueueItem): Promise<void> {
@@ -192,41 +211,47 @@ export class TaskStore {
     }
   }
 
+  /** Every source of task states ends here, so an outdated response or event changes neither the list nor the notices. */
   #accept(task: TaskQueueItem, settled: boolean): void {
     const previous = this.#state.tasks.find(item => item.taskId === task.taskId)
     const tasks = mergeTaskUpdate(this.#state.tasks, task)
-    const current = tasks.find(item => item.taskId === task.taskId)
-    this.#set({ tasks })
+    if (!tasks.includes(task)) return
+    const key = outcomeKey(task)
     // A retry supersedes the notice about its earlier outcome.
-    if (isTaskActive(task.status) && this.#state.failed.some(item => item.taskId === task.taskId)) {
-      this.#set({ failed: this.#state.failed.filter(item => item.taskId !== task.taskId) })
-    }
-    const finished = current === task && !isTaskActive(task.status) && task.status !== 'cancelled'
-    const repeated = previous && outcomeKey(previous) === outcomeKey(task) && !isTaskActive(previous.status)
+    const { succeeded, failed, seen } = this.#state
+    const superseded = (item: TaskQueueItem) => item.taskId === task.taskId && outcomeKey(item) !== key
+    this.#set({
+      tasks,
+      used: this.#state.used || settled || isTaskActive(task.status) || needsAttention(task, seen),
+      ...(succeeded.some(superseded) && { succeeded: succeeded.filter(item => !superseded(item)) }),
+      ...(failed.some(superseded) && { failed: failed.filter(item => !superseded(item)) }),
+    })
+    const finished = !isTaskActive(task.status) && task.status !== 'cancelled'
+    const repeated = previous && outcomeKey(previous) === key && !isTaskActive(previous.status)
     if (finished && !repeated && (settled || previous)) this.#announce(task)
   }
 
   #announce(task: TaskQueueItem): void {
     if (document.hidden) this.actions.notifySystem(task)
-    else if (this.#state.openAt || this.actions.isViewing(task)) {
-      if (task.status === 'failed') this.#markSeen([task])
+    else if (this.actions.isViewing(task)) {
+      this.viewed([task])
       return
     }
     const kind = task.status === 'succeeded' ? 'succeeded' : 'failed'
     this.#set({ [kind]: [...this.#state[kind].filter(item => item.taskId !== task.taskId), task] })
   }
 
-  #markSeen(tasks: readonly TaskQueueItem[]): void {
-    const seen = new Set([...this.#state.seen, ...tasks.map(outcomeKey)])
-    if (seen.size === this.#state.seen.size) return
-    this.#set({ seen })
+  /** @returns Read marks including these failures, after saving them for the next launch. */
+  #read(failures: readonly TaskQueueItem[]): ReadonlySet<string> {
+    const seen = new Set([...this.#state.seen, ...failures.map(outcomeKey)])
     // Older pages are not loaded after a restart, so only current failures are worth keeping.
-    const failures = this.#state.tasks.filter(task => task.status === 'failed').map(outcomeKey).filter(key => seen.has(key))
+    const current = this.#state.tasks.filter(task => task.status === 'failed').map(outcomeKey).filter(key => seen.has(key))
     try {
-      this.storage?.setItem(SEEN_KEY, JSON.stringify(failures))
+      this.storage?.setItem(SEEN_KEY, JSON.stringify(current))
     } catch (_error) {
       // Without storage the failures show once more after a restart.
     }
+    return seen
   }
 
   #set(patch: Partial<TaskState>): void {

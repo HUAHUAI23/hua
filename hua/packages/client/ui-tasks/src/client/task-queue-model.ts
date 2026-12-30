@@ -261,6 +261,47 @@ export function mapTaskErrorLocaleKey(errorCode?: string): TasksLocaleKey {
 }
 
 /**
+ * A task whose local polling was stopped keeps running at the vendor.
+ * @param task - task item.
+ * @returns Whether only the local tracking ended.
+ */
+export function isLocalStop(task: TaskQueueItem): boolean {
+  return task.source === 'byok' && task.status === 'cancelled' && task.errorCode === 'HUA_TASK_CANCELLED' && Boolean(task.errorDetail)
+}
+
+/**
+ * Explain why a cloud task waits or what to do about it.
+ * @param task - task item.
+ * @returns Locale key, or undefined when its phase needs no explanation.
+ */
+export function taskHintKey({ cloudDisplay }: TaskQueueItem): TasksLocaleKey | undefined {
+  const phase = cloudDisplay?.phase
+  const hint = cloudDisplay?.pause
+    ?? (phase === 'succeeded' || phase === 'cancelled' || phase === 'failed' || phase === 'unknown' ? undefined : phase)
+  return hint && `cloudHint_${hint}`
+}
+
+/**
+ * Explain why a task ended without a result.
+ * @param task - task item.
+ * @returns Locale key, or undefined when nothing failed or {@link taskHintKey} covers it.
+ */
+export function taskErrorKey(task: TaskQueueItem): TasksLocaleKey | undefined {
+  if (task.cloudDisplay && task.cloudDisplay.phase !== 'failed') return undefined
+  if (task.status !== 'failed' && (task.status !== 'cancelled' || !task.errorCode)) return undefined
+  return isLocalStop(task) ? 'pollingStopped' : mapTaskErrorLocaleKey(task.errorCode)
+}
+
+/**
+ * Reduce the list's explanations of an unsuccessful task to one line for its notice.
+ * @param task - settled task.
+ * @returns Locale key, or undefined for a success.
+ */
+export function taskReasonKey(task: TaskQueueItem): TasksLocaleKey | undefined {
+  return task.status === 'unknown' ? 'unknownNotice' : taskErrorKey(task) ?? taskHintKey(task)
+}
+
+/**
  * Name a task by its node, then its model.
  * @param task - task item.
  * @returns Display name, or null when neither is known.

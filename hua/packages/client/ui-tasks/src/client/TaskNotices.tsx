@@ -4,9 +4,10 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExter
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { Button, CloseButton, Dialog } from '@hua/ui-kit/client'
 import type { TaskQueueItem } from '../types.ts'
-import { taskName } from './task-queue-model.ts'
+import { taskName, taskReasonKey } from './task-queue-model.ts'
 import type { TaskListAnchor, TaskStore } from './task-store.ts'
 import { Thumbnail } from './TaskList.tsx'
+import { useDocumentHidden } from './use-document-hidden.ts'
 import css from './tasks.module.css'
 
 /** Props accepted by {@link TaskNotices}. */
@@ -70,17 +71,25 @@ function useClearCorner(ref: RefObject<HTMLElement | null>, shown: boolean): num
 
 /** Count down only while the window is visible and the notice is neither hovered nor focused. */
 function useExpiry(tasks: readonly TaskQueueItem[], held: boolean, expire: () => void): void {
-  const [hidden, setHidden] = useState(() => document.hidden)
-  useEffect(() => {
-    const update = () => { setHidden(document.hidden) }
-    document.addEventListener('visibilitychange', update)
-    return () => { document.removeEventListener('visibilitychange', update) }
-  }, [])
+  const hidden = useDocumentHidden()
   useEffect(() => {
     if (!tasks.length || held || hidden || document.hidden) return
     const timer = setTimeout(() => { expire() }, SUCCESS_HOLD_MS)
     return () => { clearTimeout(timer) }
   }, [expire, held, hidden, tasks])
+}
+
+/**
+ * State the outcome before the name. Cloud results that were not retrieved did generate, so they keep the list's wording.
+ * @param task - Settled task.
+ * @param t - Translator.
+ * @returns Title of an in-app or system notice about this task alone.
+ */
+export function noticeTitle(task: TaskQueueItem, t: TaskNoticesProps['t']): string {
+  const name = taskName(task) ?? t('unnamedModel')
+  const phase = task.cloudDisplay?.phase
+  if (phase === 'download_failed' || phase === 'expired') return t('noticeCloud', { status: t(`cloud_${phase}`), name })
+  return t(task.status === 'succeeded' ? 'noticeSucceeded' : task.status === 'unknown' ? 'noticeUnknown' : 'noticeFailed', { name })
 }
 
 /**
@@ -105,9 +114,9 @@ export function TaskNotices({ store, t }: TaskNoticesProps) {
     const [task] = tasks
     if (!task) return null
     const many = tasks.length > 1
-    const name = taskName(task) ?? t('unnamedModel')
-    const text = many ? t(kind === 'succeeded' ? 'noticeSucceededMany' : 'noticeFailedMany', { count: tasks.length })
-      : t(kind === 'succeeded' ? 'noticeSucceeded' : task.status === 'unknown' ? 'noticeUnknown' : 'noticeFailed', { name })
+    const text = many ? t(kind === 'succeeded' ? 'noticeSucceededMany' : 'noticeFailedMany', { count: tasks.length }) : noticeTitle(task, t)
+    const reasonKey = many ? undefined : taskReasonKey(task)
+    const reason = reasonKey && t(reasonKey)
     const located = !many && task.canvasTitle !== null
     return <div className={css.notice} role={kind === 'failed' ? 'alert' : 'status'} data-hua-tasks-toast data-notice-status={kind}
       {...(kind === 'succeeded' && {
@@ -115,9 +124,11 @@ export function TaskNotices({ store, t }: TaskNoticesProps) {
         onFocus: () => { setHeld(true) }, onBlur: () => { setHeld(false) },
       })}>
       {kind === 'succeeded' && !many && task.media.length > 0 ? <Thumbnail task={task} /> : <span className={css.noticeMark} aria-hidden="true" />}
-      <button type="button" className={css.noticeAction} data-action="toast-locate" title={text}
+      <button type="button" className={css.noticeAction} data-action="toast-locate" title={reason ? `${text}\n${reason}` : text}
         onClick={() => { if (located) store.locate(task); else store.open(visibleAnchor()) }}>
-        <span>{text}</span><small>{t(located ? 'noticeLocate' : 'noticeView')}</small>
+        <span>{text}</span>
+        {reason && <span className={css.noticeReason} data-notice-reason>{reason}</span>}
+        <small>{t(located ? 'noticeLocate' : 'noticeView')}</small>
       </button>
       <CloseButton label={t('noticeClose')} data-action="toast-dismiss" onClick={kind === 'failed' ? dismissFailed : dismissSucceeded} />
     </div>

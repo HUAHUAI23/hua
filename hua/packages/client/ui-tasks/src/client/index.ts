@@ -11,10 +11,10 @@ import type {} from '@deepseek-ai/dsh-client-ui-sidebar/client'
 import type {} from '@hua/ui-layout/client'
 import type { TaskQueueItem } from '../types.ts'
 import { en, zh, type TasksLocaleKey } from './locales.ts'
-import { mapTaskErrorLocaleKey, taskName } from './task-queue-model.ts'
+import { taskReasonKey } from './task-queue-model.ts'
 import { TaskStore, type TaskActions } from './task-store.ts'
 import { TaskEntry } from './TaskEntry.tsx'
-import { TaskNotices } from './TaskNotices.tsx'
+import { noticeTitle, TaskNotices } from './TaskNotices.tsx'
 
 export type { TasksLocaleKey } from './locales.ts'
 
@@ -52,7 +52,7 @@ function registerTasks(ctx: Context): void {
   ctx.on('jobs/kind-hidden', kind => kind === GENERATION_JOB ? true : undefined)
 
   const actions: TaskActions = {
-    listTasks: before => ctx.remote.taskQueue.list(before && { before }).then(unwrap),
+    listTasks: request => ctx.remote.taskQueue.list(request).then(unwrap),
     cancelTask: taskId => ctx.remote.taskQueue.cancel({ taskId }).then(unwrap),
     retryTask: (taskId, options) => ctx.remote.taskQueue.retry({ taskId, ...options }).then(unwrap),
     watchTasks: onEvent => {
@@ -91,11 +91,9 @@ function registerTasks(ctx: Context): void {
 
 function showSystemNotification(task: TaskQueueItem, t: TranslateNS<'huaTasks'>): void {
   if (typeof Notification !== 'function' || Notification.permission !== 'granted') return
-  const name = taskName(task) ?? t('unnamedModel')
-  const title = t(task.status === 'succeeded' ? 'noticeSucceeded' : task.status === 'unknown' ? 'noticeUnknown' : 'noticeFailed', { name })
-  const body = task.errorCode ? t(mapTaskErrorLocaleKey(task.errorCode)) : task.canvasTitle ?? ''
+  const reason = taskReasonKey(task)
   try {
-    new Notification(title, { body })
+    new Notification(noticeTitle(task, t), { body: reason ? t(reason) : task.canvasTitle ?? '' })
   } catch (_error) {
     // Restricted contexts reject notifications; the in-app notice remains.
   }

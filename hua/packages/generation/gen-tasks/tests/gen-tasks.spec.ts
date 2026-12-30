@@ -1922,10 +1922,11 @@ describe('@hua/gen-tasks', () => {
   it('pages through tasks created in the same millisecond without gaps or repeats', async () => {
     const { service } = await fixture()
     const ids = ['a', 'b', 'c', 'd', 'e'].map(name => service.create({ ...agentInput(name), idempotencyKey: name }).id)
-    const seen: string[] = []
-    for (let page = service.list({}, 2); page.length; page = service.list({ before: page.at(-1)! }, 2)) seen.push(...page.map(task => task.id))
-    expect(seen).toHaveLength(ids.length)
-    expect(new Set(seen)).toEqual(new Set(ids))
+    expect(new Set(service.list().map(task => task.createdAt)).size).toBe(1)
+    const pages: string[][] = []
+    for (let page = service.list({ limit: 2 }); page.length; page = service.list({ before: page.at(-1)!, limit: 2 })) pages.push(page.map(task => task.id))
+    expect(pages.map(page => page.length)).toEqual([2, 2, 1])
+    expect(pages.flat().toSorted()).toEqual(ids.toSorted())
   })
 
   it('isolates job and idempotency lookups by initiator and retires the old job on retry', async () => {

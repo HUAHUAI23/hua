@@ -9,7 +9,7 @@ import type { TaskQueueEvent, TaskQueueItem, TaskQueuePage } from '../src/types.
 import { apply } from '../src/client/index.ts'
 import { en, zh } from '../src/client/locales.ts'
 import {
-  formatTaskCost, mapTaskErrorLocaleKey, mergeTaskUpdate, outcomeKey, resolveTaskProgress, summarizeTasks,
+  formatTaskCost, mapTaskErrorLocaleKey, mergeTaskUpdate, outcomeKey, resolveTaskProgress, summarizeTasks, taskReasonKey,
 } from '../src/client/task-queue-model.ts'
 import { TaskStore, type TaskActions } from '../src/client/task-store.ts'
 import { TaskEntry, type TaskEntryProps } from '../src/client/TaskEntry.tsx'
@@ -105,6 +105,7 @@ async function mount(bench: ReturnType<typeof setup>, options: { at?: TaskEntryP
   </>)
 }
 
+const settledTasks = (count: number) => Array.from({ length: count }, () => makeItem({ status: 'succeeded' }))
 const entry = () => document.querySelector<HTMLButtonElement>('[data-hua-tasks-entry] > button')
 const notices = () => [...document.querySelectorAll<HTMLElement>('[data-hua-tasks-toast]')]
 const row = (task: TaskQueueItem) => document.querySelector<HTMLElement>(`[data-task-id="${task.taskId}"]`)!
@@ -155,9 +156,11 @@ describe('task model', () => {
 })
 
 describe('sidebar entry', () => {
-  it('appears with unfinished tasks and leaves with the last one', async () => {
+  it.each([
+    { at: 'sidebar', wide: true, text: '生成任务' }, { at: 'leading', wide: false, text: '' },
+  ] as const)('appears with the first task and stays at $at to reach the results', async ({ at, wide, text }) => {
     const bench = setup([makeItem({ status: 'succeeded' })])
-    await mount(bench)
+    await mount(bench, { at, wide })
     expect(entry()).toBeNull()
     const first = makeItem()
     const second = makeItem({ status: 'queued' })
@@ -165,8 +168,13 @@ describe('sidebar entry', () => {
     bench.emit(second)
     expect(entry()?.getAttribute('aria-label')).toBe('生成中 2')
     bench.emit(settle(first, 'cancelled'))
+    expect(document.querySelector('[data-hua-tasks-entry] [style]')).toBeTruthy()
     bench.emit(settle(second, 'succeeded'))
-    expect(entry()).toBeNull()
+    expect(entry()?.getAttribute('aria-label')).toBe('生成任务')
+    expect(entry()?.textContent).toBe(text)
+    expect(entry()?.querySelector('[style]')).toBeNull()
+    fireEvent.click(entry()!)
+    expect(row(second).dataset.taskStatus).toBe('succeeded')
   })
 
   it('shows only the count on the collapsed badge and names it for assistive technology', async () => {
@@ -194,7 +202,7 @@ describe('sidebar entry', () => {
     expect(entry()?.getAttribute('aria-label')).toBe('待处理 1')
     fireEvent.click(entry()!)
     fireEvent.keyDown(document, { key: 'Escape' })
-    expect(entry()).toBeNull()
+    expect(entry()?.getAttribute('aria-label')).toBe(zh.entryIdle)
     view.unmount()
     const again = setup([failed])
     await mount(again)
@@ -324,7 +332,7 @@ describe('task list', () => {
     bench.actions.listTasks.mockResolvedValueOnce({ items: [older] })
     fireEvent.click(action(document, 'load-older')!)
     await waitFor(() => { expect(row(older)).toBeTruthy() })
-    expect(bench.actions.listTasks).toHaveBeenLastCalledWith(settled.at(-1)!.taskId)
+    expect(bench.actions.listTasks).toHaveBeenLastCalledWith({ before: settled.at(-1)!.taskId })
     expect(action(document, 'load-older')).toBeNull()
     fireEvent.click(document.querySelector('[data-filter-tab="active"]')!)
     expect(screen.getAllByRole('listitem')).toHaveLength(1)
@@ -361,17 +369,19 @@ describe('completion notices', () => {
     expect(notices()).toEqual([])
     bench.emit(settle(tasks[1]!, 'succeeded'))
     bench.emit(settle(tasks[2]!, 'succeeded'))
-    expect(entry()).toBeNull()
     fireEvent.click(action(document, 'toast-locate')!)
     expect(screen.getByRole('dialog', { name: zh.listTitle })).toBeTruthy()
     expect(notices()).toEqual([])
   })
 
-  it('keeps failures until they are viewed', async () => {
-    const [failed, unknown] = [makeItem(), makeItem()]
-    const bench = setup([failed, unknown])
+  it('keeps failures until they are viewed, and does not count closing a merged notice as viewing', async () => {
+    const [closed, failed, unknown] = [makeItem(), makeItem(), makeItem()]
+    const bench = setup([closed, failed, unknown])
     await mount(bench)
     vi.useFakeTimers()
+    bench.emit(settle(closed, 'failed'))
+    fireEvent.click(action(document, 'toast-dismiss')!)
+    expect(entry()?.getAttribute('aria-label')).toBe('生成中 2')
     bench.emit(settle(failed, 'failed'))
     expect(notices()[0]?.textContent).toContain('生成失败：灯塔远景')
     bench.emit(settle(unknown, 'unknown'))
@@ -379,17 +389,121 @@ describe('completion notices', () => {
     expect(notices()[0]?.textContent).toContain('2 个任务需要处理')
     fireEvent.click(action(document, 'toast-dismiss')!)
     expect(notices()).toEqual([])
-    expect(entry()?.getAttribute('aria-label')).toBe('待处理 1')
+    expect(entry()?.getAttribute('aria-label')).toBe('待处理 2')
   })
 
-  it('withdraws a failure once the task runs again', async () => {
+  it.each([
+    ['生成失败：灯塔远景', 'errorDeadlineExceeded', { status: 'failed', errorCode: 'HUA_TASK_DEADLINE_EXCEEDED', errorDetail: 'private' }],
+    ['生成失败：灯塔远景', 'errorGeneric', { status: 'failed' }],
+    ['生成失败：灯塔远景', 'errorModelUnavailable', { status: 'failed', errorCode: 'HUA_GEN_MODEL_NOT_FOUND', source: 'cloud', cloudDisplay: { revision: 1, phase: 'failed' } }],
+    ['取回失败：灯塔远景', 'cloudHint_download_failed', { status: 'failed', errorCode: 'HUA_TASK_DOWNLOAD_FAILED', source: 'cloud', cloudDisplay: { revision: 1, phase: 'download_failed' } }],
+    ['已过期：灯塔远景', 'cloudHint_expired', { status: 'failed', errorCode: 'HUA_TASK_RESULT_EXPIRED', source: 'cloud', cloudDisplay: { revision: 1, phase: 'expired' } }],
+    ['待确认：灯塔远景', 'unknownNotice', { status: 'unknown' }],
+  ] as const)('explains %s with the reason from the list (%s)', async (title, reason, outcome) => {
+    const task = makeItem()
+    const bench = setup([task])
+    await mount(bench)
+    const { status, ...overrides } = outcome
+    const settled = settle(task, status, overrides)
+    expect(taskReasonKey(settled)).toBe(reason)
+    bench.emit(settled)
+    expect(notices().map(item => item.textContent)).toEqual([`${title}${zh[reason]}定位`])
+    fireEvent.click(entry()!)
+    expect(row(task).textContent).toContain(zh[reason])
+    expect(notices()).toEqual([])
+  })
+
+  it('withdraws a failure once the task runs again or ends differently', async () => {
     const task = makeItem()
     const bench = setup([task])
     await mount(bench)
     const failed = settle(task, 'failed')
     bench.emit(failed)
-    bench.emit(settle(failed, 'queued'))
+    const queued = settle(failed, 'queued')
+    bench.emit(queued)
     expect(notices()).toEqual([])
+    const again = settle(queued, 'failed')
+    bench.emit(again)
+    bench.emit(settle(settle(again, 'queued'), 'succeeded'))
+    expect(notices().map(item => item.dataset.noticeStatus)).toEqual(['succeeded'])
+  })
+
+  it('ignores an outdated state from an event, a reload or an action', async () => {
+    const task = makeItem()
+    const failed = settle(settle(task, 'running'), 'failed')
+    const bench = setup([task])
+    await mount(bench)
+    bench.emit(failed)
+    const unchanged = () => {
+      expect(notices().map(item => item.dataset.noticeStatus)).toEqual(['failed'])
+      expect(entry()?.getAttribute('aria-label')).toBe('待处理 1')
+    }
+    bench.emit(settle(task, 'running'))
+    unchanged()
+    await act(() => bench.store.load())
+    unchanged()
+    bench.actions.retryTask.mockResolvedValueOnce(settle(task, 'queued'))
+    await act(() => bench.store.retry(failed))
+    unchanged()
+  })
+
+  it('keeps a failure unread while the open list filters it out, and shows it from the notice', async () => {
+    const [running, failing] = [makeItem(), makeItem()]
+    const bench = setup([running, failing, ...settledTasks(7)])
+    await mount(bench)
+    fireEvent.click(entry()!)
+    fireEvent.click(action(document, 'toggle-history')!)
+    fireEvent.click(document.querySelector('[data-filter-tab="active"]')!)
+    bench.emit(settle(failing, 'failed'))
+    expect(row(failing)).toBeNull()
+    expect(notices()).toHaveLength(1)
+    expect(entry()?.getAttribute('aria-label')).toBe('生成中 1 · 待处理 1')
+    fireEvent.click(document.querySelector('[data-filter-tab="attention"]')!)
+    expect(row(failing)).toBeTruthy()
+    expect(notices()).toEqual([])
+    expect(entry()?.getAttribute('aria-label')).toBe('生成中 1')
+
+    // Pressing a merged notice returns an open, filtered list to the recent tasks.
+    fireEvent.click(document.querySelector('[data-filter-tab="settled"]')!)
+    bench.emit(settle(running, 'unknown'))
+    const other = makeItem()
+    bench.emit(other)
+    fireEvent.click(document.querySelector('[data-filter-tab="active"]')!)
+    bench.emit(settle(other, 'failed'))
+    const last = makeItem()
+    bench.emit(last)
+    bench.emit(settle(last, 'failed'))
+    expect(notices()[0]?.textContent).toContain('2 个任务需要处理')
+    fireEvent.click(action(notices()[0]!, 'toast-locate')!)
+    expect(row(other)).toBeTruthy()
+    expect(row(last)).toBeTruthy()
+    expect(notices()).toEqual([])
+  })
+
+  it('lists every unread failure beyond the recent tasks until the list is opened again', async () => {
+    const running = Array.from({ length: 9 }, () => makeItem())
+    const bench = setup(running)
+    await mount(bench)
+    for (const task of running) bench.emit(settle(task, 'failed'))
+    bench.emit(makeItem())
+    fireEvent.click(action(document, 'toast-locate')!)
+    expect(document.querySelectorAll('[data-task-status="failed"]')).toHaveLength(9)
+    expect(entry()?.getAttribute('aria-label')).toBe('生成中 1')
+    fireEvent.click(entry()!)
+    fireEvent.click(entry()!)
+    expect(document.querySelectorAll('[data-task-status="failed"]')).toHaveLength(6)
+  })
+
+  it('keeps other failures when one is located', async () => {
+    const [first, second] = [makeItem(), makeItem()]
+    const bench = setup([first, second])
+    await mount(bench)
+    const located = settle(first, 'failed')
+    bench.emit(located)
+    bench.emit(settle(second, 'failed'))
+    act(() => { bench.store.locate(located) })
+    expect(notices().map(item => item.dataset.noticeStatus)).toEqual(['failed'])
+    expect(entry()?.getAttribute('aria-label')).toBe('待处理 1')
   })
 
   it('moves above a composer that appears after the notice', async () => {
@@ -425,6 +539,38 @@ describe('completion notices', () => {
     expect(notices()).toEqual([])
   })
 
+  it('reports the outcome of a conversation the user has left', async () => {
+    const sessionId = SessionId('session-1')
+    const task = makeItem({ initiatorAuthor: 'agent', sessionId })
+    const bench = setup([task])
+    await mount(bench)
+    let current: SessionId | undefined = sessionId
+    bench.actions.isViewing.mockImplementation(target => target.sessionId === current)
+    const failed = settle(task, 'failed')
+    bench.emit(failed)
+    expect(notices()).toEqual([])
+    current = undefined
+    const queued = settle(failed, 'queued')
+    bench.emit(queued)
+    bench.emit(settle(queued, 'failed'))
+    expect(notices().map(item => item.dataset.noticeStatus)).toEqual(['failed'])
+  })
+
+  it('leaves a failure unread while the open list is hidden with the window', async () => {
+    const task = makeItem()
+    const bench = setup([task])
+    await mount(bench)
+    fireEvent.click(entry()!)
+    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
+    fireEvent(document, new Event('visibilitychange'))
+    bench.emit(settle(task, 'failed'))
+    expect(notices()).toHaveLength(1)
+    hidden.mockReturnValue(false)
+    fireEvent(document, new Event('visibilitychange'))
+    expect(notices()).toEqual([])
+    expect(entry()?.getAttribute('aria-label')).toBe(zh.entryIdle)
+  })
+
   it('notifies the system while hidden and keeps the notice for the return', async () => {
     const task = makeItem()
     const bench = setup([task])
@@ -453,6 +599,26 @@ describe('completion notices', () => {
     bench.reset()
     await waitFor(() => { expect(notices()[0]?.textContent).toContain('已生成：灯塔远景') })
     expect(bench.actions.watchTasks).toHaveBeenCalledTimes(2)
+  })
+
+  it('asks for every unresolved task again after a reconnect, however old', async () => {
+    const [done, broken, stopped] = [makeItem(), makeItem(), makeItem()]
+    const unknown = makeItem({ status: 'unknown' })
+    const retrieved = makeItem({ status: 'failed', source: 'cloud', cloudDisplay: { revision: 1, phase: 'download_failed' } })
+    const bench = setup([done, broken, stopped, unknown, retrieved, makeItem({ status: 'succeeded' }), makeItem({ status: 'cancelled' })])
+    await mount(bench)
+    expect(bench.actions.listTasks).toHaveBeenCalledExactlyOnceWith({})
+    expect(entry()?.getAttribute('aria-label')).toBe('生成中 3 · 待处理 2')
+    bench.actions.listTasks.mockResolvedValueOnce({ items: [
+      settle(done, 'succeeded'), settle(broken, 'failed'), settle(stopped, 'cancelled'), unknown,
+      settle(settle(retrieved, 'downloading'), 'succeeded', { cloudDisplay: { revision: 2, phase: 'succeeded' } }),
+    ] })
+    bench.reset()
+    await waitFor(() => { expect(notices().map(item => item.dataset.noticeStatus)).toEqual(['failed', 'succeeded']) })
+    expect(new Set(bench.actions.listTasks.mock.lastCall?.[0].known))
+      .toEqual(new Set([done, broken, stopped, unknown, retrieved].map(task => task.taskId)))
+    expect(notices()[1]?.textContent).toContain('2 个任务已完成')
+    expect(entry()?.getAttribute('aria-label')).toBe('待处理 2')
   })
 })
 

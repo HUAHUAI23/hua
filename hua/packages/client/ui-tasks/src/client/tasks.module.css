@@ -164,6 +164,13 @@
 .notice[data-notice-status='failed'] .noticeMark { background: var(--dsw-alias-state-error-primary); }
 .noticeAction { display: grid; flex: 1; min-width: 0; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; text-align: start; cursor: pointer; }
 .noticeAction span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.noticeAction .noticeReason {
+  display: -webkit-box;
+  color: var(--dsw-alias-label-secondary);
+  white-space: normal;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
 .noticeAction small { color: var(--dsw-alias-label-secondary); font-size: 13px; }
 
 @media (hover: hover) {

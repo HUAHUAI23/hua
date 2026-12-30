@@ -2,10 +2,12 @@
 
 生成任务的侧栏入口、任务列表和完成提示（Host Remote 服务 + Client 插件）。界面规则见[界面升级](../../../docs/design/ui-refresh.md)。
 
-- **Host（`src/index.ts`）**：`TaskQueueRemote`（namespace `taskQueue`）桥接 `ctx.genTasks`、`ctx.canvas` 与 `ctx.mediaStore`，提供 `list`、`cancel`、`retry` 和实时流 `watch`。只投影安全摘要，不含密钥、连接 ID 或提交回执令牌。名称取节点当前标题，画布或节点已删除时 `canvasTitle` 为空。费用区分厂商回执的实际金额和提交前的估算，失败或取消的任务不显示估算。`list` 按 `next` 逐页读取历史，第一页总是带上全部未结束和待确认的任务。
-- **Client（`src/client`）**：`TaskStore` 在插件存续期间保持一份任务状态，断线重连后重新订阅，并补报断线期间结束的任务。入口注册到 `sidebar.footer.status` 和 `sidebar.leading.status`，后者用于侧栏收起时。提示和重试确认注册到 `shell.overlay`。
+- **Host（`src/index.ts`）**：`TaskQueueRemote`（namespace `taskQueue`）桥接 `ctx.genTasks`、`ctx.canvas` 与 `ctx.mediaStore`，提供 `list`、`cancel`、`retry` 和实时流 `watch`。只投影安全摘要，不含密钥、连接 ID 或提交回执令牌。名称取节点当前标题，画布或节点已删除时 `canvasTitle` 为空。费用区分厂商回执的实际金额和提交前的估算，失败或取消的任务不显示估算。助手标记和对话取本次生成的发起人，助手重试别人的任务时算助手的对话。`list` 按 `next` 逐页读取历史，第一页总是带上全部未结束、待确认和待取回的任务，不受条数限制。`known` 中的任务无论多早都一并返回。
+- **Client（`src/client`）**：`TaskStore` 在插件存续期间保持一份任务状态，断线重连后重新订阅，用 `known` 核对手上所有未结束、待确认和失败的任务，补报断线期间结束的。列表响应、事件和操作回包都只在版本不旧于现有状态时生效。入口注册到 `sidebar.footer.status` 和 `sidebar.leading.status`，后者用于侧栏收起时。提示和重试确认注册到 `shell.overlay`。
 
-入口在有进行中、已暂停、待确认、取回失败或未查看的失败任务时显示。打开列表、关闭或点击失败提示都算已查看，记录在本机 `localStorage`。待确认和取回失败的任务处理完之前一直保留。
+入口在本次启动后第一次有进行中、已暂停、待确认、取回失败或未读的失败任务时出现，之后一直保留，空闲时显示「生成任务」。
+
+失败任务在列表中显示出来、点击定位或单独关闭它的提示后算已读，记录在本机 `localStorage`。列表默认显示最近 6 条结果和全部未读失败。被历史筛选隐藏的失败仍是未读，提示也保留。关闭合并提示不算已读。待确认和取回失败的任务处理完之前一直计入待处理。单条失败提示和系统通知使用列表里的原因，不含厂商的原始错误。
 
 窗口可见时，插件通过 `hua/workspace/is-viewing` 询问用户是否正看着该节点或发起任务的对话，看得到就不提示。窗口隐藏时发系统通知，提示等用户回来后再计时。
 

@@ -1,6 +1,6 @@
 /** Task list shown in the entry's popover: current tasks first, then recent results or the full history. */
 
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { Button, CloseButton, generationPause, Notice } from '@hua/ui-kit/client'
 import type { TaskQueueItem } from '../types.ts'
@@ -8,16 +8,21 @@ import {
   filterTasks,
   formatTaskCost,
   formatTaskTime,
+  isLocalStop,
   isTaskActive,
   isTaskCancellable,
   isTaskRetryable,
-  mapTaskErrorLocaleKey,
   mapTaskStatusLocaleKey,
+  needsAttention,
+  outcomeKey,
   resolveTaskProgress,
+  taskErrorKey,
+  taskHintKey,
   taskName,
   type TaskQueueFilterTab,
 } from './task-queue-model.ts'
 import type { TaskState, TaskStore } from './task-store.ts'
+import { useDocumentHidden } from './use-document-hidden.ts'
 import css from './tasks.module.css'
 
 type Translate = PropsLocale<'huaTasks'>['t']
@@ -36,11 +41,6 @@ const TABS = [
   { id: 'attention', label: 'filterAttention' },
   { id: 'settled', label: 'filterSettled' },
 ] as const satisfies readonly { id: TaskQueueFilterTab; label: string }[]
-
-/** Tasks waiting for a decision stay listed however old they are. */
-function isRecent(task: TaskQueueItem, index: number): boolean {
-  return index < RECENT_COUNT || task.status === 'unknown' || task.cloudDisplay?.phase === 'download_failed'
-}
 
 /**
  * @param props - Shared task state, translator and close action.
@@ -63,7 +63,13 @@ export function TaskList({ store, state, t, onClose }: TaskListProps) {
     {items.map(task => <TaskRow key={task.taskId} task={task} t={t} busy={state.busy.has(task.taskId)} store={store} />)}
   </ul>
   const filtered = filterTasks(tasks, filter)
-  const recent = settled.filter(isRecent)
+  // Unread failures and pending decisions are listed however old they are.
+  const recent = settled.filter((task, index) => index < RECENT_COUNT
+    || needsAttention(task, state.seen) || state.listed.has(outcomeKey(task)))
+  const shown = history ? filtered : [...active, ...recent]
+  const hidden = useDocumentHidden()
+  // Before paint, so that no notice flashes for a row that is already on screen.
+  useLayoutEffect(() => { if (!hidden && !document.hidden) store.viewed(shown) })
 
   return <div ref={root} className={css.panel} tabIndex={-1} data-hua-tasks-list={history ? 'history' : 'recent'}>
     <header className={css.header}>
@@ -133,13 +139,13 @@ function TaskRow({ task, t, busy, store }: {
   const progress = resolveTaskProgress(task)
   const cloud = task.cloudDisplay
   const phase = cloud?.phase
-  const hint = cloud?.pause ?? (phase === 'succeeded' || phase === 'cancelled' || phase === 'failed' || phase === 'unknown' ? undefined : phase)
+  const hint = taskHintKey(task)
+  const error = taskErrorKey(task)
   const modelPaused = generationPause(task)
-  const localOnly = task.source === 'byok' && task.status === 'cancelled' && task.errorCode === 'HUA_TASK_CANCELLED' && Boolean(task.errorDetail)
+  const localOnly = isLocalStop(task)
   const cancellable = modelPaused !== 'modelPendingReceipt' && isTaskCancellable(task.status)
     && (!cloud || (!cloud.pause && (cloud.phase === 'queued' || cloud.phase === 'running')))
   const retryable = isTaskRetryable(task.status) && !cloud?.pause && phase !== 'expired'
-  const showError = (task.status === 'failed' || (task.status === 'cancelled' && Boolean(task.errorCode))) && (!cloud || phase === 'failed')
   const status = cloud ? t(`cloud_${cloud.phase}`)
     : t(localOnly ? 'trackingStopped' : modelPaused ? 'statusPaused' : mapTaskStatusLocaleKey(task.status))
   const name = taskName(task) ?? t('unnamedModel')
@@ -167,11 +173,11 @@ function TaskRow({ task, t, busy, store }: {
         aria-valuemin={0} aria-valuemax={100} {...(!progress.indeterminate && { 'aria-valuenow': progress.value })}>
         <span style={{ width: `${progress.value}%` }} />
       </div>}
-      {hint && <p className={css.hint}>{t(`cloudHint_${hint}`)}</p>}
+      {hint && <p className={css.hint}>{t(hint)}</p>}
       {modelPaused && <p className={css.warning}>{t(modelPaused)}</p>}
       {task.status === 'unknown' && <p className={css.warning}>{t('unknownNotice')}</p>}
-      {showError && <p className={css.error} data-task-error>
-        {localOnly ? t('pollingStopped') : t(mapTaskErrorLocaleKey(task.errorCode))}
+      {error && <p className={css.error} data-task-error>
+        {t(error)}
         {!localOnly && task.source !== 'cloud' && task.errorDetail ? ` (${task.errorDetail})` : ''}
       </p>}
       {(cancellable || retryable) && <div className={css.actions}>

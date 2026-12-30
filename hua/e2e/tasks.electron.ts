@@ -200,7 +200,7 @@ test('侧栏任务入口显示进行中的任务，完成、失败和定位都�
 
       await vendor.finish('雨夜')
       await expect(notice).toBeVisible({ timeout: 60_000 })
-      await expect(page.locator('[data-hua-tasks-entry]')).toHaveCount(0)
+      await expect(entry('sidebar')).toHaveText('生成任务')
       await notice.hover()
       await expect.poll(() => notice.locator('img').evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0)
       await page.emulateMedia({ colorScheme: 'light' })
@@ -214,6 +214,13 @@ test('侧栏任务入口显示进行中的任务，完成、失败和定位都�
       await expect(rain).toHaveClass(/selected/)
       await expect(notice).toHaveCount(0)
 
+      // 全部结束后仍可从收起的入口查看结果。
+      await expect(entry('leading')).toHaveAccessibleName('生成任务')
+      await entry('leading').click()
+      await expect(list.locator('li[data-task-status=succeeded]')).toHaveCount(3)
+      await captureThemes(page, 'idle-canvas')
+      await page.keyboard.press('Escape')
+
       // 窄窗口里失败提示停在画布工具栏和输入框上方。
       await app.resizeWindow(1024, 700)
       await generate(page, 'video', '海岸', '同一片礁石海岸，镜头缓慢推近')
@@ -221,7 +228,8 @@ test('侧栏任务入口显示进行中的任务，完成、失败和定位都�
       await page.locator('.react-flow__pane').click({ position: { x: 24, y: 120 } })
       await leave()
       await vendor.finish('海岸', false)
-      await expect(notice).toBeVisible()
+      const reason = notice.locator('[data-notice-reason]')
+      await expect(reason).toHaveText('生成失败，请检查模型连接或错误信息后重试。')
       await app.reopenCanvas()
       await expect(notice).toBeVisible()
       for (const [width, height] of [[1024, 700], [720, 640]] as const) {
@@ -236,7 +244,7 @@ test('侧栏任务入口显示进行中的任务，完成、失败和定位都�
 
       // 查看后失败不再提醒，重启后也不再出现。
       await notice.locator('[data-action=toast-dismiss]').click()
-      await expect(page.locator('[data-hua-tasks-entry]')).toHaveCount(0)
+      await expect(entry('leading')).toHaveAccessibleName('生成任务')
       const reopened = await app.restart()
       await app.reopenCanvas()
       await expect(reopened.locator('.react-flow__node').first()).toBeVisible()

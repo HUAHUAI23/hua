@@ -133,7 +133,12 @@ describe('ui-jobs browser half', () => {
     const rows = [runningJob(), runningJob({ id: 'render-1' as JobView['id'], kind: 'render' })]
     state.set({ rows: { mixed: rows }, observed: {} })
     expect(registerSource.mock.calls[0]![0].observe(brandString<SessionId>('mixed')).getSnapshot()).toEqual([{ id: 'bash-1', status: 'running' }])
-    const face = (ctx.slots.entries('conversation.session.panel.section')[0]!.inject as () => JobsSectionInjected)()
+    const entry = ctx.slots
+      .entries('conversation.session.panel.section')
+      .find(candidate => candidate.options.id === 'background-jobs')
+    const inject = entry?.inject as (() => JobsSectionInjected) | undefined
+    if (inject === undefined) throw new Error('background-jobs entry registered no inject face')
+    const face = inject()
     const visible = face.visibleJobs(rows)
     expect(visible).toEqual([rows[0]])
     expect(face.visibleJobs(rows)).toBe(visible)

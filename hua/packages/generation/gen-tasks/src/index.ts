@@ -142,6 +142,7 @@ export interface GenTaskFilter {
   /** 匹配首次提交或任一次已入队的助手重试，包括未选到连接的重试。 */
   readonly acceptedCall?: AgentInitiator
   readonly statuses?: readonly GenTaskStatus[]
+  readonly errorCode?: string
   /** 只返回排在该任务之后的更早任务，用于逐页读取历史。 */
   readonly before?: Pick<GenTask, 'id' | 'createdAt'>
   readonly limit?: number
@@ -659,6 +660,10 @@ export class GenTasksService implements GenTasks {
     if (filter.statuses?.length) {
       clauses.push(`status IN (${filter.statuses.map(() => '?').join(',')})`)
       params.push(...filter.statuses)
+    }
+    if (filter.errorCode !== undefined) {
+      clauses.push('error_code=?')
+      params.push(filter.errorCode)
     }
     if (filter.origin) {
       clauses.push('origin_json=?')

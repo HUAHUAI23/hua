@@ -4,7 +4,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import { CanvasError } from '@hua/canvas'
 import { GenTaskIdSchema, GenTaskStatusSchema, ModelKeySchema, type GenTaskStatus } from '@hua/contracts'
-import { GenTaskError, type GenTask } from '@hua/gen-tasks'
+import { GenTaskError, type GenTask, type GenTaskFilter } from '@hua/gen-tasks'
 import type {} from '@hua/generation'
 import type {} from '@hua/media-store'
 import type { CanvasId, MediaObjectId, NodeId } from '@hua/ids'
@@ -21,9 +21,13 @@ import type {
 
 const DEFAULT_TASK_LIST_LIMIT = 100
 const MAX_TASK_LIST_LIMIT = 200
-/** The first page never omits these, so counts and pending confirmations stay complete. */
-const OPEN_STATUSES = ['queued', 'submitting', 'running', 'downloading', 'unknown'] as const satisfies readonly GenTaskStatus[]
-const MAX_OPEN_TASKS = 1000
+/** The first page never omits these, so counts and pending decisions stay complete. */
+const OPEN_TASKS = [
+  { statuses: ['queued', 'submitting', 'running', 'downloading', 'unknown'] },
+  { statuses: ['failed'], errorCode: 'HUA_TASK_DOWNLOAD_FAILED' },
+] as const satisfies readonly GenTaskFilter[]
+/** Largest page `genTasks.list` accepts. */
+const OPEN_BATCH = 1000
 
 interface Place {
   readonly title: string | null
@@ -62,7 +66,7 @@ export class TaskQueueRemote extends TypertRemoteService {
 
   /**
    * List persistent generation tasks as safe UI projections ordered newest-first.
-   * @param request - optional status filter, page size and cursor.
+   * @param request - optional status filter, page size, cursor and tasks to refresh.
    * @returns One page of task snapshots with same-origin thumbnail URLs.
    */
   @Remote('list')
@@ -79,7 +83,13 @@ export class TaskQueueRemote extends TypertRemoteService {
     })
     const tasks = new Map(page.map(task => [task.id, task]))
     if (!statuses && !before && page.length === limit) {
-      for (const task of genTasks.list({ statuses: OPEN_STATUSES, limit: MAX_OPEN_TASKS })) tasks.set(task.id, task)
+      for (const filter of OPEN_TASKS) {
+        for (const task of this.listAll(filter)) tasks.set(task.id, task)
+      }
+    }
+    for (const id of request?.known ?? []) {
+      const task = genTasks.get(GenTaskIdSchema.parse(id))
+      if (task) tasks.set(task.id, task)
     }
     const last = page.length === limit ? page.at(-1) : undefined
     const place = this.places()
@@ -177,6 +187,15 @@ export class TaskQueueRemote extends TypertRemoteService {
     }
   }
 
+  private *listAll(filter: GenTaskFilter): Generator<GenTask> {
+    let before: GenTask | undefined
+    do {
+      const batch = this.ctx.genTasks.list({ ...filter, ...(before && { before }), limit: OPEN_BATCH })
+      yield* batch
+      before = batch.length === OPEN_BATCH ? batch.at(-1) : undefined
+    } while (before)
+  }
+
   private projectMedia(mediaId: MediaObjectId): TaskQueueMedia {
     return {
       id: mediaId,
@@ -216,7 +235,8 @@ export class TaskQueueRemote extends TypertRemoteService {
     const model = key.success && models.has(key.data) ? models.get(key.data) : undefined
     const name = model?.displayName.trim()
     const kind = model?.kind ?? (['image', 'video', 'audio'] as const).find(value => value === task.model.split('/')[0])
-    const { canvasId, nodeId, initiator } = task.origin
+    const { canvasId, nodeId } = task.origin
+    const initiator = task.retryInitiator ?? task.origin.initiator
     const cost = projectCost(task)
     const media = task.resources
       .filter(resource => resource.role === 'output')

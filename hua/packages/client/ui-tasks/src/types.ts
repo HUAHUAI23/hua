@@ -45,7 +45,7 @@ export interface TaskQueueItem {
   readonly canvasId: CanvasId
   readonly nodeId: NodeId
   readonly initiatorAuthor: 'person' | 'agent'
-  /** Conversation whose assistant started the task. */
+  /** Conversation whose assistant started the current generation, including a retry of someone else's task. */
   readonly sessionId?: SessionId
   readonly createdAt: number
   readonly updatedAt: number
@@ -59,9 +59,11 @@ export interface TaskQueueListRequest {
   /** Continue with tasks created before this one. */
   readonly before?: GenTaskId
   readonly statuses?: readonly GenTaskStatus[]
+  /** Also return these tasks wherever they fall in the history, so a caller can refresh what it already holds. */
+  readonly known?: readonly GenTaskId[]
 }
 
-/** One page of tasks. The first page also carries every unsettled or unconfirmed older task. */
+/** One page of tasks. The first page also carries every older task that is unsettled, unconfirmed or not yet retrieved. */
 export interface TaskQueuePage {
   readonly items: readonly TaskQueueItem[]
   /** Pass as `before` to read older tasks; absent on the last page. */
