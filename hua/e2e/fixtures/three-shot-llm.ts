@@ -1,4 +1,5 @@
 import { createServer } from 'node:http'
+import { THREE_SHOT_VIDEO_MODEL_KEY } from './three-shot-video-chain.ts'
 
 /** Canonical ~200-character Chinese story prompt for the M2 "Three-Shot Short" demo script. */
 export const THREE_SHOT_STORY_PROMPT =
@@ -783,5 +784,13 @@ export async function createScriptedLlmServer(
  * @returns Running loopback LLM server handle.
  */
 export async function createThreeShotLlmServer(options: ScriptedLlmServerOptions): Promise<ScriptedLlmServer> {
-  return createScriptedLlmServer(options, blocks => resolveThreeShotReply(blocks, options.resolveOptions))
+  return createScriptedLlmServer(options, blocks => {
+    const reply = resolveThreeShotReply(blocks, options.resolveOptions)
+    if (typeof reply === 'string' || !['generate_image', 'generate_video'].includes(reply.name)) return reply
+    const video = reply.name === 'generate_video'
+    const kind = video ? 'video' : 'image'
+    if (blocks.some(block => block.name === 'canvas_set_default' && block.input?.kind === kind)) return reply
+    return { name: 'canvas_set_default', input: { kind, model: video ? THREE_SHOT_VIDEO_MODEL_KEY : IMAGE_MODEL_KEY,
+      ...(video && { params: { ratio: 'adaptive' } }) } }
+  })
 }

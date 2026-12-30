@@ -90,6 +90,9 @@ function llm({ apiKey }: { apiKey: string }) {
       return { name: 'canvas_add_nodes', input: { nodes: [{ title: prompt?.slice(-2), text: prompt }] } }
     }
     const video = prompt === animate
+    if (!calls.some(call => call.name === 'canvas_set_default')) return {
+      name: 'canvas_set_default', input: { kind: video ? 'video' : 'image', model: video ? THREE_SHOT_VIDEO_MODEL_KEY : 'image/openai/gpt-image-1' },
+    }
     if (!node) return { name: 'canvas_add_nodes', input: { nodes: [{
       nodeType: video ? 'video_generation' : 'image_generation', title: video ? '看海' : '橘猫',
       prompt, model: video ? THREE_SHOT_VIDEO_MODEL_KEY : 'image/openai/gpt-image-1',

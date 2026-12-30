@@ -382,9 +382,14 @@ test('按新工作区模型走通助手协作创作主线，中途重启后任�
     if (turnStart < 0) return '好的。'
 
     const turnRequest = blocks[turnStart]?.text ?? ''
-    const calls = collectInvocations(blocks.slice(turnStart))
-    const failed = calls.find(call => call.failed)
+    const all = collectInvocations(blocks.slice(turnStart))
+    const calls = all.filter(call => call.name !== 'canvas_set_default')
+    const failed = all.find(call => call.failed)
     if (failed) return `工具调用失败：${failed.name} ${failed.text}`
+    if (!all.length && (turnRequest.includes(promptStoryboard) || turnRequest.includes(promptVideos))) {
+      const video = turnRequest.includes(promptVideos)
+      return { name: 'canvas_set_default', input: { kind: video ? 'video' : 'image', model: video ? THREE_SHOT_VIDEO_MODEL_KEY : 'image/openai/gpt-image-1' } }
+    }
 
     // 1) 文字创作定稿按集拆成三张画布
     if (turnRequest.includes('请制作《雾港灯塔》')) {

@@ -91,6 +91,7 @@ test('助手编写程序渲染旋转立方体，接为参考并经一次确认�
     calls => ({ name: 'canvas_connect', input: { edges: [{
       kind: 'media', targetSlot: 'referenceVideos', source: nodeId(calls[2].text), target: nodeId(calls[3].text),
     }] } }),
+    { name: 'canvas_set_default', input: { kind: 'video', model: THREE_SHOT_VIDEO_MODEL_KEY } },
     calls => ({ name: 'generate_video', input: { nodeId: nodeId(calls[3].text) } }),
   ], '已提交立方体视频。')
   await withApp(async app => {
@@ -106,7 +107,7 @@ test('助手编写程序渲染旋转立方体，接为参考并经一次确认�
     expect(providerReplay!.videoRequests).toHaveLength(0)
     await app.approveSpend()
     const calls = await agent.completed(app)
-    expect(approvedCall).toBe(calls[5].id)
+    expect(approvedCall).toBe(calls[6].id)
     const mediaId = /mediaId (\S+)/.exec(calls[2].text)?.[1]
     expect(mediaId).toBeTruthy()
     await expect.poll(() => providerReplay!.videoRequests.length).toBe(1)
@@ -446,6 +447,9 @@ test('普通新会话生图、修改并生成视频，全程保留对话页面',
     const failure = history.find(call => call.failed)
     if (failure) return failure.text
     const editing = blocks.some(block => block.text === edit)
+    if (!history.some(call => call.name === 'canvas_set_default')) {
+      return { name: 'canvas_set_default', input: { kind: 'image', model: 'image/openai/gpt-image-1' } }
+    }
     const image = history.find(call => call.name === 'canvas_add_nodes')
     if (!image) return { name: 'canvas_add_nodes', input: { nodes: [{
       nodeType: 'image_generation', title: '窗边', prompt: '窗边的橘猫', model: 'image/openai/gpt-image-1',
@@ -468,6 +472,9 @@ test('普通新会话生图、修改并生成视频，全程保留对话页面',
       return { name: 'canvas_update_node', input: { nodeId: source, patch: { prompt: '窗边的黑猫' } } }
     }
     if (images.length < (editing ? 2 : 1)) return { name: 'generate_image', input: { nodeId: source } }
+    if (!history.some(call => call.name === 'canvas_set_default' && call.input?.kind === 'video')) {
+      return { name: 'canvas_set_default', input: { kind: 'video', model: THREE_SHOT_VIDEO_MODEL_KEY } }
+    }
     const target = history.filter(call => call.name === 'canvas_add_nodes')[1]
     if (!target) return { name: 'canvas_add_nodes', input: { nodes: [{
       nodeType: 'video_generation', title: '黑猫视频', prompt: '黑猫在窗边转头', model: THREE_SHOT_VIDEO_MODEL_KEY,
@@ -559,7 +566,7 @@ test('普通新会话生图、修改并生成视频，全程保留对话页面',
       await page.screenshot({ animations: 'disabled', path: test.info().outputPath(`split-${mode}.png`) })
     }
     expect(history.filter(call => call.name !== 'check_task').map(call => call.name)).toEqual([
-      'canvas_add_nodes', 'generate_image', 'canvas_update_node', 'generate_image', 'canvas_add_nodes', 'canvas_connect', 'generate_video',
+      'canvas_set_default', 'canvas_add_nodes', 'generate_image', 'canvas_update_node', 'generate_image', 'canvas_set_default', 'canvas_add_nodes', 'canvas_connect', 'generate_video',
     ])
     expect(providerReplay!.imageRequests.map(request => request.prompt)).toEqual(['窗边的橘猫', '窗边的黑猫'])
     expect(providerReplay!.videoRequests).toHaveLength(1)
@@ -583,6 +590,9 @@ test('普通对话连续生图，重启后从结果回到画布，助手接着�
     const history = collectInvocations(blocks)
     const failure = history.find(call => call.failed)
     if (failure) return failure.text
+    if (!history.some(call => call.name === 'canvas_set_default')) {
+      return { name: 'canvas_set_default', input: { kind: 'image', model: 'image/openai/gpt-image-1' } }
+    }
     const image = history.find(call => call.name === 'canvas_add_nodes')
     if (!image) return { name: 'canvas_add_nodes', input: { nodes: [{
       nodeType: 'image_generation', title: '雾港', prompt: draw, model: 'image/openai/gpt-image-1',
