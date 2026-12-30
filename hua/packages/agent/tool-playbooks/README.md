@@ -22,6 +22,8 @@ Host 提供 `ctx.playbooks` 后，插件在 Agent 会话中注册工作台工具
 
 写作失败时，`check_task` 的 `reason` 和 `playbook_read` 的 `stopped.reason` 提供失败原因与下一步。分集连写因写作失败暂停时，按连写 ID 查询的 `reason`、作品的 `autoWrite.reason` 与总任务通知使用同一条诊断。结果未确认时先核对任务和用量，勿自动重试。
 
+单步和连写在派发前复核作品知识库资料。资料有变时需要重新估价。
+
 `playbook_run` 是模型写作 job，不触发生成审批。`playbook_auto_write` 按分集阶段与终点集逐币种汇总估价，在授权目标中列出各币种上限。通用花费策略检查首个币种，工具在询问前核对其余币种，Host 在启动前复核全部币种，扣除本次调用自己的预留。`playbook_auto_write` 作为 `spend` job 沿用当前会话的「生成前问我 / 直接生成」权限和会话预算，通过审批后调用 `ctx.playbooks.startAutoWrite` 逐集自动采纳推进；`check_task` 和 `cancel_task` 均接受连写 ID（`autoWriteId`）或单步运行 ID。回执的 `model` 返回实际提供方和模型 ID，指定模型缺失时另附 `warning` 说明已跟随作品。未设预算时可用缺价模型写作，回执省略金额，按实际 token 记录用量。`authorRequest` 只用于本轮。自动确认步骤在检查通过后自动采纳，其余步骤等待作者确认。agent-kit 与 huaPolicy 审核位置、预期修订、请求 ID、报价、目标和输入版本，派发前再次核对。运行回执包含可用的 job 和链 ID。`cancel_task` 与 `check_task` 将运行 ID 填入 taskId，分别请求取消和核对，未知结果不自动重试。`playbook_decide` 和 `playbook_amend` 每次单独请求作者确认，不继承花费许可。
 作品和分集工具见 [AGT-TOOLS](../../../docs/modules/AGT-TOOLS.md)。从文档或粘贴原文创建作品时不传集数，粘贴原文以请求 ID 去重。`playbook_create` 按 [PLY](../../../docs/modules/PLY.md) 复制本工作区文档的当前版本。创建回执的 `document` 与作品详情的 `source` 指向作品原文，详情的 `document` 指向当前位置的采纳稿，均可交给 `doc_read`。当创建回执或 `playbook_read` 的 `script` 视图给出 `suggestedEpisodeCount` 时，用 `playbook_episode_count` 提议总集数并请求一次确认。后续改总数也需确认，缩减时提示移除的集号范围。编辑使用读取到的修订，删除作品或分集时单独请求作者确认。
 

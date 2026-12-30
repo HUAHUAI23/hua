@@ -1,5 +1,7 @@
 /** 真实桌面会话中的引用、知识库工具与外部编辑。 */
+import { addBook } from './helpers/knowledge.ts'
 import { expandSidebar } from './helpers/sidebar.ts'
+import { captureThemes, openFirstSession, sendOrdinaryMessage } from './helpers/creation.ts'
 import { existsSync, readdirSync } from 'node:fs'
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -35,7 +37,14 @@ test('助手引用用户指名的独立库，查阅并修改外部编辑的资�
     expect(beforeRead).toContain(path)
     expect(beforeRead).not.toContain(external)
     expect(result).toContain(external)
+    await expect(page.getByTestId('knowledge-picker')).toContainText('1')
+    const citations = page.getByTestId('knowledge-citations')
+    await expect(citations.getByRole('button')).toHaveCount(1)
     expect(await readFile(file, 'utf8')).toBe('外部编辑器写入的灯光')
+    await rm(file)
+    await citations.getByRole('button').click()
+    await expect(page.getByTestId('knowledge-source')).toContainText(external)
+    await expect(page.getByTestId('knowledge-source')).toContainText(/已移动或删除|moved or deleted/)
   }, {
     llm: options => createScriptedLlmServer({ apiKey: options.apiKey }, blocks => {
       const turn = blocks.findLastIndex(block => block.text?.includes(create) || block.text?.includes(update))
@@ -301,4 +310,122 @@ test('知识库页面直接编辑独立库文件，外部改动自动更新，�
     await expect(button(/解除引用/)).toHaveCount(2)
     await expect(link).toHaveCount(0)
   }, { patch: '- id: locale\n  config:\n    preference: zh\n' })
+})
+
+test('首发选择知识库，回答依据随会话恢复，关闭后工具查不到原文', async () => {
+  test.setTimeout(180_000)
+  const prompt = '写第三场的开头，林岚夜里到渡口等船。'
+  const again = '再查一次渡口的灯光。'
+  const quote = '夜里只点一盏煤油灯，挂在桥头的木柱上，灯罩熏黑了半边。雾天看不到栈桥的尽头。'
+  const before = '渡口在镇子北边，沿石阶走到底便是栈桥。'
+  const after = '末班船开走以后，守渡人把木门锁上。'
+  const answer = '雾压得很低。渡口只点着一盏煤油灯，灯罩熏黑了半边，照不到栈桥的尽头。'
+  const empty = '这次没有查到渡口的资料。'
+  const mention = '按点名的资料再核对。'
+  const confirmed = '已从点名的渡口资料核对灯光。'
+  const name = '山谷世界观'
+  await withApp(async app => {
+    await app.resizeWindow(1440, 900)
+    const picker = () => app.page.getByTestId('knowledge-picker')
+    const menu = () => app.page.getByRole('dialog', { name: '这个对话用哪些知识库' })
+    const toggle = () => menu().getByRole('switch', { name })
+    const source = () => app.page.getByTestId('knowledge-source')
+    const citations = () => app.page.getByTestId('knowledge-citations')
+    const book = () => app.page.getByTestId('hua-knowledge')
+    await openFirstSession(app.page)
+    await addBook(app.page, name, '渡口', [before, quote, after].join('\n\n'))
+    for (const [index, other] of ['角色设定', '画风手册', '一九三〇年代小镇', '品牌要求', '镜头语言'].entries()) {
+      await book().getByRole('button', { name: '返回知识库首页' }).click()
+      await book().getByRole('button', { name: '新建知识库' }).click()
+      const form = app.page.getByRole('dialog', { name: '新建知识库' })
+      await form.getByLabel('名称', { exact: true }).fill(other)
+      await form.getByRole('radio').nth(index + 1).check()
+      await form.getByRole('button', { name: '创建', exact: true }).click()
+      await expect(book().getByRole('heading', { name: other })).toBeVisible()
+      if (index === 0) {
+        await book().getByRole('button', { name: '用于其他工作区' }).click()
+        await app.page.getByRole('menuitem', { name: /默认工作区/ }).click()
+        await expect(book().getByRole('button', { name: '从「默认工作区」解除引用' })).toBeVisible()
+      }
+    }
+    const { row } = await openFirstSession(app.page)
+    await picker().click()
+    await expect(menu().getByText('1 份资料', { exact: true })).toBeVisible()
+    await expect(menu().getByText('0 份资料', { exact: true })).toHaveCount(4)
+    await toggle().click()
+    await expect(toggle()).toBeChecked()
+    await expect(menu()).toContainText('只在这个对话使用')
+    await expect(menu()).toContainText('工作区「默认工作区」默认使用')
+    await app.page.keyboard.press('Escape')
+    await expect(picker()).toContainText('2')
+    await sendOrdinaryMessage(app.page, prompt)
+    await expect(app.page.getByText(answer, { exact: true })).toBeVisible()
+    await expect(citations().getByRole('button')).toHaveText(name + ' · 渡口')
+    await picker().click()
+    await expect(toggle()).toBeChecked()
+    await captureThemes(app.page, 'pick', async () => {
+      await expect(menu().getByText('0 份资料', { exact: true })).toHaveCount(4)
+    })
+    await app.page.keyboard.press('Escape')
+    await citations().getByRole('button').click()
+    await expect(source().locator('blockquote')).toHaveText(quote)
+    await expect(source().locator('p')).toHaveText([before, after])
+    await expect(source().getByRole('button', { name: '在知识库中打开' })).toBeVisible()
+    await captureThemes(app.page, 'cite')
+    const key = await row.getAttribute('data-row-key')
+    await app.restart()
+    await app.page.locator('[data-row-key="' + key + '"]').click()
+    await expect(picker()).toContainText('2')
+    await expect(citations()).toHaveCount(1)
+    await picker().click()
+    await toggle().click()
+    await expect(toggle()).not.toBeChecked()
+    await expect(menu().getByText('1 份资料', { exact: true })).toBeVisible()
+    await app.page.keyboard.press('Escape')
+    await sendOrdinaryMessage(app.page, again)
+    await expect(app.page.getByText(empty, { exact: true })).toBeVisible()
+    await expect(citations()).toHaveCount(1)
+    const input = app.page.locator('[data-ordinary=true] [data-composer-input]')
+    await input.click()
+    await app.page.keyboard.type('@')
+    const options = app.page.locator('[data-composer-overlay]').getByRole('option')
+    await expect(options.filter({ hasText: '山谷世界观' })).toHaveCount(2)
+    await options.filter({ hasText: '渡口.md' }).click()
+    await expect(picker()).toContainText('2')
+    await expect(input).toContainText('渡口.md')
+    await app.page.keyboard.insertText(' ' + mention)
+    await input.press('Enter')
+    await expect(app.page.getByText(confirmed, { exact: true })).toBeVisible()
+    await expect(citations()).toHaveCount(2)
+    const root = join(app.home, 'knowledge')
+    const file = readdirSync(root).map(id => join(root, id, '知识库', '渡口.md')).find(path => existsSync(path))
+    if (!file) throw new Error('未找到渡口资料')
+    const revised = ['新增的上文', quote, '后来安装了电灯。'].join('\n\n')
+    await writeFile(file, revised)
+    await citations().first().getByRole('button').click()
+    await expect(source()).toContainText('资料后来改过')
+    await expect(source()).toContainText(quote)
+    await expect(source()).not.toContainText('新增的上文')
+    await expect(source()).not.toContainText('后来安装了电灯。')
+    await source().getByRole('button', { name: '在知识库中打开' }).click()
+    await expect(book().getByRole('textbox', { name: /的正文$/ })).toHaveValue(revised)
+  }, {
+    patch: '- id: locale\n  config:\n    preference: zh\n',
+    llm: options => createScriptedLlmServer({ apiKey: options.apiKey }, blocks => {
+      const turn = blocks.findLastIndex(block => [prompt, again, mention].some(text => block.text?.includes(text)))
+      if (turn < 0) return '好的'
+      const results = collectInvocations(blocks.slice(turn))
+      const user = blocks[turn]?.text ?? ''
+      if (user.includes(mention)) {
+        const libraryId = /"libraryId":"([a-f0-9-]+)"/u.exec(user)?.[1]
+        if (!libraryId || !user.includes('知识库/渡口.md')) return '点名的资料不完整'
+        if (!results.length) return { name: 'knowledge_read', input: { libraryId, path: '知识库/渡口.md' } }
+        return results[0]?.text.includes(quote) ? confirmed : '没有读到原文'
+      }
+      if (!results.length) return { name: 'knowledge_search', input: { query: '煤油灯' } }
+      if (results[0]?.failed) return '检索失败'
+      if (results[0]?.text.includes(quote)) return answer
+      return results[0]?.text.includes('"passages":[]') ? empty : '检索结果异常'
+    }),
+  })
 })

@@ -420,11 +420,15 @@ function register(ctx: Context): void {
         return structuredClone(snapshot.quote.ceiling)
       },
     },
-    execute(args, exec) {
+    async execute(args, exec) {
       const granted = quotes.get(exec)
       quotes.delete(exec)
       try {
-        if (!granted || !isDeepStrictEqual(granted, estimate(ctx, args, exec))) throw new PlaybookError('HUA_PLY_APPROVAL_REQUIRED')
+        if (!granted) throw new PlaybookError('HUA_PLY_APPROVAL_REQUIRED')
+        exec.signal.throwIfAborted()
+        await withAccess(granted.access, () => ctx.playbooks.verifyWritingInputs?.(granted.quote.step.scriptId, 'step', granted.requestId),
+          undefined, exec.agent ? { owner: exec.agent } : undefined)
+        if (!isDeepStrictEqual(granted, estimate(ctx, args, exec))) throw new PlaybookError('HUA_PLY_APPROVAL_REQUIRED')
         const { access, quote, requestId } = granted
         exec.signal.throwIfAborted()
         const result = withAccess(access, () => ctx.playbooks.run(quote.step, quote.id, requestId), quote, {
@@ -433,12 +437,12 @@ function register(ctx: Context): void {
         })
         // 接着写是对作者插话的回应，保留本轮由助手说明怎么处理。其余写作由进度卡显示，结束本轮以免助手反复查询。
         if (args.continueRunId === undefined && (result.state === 'running' || result.state === 'queued')) exec.concludeTurn()
-        return Promise.resolve({
+        return {
           ...(quote.route && { model: { provider: quote.route.provider, model: quote.route.model },
             ...(quote.route.mode === 'fallback' && { warning: '指定模型在本机不可用，已跟随作品模型。' }) }),
           ...running(result), scope: access.scope,
           ...(quote.ceiling.currency !== 'UNPRICED' && { estimate: { amount: quote.ceiling.amount, currency: quote.ceiling.currency } }),
-        })
+        }
       } catch (error) {
         if (exec.signal.aborted) throw error
         failure(error)
@@ -504,11 +508,15 @@ function register(ctx: Context): void {
         })
       },
     },
-    execute(args, exec) {
+    async execute(args, exec) {
       const granted = autoQuotes.get(exec)
       autoQuotes.delete(exec)
       try {
-        if (!granted || !isDeepStrictEqual(granted, estimateAutoWrite(ctx, args, exec))) {
+        if (!granted) throw new PlaybookError('HUA_PLY_APPROVAL_REQUIRED')
+        exec.signal.throwIfAborted()
+        await withAccess(granted.access, () => ctx.playbooks.verifyWritingInputs?.(granted.quote.request.scriptId, 'auto', granted.requestId),
+          undefined, exec.agent ? { owner: exec.agent } : undefined)
+        if (!isDeepStrictEqual(granted, estimateAutoWrite(ctx, args, exec))) {
           throw new PlaybookError('HUA_PLY_APPROVAL_REQUIRED')
         }
         const { access, quote, requestId, route } = granted
@@ -518,7 +526,7 @@ function register(ctx: Context): void {
           ...(exec.rootCallId ? { toolCall: { callId: exec.callId, rootCallId: exec.rootCallId } } : {}),
         })
         if (result.state === 'running') exec.concludeTurn()
-        return Promise.resolve({
+        return {
           ...(route && {
             model: { provider: route.provider, model: route.model },
             ...(route.mode === 'fallback' && { warning: '指定模型在本机不可用，已跟随作品模型。' }),
@@ -527,7 +535,7 @@ function register(ctx: Context): void {
           estimates: (quote.ceilings ?? []).map(({ amount, currency }) => ({ amount, currency })),
           scope: access.scope,
           ...(quote.ceiling.currency !== 'UNPRICED' && { estimate: { amount: quote.ceiling.amount, currency: quote.ceiling.currency } }),
-        })
+        }
       } catch (error) {
         if (exec.signal.aborted) throw error
         failure(error)

@@ -8,6 +8,12 @@
   },
   "include": ["src"],
   "references": [
+    { "path": "../../../../packages/core/session" },
+    { "path": "../../../../packages/util/brand" },
+    { "path": "../../../../packages/client/ui-chat/tsconfig.client.json" },
+    { "path": "../../../../packages/client/ui-conversation/tsconfig.client.json" },
+    { "path": "../../../../packages/client/ui-input-trigger" },
+    { "path": "../../../../packages/client/ui-sidebar-right" },
     { "path": "../../../../packages/client/ui-primitives" },
     { "path": "../../../../packages/client/locale/tsconfig.client.json" },
     { "path": "../../../../packages/client/ui-layout/tsconfig.json" },

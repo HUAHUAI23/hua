@@ -46,6 +46,7 @@
     "@hua/contracts": "workspace:~",
     "@hua/documents": "workspace:~",
     "@hua/ids": "workspace:~",
+    "@hua/knowledge": "workspace:~",
     "@hua/playbooks": "workspace:~",
     "@hua/story-assets": "workspace:~",
     "@hua/ui-documents": "workspace:~",

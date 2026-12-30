@@ -1,0 +1,83 @@
+.trigger, .stack, .choice, .picker header, .tabs, .citations, .citations button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.trigger, .citations button {
+  background: transparent;
+  color: var(--dsw-alias-label-primary);
+  border: 0;
+  border-radius: var(--dsw-radius-md);
+  padding: 5px 8px;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.trigger {
+  flex: none;
+  white-space: nowrap;
+  height: 32px;
+}
+
+.stack { gap: 0; }
+.stack svg + svg { margin-inline-start: -7px; }
+.trigger[aria-expanded="true"] { background: var(--dsw-alias-interactive-bg-hover); }
+
+@media (hover: hover) {
+  .trigger:hover, .citations button:hover { background: var(--dsw-alias-interactive-bg-hover); }
+}
+
+.picker { padding: 12px; }
+.picker header { justify-content: space-between; margin-bottom: 8px; }
+.picker strong { font-size: 14px; font-weight: 500; }
+.choice { gap: 12px; padding: 8px 4px; }
+.choice > div { flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: 14px; }
+.choice small { display: block; color: var(--dsw-alias-label-secondary); font-size: 13px; }
+
+.citations {
+  margin-block: 8px;
+  flex-wrap: wrap;
+  font-size: 13px;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.citations button {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  text-align: start;
+  border: 0.5px solid var(--dsw-alias-border-l3);
+  background: var(--dsw-alias-bg-layer-1);
+}
+
+.citations svg { flex: none; }
+.source { padding: 20px; overflow: auto; overflow-wrap: anywhere; }
+.source header { display: flex; align-items: center; justify-content: space-between; }
+.source h2 { margin: 0; font-size: 16px; font-weight: 500; }
+.source small { font-size: 13px; color: var(--dsw-alias-label-secondary); }
+.source blockquote {
+  margin: 16px 0;
+  padding: 14px;
+  white-space: pre-wrap;
+  line-height: 1.8;
+  border-radius: var(--dsw-radius-md);
+  background: var(--dsw-alias-interactive-bg-hover);
+  user-select: text;
+}
+
+@container (width < 620px) {
+  .label { display: none; }
+  .trigger { padding-inline: 4px; }
+}
+
+.inspector {
+  position: fixed;
+  inset: max(8px, var(--dsh-frame-top-clearance, 0px)) 8px 8px auto;
+  width: min(440px, 100vw - 16px);
+  z-index: 100;
+  overflow: auto;
+  border-radius: var(--dsw-radius-lg);
+  background: var(--dsw-alias-bg-layer-1);
+  box-shadow: var(--dsw-elevation-prominent);
+}

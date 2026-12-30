@@ -8,6 +8,7 @@
   },
   "include": ["src/client", "src/style.d.ts", "src/types.ts"],
   "references": [
+    { "path": "../../agent/knowledge" },
     { "path": "../../media/compose" },
     { "path": "../../content/compose-planner" },
     { "path": "../../../../packages/client/ui-primitives" },

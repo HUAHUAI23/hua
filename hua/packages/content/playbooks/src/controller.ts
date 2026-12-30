@@ -118,7 +118,7 @@ function validateWatchRequest(request: PlaybookWatchRequest): void {
  * 适配文字创作 Remote 查询、命令与重连订阅。
  * Host 按连接解析发起人与作用域，拒绝越权访问，并仅推送不含正文的失效帧。
  */
-export class PlaybooksController extends TypertRemoteService implements Omit<Playbooks, 'estimate' | 'estimateAutoWrite' | 'prepareModel' | 'prepareAutoWrite' | 'reconcileAutoWrite' | 'update'> {
+export class PlaybooksController extends TypertRemoteService implements Omit<Playbooks, 'estimate' | 'estimateAutoWrite' | 'run' | 'startAutoWrite' | 'verifyWritingInputs' | 'prepareModel' | 'prepareAutoWrite' | 'reconcileAutoWrite' | 'update'> {
   /** 本次 Host 控制器生命周期的唯一流代际，重启后变化。 */
   readonly epoch: string
 
@@ -386,8 +386,9 @@ export class PlaybooksController extends TypertRemoteService implements Omit<Pla
    * @returns 已登记的运行视图。
    */
   @Remote
-  run(step: Step, quoteId: QuoteId, requestId: RequestId): RunView {
+  async run(step: Step, quoteId: QuoteId, requestId: RequestId): Promise<RunView> {
     const remoteCtx = this.resolveRemoteContext()
+    await this.verifyWritingInputs(remoteCtx, step.scriptId, 'step', requestId)
     return this.execute(remoteCtx, 'HUA_PLY_OUTCOME_UNKNOWN', () => {
       this.assertScriptAccessible(remoteCtx, step.scriptId)
       return this.service.run(step, quoteId, requestId)
@@ -422,8 +423,9 @@ export class PlaybooksController extends TypertRemoteService implements Omit<Pla
    * @returns 已登记的连写运行状态。
    */
   @Remote
-  startAutoWrite(request: AutoWriteRequest, quoteId: QuoteId, requestId: RequestId): AutoWriteView {
+  async startAutoWrite(request: AutoWriteRequest, quoteId: QuoteId, requestId: RequestId): Promise<AutoWriteView> {
     const remoteCtx = this.resolveRemoteContext()
+    await this.verifyWritingInputs(remoteCtx, request.scriptId, 'auto', requestId)
     return this.execute(remoteCtx, 'HUA_PLY_OUTCOME_UNKNOWN', () => {
       this.assertScriptAccessible(remoteCtx, request.scriptId)
       return this.service.startAutoWrite(request, quoteId, requestId)
@@ -781,6 +783,17 @@ export class PlaybooksController extends TypertRemoteService implements Omit<Pla
       throw new PlaybookError('HUA_PLY_NOT_FOUND')
     }
     return candidate
+  }
+
+  private async verifyWritingInputs(remoteCtx: PlaybookRemoteContext, id: ScriptId, kind: 'step' | 'auto', requestId: RequestId) {
+    try {
+      await this.execute(remoteCtx, 'HUA_PLY_STORAGE_FAILED', () => {
+        this.assertScriptAccessible(remoteCtx, id)
+        return this.service.verifyWritingInputs?.(id, kind, requestId)
+      })
+    } catch (error) {
+      throw this.sanitizeError(error, 'HUA_PLY_STORAGE_FAILED')
+    }
   }
 
   private assertScriptAccessible(remoteCtx: PlaybookRemoteContext, scriptId: ScriptId, expectedScope?: DocumentScope): ScriptView {

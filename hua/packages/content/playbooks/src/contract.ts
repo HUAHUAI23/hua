@@ -23,6 +23,14 @@ export interface Playbooks {
   /** 动态模型路由在同步校验写作材料之前读取模型能力。 */
   prepareModel?(scope: DocumentScope, step: Position & Pick<Step, 'scriptId'>): Promise<void>
   /**
+   * 派发前重读作品资料，已登记的请求仍由运行记录处理。
+   * @param id - 目标作品。
+   * @param kind - 单步或连写请求。
+   * @param requestId - 同一请求重试时沿用的标识。
+   * @returns 资料与报价快照一致时完成，变化或无法读取时拒绝派发。
+   */
+  verifyWritingInputs?(id: ScriptId, kind: 'step' | 'auto', requestId: RequestId): Promise<void>
+  /**
    * @param scope - 文字创作域。
    * @param page - 可选的分页条件。
    * @returns 域内已发布的方法摘要。

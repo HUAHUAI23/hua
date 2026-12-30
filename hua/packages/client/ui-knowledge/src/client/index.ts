@@ -9,6 +9,9 @@ import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import type {} from '@hua/canvas-yjs/remote'
 import knowledgeRemote from '@hua/knowledge/remote'
 import type {} from '@hua/ui-layout/client'
+import { registerPicker } from './conversation.ts'
+import { registerSources } from './Sources.tsx'
+import type { Selection } from './LibraryHome.tsx'
 import { KnowledgePage } from './KnowledgePage.tsx'
 import { en, zh, type KnowledgeLocaleKey } from './locales.ts'
 import type { KnowledgeActions } from './types.ts'
@@ -90,8 +93,19 @@ function register(ctx: Context): void {
     deferLeave: prompt => ctx.layout.deferPanelLeave?.(KNOWLEDGE_PANEL_ID, prompt) ?? (() => {}),
   }
 
+  let target: Selection | 'new' | undefined
+  const navigate = (to: Selection | 'new') => {
+    target = to
+    ctx.layout.selectPanel(KNOWLEDGE_PANEL_ID)
+  }
+  registerPicker(ctx, actions, () => { navigate('new') })
+  registerSources(ctx, actions, navigate)
   ctx.slots.inject('main', () => ctx.slots.register({
-    name: 'main', key: KNOWLEDGE_PANEL_ID, locale: NS, inject: () => ({ actions }),
+    name: 'main', key: KNOWLEDGE_PANEL_ID, locale: NS, inject: () => ({ actions, takeTarget: () => {
+      const next = target
+      target = undefined
+      return next
+    } }),
   }, KnowledgePage))
   ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
     name: 'sidebar.panellist',

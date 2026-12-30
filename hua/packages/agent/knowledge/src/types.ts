@@ -6,6 +6,8 @@ import type { ProjectId } from '@hua/ids'
 
 /** UUIDv7 of a local collection. */
 export type CollectionId = Branded<'HuaKnowledgeCollectionId'>
+/** 一次交接新增的工作区引用共用此标识，撤销时不能影响其他引用。 */
+export type KnowledgeHandoffId = Branded<'HuaKnowledgeHandoffId'>
 /** 历史会话中使用的资料标识。 */
 export type EntryId = Branded<'HuaKnowledgeEntryId'>
 
