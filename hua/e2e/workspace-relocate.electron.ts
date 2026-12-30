@@ -7,6 +7,14 @@ import { expect, test, type Page } from 'playwright/test'
 import { withApp } from './fixtures.ts'
 import { openFirstSession, sendOrdinaryMessage } from './helpers/creation.ts'
 
+async function openSessionRow(page: Page, key: string) {
+  const row = page.locator(`[data-row-key="${key}"]`)
+  await expect(row).toBeVisible()
+  // 窄侧栏中，悬停时出现的操作按钮会覆盖行中心。
+  await row.press('Enter')
+  await expect(row).toHaveAttribute('aria-selected', 'true')
+}
+
 async function useChinese(page: Page) {
   const dialog = page.getByRole('dialog')
   await page.getByRole('button', { name: 'Settings' }).click()
@@ -57,6 +65,11 @@ test('移动工作区后恢复原画布、任务历史、角色和作品', async
     await expect(page.getByTestId('script-detail-title')).toHaveText('守塔人的清晨')
     await page.getByTestId('script-detail-back').click()
     await button('新建会话').last().click()
+    await expect(picker).toHaveText('海边来信')
+    await picker.click()
+    await expect(page.getByRole('menuitem', { name: '海边来信', exact: true })).toBeEnabled()
+    await page.keyboard.press('Escape')
+    await expect(picker).toHaveAttribute('aria-expanded', 'false')
     const snapshot = () => {
       const db = new DatabaseSync(join(home, 'hua.db'), { readOnly: true })
       try {
@@ -100,6 +113,7 @@ test('移动工作区后恢复原画布、任务历史、角色和作品', async
     await expect(dialog.getByRole('button', { name: '不是，单独添加' })).toBeVisible()
     await captureDialog('suggestion')
     await dialog.getByRole('button', { name: '取消' }).click()
+    await expect(dialog).toHaveCount(0)
     expect(snapshot()).toEqual(before)
     await mkdir(join(home, '其他影片'))
     await picker.click()
@@ -163,7 +177,7 @@ test('添加改名目录时确认关联，原对话可继续发送消息', async
     await expect(picker).toHaveText('北岸')
     await writeFile(original, '旧路径已被占用')
     const restored = await app.restart()
-    await restored.locator(`[data-row-key="${key}"]`).click()
+    await openSessionRow(restored, key)
     const history = restored.locator('[data-ordinary=true]').getByText('Hua mock reply', { exact: true })
     await expect(history).toHaveCount(1)
     await sendOrdinaryMessage(restored, '继续写守塔人的故事')
@@ -188,7 +202,7 @@ test('设备号变化后重启，原会话可以继续发送并打开已有画�
       expect(changed).not.toBe(text)
       await writeFile(file, changed)
     })
-    await restored.locator(`[data-row-key="${key}"]`).click()
+    await openSessionRow(restored, key)
     const history = restored.locator('[data-ordinary=true]').getByText('Hua mock reply', { exact: true })
     await expect(history).toHaveCount(1)
     await sendOrdinaryMessage(restored, '再写一段')
@@ -222,7 +236,8 @@ test('工作区被拒绝访问或移走时，区分授权提示和会话、画�
     await app.openCanvas()
     const session = page.locator(`[data-row-key="${key}"]`)
     await expandSidebar(page)
-    await session.click()
+    await openSessionRow(page, key)
+    await expect(page.locator('[data-ordinary=true]').getByText('Hua mock reply', { exact: true })).toBeVisible()
     const start = page.getByRole('button', { name: '新建会话', exact: true }).last()
     await chmod(original, 0)
     try {
@@ -250,7 +265,7 @@ test('工作区被拒绝访问或移走时，区分授权提示和会话、画�
     await page.screenshot({ path: test.info().outputPath('canvas-recovery.png') })
     await dialog.getByRole('button', { name: '取消' }).click()
     await expandSidebar(page)
-    await session.click()
+    await openSessionRow(page, key)
     await checkRecovery()
     await dialog.getByRole('button', { name: '取消' }).click()
     const conversation = page.locator('[data-ordinary=true]')

@@ -409,10 +409,22 @@ describe('WorkspaceRegistry create and lookup', () => {
     const id = brandString<WorkspaceId>('film')
     const entry = { ...record(dir, ['draft']), directoryKey: key!.replace(/^\d+:/u, '999999999999:') }
     const pool = storedPool([[id, entry]], { initialized: true, workspaceIds: [id] })
-    const { registry } = await harness({ pool, sessions: [header('draft', dir)] })
+    const sessions = [header('draft', dir)]
+    const first = await harness({ pool, sessions })
+    const refreshed = storedRecord(pool, id)
+    expect(refreshed.directoryKey).toBe(key)
+    expect(refreshed.updatedAt).not.toBe(entry.updatedAt)
+    expect(first.registry.get(id)!.updatedAt).toBe(refreshed.updatedAt)
+    await first.ctx.fiber.dispose()
+
+    const { registry, initChanges, changes } = await harness({ pool, sessions })
     const workspace = registry.get(id)!
-    expect(storedRecord(pool, id).directoryKey).toBe(key)
+    expect(initChanges).toEqual([])
+    expect(workspace.updatedAt).toBe(refreshed.updatedAt)
     expect(await workspace.status()).toBe('ok')
+    expect(await registry.create(dir)).toBe(workspace)
+    expect(await registry.relocate(id, dir)).toBe(workspace)
+    expect(changes).toEqual([])
     await rename(dir, join(base, 'old'))
     expect(await workspace.status()).toBe('missing-dir')
     await mkdir(dir)
