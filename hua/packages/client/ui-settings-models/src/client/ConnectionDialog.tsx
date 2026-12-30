@@ -9,7 +9,7 @@ import {
 } from '@hua/ui-kit/client'
 import {
   AUTO_FORMAT, CUSTOM_FORMAT, NEW_CONNECTION_KINDS, addressHost, changesOrigin, createDraft, draftOffer, editDraft, formatChoices, formatName,
-  defaultEndpoint, draftFormat, editEndpoint, hasAdvancedError, isCustomized, isDraftDirty, knowsModels, modelChoices, uniqueName, validateDraft, vendorsFor,
+  defaultEndpoint, draftFormat, editEndpoint, hasAdvancedError, isCustomized, isDraftDirty, isModelRelay, knowsModels, modelChoices, uniqueName, validateDraft, vendorsFor,
   type ConnectionDraft, type ConnectionDraftErrors,
 } from './connection-dialog-domain.ts'
 import { mapUpsertErrorKey, type ConnectionUpsertPayload } from './connection-form-domain.ts'
@@ -73,7 +73,7 @@ function kindDescription(kind: typeof NEW_CONNECTION_KINDS[number], t: Translate
 /** Name for a connection the person leaves unnamed. */
 function automaticName(draft: ConnectionDraft, vendor: ConnectionVendorView | undefined, t: Translate): string {
   const parts = draft.channel === 'official'
-    ? [vendor?.name, t('channelOfficial')]
+    ? [vendor?.name, t(isModelRelay(vendor, draft.kind) ? 'channelRelayShort' : 'channelOfficial')]
     : [t('channelRelayShort'), addressHost(draft.baseUrl) || vendor?.name]
   return [...parts, kindName(draft.kind, t)].filter(Boolean).join(' · ')
 }
@@ -199,6 +199,11 @@ export function ConnectionDialog({
     }
   }, [draft.addition, failed, onClose, save, stage, step])
 
+  const switchChannel = useCallback((next: ConnectionDraft) => {
+    setErrors({})
+    setSaveError(undefined)
+    setDraft(next)
+  }, [])
   const chooseKind = useCallback((kind: ConnectionKind): void => {
     manualModels.current.clear()
     setDraft(createDraft(vendors, kind))
@@ -269,6 +274,7 @@ export function ConnectionDialog({
               <span>{kindName(draft.kind, t)}</span>
             </p>
             <Details
+              switchChannel={switchChannel}
               language={language}
               manualModels={manualModels}
               probeChat={probeChat}
@@ -358,8 +364,9 @@ function VisionOptions({ baseUrl, change, customChatModels, draft, id, upstream,
   )
 }
 
-function Details({ language, manualModels, probeChat, customChatModels, draft, errors, vendor, vendors, offer, connection, defaultName, t, change }: {
+function Details({ switchChannel, language, manualModels, probeChat, customChatModels, draft, errors, vendor, vendors, offer, connection, defaultName, t, change }: {
   readonly language: 'zh' | 'en'
+  readonly switchChannel: (draft: ConnectionDraft) => void
   readonly manualModels: RefObject<Map<string, boolean>>
   readonly probeChat: ConnectionDialogProps['probeChat']
   readonly customChatModels: ConnectionDialogProps['customChatModels']
@@ -374,14 +381,34 @@ function Details({ language, manualModels, probeChat, customChatModels, draft, e
   readonly change: (patch: Partial<ConnectionDraft>) => void
 }) {
   const errorText = (key: ModelsSettingsLocaleKey | undefined): string | undefined => key && t(key)
-  const vendorName = vendor?.name ?? ''
-  const withVendor = (key: ModelsSettingsLocaleKey): string => t(key).replace('{vendor}', () => vendorName)
   const officialHost = offer?.baseUrl ? addressHost(offer.baseUrl) : ''
   const allowAll = knowsModels(offer)
+  const relay = isModelRelay(vendor, draft.kind)
+  const [owner] = useState(draft.vendor)
+  const original = vendors.find(item => item.id === owner)
+  const channelDrafts = useRef(new Map<string, ConnectionDraft>())
+  const withVendor = (key: ModelsSettingsLocaleKey): string => t(key).replace('{vendor}', () => original?.name ?? '')
+  const models = new Set(draftOffer(vendors, { vendor: owner, kind: draft.kind })?.models.map(model => model.id))
   const channels = [
-    { value: 'official' as const, label: t('channelOfficial'), description: withVendor('channelOfficialDescription') },
-    { value: 'relay' as const, label: t('channelRelay'), description: withVendor('channelRelayDescription') },
+    { value: 'official', label: t(isModelRelay(original, draft.kind) ? 'channelDefault' : 'channelOfficial'),
+      description: withVendor('channelOfficialDescription') },
+    { value: 'relay', label: t('channelRelay'), description: withVendor('channelRelayDescription') },
+    ...(!connection && (draft.kind === 'image' || draft.kind === 'video') ? vendors.flatMap(item => {
+      const other = item.offers.find(entry => entry.kind === draft.kind)
+      if (item.id === owner || !other?.models.some(model => models.has(model.id) && model.id.startsWith(`${draft.kind}/${owner}/`))) return []
+      return [{ value: 'plugin/' + item.id, label: item.name, description: other.families }]
+    }) : []),
   ]
+  const chooseChannel = useCallback((value: string) => {
+    if (value === 'official' || value === 'relay') {
+      if (draft.vendor === owner) { change({ channel: value }); return }
+    }
+    // 切换服务商时隔离草稿，切回才恢复原先输入的密钥。
+    const id = value.startsWith('plugin/') ? value.slice('plugin/'.length) : owner
+    channelDrafts.current.set(draft.vendor, draft)
+    const next = channelDrafts.current.get(id) ?? createDraft(vendors, draft.kind, id)
+    switchChannel({ ...next, channel: value === 'relay' ? 'relay' : 'official' })
+  }, [change, draft, owner, switchChannel, vendors])
   const set = useMemo(() => {
     const text = (field: 'secret' | 'baseUrl' | 'name' | 'weight' | 'customFormat') =>
       (event: ChangeEvent<HTMLInputElement>): void => { change({ [field]: event.target.value }) }
@@ -391,7 +418,6 @@ function Details({ language, manualModels, probeChat, customChatModels, draft, e
       name: text('name'),
       weight: text('weight'),
       customFormat: text('customFormat'),
-      channel: (channel: ConnectionDraft['channel']): void => { change({ channel }) },
       models: (models: readonly string[]): void => {
         change({ models, visionModels: draft.visionModels.filter(model => models.includes(model)) })
       },
@@ -450,12 +476,13 @@ function Details({ language, manualModels, probeChat, customChatModels, draft, e
       {offer?.baseUrl === undefined ? null : connection ? (
         <div className={styles.connectionFixed}>
           <span className={styles.connectionFixedLabel}>{t('fieldChannel')}</span>
-          <span>{channels.find(channel => channel.value === draft.channel)?.label}</span>
+          <span>{relay ? t('channelRelayShort') : channels.find(channel => channel.value === draft.channel)?.label}</span>
           <span className={styles.connectionNote}>{t('fieldChannelFixed')}</span>
         </div>
       ) : (
         <Field label={t('fieldChannel')}>
-          <RadioCards layout="row" onChange={set.channel} options={channels} value={draft.channel} />
+          <RadioCards layout={channels.length > 2 ? 'stack' : 'row'} onChange={chooseChannel} options={channels}
+            value={draft.vendor === owner ? draft.channel : 'plugin/' + draft.vendor} />
         </Field>
       )}
 
@@ -500,7 +527,7 @@ function Details({ language, manualModels, probeChat, customChatModels, draft, e
         </Field>}
         {draft.channel === 'official' ? (
           <p className={styles.connectionNote}>
-            <span>{t('officialHost').replace('{host}', () => officialHost)}</span>
+            <span>{t(relay ? 'relayHost' : 'officialHost').replace('{host}', () => officialHost)}</span>
           </p>
         ) : null}
       </div>

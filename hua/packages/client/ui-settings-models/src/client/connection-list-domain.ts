@@ -1,5 +1,6 @@
 /** Pure rules of the connection list: each row's status, its share of requests, and what may be removed. */
 
+import { isModelRelay } from './connection-dialog-domain.ts'
 import type { ConnectionKind, ConnectionSettingsView, ConnectionVendorView } from '@hua/connections/types'
 import { countEnabledByokConnections, type CapabilitySourceMap, type ConnectionTestState } from './connection-health-domain.ts'
 import type { ModelsSettingsLocaleKey } from './locales.ts'
@@ -141,8 +142,9 @@ export function providerLine(
   vendors: readonly ConnectionVendorView[],
   channelNames: Readonly<Record<NonNullable<ConnectionSettingsView['channel']>, string>>,
 ): string {
-  const vendor = vendors.find(item => item.id === connection.vendor)?.name
-  const channel = connection.channel === undefined ? undefined : channelNames[connection.channel]
+  const provider = vendors.find(item => item.id === connection.vendor)
+  const vendor = provider?.name
+  const channel = isModelRelay(provider, connection.kind) ? channelNames.relay : connection.channel === undefined ? undefined : channelNames[connection.channel]
   return [vendor, channel].filter(Boolean).join(' · ')
 }
 

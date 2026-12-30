@@ -96,6 +96,17 @@ export function draftOffer(
   return vendors.find(vendor => vendor.id === draft.vendor)?.offers.find(offer => offer.kind === draft.kind)
 }
 
+/**
+ * @param vendor 连接厂商。
+ * @param kind 当前用途。
+ * @returns 是否只提供其他厂商已注册的模型。
+ */
+export function isModelRelay(vendor: ConnectionVendorView | undefined, kind: ConnectionKind): boolean {
+  const offer = vendor?.offers.find(item => item.kind === kind)
+  return !!vendor && (kind === 'image' || kind === 'video') && !!offer?.models.length
+    && offer.models.every(model => !model.id.startsWith(`${kind}/${vendor.id}/`))
+}
+
 function initialSettings(offer: VendorOfferView | undefined, connection?: ConnectionSettingsView) {
   if (!offer?.settings) return {}
   return { settings: Object.fromEntries(offer.settings.flatMap(field => field.type === 'secret' ? []
