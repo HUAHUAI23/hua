@@ -119,6 +119,8 @@ export interface ChainIntents {
   ) & { readonly current?: StyleSource }
   readonly assets_extract: AssetContext & { readonly script: DocumentSource }
   readonly storyboard: AssetContext & {
+    /** 目标视频配置只约束可选秒数，不指定每镜时长。 */
+    readonly video?: ShotModel
     readonly instruction?: string
     readonly script: DocumentSource
     readonly draft?: DocumentSource

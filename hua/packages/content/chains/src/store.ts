@@ -1,7 +1,7 @@
 /** Host 独占的单链存储，调用前由 provider 复核访问权限。 */
 import { brandString, type Branded } from '@deepseek-ai/dsh-brand'
 import type { JobId } from '@deepseek-ai/dsh-jobs'
-import type { TaskInitiator } from '@hua/contracts'
+import type { PlanGraph, TaskInitiator } from '@hua/contracts'
 import type { HuaDb, SqliteRow, SqliteSession } from '@hua/db'
 import type { CostEstimate } from '@hua/generation'
 import { recordUsageInTransaction } from '@hua/usage'
@@ -10,6 +10,7 @@ import { begin, commit, pending, receipts, recordEvidence, type ApplicationReser
 import type { PlaybookRunId } from './contract.ts'
 import { ChainError } from './errors.ts'
 import { newChainRunId, type ChainRunId, type ChainScope } from './requests.ts'
+import { writePlan } from './plans.ts'
 import { readCompletion, settleRun } from './stored-outcome.ts'
 import type { ApplyReceipt, ChainCompletion, ChainOutcome, ChainRun, Selection } from './results.ts'
 import { requestHash, runId, storage, uuid, storedInput, usageSchema, type ChainInput, type PendingCall } from './stored-input.ts'
@@ -121,6 +122,21 @@ export function readChainReservations(db: SqliteSession, sessionId: SessionId) {
 /** 在已登记 chains 迁移的本机库中持久化运行。 */
 export class ChainStore {
   constructor(private readonly database: HuaDb, private readonly onApplied?: (event: ChainAppliedEvent) => void) {}
+
+  /** 仅更新尚未应用的本地阻塞计划，快照序号和逐镜结果原子提交。 */
+  adjustDraft(run: ChainRun, graph: PlanGraph, compilerVersion: string): ChainRun {
+    return storage(() => this.database.transaction(db => {
+      const entry = lookup(db, run.id)
+      if (!entry.basis?.draft || entry.seq !== run.seq || entry.run.status !== 'succeeded'
+        || db.get('SELECT id FROM chain_applications WHERE run_id=?', [run.id])) {
+        throw new ChainError('HUA_CHAIN_STALE_INPUT')
+      }
+      const now = Date.now()
+      writePlan(db, run.id, entry.request, graph, compilerVersion, now, true)
+      db.run('UPDATE chain_runs SET seq=seq+1, updated_at=? WHERE id=?', [now, run.id])
+      return lookup(db, run.id).run
+    }))
+  }
 
   /** 同域同键重放返回首个快照，只有 created 为 true 时可以派发。 */
   reserve(input: ChainInput, sessionId: SessionId, currency: string, reservedAmount?: number): StoredChainRun & { created: boolean } {

@@ -338,11 +338,12 @@ function review(chain: string, application: string, details: object, running = f
   }
   const openPrompt = vi.fn()
   const applyChain = vi.fn()
+  const adjustDurations = vi.fn()
   const cancelChain = vi.fn()
   const openDocument = vi.fn()
   const locateAsset = vi.fn()
   const actions = {
-    openPrompt, applyChain, cancelChain, openDocument, locateAsset, onReset: () => vi.fn(),
+    openPrompt, applyChain, adjustDurations, cancelChain, openDocument, locateAsset, onReset: () => vi.fn(),
     async *watchChain(_session: string, _id: string, signal: AbortSignal) {
       yield {
         run: { ...meta, scope, styleBaseRev, id: runId, seq: 1 },
@@ -357,7 +358,7 @@ function review(chain: string, application: string, details: object, running = f
   const input = { ...props, sessionId: 'session', actions, toolName: chain === 'assets_extract' ? 'extract_assets' : 'chain_read', block: { args: { value: () => undefined }, meta: { presentationMeta: meta } } }
   const view = render(<Card {...input as ComponentProps<typeof Card>} />)
   fireEvent.click(view.getByText(en.chainLive))
-  return { view, openPrompt, applyChain, cancelChain, openDocument, locateAsset, runId, scope }
+  return { view, openPrompt, applyChain, adjustDurations, cancelChain, openDocument, locateAsset, runId, scope }
 }
 
 it.each([undefined, 'en'] as const)('edits the storyboard result in its task language (%s) on an English UI', { timeout: 30000 }, async locale => {
@@ -412,16 +413,35 @@ it.each([
   expect(applyChain).not.toHaveBeenCalled()
 })
 
-it('keeps a reloaded candidate with a clamped duration out of the canvas', async () => {
-  const { view, applyChain } = review('shots_compile', 'direct', {
-    graph: { items: [{ identity: { shotId: 's02', documentId: 'doc' }, report: {
-      issues: [], blockedRefs: [], adjustments: [{ code: 'duration_clamped', before: 9, after: 8 }],
-    } }] },
-  })
+it.each([false, true])('adjusts the reloaded plan in one step and checks remaining blockers (%s)', async blocked => {
+  const plan = (adjusted: boolean) => ({ graph: { items: [2, 3, 6].map((before, index) => ({
+    identity: { shotId: 's0' + String(index + 1), documentId: 'doc' },
+    report: {
+      issues: blocked && index === 2 ? [{ code: 'missing_first_frame_model', severity: 'error' }] : [],
+      blockedRefs: [], durationSeconds: Math.max(before, 4), availableDurationSeconds: [4, 6, 8],
+      adjustments: adjusted || before >= 4 ? [] : [{ code: 'duration_clamped', before, after: 4 }],
+    },
+  })) } })
+  const { view, applyChain, adjustDurations, runId } = review('shots_compile', 'direct', plan(false))
   const insert = await view.findByText(en.chainInsert)
-  expect(insert.hasAttribute('disabled')).toBe(true)
-  fireEvent.click(insert)
+  expect(insert.matches(':disabled')).toBe(true)
+  for (const [index, n] of [2, 3, 6].entries()) {
+    expect(view.getByText('s0' + String(index + 1)).closest('article')?.textContent).toContain(`Requested ${n} s · Available 4, 6, 8 s`)
+  }
+  expect(view.getAllByText(/Nearest 4 s/)).toHaveLength(2)
+  adjustDurations.mockResolvedValue({
+    run: { id: runId, seq: 2, application: 'direct', chain: 'shots_compile', status: 'succeeded', progress: { completed: 3, total: 3 } },
+    outcome: { runId, status: 'succeeded', candidate: { chain: 'shots_compile', ...plan(true) }, receipts: [], diagnostics: [], usage: { amount: 0, currency: 'CNY' } },
+  })
+  await act(async () => { fireEvent.click(view.getByText(en.adjustDurations)) })
+  expect(adjustDurations).toHaveBeenCalledExactlyOnceWith('session', runId)
+  expect(view.queryByText(en.adjustDurations)).toBeNull()
+  expect(view.getAllByText(/Requested 4 s/)).toHaveLength(2)
+  expect(view.getByText(/Requested 6 s/)).toBeTruthy()
   expect(applyChain).not.toHaveBeenCalled()
+  expect(insert.matches(':disabled')).toBe(blocked)
+  await act(async () => { fireEvent.click(insert) })
+  expect(applyChain).toHaveBeenCalledTimes(blocked ? 0 : 1)
 })
 
 it('disables the entire graph and locates a blocked reference and source document', async () => {

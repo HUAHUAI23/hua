@@ -6602,6 +6602,14 @@ export const EVENT_API: readonly EventApiEntry[] = [
     parameters: [{ name: 'event', description: '可由 get 和 outcome 补读的应用通知。' }],
   },
   {
+    name: 'hua/chains/plan-adjusted',
+    mode: 'emit',
+    signature: '\'hua/chains/plan-adjusted\'(event: ChainPlanAdjustedEvent): void',
+    summary: '本地计划的时长调整已提交。',
+    description: '本地计划的时长调整已提交。',
+    parameters: [{ name: 'event', description: '订阅方据此读取同一运行的新快照。' }],
+  },
+  {
     name: 'hua/chains/progress',
     mode: 'emit',
     signature: '\'hua/chains/progress\'(event: ChainProgressEvent): void',

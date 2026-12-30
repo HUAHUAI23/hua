@@ -79,6 +79,8 @@ const intentSchemas = {
     script: sourceSchema,
   }),
   storyboard: z.strictObject({
+    video: modelSchema.optional(),
+    userOverride: z.boolean().optional(),
     instruction: z.string().trim().min(1).optional(),
     ...assetContextFields,
     script: sourceSchema,
@@ -182,13 +184,10 @@ export function parseChainRunRequest(args: object, bound: BoundScope, ctx: Conte
   if (!parsedIntent.success) {
     throw new ChainToolInputError('HUA_CHAIN_INVALID_INPUT', `请检查输入字段 ${parsedIntent.error.issues.map(issue => issue.path.join('.')).join('、')}。`)
   }
-  if (chain === 'shots_compile') {
-    const compileIntent = parsedIntent.data as z.infer<typeof intentSchemas.shots_compile>
-    if (compileIntent.canvasId !== undefined && compileIntent.canvasId !== bound.canvasId) {
-      throw new ChainToolInputError('HUA_CHAIN_FORBIDDEN', '编译计划只能针对当前会话绑定的画布运行，禁止跨画布提交。')
-    }
+  if (chain === 'storyboard' || chain === 'shots_compile') {
+    const parsed = parsedIntent.data as z.infer<typeof intentSchemas.storyboard | typeof intentSchemas.shots_compile>
+    const { video, userOverride, ...fields } = parsed
     const defaults = ctx.canvas.read(bound.canvasId).generationDefaults
-    const { video, firstFrame, userOverride, ...rest } = compileIntent
     function resolve(kind: 'image' | 'video', input: typeof video) {
       const choice = defaults?.[kind]
       const model = input?.model ?? (choice && ModelKeySchema.parse(choice.model))
@@ -214,12 +213,25 @@ export function parseChainRunRequest(args: object, bound: BoundScope, ctx: Conte
       if (kind === 'video' && options) {
         const hint = durationHint(options)
         if (!allowsDuration(options, params.durationSeconds)) throw new ChainToolInputError('HUA_CHAIN_INVALID_INPUT', hint)
+        if (chain === 'storyboard' && !options.seconds.length) {
+          throw new ChainToolInputError('HUA_CHAIN_INVALID_INPUT', '当前视频模型不支持指定秒数，请先选择支持分镜时长的模型。')
+        }
         notes.push(hint)
         const reference = durationOptions(spec?.ui, params, true)
-        if (reference && reference.seconds.length !== options.seconds.length) notes.push('使用参考图时' + durationHint(reference))
+        if (reference && reference.seconds.join() !== options.seconds.join()) notes.push('使用参考图时' + durationHint(reference))
       }
       return { model, params }
     }
+    if (!('shotIds' in fields)) {
+      return stripUndefined({
+        scope: bound.scope, chain: 'storyboard', locale, idempotencyKey,
+        intent: { ...fields, ...((video || defaults?.video) && { video: resolve('video', video) }) },
+      }) as ChainRequest<'storyboard'>
+    }
+    if (fields.canvasId !== undefined && fields.canvasId !== bound.canvasId) {
+      throw new ChainToolInputError('HUA_CHAIN_FORBIDDEN', '编译计划只能针对当前会话绑定的画布运行，禁止跨画布提交。')
+    }
+    const { firstFrame, ...rest } = fields
     function needsFrame() {
       const documents = ctx.get('documents')
       if (!documents) return !!firstFrame

@@ -260,8 +260,19 @@ export function resolveContext(input: ChainRequest, services: Readers) {
         }
       case 'assets_extract':
         return { script: read(intent.script), ...manifest(intent) }
-      case 'storyboard':
-        return { instruction: intent.instruction, script: read(intent.script), draft: intent.draft && read(intent.draft), ...manifest(intent) }
+      case 'storyboard': {
+        if (intent.video) model('video', intent.video)
+        if (capabilities.video && capabilities.video.outputKind !== 'video') throw new ChainError('HUA_CHAIN_MODEL_UNAVAILABLE')
+        return {
+          instruction: intent.instruction, script: read(intent.script), draft: intent.draft && read(intent.draft),
+          ...manifest(intent),
+          ...(timing?.seconds.length && {
+            videoTiming: {
+              seconds: timing.seconds, referenceImageSeconds: timing.reference ?? timing.seconds,
+            },
+          }),
+        }
+      }
       case 'shots_compile':
         media = intent.uploads?.map(mediaId => ({ mediaId })) ?? []
         return {

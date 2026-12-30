@@ -16,6 +16,8 @@ export interface ShotCapabilities {
   readonly defaultDurationSeconds: number
   /** Automatic-only editing keeps the model's sentinel out of the positive seconds report. */
   readonly automaticOnly?: boolean
+  /** Unconstrained models preserve source timings without advertising them as model choices. */
+  readonly undeclaredDurations?: boolean
   /** Positive seconds offered per mode. An absent or empty list disables the mode. */
   readonly durations: Readonly<Partial<Record<Mode, readonly number[]>>>
 }
@@ -57,6 +59,7 @@ export function resolveVideoMode(video: ResolvedPrompt, model: ShotCapabilities,
     report.issues.push({ code: 'no_supported_video_mode', severity: 'error' })
     return mode
   }
+  if (!model.undeclaredDurations) report.availableDurationSeconds = [...durations]
   const requested = duration?.kind === 'seconds' ? duration.seconds
     : durations.includes(model.defaultDurationSeconds) ? model.defaultDurationSeconds : durations[0]
   const seconds = durations.reduce((best, candidate) => {

@@ -682,7 +682,7 @@ function compiledShot(ratio?: string) {
     documentId: doc.id, locale: 'zh-Hans', compilerVersion: 'v1', video, firstFrame,
     shots: [{
       shotId, ordinal: 1, title: '湖', body: '小船 @upload_1', keyframe: { prompt: '湖面 @upload_1' },
-      aspect: '16:9', duration: { kind: 'seconds', seconds: 9 },
+      aspect: '16:9', duration: { kind: 'seconds', seconds: 6 },
     }],
     snapshot: { assets: [], voices: [], uploads: [{ refKey: 'upload_1', kind: 'image', mediaId, authorized: true }] },
     capabilities: {
@@ -707,7 +707,7 @@ function compiledShot(ratio?: string) {
   }
 }
 
-it.each([undefined, '9:16'])('真实编译图按镜头画幅、请求画幅 %s 和回退时长插入，逐节点核实绑定', ratio => {
+it.each([undefined, '9:16'])('真实编译图按镜头画幅、请求画幅 %s 和合法单镜时长插入，逐节点核实绑定', ratio => {
   const { store, run, candidate, apply, insertPlan, resolveBinding } = compiledShot(ratio)
   const item = candidate.graph.items[0]!
   expect(item.nodes[1]).toMatchObject({ params: { seed: 42, ratio: ratio ?? '16:9', durationSeconds: 6 } })

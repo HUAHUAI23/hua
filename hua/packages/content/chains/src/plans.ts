@@ -14,22 +14,32 @@ function matches(graph: PlanGraph, { storyboard, shotIds }: ChainRequest<'shots_
     identity.documentId === storyboard.documentId && selected.has(identity.shotId))
 }
 
-/** 只在运行终态的事务内写入，允许保存无法插入的阻塞图。 */
+/** 终态和整批调整均在运行事务内写入，重编保留计划和各镜的 ID。 */
 export function writePlan(
-  db: SqliteSession, id: ChainRunId, request: ChainRequest, value: PlanGraph, version: string | undefined, now: number,
+  db: SqliteSession, id: ChainRunId, request: ChainRequest, value: PlanGraph, version: string | undefined, now: number, replaceBlocked = false,
 ): void {
   const parsed = PlanGraphSchema.safeParse(value)
   if (request.chain !== 'shots_compile' || !version?.trim() || !parsed.success || !matches(parsed.data, request.intent)) {
     throw new ChainError('HUA_CHAIN_OUTPUT_INVALID')
   }
-  const planId = uuidv7()
   const status = parsed.data.items.some(isPlanItemBlocked) ? 'blocked' : 'ready'
-  db.run(`INSERT INTO plans (id, created_at, updated_at, run_id, canvas_id, compiler_version, status)
-    VALUES (?, ?, ?, ?, ?, ?, ?)`, [planId, now, now, id, request.intent.canvasId, version, status])
+  let planId: string
+  if (replaceBlocked) {
+    const plan = db.get("SELECT id FROM plans WHERE run_id=? AND compiler_version=? AND status='blocked'", [id, version])
+    if (!plan || typeof plan.id !== 'string') throw new ChainError('HUA_CHAIN_STALE_INPUT')
+    planId = plan.id
+    db.run('UPDATE plans SET updated_at=?, status=? WHERE id=?', [now, status, planId])
+  } else {
+    planId = uuidv7()
+    db.run(`INSERT INTO plans (id, created_at, updated_at, run_id, canvas_id, compiler_version, status)
+      VALUES (?, ?, ?, ?, ?, ?, ?)`, [planId, now, now, id, request.intent.canvasId, version, status])
+  }
   for (const [ordinal, item] of parsed.data.items.entries()) {
     const { inputFingerprint, report, ...graph } = item
     db.run(`INSERT INTO plan_items (id, created_at, updated_at, plan_id, ordinal, identity_key,
-      fingerprint, status, graph_json, report_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, [
+      fingerprint, status, graph_json, report_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(plan_id, ordinal) DO UPDATE SET updated_at=excluded.updated_at, fingerprint=excluded.fingerprint,
+        status=excluded.status, graph_json=excluded.graph_json, report_json=excluded.report_json`, [
       uuidv7(), now, now, planId, ordinal, planItemIdentityKey(item.identity), inputFingerprint,
       isPlanItemBlocked(item) ? 'blocked' : 'ready', JSON.stringify(graph), JSON.stringify(report),
     ])

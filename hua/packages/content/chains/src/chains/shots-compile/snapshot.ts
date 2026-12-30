@@ -69,6 +69,7 @@ export function shotCapabilities(
   const maxReferenceVideos = limit(video.supportsReferenceVideos, video.maxReferenceVideos ?? video.maxInputVideos)
   return {
     maxReferenceImages, maxReferenceAudio, maxReferenceVideos, maxKeyframeInputs: firstFrame?.maxInputImages ?? 0,
+    ...(!timing?.seconds.length && { undeclaredDurations: true }),
     defaultDurationSeconds, ...(timing?.automaticOnly && { automaticOnly: true }), referenceAudioRequiresVisualInput: false,
     durations: {
       text_to_video: seconds,

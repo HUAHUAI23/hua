@@ -436,6 +436,7 @@ function registerCards(ctx: Context): void {
     openPrompt: (ability, locale) => { ctx.emit('hua/prompts/open', ability, locale) },
     watchChain: (session, id, signal) => ctx.remote.chains.watch(session, id, signal),
     cancelChain: async (session, id) => { unwrap(await ctx.remote.chains.cancel(session, id)) },
+    adjustDurations: async (session, id) => unwrap(await ctx.remote.chains.adjustDurations(session, id)),
     applyChain: async (session, id, selection) => { unwrap(await ctx.remote.chains.apply(session, id, selection)) },
     openPlaybook: target => { ctx.emit('hua/playbooks/navigate', target) },
     openModelPrice: modelKey => { ctx.emit('hua/models/open-price', modelKey) },

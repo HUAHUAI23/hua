@@ -35,7 +35,22 @@ export interface ChainSnapshot {
   readonly outcome: RemoteChainOutcome | null
 }
 
+/** 本地预览调整后，订阅方凭运行 ID 和新序号重读整批结果。 */
+interface ChainPlanAdjustedEvent {
+  readonly runId: ChainRunId
+  readonly scope: ChainScope
+  readonly seq: number
+}
+
 declare module '@deepseek-ai/cordis' {
+  interface Events {
+    /**
+     * 本地计划的时长调整已提交。
+     * @mode emit
+     * @param event - 订阅方据此读取同一运行的新快照。
+     */
+    'hua/chains/plan-adjusted'(event: ChainPlanAdjustedEvent): void
+  }
   interface Context {
     /** 链面板的 Remote 服务。 */
     chainsRemote: ChainsController
@@ -153,6 +168,15 @@ export class ChainsController extends TypertRemoteService {
     return this.ctx.chains.cancel(runId)
   }
 
+  /** @returns 按每镜最近可选时长重编的预览，插入仍需单独确认。 */
+  @Remote
+  adjustDurations(sessionId: SessionId, runId: ChainRunId): ChainSnapshot {
+    const card = this.card(sessionId, runId)
+    if (card.run.application !== 'direct' || card.run.chain !== 'shots_compile') throw new ChainError('HUA_CHAIN_FORBIDDEN')
+    const run = this.ctx.chainPreview.adjustDurations(sessionId, runId)
+    return { run, outcome: card.outcome() ?? null }
+  }
+
   /** @returns 当前用户确认的整份候选或单项资产回执。 */
   @Remote
   apply(sessionId: SessionId, runId: ChainRunId, selection: Selection): ApplyReceipt {
@@ -171,11 +195,12 @@ export class ChainsController extends TypertRemoteService {
     let seq = 0
     let next = Promise.withResolvers<void>()
     const wake = (): void => { next.resolve() }
-    const refresh = (event: { scope: ChainScope; runId: ChainRunId; seq: number }): void => {
+    const refresh = (event: ChainPlanAdjustedEvent): void => {
       if (event.runId === runId && scope && sameScope(event.scope, scope) && event.seq > seq) wake()
     }
     const progress = this.ctx.on('hua/chains/progress', refresh)
     const settled = this.ctx.on('hua/chains/settled', refresh)
+    const adjusted = this.ctx.on('hua/chains/plan-adjusted', refresh)
     const applied = this.ctx.on('hua/chains/applied', refresh)
     stop.addEventListener('abort', wake, { once: true })
     try {
@@ -195,6 +220,7 @@ export class ChainsController extends TypertRemoteService {
       stop.removeEventListener('abort', wake)
       progress()
       settled()
+      adjusted()
       applied()
     }
   }

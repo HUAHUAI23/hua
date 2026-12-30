@@ -139,6 +139,7 @@
 | `promptPacks.exportPackage` | 已有工具 | `prompt_pack_export` | 导出双语模块为 JSON |
 | `promptPacks.replaceModules` | 已有工具 | `prompt_module_add`、`prompt_module_edit`、`prompt_module_move`、`prompt_module_delete` | 按链和语言增删、编辑、启停和排序，写入时核对包版本 |
 | `chains.run` | 已有工具 | `compile_shots` | 界面只发起分镜编译，工具复用同一预览逻辑，返回运行 ID 和逐镜报告 |
+| `chains.adjustDurations` | 已有工具 | `compile_shots` | 用原运行 ID 将越界镜头调至最近可选时长，整批重验，保留合法时长和手改 |
 | `chains.apply` | 已有工具 | `write_script`、`revise_script`、`set_style`、`extract_assets`、`write_storyboard`、`revise_storyboard`、`compile_shots` | 剧本、风格和分镜校验版本后直接保存，计划无阻塞时直接插入画布。资产候选由用户在卡片中逐项采纳 |
 | `chains.outcome` | 已有工具 | `write_script`、`revise_script`、`set_style`、`extract_assets`、`write_storyboard`、`revise_storyboard`、`compile_shots`、`watch_video`、`review_shots` | 各创作工具在运行结束时直接返回结果和诊断，写入成功时附回执 |
 | `chains.cancel` | 已有工具 | `cancel_task` | 取消并保留用量 |

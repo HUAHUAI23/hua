@@ -3,9 +3,9 @@ import type { Context } from '@deepseek-ai/cordis'
 import { HarnessError } from '@deepseek-ai/dsh-error'
 import type { ToolExecution } from '@deepseek-ai/dsh-tools'
 import { defineHuaTool, huaToolText } from '@hua/agent-kit'
-import type { ChainRequest, ChainRun } from '@hua/chains'
+import type { ChainRun } from '@hua/chains'
 import { catalog, locale } from './catalog.ts'
-import { rejectExtraKeys, toChainToolError } from './errors.ts'
+import { ChainToolInputError, rejectExtraKeys, toChainToolError } from './errors.ts'
 import { registerPromptTools } from './prompts.ts'
 import { finish } from './read.ts'
 import { parseChainRunRequest, resolveBinding, runIdSchema, sameScope, type BoundScope } from './request.ts'
@@ -15,9 +15,12 @@ export const inject = ['huaTools', 'canvasSelection', 'canvas']
 
 type Entry = typeof catalog[number]
 
-function requestFor(entry: Entry, args: object, bound: BoundScope, exec: ToolExecution, ctx: Context, notes: string[]): ChainRequest {
+function requestFor(entry: Entry, args: object, bound: BoundScope, exec: ToolExecution, ctx: Context, notes: string[]) {
   rejectExtraKeys(args, ['locale', ...Object.keys(entry.parameters)])
   const { locale = 'zh-Hans', ...intent } = args as Record<string, unknown>
+  const adjust = runIdSchema.optional().safeParse(intent.adjustRunId)
+  if (!adjust.success) throw new ChainToolInputError('HUA_CHAIN_INVALID_INPUT', '请提供原编译运行 ID。')
+  delete intent.adjustRunId
   if (entry.chain === 'screenplay' || entry.chain === 'storyboard') {
     if ('draft' in entry.parameters) {
       const { documentId, version } = intent.draft as { documentId: string; version: number }
@@ -28,9 +31,10 @@ function requestFor(entry: Entry, args: object, bound: BoundScope, exec: ToolExe
     }
   }
   if ('assets' in entry.parameters) intent.assets ??= {}
-  return parseChainRunRequest({
+  const request = parseChainRunRequest({
     chain: entry.chain, locale, intent, idempotencyKey: `${bound.sessionId}:${exec.callId}`,
   }, bound, ctx, notes)
+  return { request, adjustRunId: adjust.data }
 }
 
 /** 先订阅再读状态，覆盖派发返回前已经完成的任务。 */
@@ -85,10 +89,10 @@ function register(ctx: Context, entry: Entry) {
       exec.signal.throwIfAborted()
       const bound = resolveBinding(ctx, exec)
       const notes: string[] = []
-      const request = requestFor(entry, args, bound, exec, ctx, notes)
+      const { request, adjustRunId } = requestFor(entry, args, bound, exec, ctx, notes)
       const origin = { author: 'agent', sessionId: bound.sessionId, callId: exec.callId } as const
       try {
-        const preview = request.chain === 'shots_compile' ? ctx.chainPreview.preview(request, origin) : undefined
+        const preview = request.chain === 'shots_compile' ? ctx.chainPreview.preview(request, origin, adjustRunId) : undefined
         const dispatched = preview?.run ?? await ctx.chainSpend.run(request, bound.agent, {
           callId: exec.callId, rootCallId: exec.rootCallId,
         }, exec.signal)

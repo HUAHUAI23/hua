@@ -38,6 +38,8 @@ const model = {
   properties: { model: text, params: { type: 'object', additionalProperties: true } },
 } as const
 
+const storyboardContext = { ...context, video: model, userOverride: { type: 'boolean' } } as const
+
 /** 输出语言不影响业务动作。 */
 export const locale = { type: 'string', enum: ['zh-Hans', 'en'], description: '默认简体中文。' } as const
 
@@ -74,18 +76,19 @@ export const catalog = [
   {
     name: 'write_storyboard', chain: 'storyboard', hua: modelDraft,
     description: '根据剧本写分镜表，拆分镜头并标明时长，新建分镜文档并返回版本与镜号。',
-    parameters: { script, title: requiredText, instruction: text, ...context },
+    parameters: { script, title: requiredText, instruction: text, ...storyboardContext },
   },
   {
     name: 'revise_storyboard', chain: 'storyboard', hua: modelDraft,
     description: '按要求修改已有分镜表的镜头画面、时长或衔接，保存新版本并返回镜号。',
-    parameters: { script, draft, instruction: requiredText, ...context },
+    parameters: { script, draft, instruction: requiredText, ...storyboardContext },
   },
   {
     name: 'compile_shots', chain: 'shots_compile', hua: localDraft,
     description: '把分镜表的指定镜头放到当前画布，返回视频节点和逐镜报告。保留手改，不启动视频生成。',
     parameters: {
-      ...shots, ...context, video: model, firstFrame: model, script: source, userOverride: { type: 'boolean' },
+      ...shots, ...storyboardContext, firstFrame: model, script: source,
+      adjustRunId: { ...text, description: '时长越界后，沿用原参数和运行 ID，整批就近调整并重新校验。' },
       uploads: { type: 'array', items: text },
     },
   },

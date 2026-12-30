@@ -56,8 +56,13 @@ export function finish(ctx: Context, run: ChainRun, origin: TaskInitiator, planI
   let receipt: ApplyReceipt | undefined
   let errorCode = 'errorCode' in outcome ? outcome.errorCode : undefined
   let guidance = ''
-  if (blockedShotIds.length) errorCode = 'HUA_CHAIN_PLAN_BLOCKED'
-  else if (candidate?.chain === 'assets_extract') {
+  if (blockedShotIds.length) {
+    errorCode = 'HUA_CHAIN_PLAN_BLOCKED'
+    if (candidate?.chain === 'shots_compile' && candidate.graph.items.some(({ report }) =>
+      report.adjustments.some(item => item.code === 'duration_clamped'))) {
+      guidance = '按各镜 availableDurationSeconds 核对时长。仅时长越界时，原参数附 adjustRunId=' + run.id + ' 重试 compile_shots，整批取最近秒数，保留合法镜头。'
+    }
+  } else if (candidate?.chain === 'assets_extract') {
     guidance = candidate.items.length ? '请用户在卡片中选择候选，之后用 asset_list 核对实际引用键。' : '没有新候选。'
   } else if (candidate && run.application === 'direct') {
     try {

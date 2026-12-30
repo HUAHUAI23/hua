@@ -3,7 +3,7 @@ import { useAssetNames, type NameActions } from './asset-names.ts'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { ChainRunId, ChainSnapshot, Selection } from '@hua/chains/types'
-import { isPlanItemBlocked } from '@hua/contracts'
+import { isPlanItemBlocked, shotTiming } from '@hua/contracts'
 import { useEffect, useState } from 'react'
 import { ASSET_TYPE_KEYS, type AssetCardActions } from './asset-changed-card.tsx'
 import type { PromptAbility, PromptFocus } from '@hua/ui-settings-models/client'
@@ -17,6 +17,7 @@ export interface ChainActions extends NameActions {
   openPrompt(ability: PromptAbility, locale: PromptFocus['locale']): void
   watchChain(session: SessionId, id: ChainRunId, signal: AbortSignal): AsyncIterable<ChainSnapshot>
   cancelChain(session: SessionId, id: ChainRunId): Promise<void>
+  adjustDurations(session: SessionId, id: ChainRunId): Promise<ChainSnapshot>
   applyChain(session: SessionId, id: ChainRunId, selection: Selection): Promise<void>
 }
 
@@ -55,10 +56,6 @@ export function ChainCard({ meta, locale, session, actions, t }: Props) {
     {usage && <small>{t('plyUsed', { amount: `${usage.amount} ${usage.currency}` })}</small>}
     {'application' in meta && meta.application !== 'direct' && <p>{t(meta.application === 'playbook' ? 'chainPly' : 'chainReport')}</p>}
     {meta.schema === 'hua.chain.run.v1' && meta.watchSegments?.map((s, i) => <small key={i}>{s.mediaId} · {s.fromMs}–{s.toMs} ms</small>)}
-    {meta.schema === 'hua.chain.read.v1' && <>
-      <small>{t('chainIssues')} {meta.diagnosticCount} · {t('chainReceipts')} {meta.receiptCount} {meta.errorCode}</small>
-      {meta.blockedShotIds.map(id => <p key={id}>{id} · {t('chainBlocked')}</p>)}
-    </>}
     {meta.schema === 'hua.chain.apply.v1' && <p>{meta.receipt.kind} · {
       meta.receipt.kind === 'document' ? `${meta.receipt.documentId} v${meta.receipt.version}`
         : meta.receipt.kind === 'asset' ? t('assetSaved')
@@ -97,10 +94,16 @@ function Review({ meta, session, actions, t }: Omit<Props, 'locale'> & { meta: E
     void watch().catch(() => { if (!signal.aborted) fail(true) })
     return () => { controller.abort(); dispose() }
   }, [attempt, session, actions, id, meta.chain])
-  if (failed || !attempt) return <footer className={css.playbookActions}>
-    {failed && <p role="alert">{t('chainError')}</p>}
-    <button type="button" onClick={() => { update(undefined); mark(undefined); fail(false); retry(n => n + 1) }}>{t(failed ? 'retry' : 'chainLive')}</button>
-  </footer>
+  if (failed || !attempt) return <>
+    {meta.schema === 'hua.chain.read.v1' && <>
+      <small>{t('chainIssues')} {meta.diagnosticCount} · {t('chainReceipts')} {meta.receiptCount} {meta.errorCode}</small>
+      {meta.blockedShotIds.map(id => <p key={id}>{id} · {t('chainBlocked')}</p>)}
+    </>}
+    <footer className={css.playbookActions}>
+      {failed && <p role="alert">{t('chainError')}</p>}
+      <button type="button" onClick={() => { update(undefined); mark(undefined); fail(false); retry(n => n + 1) }}>{t(failed ? 'retry' : 'chainLive')}</button>
+    </footer>
+  </>
   if (!snapshot) return <p role="status">{t('chainLoading')}</p>
   const { run, outcome } = snapshot
   const candidate = run.status === 'succeeded' && outcome?.status === 'succeeded' ? outcome.candidate : undefined
@@ -117,6 +120,11 @@ function Review({ meta, session, actions, t }: Omit<Props, 'locale'> & { meta: E
     }
   }
   const plan = candidate?.chain === 'shots_compile'
+  const adjust = async () => {
+    const next = await actions.adjustDurations(session, id)
+    if (next.run.id !== id || next.outcome?.runId !== id || next.run.chain !== 'shots_compile') return false
+    update(prev => prev && prev.run.seq >= next.run.seq ? prev : next)
+  }
   const blocked = plan && candidate.graph.items.some(isPlanItemBlocked)
   const pending = busy || submitted === run.seq
   const submit = (task: () => Promise<void>) => {
@@ -184,14 +192,19 @@ function Review({ meta, session, actions, t }: Omit<Props, 'locale'> & { meta: E
       {direct && <button type="button" disabled={pending || receipts.some(r => r.kind === 'asset' && r.itemId === item.itemId)}
         onClick={() => { submit(() => actions.applyChain(session, id, { kind: 'asset', itemId: item.itemId })) }}>{t('chainApply')}</button>}
     </article>)}
-    {candidate?.chain === 'shots_compile' && candidate.graph.items.map(({ identity, report }) => <article key={identity.shotId}>
-      <button type="button" disabled={busy} onClick={() => { void perform(() => actions.openDocument(identity.documentId)) }}>{identity.shotId}</button>
-      {' · '}{t(isPlanItemBlocked({ report }) ? 'chainBlocked' : 'chainReady')} {report.mode}
-      {report.adjustments.map((a, i) => <small key={i}>{a.code} · {String(a.before)} → {String(a.after)}</small>)}
-      {report.blockedRefs.map((ref, i) => <p key={i}>{ref.reason} <button type="button" disabled={busy}
-        onClick={() => { void perform(() => actions.locateAsset({ scope: run.scope, ref: ref.refKey })) }}>{names.labels.get(ref.refKey) ?? ref.refKey}</button></p>)}
-      {Array.from(new Set(report.issues.map(issue => issue.message ?? issue.code)), message => <small key={message}>{message}</small>)}
-    </article>)}
+    {candidate?.chain === 'shots_compile' && candidate.graph.items.map(({ identity, report }) => {
+      const timing = shotTiming(report)
+      return <article key={identity.shotId}>
+        <button type="button" disabled={busy} onClick={() => { void perform(() => actions.openDocument(identity.documentId)) }}>{identity.shotId}</button>
+        {' · '}{t(isPlanItemBlocked({ report }) ? 'chainBlocked' : 'chainReady')} {report.mode}
+        {timing && <small>{t('shotTiming', { requested: timing.requested, options: timing.options.join(t('durationSeparator')) })}
+          {timing.needsAdjustment && ' · ' + t('nearestTiming', { seconds: timing.seconds })}</small>}
+        {report.adjustments.filter(a => !timing || a.code !== 'duration_clamped').map((a, i) => <small key={i}>{a.code} · {String(a.before)} → {String(a.after)}</small>)}
+        {report.blockedRefs.map((ref, i) => <p key={i}>{ref.reason} <button type="button" disabled={busy}
+          onClick={() => { void perform(() => actions.locateAsset({ scope: run.scope, ref: ref.refKey })) }}>{names.labels.get(ref.refKey) ?? ref.refKey}</button></p>)}
+        {Array.from(new Set(report.issues.map(issue => issue.message ?? issue.code)), message => <small key={message}>{message}</small>)}
+      </article>
+    })}
     {receipts.map((r, i) => r.kind === 'document' ? <button type="button" key={i} disabled={busy}
       onClick={() => { void perform(() => actions.openDocument(r.documentId, r.version)) }}>{t('openInEditor')} v{r.version}</button>
       : r.kind === 'asset' ? <button type="button" key={i} disabled={busy}
@@ -199,7 +212,11 @@ function Review({ meta, session, actions, t }: Omit<Props, 'locale'> & { meta: E
         : r.kind === 'plan' ? r.result.items.map(item => item.nodes.map(node => <button type="button" key={node.nodeId} disabled={busy}
             onClick={() => { void perform(() => actions.locate(r.result.canvasId, node.nodeId)) }}>{t('locate')} {item.identity.shotId} {'skipReason' in node && node.skipReason}</button>))
           : <small key={i}>{r.id} v{r.rev}</small>)}
-    {direct && candidate.chain !== 'assets_extract' && <footer>
+    {direct && candidate.chain !== 'assets_extract' && <footer className={plan ? css.playbookActions : undefined}>
+      {plan && !receipts.length && candidate.graph.items.some(({ report }) => shotTiming(report)?.needsAdjustment) &&
+        <button type="button" disabled={pending} onClick={() => { void perform(adjust) }}>
+          {t(busy ? 'adjustingDurations' : 'adjustDurations')}
+        </button>}
       <button type="button" disabled={pending || receipts.length > 0 || blocked}
         onClick={() => { submit(() => actions.applyChain(session, id, { kind: 'all' })) }}>
         {t(receipts.length ? 'chainApplied' : plan ? 'chainInsert' : 'chainApply')}

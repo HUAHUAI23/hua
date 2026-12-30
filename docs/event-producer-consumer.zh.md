@@ -66,6 +66,7 @@
 | `hua/canvas/run-cancel-requested` | `emit` | [`hua/packages/canvas/flows/src/contract.ts:202`](../hua/packages/canvas/flows/src/contract.ts) | `flows` (`emit`) | `tool-flows`, `ui-canvas` |
 | `hua/canvas/run-state` | `emit` | [`hua/packages/canvas/flows/src/contract.ts:208`](../hua/packages/canvas/flows/src/contract.ts) | `flows` (`emit`) | `flows`, `policy`, `tool-flows`, `ui-canvas`, `ui-cards` |
 | `hua/chains/applied` | `emit` | [`hua/packages/content/chains/src/applications.ts:188`](../hua/packages/content/chains/src/applications.ts) | `chains` (`emit`) | `chains`, `playbooks` |
+| `hua/chains/plan-adjusted` | `emit` | [`hua/packages/content/chains/src/controller.ts:52`](../hua/packages/content/chains/src/controller.ts) | `chains` (`emit`) | `chains` |
 | `hua/chains/progress` | `emit` | [`hua/packages/content/chains/src/jobs.ts:69`](../hua/packages/content/chains/src/jobs.ts) | `chains` (`emit`) | `chains` |
 | `hua/chains/settled` | `emit` | [`hua/packages/content/chains/src/jobs.ts:75`](../hua/packages/content/chains/src/jobs.ts) | `chains` (`emit`) | `chains`, `playbooks`, `tool-chains` |
 | `hua/cloud/billing-changed` | `emit` | [`hua/packages/account/entitlement/src/index.ts:135`](../hua/packages/account/entitlement/src/index.ts) | `entitlement` (`emit`), `generation-cloud` (`emit`), `llm-cloud` (`emit`) | `entitlement` |

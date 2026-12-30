@@ -4,14 +4,14 @@ import { extractReferences, ReferenceTokenSchema } from '@hua/contracts'
 import type { Comparison, EditorDraft, PanelEdit } from '@hua/reference-video-local/types'
 import { useEffect, useRef, useState } from 'react'
 import type { Connection } from './actions.ts'
-import { Compile } from './compile.tsx'
+import { Compile, type CompileTarget } from './compile.tsx'
 import css from './card.module.css'
 
 type Shot = EditorDraft['shots'][number]
 type Draft = { base: EditorDraft; shots: readonly Shot[]; edits: PanelEdit[] }
 export type DraftCache = Map<string, Draft>
 type Props = Pick<PropsLocale<'huaReference'>, 't'> & {
-  target: { drafts?: DraftCache; leave?: () => boolean }
+  target: CompileTarget & { drafts?: DraftCache; leave?: () => boolean }
   api: Connection
   id: string
   disabled: boolean
@@ -211,6 +211,6 @@ export function Editor({ api, id, run, hasPreviewShots, t, target, seek, disable
       </>}
     </fieldset>
     {!edits.length && base.source === 'document' &&
-      <details><summary>{t('optional')}</summary><Compile key={base.version} api={api} base={base} t={t} disabled={disabled} /></details>}
+      <details><summary>{t('optional')}</summary><Compile key={base.version} api={api} target={target} base={base} t={t} disabled={disabled} /></details>}
   </>
 }

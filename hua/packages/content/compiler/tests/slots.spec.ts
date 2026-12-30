@@ -142,8 +142,9 @@ it('uses mode-specific durations, preferring shorter ties and an explicit storyb
   expect(packShotSlots(refs, model, { duration }).report.durationSeconds).toBe(6)
   expect(packShotSlots(refs, model, { duration, sourceDuration: { kind: 'default' } }).report.durationSeconds).toBe(8)
   const image = resolveShotReferences({ ...context, body: '@upload_one' }, manifest)
-  expect(packShotSlots(image, model, { duration: { kind: 'seconds', seconds: 4 } }).report.adjustments)
-    .toEqual([{ code: 'duration_clamped', before: 4, after: 8 }])
+  expect(packShotSlots(image, model, { duration: { kind: 'seconds', seconds: 4 } }).report).toMatchObject({
+    availableDurationSeconds: [8], adjustments: [{ code: 'duration_clamped', before: 4, after: 8 }],
+  })
 })
 
 it('blocks missing modes, missing frame inputs and conflicting text-only requests', () => {

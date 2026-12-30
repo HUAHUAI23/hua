@@ -1,28 +1,63 @@
 /** 编译仅使用选中的已存镜头和模型，插入画布需单独确认。 */
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
-import { isPlanItemBlocked, ModelKeySchema, type InsertPlanResult, type ShotId } from '@hua/contracts'
+import { isPlanItemBlocked, shotTiming, ModelKeySchema, type InsertPlanResult, type ShotId } from '@hua/contracts'
 import { uuidv7 } from '@hua/ids'
 import type { EditorDraft } from '@hua/reference-video-local/types'
 import { useEffect, useRef, useState } from 'react'
 import type { CompileRequest, Connection } from './actions.ts'
 import css from './card.module.css'
 
-type Props = Pick<PropsLocale<'huaReference'>, 't'> & { api: Connection; base: EditorDraft; disabled: boolean }
+// 面板刷新只保留当前文档版本的选择，报告和回执始终从 Host 重读。
+export type CompileTarget = {
+  preview?: Pick<EditorDraft, 'documentId' | 'version'> & {
+    runId: Parameters<Connection['insert']>[0]
+    selected: ShotId[]
+    video: string
+    image: string
+  }
+}
 
-export function Compile({ api, base, t, disabled }: Props) {
-  const [selected, select] = useState<ShotId[]>([])
-  const [video, setVideo] = useState('')
-  const [image, setImage] = useState('')
+type Props = { target: CompileTarget } & Pick<PropsLocale<'huaReference'>, 't'> & { api: Connection; base: EditorDraft; disabled: boolean }
+
+export function Compile({ api, base, t, disabled, target }: Props) {
+  const [saved] = useState(() => {
+    const preview = target.preview
+    return preview && preview.documentId === base.documentId && preview.version === base.version ? preview : undefined
+  })
+  const [selected, select] = useState<ShotId[]>(saved?.selected ?? [])
+  const [video, setVideo] = useState(saved?.video ?? '')
+  const [image, setImage] = useState(saved?.image ?? '')
   const [outcome, finish] = useState<Awaited<ReturnType<Connection['compile']>>>()
   const [receipt, applied] = useState<InsertPlanResult>()
   const [insertError, warn] = useState<'stalePlan' | 'pendingReceipt' | 'insertError'>()
-  const [busy, pending] = useState(false)
+  const [busy, pending] = useState(!!saved)
   const [error, fail] = useState(false)
   const watcher = useRef<AbortController | null>(null)
+  useEffect(() => {
+    if (!saved) return
+    let active = true
+    void api.readPlan(saved.runId).then(next => {
+      if (!active) return
+      finish(next)
+      applied(next.receipts.find(item => item.kind === 'plan')?.result)
+    }, () => { if (active) fail(true) }).finally(() => { if (active) pending(false) })
+    return () => { active = false }
+  }, [api, saved])
   useEffect(() => () => watcher.current?.abort(), [])
   const shots = base.shots.filter(shot => selected.includes(shot.shotId))
   const needsImage = shots.some(shot => shot.imagePrompt)
-  function reset() { applied(undefined); warn(undefined); finish(undefined); fail(false) }
+  function reset() { delete target.preview; applied(undefined); warn(undefined); finish(undefined); fail(false) }
+  async function adjust() {
+    if (!outcome) return
+    pending(true)
+    fail(false)
+    try {
+      finish(await api.adjustDurations(outcome.runId))
+    } catch (error) {
+      if (error instanceof Error && error.message === 'HUA_CHAIN_STALE_INPUT') warn('stalePlan')
+      else fail(true)
+    } finally { pending(false) }
+  }
   async function insert() {
     if (!outcome) return
     pending(true)
@@ -53,7 +88,12 @@ export function Compile({ api, base, t, disabled }: Props) {
       }
       const controller = new AbortController()
       watcher.current = controller
-      finish(await api.compile(input, controller.signal))
+      const next = await api.compile(input, controller.signal)
+      if (controller.signal.aborted) return
+      if (next.status === 'succeeded' && next.candidate.chain === 'shots_compile') {
+        target.preview = { documentId: base.documentId, version: base.version, runId: next.runId, selected, video, image }
+      }
+      finish(next)
     } catch { fail(true) } finally { pending(false) }
   }
   const candidate = outcome?.status === 'succeeded' ? outcome.candidate : undefined
@@ -75,13 +115,22 @@ export function Compile({ api, base, t, disabled }: Props) {
     {outcome?.diagnostics.map((entry, i) => <p key={i}>{entry.shotId} · {entry.code} {entry.message}</p>)}
     {candidate?.chain === 'shots_compile' && <>
       <strong>{t('report')}</strong>
-      {candidate.graph.items.map(({ identity, report, nodes }) => <article key={identity.shotId} className={css.card}>
-        <strong>{identity.shotId}{report.mode && ' · ' + report.mode} {report.durationSeconds && String(report.durationSeconds) + 's'}</strong>
-        {nodes.map(node => <p key={node.key}>{node.nodeType === 'text' ? node.text : node.prompt}</p>)}
-        {report.adjustments.map((item, i) => <p key={i}>{item.code} · {String(item.before)} → {String(item.after)}</p>)}
-        {report.blockedRefs.map((item, i) => <p key={i}>{item.refKey} · {item.reason}</p>)}
-        {report.issues.map((item, i) => <p key={i}>{item.severity} · {item.code} {item.message}</p>)}
-      </article>)}
+      {candidate.graph.items.map(({ identity, report, nodes }) => {
+        const timing = shotTiming(report)
+        return <article key={identity.shotId} className={css.card}>
+          <strong>{identity.shotId}{report.mode && ' · ' + report.mode} {report.durationSeconds && String(report.durationSeconds) + 's'}</strong>
+          {nodes.map(node => <p key={node.key}>{node.nodeType === 'text' ? node.text : node.prompt}</p>)}
+          {timing && <p>{t('shotTiming', { requested: timing.requested, options: timing.options.join(t('durationSeparator')) })}
+            {timing.needsAdjustment && ' · ' + t('nearestTiming', { seconds: timing.seconds })}</p>}
+          {report.adjustments.filter(item => !timing || item.code !== 'duration_clamped').map((item, i) => <p key={i}>{item.code} · {String(item.before)} → {String(item.after)}</p>)}
+          {report.blockedRefs.map((item, i) => <p key={i}>{item.refKey} · {item.reason}</p>)}
+          {report.issues.map((item, i) => <p key={i}>{item.severity} · {item.code} {item.message}</p>)}
+        </article>
+      })}
+      {!receipt && candidate.graph.items.some(({ report }) => shotTiming(report)?.needsAdjustment) &&
+        <button type="button" disabled={insertError === 'stalePlan'} onClick={() => void adjust()}>
+          {t(busy ? 'adjustingDurations' : 'adjustDurations')}
+        </button>}
       {insertError && <p role="alert">{t(insertError)}</p>}
       {!receipt && <button type="button" disabled={candidate.graph.items.some(isPlanItemBlocked) || insertError === 'stalePlan'}
         onClick={() => void insert()}>{t(busy ? 'loading' : 'insert')}</button>}

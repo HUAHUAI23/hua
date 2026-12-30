@@ -79,6 +79,52 @@ function nodeId(result: string) {
   return id
 }
 
+test('混合时长分镜重启后整批调整，单独确认才插入画布', async () => {
+  const prompt = '把渡口的三镜分镜放到画布上，先别生成'
+  const shotIds = ['sh_dock', 'sh_boat', 'sh_note']
+  const content = [
+    '#shot 1 [sh_dock] - 渡口', 'duration: 2s', '---', '雾港栈桥，灯塔熄灭。',
+    '#shot 2 [sh_boat] - 靠岸', 'duration: 3s', '---', '木船停在栈桥边。',
+    '#shot 3 [sh_note] - 接信', 'duration: 6s', '---', '林岚接过密信。',
+  ].join('\n')
+  const agent = scenario(prompt, [
+    { name: 'doc_create', input: { kind: 'storyboard', title: '渡口分镜', content } },
+    calls => ({ name: 'compile_shots', input: {
+      storyboard: { documentId: /[\da-f-]{36}/.exec(calls[0].text)?.[0], version: 1 },
+      shotIds, video: { model: THREE_SHOT_VIDEO_MODEL_KEY, params: {} },
+    } }),
+  ], '前两镜不足 4 秒，请查看编译报告。')
+  await withApp(async app => {
+    await useChinese(app.page)
+    await app.openCanvas()
+    await app.chat(prompt)
+    const calls = await agent.completed(app)
+    expect(calls[1].text).toContain('duration_clamped')
+    const page = await app.restart()
+    await app.reopenCanvas()
+    await app.resizeWindow(1440, 900)
+    await page.locator('button[data-turn-process][aria-expanded="false"]').last().click()
+    await page.getByRole('button', { name: /^(Called tools|已调用工具)$/ }).last().click()
+    const card = page.locator('[data-card-kind="chain"]').filter({ hasText: '镜头转视频' })
+    await card.getByRole('button', { name: '审阅最新结果' }).click()
+    const insert = card.getByRole('button', { name: '插入画布' })
+    const adjust = card.getByRole('button', { name: '整批调整到最近可用时长' })
+    const nodes = page.locator('.react-flow__node-video_generation')
+    await expect(insert).toBeDisabled()
+    await expect(card.getByText(/最近可用 4 秒/)).toHaveCount(2)
+    await expect(card.getByText(/要求 6 秒 · 可选/)).toHaveCount(1)
+    await adjust.scrollIntoViewIfNeeded()
+    await captureThemes(page, 'shot-durations')
+    await adjust.click()
+    await expect(insert).toBeEnabled()
+    await expect(card.getByText(/要求 4 秒 · 可选/)).toHaveCount(2)
+    await expect(card.getByText(/要求 6 秒 · 可选/)).toHaveCount(1)
+    await expect(nodes).toHaveCount(0)
+    await insert.click()
+    await expect(nodes).toHaveCount(3)
+  }, { mediaImport: true, asyncProviders: {}, llm: agent.llm })
+})
+
 test('助手编写程序渲染旋转立方体，接为参考并经一次确认生成视频', async () => {
   const prompt = '渲染一个旋转立方体的 3D 视频，放到画布上当参考，再生成一段视频'
   const agent = scenario(prompt, [

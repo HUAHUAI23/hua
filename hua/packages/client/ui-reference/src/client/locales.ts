@@ -1,5 +1,10 @@
 /** 参考片回放和交互文案。 */
 export const zh = {
+  durationSeparator: '、',
+  shotTiming: '要求 {requested} 秒 · 可选 {options} 秒',
+  nearestTiming: '最近可用 {seconds} 秒',
+  adjustDurations: '整批调整到最近可用时长',
+  adjustingDurations: '正在校验时长…',
   insert: '确认插入画布',
   inserted: '已插入，尚未生成。请到画布预览，另行批准运行。',
   goCanvas: '去画布预览',
@@ -53,6 +58,11 @@ export const zh = {
 }
 
 export const en: Record<keyof typeof zh, string> = {
+  durationSeparator: ', ',
+  shotTiming: 'Requested {requested} s · Available {options} s',
+  nearestTiming: 'Nearest {seconds} s',
+  adjustDurations: 'Use nearest durations for all shots',
+  adjustingDurations: 'Checking durations…',
   insert: 'Confirm insertion',
   inserted: 'Inserted. Preview on the canvas and approve generation separately.',
   goCanvas: 'Preview on canvas',

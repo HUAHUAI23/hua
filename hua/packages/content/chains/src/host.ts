@@ -2,7 +2,7 @@
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { Branded } from '@deepseek-ai/dsh-brand'
 import type { JobToolCall } from '@deepseek-ai/dsh-jobs'
-import type { Session } from '@deepseek-ai/dsh-session'
+import type { Session, SessionId } from '@deepseek-ai/dsh-session'
 import type { TaskInitiator } from '@hua/contracts'
 import type { CostEstimate } from '@hua/generation'
 import type { PlaybookRunId } from './contract.ts'
@@ -27,10 +27,12 @@ export interface ChainSpend {
 /** 只读已存分镜并持久化零费用草稿，禁止派发模型任务。 */
 export interface ChainPreview {
   /** 以当前工具调用为发起人，返回运行和持久计划 ID。 */
-  preview(input: ChainRequest<'shots_compile'>, origin: Extract<TaskInitiator, { author: 'agent' }>): {
+  preview(input: ChainRequest<'shots_compile'>, origin: Extract<TaskInitiator, { author: 'agent' }>, adjustRunId?: ChainRunId): {
     readonly run: ChainRun
     readonly planId: Branded<'HuaPlanId'>
   }
+  /** 对原会话的本地预览逐镜取最近秒数，复核后更新同一计划，不插入。 */
+  adjustDurations(sessionId: SessionId, runId: ChainRunId): ChainRun
 }
 
 /** 工作台派发剧本链时的会话与发起人绑定。 */

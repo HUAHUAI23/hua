@@ -56,6 +56,7 @@ function fixture(models: string[] = []) {
       yield 'catalog' as const
       if (!signal.aborted) await new Promise<void>(resolve => { signal.addEventListener('abort', () => { resolve() }, { once: true }) })
     },
+    readPlan: vi.fn<Connection['readPlan']>(), adjustDurations: vi.fn<Connection['adjustDurations']>(),
     insert: vi.fn<Connection['insert']>(), preview: vi.fn<Connection['preview']>(),
     canvasId: id, compile: vi.fn<Connection['compile']>(),
     release: vi.fn(),
@@ -373,6 +374,64 @@ it.each(['保存', '拆分'])('刷新同一绑定后旧%s返回，离开仍提�
   expect(reopened.getAllByLabelText(zh.videoPrompt)).toHaveLength(1)
   confirm.mockReturnValue(true)
   reopened.unmount()
+})
+
+it.each([false, true])('参考片整批就近调整混合时长，重验后再单独插入，其他阻塞为 %s', async blocked => {
+  const { panel, api } = fixture()
+  const base = await api.readEditor('ref')
+  const shots = [2, 3, 6].map((_, i) => ({ ...base.shots[0]!, shotId: ShotIdSchema.parse('R' + String(i + 1)) }))
+  api.readEditor.mockResolvedValue({ ...base, shots })
+  const runId = brandString<ChainRunId>('run')
+  function result(adjusted: boolean): Awaited<ReturnType<Connection['adjustDurations']>> {
+    return {
+      status: 'succeeded', runId, receipts: [], diagnostics: [], usage: { amount: 0, currency: 'CNY', metrics: {} },
+      candidate: { chain: 'shots_compile', graph: { items: shots.map(({ shotId }, i) => {
+        const before = [2, 3, 6][i]!
+        return {
+          identity: { kind: 'shot', documentId: base.documentId, shotId }, inputFingerprint: 'a'.repeat(64), edges: [],
+          nodes: [{ key: PlanNodeKeySchema.parse(shotId + '-video'), nodeType: 'video_generation', title: shotId,
+            prompt: '雨夜推近', model: ModelKeySchema.parse('video'), params: {}, bindings: [] }],
+          report: {
+            durationSeconds: Math.max(4, before), availableDurationSeconds: [4, 6, 8],
+            adjustments: adjusted || before >= 4 ? [] : [{ code: 'duration_clamped', before, after: 4 }],
+            issues: blocked && i === 2 ? [{ severity: 'error', code: 'MODEL_LIMIT' }] : [], blockedRefs: [],
+          },
+        }
+      }) } },
+    }
+  }
+  api.compile.mockResolvedValue(result(false))
+  api.adjustDurations.mockResolvedValue(result(true))
+  api.insert.mockResolvedValue({ canvasId: api.canvasId, orphanNodeIds: [], seq: 5, items: [] })
+  const view = render(panel)
+  for (const { shotId } of shots) fireEvent.click(await view.findByText(shotId, { selector: 'button[aria-pressed]' }))
+  fireEvent.change(view.getByLabelText(zh.videoModel), { target: { value: 'video' } })
+  fireEvent.click(view.getByText(zh.startCompile))
+  await view.findByText(zh.adjustDurations)
+  api.readPlan.mockResolvedValue(result(false))
+  fireEvent.click(view.getByText(zh.refresh))
+  await waitFor(() => { expect(api.readPlan).toHaveBeenCalledExactlyOnceWith(runId) })
+  const adjust = await view.findByText(zh.adjustDurations)
+  expect(api.compile).toHaveBeenCalledOnce()
+  expect(view.getByText(zh.insert).matches(':disabled')).toBe(true)
+  expect(view.getByText(/要求 2 秒 · 可选 4、6、8 秒 · 最近可用 4 秒/)).toBeTruthy()
+  expect(view.getByText(/要求 3 秒 · 可选 4、6、8 秒 · 最近可用 4 秒/)).toBeTruthy()
+  fireEvent.click(adjust)
+  await waitFor(() => { expect(view.queryByText(zh.adjustDurations)).toBeNull() })
+  expect(api.adjustDurations).toHaveBeenCalledExactlyOnceWith(runId)
+  api.readPlan.mockResolvedValue(result(true))
+  fireEvent.click(view.getByText(zh.refresh))
+  await waitFor(() => { expect(api.readPlan).toHaveBeenCalledTimes(2) })
+  await view.findByText(/要求 6 秒/)
+  expect(view.getAllByText(/要求 4 秒/)).toHaveLength(2)
+  expect(view.getByText(/要求 6 秒/)).toBeTruthy()
+  expect(api.insert).not.toHaveBeenCalled()
+  expect(view.getByText(zh.insert).matches(':disabled')).toBe(blocked)
+  if (!blocked) {
+    fireEvent.click(view.getByText(zh.insert))
+    await view.findByText(zh.inserted)
+    expect(api.insert).toHaveBeenCalledExactlyOnceWith(runId)
+  }
 })
 
 it.each(['group', 'node', 'stale', 'fingerprint', 'pending'])('确认后只按回执定位，重试不重复编译，过期需重编 %s', async mode => {

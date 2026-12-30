@@ -223,6 +223,101 @@ it.each(['主画布', '无主会话的独立画布', '其他会话的项目画�
   }
 })
 
+it('新写与修订前把默认模型或用户所选配置的普通和参考图秒数交给写作模型', async () => {
+  const { ctx, documents, openAgent, invoke } = await recordedHost('#shot 1 [sh_aaaa]\nduration: 8s\n---\n船靠岸')
+  const agent = await openAgent('writer')
+  const { id } = ctx.canvas.create({ title: '创作' })
+  ctx.canvas.bindSession(id, agent.session.id)
+  ctx.canvas.apply(id, [{ op: 'set_generation_default', kind: 'video',
+    choice: { model: 'video', params: { resolution: '720p', durationSeconds: 6 } } }], { author: 'person', clientId: 'test' })
+  const scope = { kind: 'canvas', id } as const
+  const doc = documents.create(scope, { kind: 'script', title: '渡口', content: '小船靠岸。', author: 'person' })
+  const script = { documentId: doc.id, version: 1 }
+  const spec = ctx.generation.spec.bind(ctx.generation)
+  vi.spyOn(ctx.generation, 'spec').mockImplementation(key => ({
+    ...spec(key),
+    ui: { defaults: { durationSeconds: 6 }, fields: [{
+      key: 'durationSeconds', label: '时长', section: 'basic', kind: 'integer', min: 4, max: 8, step: 2,
+      durationLimits: [{ resolution: '1080p', values: [8] }, { referenceImages: true, values: [8] }],
+    }] },
+  }))
+  const created = await invoke(agent, 'write_storyboard', { script, title: '分镜' })
+  expect(created.value, JSON.stringify(created)).toHaveProperty('receipt.version', 1)
+  const draft = { documentId: documents.list(scope, { kind: 'storyboard' })[0]!.id, version: 1 }
+  const revision = { script, draft, instruction: '换成远景', video: { params: { resolution: '1080p' } } }
+  expect((await invoke(agent, 'revise_storyboard', revision)).isError).toBe(true)
+  const revised = await invoke(agent, 'revise_storyboard', { ...revision, userOverride: true })
+  expect(revised.value, JSON.stringify(revised)).toHaveProperty('receipt.version', 2)
+  const snapshots = await readChainInputSnapshots(agent.session)
+  expect(snapshots).toHaveLength(2)
+  for (const [index, { request }] of snapshots.entries()) {
+    const message = request.messages[0]
+    assert(message?.role === 'user' && message.content[0]?.type === 'text')
+    const input: unknown = JSON.parse(message.content[0].text)
+    expect(input).toMatchObject({ videoTiming: { seconds: index ? [8] : [4, 6, 8], referenceImageSeconds: [8] } })
+    expect(input).not.toHaveProperty('videoTiming.fallback')
+    expect(input).not.toHaveProperty('video')
+  }
+})
+
+it.each(['卡片', '助手'])('%s整批调整原计划并重验，刷新后确认只插入一次，原分镜不变', async entry => {
+  const { call, ctx, agent, documents, scope, startJob } = await setup(true)
+  await ctx.plugin(TypertRegistry)
+  await ctx.plugin(RemoteAccess)
+  await ctx.plugin(TypertGateway)
+  const peer = new Peer(ctx, { principal: { kind: 'owner' } })
+  const shotIds = ['sh_aaaa', 'sh_bbbb', 'sh_cccc']
+  const content = [2, 3, 6].map((n, i) => `#shot ${i + 1} [${shotIds[i]}]\nduration: ${n}s\n---\n渡口${i}`).join('\n\n')
+  const doc = documents.create(scope, { kind: 'storyboard', title: '渡口', content, author: 'person' })
+  const args = { storyboard: { documentId: doc.id, version: 1 }, shotIds, video: { model: 'video' } }
+  const spec = ctx.generation.spec.bind(ctx.generation)
+  vi.spyOn(ctx.generation, 'spec').mockImplementation(key => ({
+    ...spec(key), ui: { defaults: { durationSeconds: 8 }, fields: [{
+      key: 'durationSeconds', label: '时长', section: 'basic', kind: 'integer', min: 4, max: 8, step: 2,
+    }] },
+  }))
+  const first = await call('compile_shots', args)
+  expect(first.value).toMatchObject({ status: 'not_applied', result: { blockedShotIds: shotIds.slice(0, 2) } })
+  const { runId, summary } = first.value as { runId: ChainRunId; summary: string }
+  expect(summary).toContain('adjustRunId=' + runId)
+  expect(summary).toContain('"availableDurationSeconds":[4,6,8]')
+  const sessionId = agent.session.id
+  const invoke = (method: string, extra = {}) => ctx.typertGateway.invoke({ namespace: 'chains', method, args: { sessionId, runId, ...extra }, peer })
+  const adjusted = { candidate: { graph: { items: [4, 4, 6].map(durationSeconds => ({
+    report: { durationSeconds, adjustments: [] }, nodes: [{ params: { durationSeconds } }],
+  })) } } }
+  expect(ctx.canvas.read(scope.id).nodes).toHaveLength(0)
+  if (entry === '卡片') {
+    await expect(invoke('adjustDurations', { sessionId: SessionId('other') })).rejects.toMatchObject({ code: 'HUA_CHAIN_FORBIDDEN' })
+    const watch = async () => (await ctx.typertGateway.stream({ namespace: 'chains', method: 'watch', args: { sessionId, runId }, peer }))[Symbol.asyncIterator]()
+    const stream = await watch()
+    await stream.next()
+    const updated = await invoke('adjustDurations')
+    expect(updated).toMatchObject({ outcome: adjusted })
+    expect((await stream.next()).value).toEqual(updated)
+    await stream.return?.()
+    const resumed = await watch()
+    expect((await resumed.next()).value).toEqual(updated)
+    await resumed.return?.()
+    expect(await invoke('adjustDurations')).toEqual(updated)
+    expect(ctx.canvas.read(scope.id).nodes).toHaveLength(0)
+    const apply = () => invoke('apply', { selection: { kind: 'all' } })
+    const receipt = await apply()
+    expect(receipt).toMatchObject({ kind: 'plan', runId })
+    expect(await apply()).toEqual(receipt)
+  } else {
+    expect((await call('compile_shots', { ...args, shotIds: [shotIds[0]], adjustRunId: runId })).isError).toBe(true)
+    const retry = () => call('compile_shots', { ...args, adjustRunId: runId })
+    const applied = await retry()
+    expect(applied.value, JSON.stringify(applied)).toMatchObject({ runId, receipt: { kind: 'plan' } })
+    expect((await retry()).value).toMatchObject({ runId, receipt: { kind: 'plan' } })
+  }
+  expect(ctx.chains.outcome(runId)).toMatchObject(adjusted)
+  expect(ctx.canvas.read(scope.id).nodes).toHaveLength(3)
+  expect(documents.read(doc.id)).toMatchObject({ content, version: 1 })
+  expect(startJob).not.toHaveBeenCalled()
+})
+
 it('沿用画布模型与画幅，逐镜保留时长并阻止自动截短', async () => {
   const { call, ctx, documents, scope } = await setup(true)
   ctx.canvas.apply(scope.id, [{ op: 'set_generation_default', kind: 'video',
