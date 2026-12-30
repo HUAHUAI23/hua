@@ -1275,6 +1275,7 @@ export const TYPE_LINK_EXEMPTIONS: Readonly<Record<string, string>> = {
   CanvasMembershipCheck: 'hua/packages/canvas/canvas/README.md',
   CanvasScopeMove: 'hua/packages/content/story-assets/README.md',
   ChainAppliedEvent: 'hua/packages/content/chains/README.md',
+  ChainPlanAdjustedEvent: 'hua/packages/content/chains/README.md',
   ChainProgressEvent: 'hua/packages/content/chains/README.md',
   ChainSettledEvent: 'hua/packages/content/chains/README.md',
   CloudBillingChangedEvent: 'hua/packages/account/entitlement/README.md',

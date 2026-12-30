@@ -55,7 +55,11 @@ const veo = {
   usageAmount: z.literal(durationSeconds),
   acceptsUsage: acceptsDuration,
   fields: [
-    { key: 'durationSeconds', label: '时长（秒）', kind: 'integer', section: 'basic', min: durationSeconds[0], max: durationSeconds[2], step: 2 },
+    { key: 'durationSeconds', label: '时长（秒）', kind: 'integer', section: 'basic', min: durationSeconds[0], max: durationSeconds[2], step: 2,
+      durationLimits: [
+        ...resolutions.map(resolution => ({ resolution, values: durationSeconds.filter(seconds => acceptsDuration(pricingKey(resolution), seconds)) })),
+        { referenceImages: true, values: [8] },
+      ] },
     { key: 'personGeneration', label: '人物生成', kind: 'select', section: 'advanced', options: frameOptions(personGeneration) },
   ],
   paramsSchema,

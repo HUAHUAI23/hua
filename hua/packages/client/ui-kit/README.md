@@ -8,6 +8,8 @@ Hua 客户端共用的弹窗和表单组件。新弹窗、新表单都用这里�
 
 文档和稿件共用 `isSaveShortcut`。两端都用 Ctrl/⌘+S 保存。长按时只保存一次，浏览器不会弹出保存网页对话框。
 
+对话卡和参考片面板用 `shotLabel` 和 `shotReport` 显示镜头序号、标题、时长和生成方式。编译诊断由 `shotGuidance` 映射到 `shotZh` 和 `shotEn` 中的提示。
+
 ## 接入
 
 1. `package.json`：`dependencies` 加 `"@hua/ui-kit": "workspace:~"`，`dsh.client.external` 加 `"@hua/ui-kit/client"`。

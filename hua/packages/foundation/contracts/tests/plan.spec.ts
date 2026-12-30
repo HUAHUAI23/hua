@@ -17,7 +17,7 @@ const video = {
   prompt: '林随人群上车', params: { duration: 5 }, bindings: [],
 }
 const report = {
-  adjustments: [{ code: 'duration_clamped', before: 4, after: 5 }],
+  adjustments: [{ code: 'mode_fallback', before: 'reference_images', after: 'first_frame' }],
   issues: [{ code: 'style_changed', severity: 'warning' }],
   blockedRefs: [], durationSeconds: 5, mode: 'first_frame',
 }
@@ -50,6 +50,14 @@ describe('shot compilation', () => {
     expect(planItemIdentityKey(next.identity)).toBe(planItemIdentityKey(first.identity))
     expect(isPlanItemBlocked(next)).toBe(false)
     expect(next.report.adjustments).toEqual(report.adjustments)
+  })
+
+  it('blocks a saved candidate when compilation changed the requested seconds', () => {
+    const changed = PlanItemSchema.parse({ ...shot, report: {
+      ...report, adjustments: [{ code: 'duration_clamped', before: 4, after: 5 }],
+    } })
+    expect(isPlanItemBlocked(changed)).toBe(true)
+    expect(InsertablePlanGraphSchema.safeParse({ items: [changed] }).success).toBe(false)
   })
 
   it.each([

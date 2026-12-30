@@ -14,6 +14,8 @@ export type {
   CanvasCropRect,
   CanvasErrorCode,
   CanvasFilter,
+  CanvasGenerationChoice,
+  CanvasGenerationDefaults,
   CanvasMeta,
   CanvasDraft,
   CanvasManagement,

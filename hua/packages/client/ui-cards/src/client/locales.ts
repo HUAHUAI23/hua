@@ -1,6 +1,8 @@
-import { generationEn, generationZh, kitEn, kitZh } from '@hua/ui-kit/client'
+import { shotEn, shotZh, generationEn, generationZh, kitEn, kitZh } from '@hua/ui-kit/client'
 
 export const en = {
+  ...shotEn,
+  specHigh: 'High', specMedium: 'Medium', specLow: 'Low', approvalCanvas: 'Canvas', approvalFirstFrame: 'First frame',
   ...kitEn,
   cloud_queued: 'Queued',
   cloud_running: 'Generating',
@@ -38,8 +40,8 @@ export const en = {
   priceSettings: 'Set model price',
   chainReport: 'Read-only report',
   chainPly: 'Review at the checkpoint in Writing',
-  chainReady: 'Ready',
-  chainBlocked: 'Blocked',
+  adjustDurations: 'Use nearest durations for all shots',
+  adjustingDurations: 'Checking durations…',
   chainInsert: 'Insert into canvas',
   chainApply: 'Confirm application',
   chainAll: 'All entries',
@@ -173,6 +175,7 @@ export const en = {
   ply_adopted: 'Adopted', ply_amended: 'Edit confirmed', ply_rejected: 'Candidate rejected', ply_unknown: 'Check outcome',
   ply_failed: 'Failed', ply_cancelled: 'Cancelled', ply_interrupted: 'Interrupted',
   approvalEstimateByok: '{amount} (BYOK reference)',
+  approvalAutomatic: 'Auto', approvalDuration: '{seconds} s',
   approvalEstimateCloud: '{amount} (Cloud credits)',
   approvalTargetsPending: 'Waiting for generation targets. You can reject this request now.',
   approvalEstimateUnknown: 'Unavailable',
@@ -276,6 +279,8 @@ export const en = {
 export type CanvasCardsLocaleKey = keyof typeof en
 
 export const zh: Record<CanvasCardsLocaleKey, string> = {
+  ...shotZh,
+  specHigh: '高', specMedium: '中', specLow: '低', approvalCanvas: '画布', approvalFirstFrame: '首帧',
   ...kitZh,
   cloud_queued: '排队中',
   cloud_running: '生成中',
@@ -313,8 +318,8 @@ export const zh: Record<CanvasCardsLocaleKey, string> = {
   priceSettings: '填写模型价格',
   chainReport: '只读报告',
   chainPly: '请在文字创作的检查点审阅采纳',
-  chainReady: '可插入',
-  chainBlocked: '阻塞',
+  adjustDurations: '整批调整到最近可用时长',
+  adjustingDurations: '正在校验时长…',
   chainInsert: '插入画布',
   chainApply: '确认应用',
   chainAll: '全部条目',
@@ -448,6 +453,7 @@ export const zh: Record<CanvasCardsLocaleKey, string> = {
   ply_adopted: '已采纳', ply_amended: '已确认改稿', ply_rejected: '已拒绝候选', ply_unknown: '需核对结果',
   ply_failed: '运行失败', ply_cancelled: '已取消', ply_interrupted: '已中断',
   approvalEstimateByok: '{amount}（自备密钥参考价）',
+  approvalAutomatic: '自动', approvalDuration: '{seconds} 秒',
   approvalEstimateCloud: '{amount}（云端额度）',
   approvalTargetsPending: '正在等待生成目标，仍可拒绝本次请求',
   approvalEstimateUnknown: '暂不可用',

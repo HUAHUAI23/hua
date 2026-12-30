@@ -5,8 +5,8 @@
 
 import type { ObjectValueSchemaSpec, ParameterPropertySpec, ParameterSchemaSpec, ValueSchemaSpec } from '@deepseek-ai/dsh-tools'
 import type { ModelKey } from '@hua/contracts'
-import { ModelKeySchema, SlotItemIdSchema } from '@hua/contracts'
-import type { GenerationService, ModelSpec } from '@hua/generation'
+import { durationOptions, allowsDuration, ModelKeySchema, SlotItemIdSchema } from '@hua/contracts'
+import { durationHint, modelParamsUi, type GenerationService, type ModelSpec } from '@hua/generation'
 import { newSlotItemId } from '@hua/ids'
 import { z } from 'zod'
 import { CanvasToolError } from './tool-utils.ts'
@@ -361,6 +361,7 @@ function describeSpecParameters(spec: ModelSpec): string {
  * @param rawModel - Model key selected on the node, if any.
  * @param params - Effective parameter object on the node.
  * @param prompt - Effective prompt string on the node.
+ * @param referenceImages - Whether the node uses reference images.
  * @param labelPrefix - Optional prefix (e.g. `'Node 1: '`) for batch diagnostics.
  */
 export function validateGenerationNodeConfig(
@@ -370,6 +371,7 @@ export function validateGenerationNodeConfig(
   params: Readonly<Record<string, unknown>> | undefined,
   prompt: string | undefined,
   labelPrefix = '',
+  referenceImages = false,
 ): void {
   if (!generation || rawModel === undefined || rawModel === null) return
   const parsedKey = ModelKeySchema.safeParse(String(rawModel).trim())
@@ -398,6 +400,12 @@ export function validateGenerationNodeConfig(
     )
   }
 
+  if (expectedKind === 'video') {
+    const options = durationOptions(modelParamsUi(spec), params, referenceImages)
+    if (options && !allowsDuration(options, params?.durationSeconds)) {
+      throw new CanvasToolError('HUA_GEN_INVALID_CONFIG', labelPrefix + durationHint(options))
+    }
+  }
   const candidatePrompt = prompt !== undefined && prompt.trim().length > 0 ? prompt : 'validation'
   const check = spec.paramsSchema.safeParse({ ...(params ?? {}), prompt: candidatePrompt })
   if (!check.success) {

@@ -78,7 +78,7 @@ function Body({ data, cancel, open, t }: Copy & Actions & { data: CardData }) {
       {run && <span>{t(run.state)} · {t('batches', run)}</span>}
       {open && 'referenceId' in data && <button type="button" onClick={() => { open(data.referenceId) }}>{t('panel')}</button>}
     </header>
-    {run?.errorCode && <p>{run.errorCode === 'HUA_REF_INVALID_OUTPUT' ? t('badBatch') : run.errorCode}</p>}
+    {run?.errorCode && <p>{run.errorCode === 'HUA_REF_INVALID_OUTPUT' ? t('badBatch') : t('failed')}</p>}
     {run?.limitations?.map(note => <small key={note}>{note}</small>)}
     {selected && <Preview key={selected.mediaId + selected.at} {...selected} t={t} />}
     {data.tool === 'reference_attach' && jump(data.mediaId, 0, `${t('preview')} · ${timecode(data.durationMs)}`)}
@@ -100,11 +100,11 @@ function Body({ data, cancel, open, t }: Copy & Actions & { data: CardData }) {
       <div>{t('spent')} {data.amount} {data.currency}</div>
       {data.unknownSpend && <small>{t('unknown')}</small>}
     </>}
-    {'bindings' in data && (data.bindings.length ? data.bindings.map(item =>
-      <div key={item.referenceId}>{jump(item.mediaId, 0, `${item.referenceId} · ${timecode(item.durationMs)}`)}</div>) : t('noSources'))}
-    {'shots' in data && (data.shots.length ? data.shots.map(shot =>
+    {'bindings' in data && (data.bindings.length ? data.bindings.map((item, index) =>
+      <div key={item.referenceId}>{jump(item.mediaId, 0, `${t('preview')} ${index + 1} · ${timecode(item.durationMs)}`)}</div>) : t('noSources'))}
+    {'shots' in data && (data.shots.length ? data.shots.map((shot, index) =>
       <div key={shot.shotId} className={css.shot}>
-        {jump(data.mediaId, shot.startMs, `${shot.shotId} · ${timecode(shot.startMs)}–${timecode(shot.endMs)}`)}
+        {jump(data.mediaId, shot.startMs, `${t('shotNumber', { n: index + 1 })} · ${timecode(shot.startMs)}–${timecode(shot.endMs)}`)}
         <div>{[shot.framing, shot.camera, shot.action].filter(Boolean).join(' · ')}
           {shot.truncated && <small>{t('truncated')}</small>}
           {!!shot.limitations?.length && <small>{shot.limitations.join(' · ')}</small>}
@@ -112,10 +112,10 @@ function Body({ data, cancel, open, t }: Copy & Actions & { data: CardData }) {
       </div>) : <small>{t('empty')}</small>)}
     {data.tool === 'reference_save' && <details>
       <summary>{t('changes')} · {data.changes.length}</summary>
-      {data.changes.map(change => <div key={change.shotId}>{change.shotId} · {change.fields.map(field =>
-        Object.hasOwn(zh, field) ? t(field as keyof typeof zh) : field).join(' · ')}</div>)}
+      {data.changes.map((change, index) => <div key={change.shotId}>{t('changeNumber', { n: index + 1 })} · {change.fields.map(field =>
+        Object.hasOwn(zh, field) ? t(field as keyof typeof zh) : t('shots')).join(' · ')}</div>)}
     </details>}
-    {data.tool === 'reference_detach' && <div>{t('retained')} {data.retainedDocumentId}</div>}
+    {data.tool === 'reference_detach' && <div>{t('retained')}</div>}
   </section>
 }
 

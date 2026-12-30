@@ -16,6 +16,7 @@ type ByokOptions = NonNullable<Parameters<typeof configureByok>[1]>
 const drawn = '图片已生成。'
 const refused = '没有生成图片。'
 
+const chooseImage = { name: 'canvas_set_default', input: { kind: 'image', model: 'image/openai/gpt-image-1' } }
 const addLighthouse = { name: 'canvas_add_nodes', input: {
   nodes: [{ nodeType: 'image_generation', title: '灯塔', prompt: '雾中的白色灯塔', model: 'image/openai/gpt-image-1' }],
 } }
@@ -27,8 +28,9 @@ const drawScript: NonNullable<ByokOptions['llm']> = options => createScriptedLlm
   if (!calls.length) return addLighthouse
   const nodeId = addedNode(calls[0]?.text)
   if (!nodeId) return `没有找到节点：${calls[0]?.text ?? ''}`
-  if (calls.length === 1) return { name: 'generate_image', input: { nodeId } }
-  if (calls[1]?.failed) return refused
+  if (calls.length === 1) return chooseImage
+  if (calls.length === 2) return { name: 'generate_image', input: { nodeId } }
+  if (calls[2]?.failed) return refused
   return blocks.some(block => block.text?.includes('媒体 ID：')) ? drawn : '已提交，等待结果。'
 })
 
@@ -427,7 +429,8 @@ test('等待生成时按 Ctrl+C 退出，在另一会话结束后恢复原任务
       const calls = collectInvocations(blocks)
       if (!calls.length) return addLighthouse
       const nodeId = addedNode(calls[0]?.text)
-      return calls.length === 1 ? { name: 'generate_image', input: { nodeId } } : '已提交，等待结果。'
+      if (calls.length === 1) return chooseImage
+      return calls.length === 2 ? { name: 'generate_image', input: { nodeId } } : '已提交，等待结果。'
     }),
   })
 })

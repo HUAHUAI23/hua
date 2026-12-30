@@ -115,31 +115,34 @@ export async function executeShotsCompileChain(input: ChainRequest, execution: C
 /** 仅使用已保存的分镜和显式修改。没有模型流、提示词包或修复入口。 */
 export function compileDraft(
   input: ChainRequest<'shots_compile'>, context: ChainContext, compilerVersion: string,
+  durations?: ReadonlyMap<ShotId, number>,
 ): ChainCompletion {
   workUnits(input)
   const storyboard = context.documents[0]
   if (!storyboard) throw new ChainError('HUA_CHAIN_INVALID_INPUT')
   return compileShots(input, context, compilerVersion, selectedShots(promptNames(context.assets).encode(storyboard.content), input.intent.shotIds),
-    { amount: 0, currency: 'CNY', metrics: { calls: 0 } }, [])
+    { amount: 0, currency: 'CNY', metrics: { calls: 0 } }, [], undefined, durations)
 }
 
 function compileShots(
   input: ChainRequest<'shots_compile'>, context: ChainContext, compilerVersion: string,
   sources: ReturnType<typeof selectedShots>, usage: ChainCompletion['usage'], diagnostics: ChainDiagnostic[],
-  generated?: ReadonlyMap<ShotId, Production>,
+  generated?: ReadonlyMap<ShotId, Production>, durations?: ReadonlyMap<ShotId, number>,
 ): ChainCompletion {
   const { intent, locale } = input
   if (!context.shotReferences || !compilerVersion.trim()) throw new ChainError('HUA_CHAIN_INVALID_INPUT')
   const names = promptNames(context.assets)
   const shots: PlanShot[] = Array.from(sources, ([shotId, source]) => {
     const value = generated?.get(shotId)
+    const adjusted = durations?.get(shotId)
+    const sourceDuration = adjusted === undefined ? source.duration : { kind: 'seconds' as const, seconds: adjusted }
     if (generated && !value) throw new ChainError('HUA_CHAIN_OUTCOME_UNKNOWN')
     const edit = intent.edits?.find(item => item.shotId === shotId)
     const firstFrame = value ? value.firstFrame : edit?.firstFrame === null ? undefined : edit?.firstFrame ?? source.firstFrame
     return {
       shotId, ordinal: source.index, title: source.title ?? shotId, body: names.encode(value?.body ?? edit?.body ?? source.body), sourceShotBody: source.body,
       ...(firstFrame && { keyframe: { prompt: names.encode(firstFrame) } }),
-      ...(source.duration ? { sourceDuration: source.duration } : value && { duration: { kind: 'seconds', seconds: value.duration } }),
+      ...(sourceDuration ? { sourceDuration } : value && { duration: { kind: 'seconds', seconds: value.duration } }),
       ...(source.continues && { continuesFromShotId: source.continues.shotId }),
     }
   })

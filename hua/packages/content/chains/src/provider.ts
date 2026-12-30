@@ -454,9 +454,38 @@ export function createChains(ctx: Context, routesOrConfig: Routes | ChainSpendCo
       return receipt
     },
   }
+  function adjustDurations(sessionId: SessionId, id: ChainRunId, expected?: ChainRequest<'shots_compile'>) {
+    const entry = store.get(id)
+    const { request, basis, run } = entry
+    if (entry.sessionId !== sessionId || request.chain !== 'shots_compile' || !basis?.draft || run.application !== 'direct') {
+      throw new ChainError('HUA_CHAIN_FORBIDDEN')
+    }
+    if (!expected && entry.initiator.author === 'agent') authorizeCard(ctx, entry, sessionId)
+    else authorize(ctx, request, sessionId)
+    if (expected && fingerprint({ ...expected, idempotencyKey: request.idempotencyKey }) !== fingerprint(request)) {
+      throw new ChainError('HUA_CHAIN_INVALID_INPUT')
+    }
+    const saved = store.outcome(id)
+    if (saved?.status !== 'succeeded' || saved.candidate.chain !== 'shots_compile') throw new ChainError('HUA_CHAIN_OUTCOME_UNKNOWN')
+    const durations = new Map(saved.candidate.graph.items.flatMap(({ identity, report }) =>
+      report.durationSeconds && report.adjustments.some(a => a.code === 'duration_clamped')
+        ? [[identity.shotId, report.durationSeconds] as const] : []))
+    if (!durations.size) return run
+
+    const { context, result } = draft(request)
+    if (basis.contextHash !== fingerprint(context) || basis.canvasFingerprint !== ctx.canvas.fingerprint(request.intent.canvasId)
+      || fingerprint(result.candidate) !== fingerprint(saved.candidate)) throw new ChainError('HUA_CHAIN_STALE_INPUT')
+    const adjusted = compileDraft(request, context, compilerVersion, durations)
+    if (adjusted.status !== 'succeeded' || adjusted.candidate.chain !== 'shots_compile') throw new ChainError('HUA_CHAIN_OUTPUT_INVALID')
+    const next = store.adjustDraft(run, adjusted.candidate.graph, compilerVersion)
+    ctx.emit('hua/chains/plan-adjusted', { runId: id, scope: next.scope, seq: next.seq })
+    return next
+  }
+
   const chainPreview: ChainPreview = {
-    preview(request, origin) {
-      const run = preview(request, origin.sessionId, origin)
+    adjustDurations,
+    preview(request, origin, adjustRunId) {
+      const run = adjustRunId ? adjustDurations(origin.sessionId, adjustRunId, request) : preview(request, origin.sessionId, origin)
       return { run, planId: store.planId(run.id) }
     },
   }

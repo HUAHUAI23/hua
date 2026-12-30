@@ -117,6 +117,8 @@ export function previewHistory(graph: Graph, versions: ReadonlyMap<string, numbe
         else edges.delete(field)
         continue
       }
+      // Canvas preferences have independent write versions and no graph references.
+      if (!nodeId && kind === 'field_changed' && (field === 'generation.image' || field === 'generation.video')) continue
       if (!nodeId) return null
       const current = nodes.get(nodeId)
       const expected = from.nodes.get(nodeId)

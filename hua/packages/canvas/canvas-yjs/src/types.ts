@@ -1,5 +1,5 @@
 /** Client-safe request and result values for the Canvas Remote namespace. */
-import type { CanvasDraft, CanvasIncomingEdge, CanvasMeta, CanvasOrigin } from '@hua/canvas/types'
+import type { CanvasDraft, CanvasGenerationChoice, CanvasIncomingEdge, CanvasMeta, CanvasOrigin } from '@hua/canvas/types'
 import type { CanvasNode, LocalUploadMedia } from '@hua/contracts'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { CanvasId, MediaObjectId, ProjectId } from '@hua/ids'
@@ -67,6 +67,7 @@ export interface CanvasViewport { x: number; y: number; width: number; height: n
 
 /** Person gestures omit caller identity. */
 export type CanvasEdit =
+  | { readonly op: 'set_generation_default'; readonly kind: 'image' | 'video'; readonly choice: CanvasGenerationChoice | null }
   | { readonly op: 'add'; readonly title: string; readonly text: string }
   | { readonly op: 'undo_add_image'; readonly seq: number }
   | { readonly op: 'add_image'; readonly title: string; readonly model?: string; readonly x: number; readonly y: number }

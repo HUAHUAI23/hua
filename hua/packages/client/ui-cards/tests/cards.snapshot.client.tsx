@@ -469,9 +469,9 @@ it('replays durable hua/approval events as read-only conclusion cards without wr
       'unavailable',
       'budget-exceeded',
     ])
-    for (const card of cardsRendered) {
-      expect(card.querySelectorAll('button')).toHaveLength(0)
-    }
+    const buttons = cardsRendered.flatMap(card => Array.from(card.querySelectorAll('button')))
+    expect(buttons).toHaveLength(1)
+    expect(buttons[0]?.textContent).toBe('Shot 2 · CorridorSeedance 1.0 · 720p · 16:9 · 6 sLocate')
     const texts = cardsRendered.map(el => el.textContent)
     if (boot === 0) firstTexts = texts
     else expect(texts).toEqual(firstTexts)
@@ -483,7 +483,7 @@ it('replays durable hua/approval events as read-only conclusion cards without wr
     [
       "Spend approvalApproved (once)AgentActionImage generationTargetShot 1 · SunriseModelGPT Image 1Estimated costUSD 0.25 (BYOK reference)Quota sourceBYOKApproved for this single execution.",
       "Spend approvalApproved (session)AgentActionImage generationTargetShot 1B · RooftopModelGPT Image 1Estimated costUSD 0.25 (BYOK reference)Quota sourceBYOKApproved for this tool in the current session.",
-      "Spend approvalAllowed automaticallyAgentActionVideo generationTargetShot 2 · CorridorModelSeedance 1.0SpecificationResolution 720pEstimated cost80 creditsQuota sourceCloud creditsAllowed automatically by session policy.",
+      "Spend approvalAllowed automaticallyAgentActionVideo generationAct 1Shot 2 · CorridorSeedance 1.0 · 720p · 16:9 · 6 sLocateEstimated cost80 creditsQuota sourceCloud creditsAllowed automatically by session policy.",
       "Spend approvalRejectedAgentActionRun flow groupTargetGroup · Act 1ModelSeedream 3.0Estimated costCNY 3.50 (BYOK reference)Quota sourceBYOKRejected by user. No paid request was submitted.",
       "Spend approvalTimed outAgentActionImage generationTargetShot 3 · SkylineModelGPT Image 1Estimated costUSD 0.25 (Cloud credits)Quota sourceCloud creditsApproval timed out. No paid request was submitted.",
       "Spend approvalApproval unavailableAgentActionImage generationTargetShot 3B · TunnelModelGPT Image 1Estimated costUSD 0.25 (Cloud credits)Quota sourceCloud creditsNo approval channel was available. No paid request was submitted.",
@@ -1002,7 +1002,8 @@ it('replays the recorded chain cost and blockers without a live chain service', 
     canvas: {}, cardTasks: {}, chains: { watch: remote, apply: remote, cancel: remote },
   })
   onTestFinished(() => runtime.dispose())
-  expect(await view.findByText('s02 · Blocked')).toBeTruthy()
+  const card = await view.findByText('Open the report to see which shots need changes')
+  expect(card.closest('section')?.textContent).not.toMatch(/s02|Blocked|[a-f0-9-]{36}/)
   expect(view.getByText('Used 2 CNY')).toBeTruthy()
   expect(view.getByText(/3\/3/)).toBeTruthy()
   expect(remote).not.toHaveBeenCalled()

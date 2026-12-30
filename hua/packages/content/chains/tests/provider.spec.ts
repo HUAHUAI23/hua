@@ -70,6 +70,35 @@ it('面板预览与工具按同键取回逐镜计划，零模型、零 job、阻
   expect(insertPlan).not.toHaveBeenCalled()
 })
 
+it('参考片预览重编保留提示词和其他阻塞，拒绝过期计划和其他会话', async () => {
+  const { ctx, request, sessionId, services, insertPlan, start } = await host()
+  services.generation.spec.mockImplementation(key => ({
+    key, kind: 'video', displayName: '视频', apiFormats: [], pricing: { currency: 'CNY' },
+    ui: { defaults: { durationSeconds: 6 }, fields: [{
+      key: 'durationSeconds', label: '时长', kind: 'integer', section: 'basic', min: 6, max: 8, step: 2,
+    }] },
+    capabilities: { outputKind: 'video', maxInputImages: 2 },
+  }))
+  const run = ctx.chains.run(request, undefined, sessionId)
+  const planId = ctx.chainStore.planId(run.id)
+  const adjust = () => ctx.chainPreview.adjustDurations(sessionId, run.id)
+  expect(() => ctx.chainPreview.adjustDurations(SessionId('other'), run.id)).toThrow('HUA_CHAIN_FORBIDDEN')
+  const fingerprint = vi.spyOn(ctx.canvas, 'fingerprint').mockReturnValue('changed')
+  expect(adjust).toThrow('HUA_CHAIN_STALE_INPUT')
+  expect(ctx.chains.get(run.id).seq).toBe(run.seq)
+  fingerprint.mockRestore()
+  const next = adjust()
+  expect(next.seq).toBe(run.seq + 1)
+  expect(ctx.chainStore.planId(run.id)).toBe(planId)
+  expect(ctx.chains.outcome(run.id)).toMatchObject({ candidate: { graph: { items: [
+    { nodes: [{ prompt: '江面晨雾', params: { durationSeconds: 6 } }], report: { adjustments: [] } },
+    { report: { durationSeconds: 6, blockedRefs: [{ refKey: 'char_lin' }] } },
+  ] } } })
+  expect(() => ctx.chains.apply(run.id, { kind: 'all' }, { author: 'person' })).toThrow('HUA_CHAIN_PLAN_BLOCKED')
+  expect(insertPlan).not.toHaveBeenCalled()
+  expect(start).not.toHaveBeenCalled()
+})
+
 it('校验当前画布、幂等键和输入快照，拒绝沿用旧版本或把补写请求作为草稿放行', async () => {
   const { ctx, request, origin, sessionId, services, start } = await host()
   expect(() => ctx.chains.estimate(request, SessionId('other'))).toThrow('HUA_CHAIN_FORBIDDEN')

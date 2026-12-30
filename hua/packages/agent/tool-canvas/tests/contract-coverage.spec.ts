@@ -33,9 +33,10 @@ import * as toolCanvas from '../src/index.ts'
 import { deriveMergedObjectSpecFromZod, extractContractFields } from '../src/index.ts'
 
 /**
- * Operations in `CanvasOp` that are intentionally not exposed as Agent tools, with explicit rationale.
+ * Operations outside this package’s canvas tools and the owner of any separate coverage.
  */
 export const EXCLUDED_CANVAS_OPS = {
+  set_generation_default: '默认值由 @hua/tool-generate 的 canvas_set_default 写入，该包测试校验模型、参数和按类型清除。',
   ensure_section: '仅为旧画布兼容保留，不再为分集创建分区。',
   insert_section_nodes: '旧分区按普通分组操作。',
   replace_text_range: '预留的基于 baseSeq 的 UTF-16 文本区间操作（当前 Host stageOperations 未开放执行）；界面与 Agent 均通过 update_node 修改文本与提示词，由 Host 在 Y.Text 中原位写入并归入各自来源的撤销栈。',
@@ -319,7 +320,7 @@ describe('contract derivation & full operation/field coverage gate', () => {
           title: '第二镜',
           prompt: '镜头拉远',
           model: String(videoModel.key),
-          params: { aspectRatio: '16:9', resolution: '720p', durationSeconds: 6 },
+          params: { aspectRatio: '16:9', resolution: '720p', durationSeconds: 8 },
         },
       ],
     })
@@ -508,6 +509,79 @@ describe('contract derivation & full operation/field coverage gate', () => {
 })
 
 describe('registered model validation, media slot roles (#795) and concurrent person/agent editing', () => {
+  it('maps Seedream pixel presets to every compatible Google model and back', async () => {
+    const { call, canvasId, ctx } = await createCanvasToolHost()
+    const seedream = VOLCENGINE_ARK_MODEL_SPECS.find(spec => spec.key.includes('seedream-5-0-pro'))!
+    const google = GOOGLE_GENAI_MODEL_SPECS.filter(spec => spec.kind === 'image' && spec.ui?.frame?.resolutions.some(item => item.value === '2K'))
+    expect(google.length).toBeGreaterThanOrEqual(3)
+    for (const image of google) {
+      const pixels = { model: seedream.key, params: { size: '2816x1584' } }
+      const split = { model: image.key, params: { imageSize: '2K', aspectRatio: '16:9' } }
+      for (const [choice, target] of [[pixels, split], [split, pixels]] as const) {
+        ctx.canvas.apply(canvasId, [{ op: 'set_generation_default', kind: 'image', choice }], { author: 'person', clientId: 'test' })
+        const result = await call('canvas_add_nodes', { userOverride: true,
+          nodes: [{ nodeType: 'image_generation', title: '桥', prompt: '晚霞', model: target.model }] })
+        expect(result.isError).toBe(false)
+        expect(ctx.canvas.read(canvasId).nodes.at(-1)?.data).toMatchObject(target)
+      }
+    }
+  })
+
+  it('accepts automatic timing separately from positive seconds on every Seedance model', async () => {
+    const { call } = await createCanvasToolHost()
+    const nodes = VOLCENGINE_ARK_MODEL_SPECS.filter(spec => spec.kind === 'video').map(spec => ({
+      nodeType: 'video_generation', title: '街景', prompt: '雨', model: spec.key, params: { durationSeconds: -1 },
+    }))
+    const result = await call('canvas_add_nodes', { nodes })
+    expect(result.isError).toBe(false)
+    expect(JSON.stringify(result.value)).toContain('自动（-1）')
+  })
+
+  it('accepts automatic edit timing on both Seedance 2.5 models and rejects seconds before writing', async () => {
+    const { call, canvasId, ctx } = await createCanvasToolHost()
+    const models = VOLCENGINE_ARK_MODEL_SPECS.filter(spec => spec.key.includes('seedance-2-5'))
+    expect(models).toHaveLength(2)
+    for (const { key: model } of models) {
+      const add = (durationSeconds: number) => call('canvas_add_nodes', { nodes: [{
+        nodeType: 'video_generation', title: '改镜', prompt: '日落', model, params: { durationSeconds, omniReferenceTaskType: 'edit' },
+      }] })
+      expect((await add(8)).error?.message).toContain('自动（-1）')
+      expect((await add(-1)).isError).toBe(false)
+    }
+    expect(ctx.canvas.read(canvasId).nodes).toHaveLength(2)
+  })
+
+  it('fills the saved frame, separates shot duration and reports explicit overrides without changing defaults', async () => {
+    const { call, canvasId, ctx } = await createCanvasToolHost()
+    const models = VOLCENGINE_ARK_MODEL_SPECS.filter(item => item.kind === 'video')
+    const model = models[0]!.key
+    const alternate = models[1]!.key
+    const params = { durationSeconds: 8, ratio: '9:16', resolution: '480p' }
+    const origin = { author: 'person', clientId: 'one' } as const
+    const op = { op: 'set_generation_default', kind: 'video', choice: { model, params } } as const
+    ctx.canvas.apply(canvasId, [op], origin)
+    const add = { title: '船', nodeType: 'video_generation', prompt: '靠岸' }
+    const result = await call('canvas_add_nodes', { nodes: [add, { ...add, params: { durationSeconds: 5 } }] })
+    expect(JSON.stringify(result.value)).toContain('可选时长')
+    const nodes = ctx.canvas.read(canvasId).nodes.map(node => node.data)
+    for (const extra of [{}, { durationSeconds: 5 }]) {
+      expect(nodes).toContainEqual(expect.objectContaining({ model, params: { resolution: '480p', ratio: '9:16', ...extra } }))
+    }
+    const nodesWithOverride = [{ ...add, model: alternate }]
+    expect((await call('canvas_add_nodes', { nodes: nodesWithOverride })).isError).toBe(true)
+    const changed = await call('canvas_add_nodes', { nodes: nodesWithOverride, userOverride: true })
+    expect(JSON.stringify(changed.value)).toContain(alternate)
+    expect(ctx.canvas.read(canvasId).nodes.map(node => node.data)).toContainEqual(expect.objectContaining({
+      model: alternate, params: { resolution: '480p', ratio: '9:16' },
+    }))
+    expect((await call('canvas_read', {})).value).toMatchObject({ generationDefaults: { video: { model, params } } })
+    const invalid = await call('canvas_add_nodes', { nodes: [{ ...add, params: { durationSeconds: 300 } }] })
+    expect(invalid.error?.message).toContain('可选时长')
+    ctx.canvas.apply(canvasId, [{ ...op, choice: { model: 'removed', params } }], origin)
+    expect((await call('canvas_add_nodes', { nodes: [add] })).error?.message).toContain('请用户重新选择')
+    expect(ctx.canvas.read(canvasId).nodes).toHaveLength(3)
+  })
+
   it('validates video models and parameters against registered ModelSpecs and returns actionable fix guidance', async () => {
     const { call } = await createCanvasToolHost('video-param-validation')
     const veo = GOOGLE_GENAI_MODEL_SPECS.find(spec => spec.kind === 'video')
@@ -545,9 +619,8 @@ describe('registered model validation, media slot roles (#795) and concurrent pe
     expect(badParams.isError).toBe(true)
     if (badParams.isError) {
       expect(badParams.error.info?.code).toBe('HUA_GEN_INVALID_CONFIG')
-      expect(badParams.error.message).toContain('eight seconds')
-      expect(badParams.error.message).toContain('durationSeconds')
-      expect(badParams.error.message).toContain('resolution')
+      expect(badParams.error.message).toContain('可选时长（秒）8')
+      expect(badParams.error.message).not.toContain('4、6')
     }
 
     const validAdd = await call('canvas_add_nodes', {
@@ -669,9 +742,16 @@ describe('registered model validation, media slot roles (#795) and concurrent pe
 
     // Agent concurrently disconnects firstFrame, connects referenceImages, and updates video params.
     expect((await call('canvas_disconnect', { edgeIds: [restoredEdge.id] }, 'agent-disconnect')).isError).toBe(false)
-    expect((await call('canvas_connect', {
-      edges: [{ kind: 'media', source: uploadNode, target: videoNode, targetSlot: 'referenceImages' }],
-    }, 'agent-connect-ref')).isError).toBe(false)
+    const reference = { edges: [{ kind: 'media', source: uploadNode, target: videoNode, targetSlot: 'referenceImages' }] }
+    expect((await call('canvas_connect', reference, 'short-ref')).error?.message).toContain('可选时长（秒）8')
+    expect(ctx.canvas.read(canvasId).edges).toHaveLength(0)
+    expect((await call('canvas_update_node', {
+      nodeId: videoNode, patch: { params: { resolution: '720p', durationSeconds: 8 } },
+    }, 'prepare-ref')).isError).toBe(false)
+    expect((await call('canvas_connect', reference, 'agent-connect-ref')).isError).toBe(false)
+    expect((await call('canvas_update_node', {
+      nodeId: videoNode, patch: { params: { resolution: '720p', durationSeconds: 6 } },
+    }, 'short-after-ref')).error?.message).toContain('可选时长（秒）8')
     expect((await call('canvas_update_node', {
       nodeId: videoNode,
       patch: { params: { resolution: '1080p', durationSeconds: 8, aspectRatio: '9:16' } },
@@ -697,12 +777,12 @@ describe('registered model validation, media slot roles (#795) and concurrent pe
     expect(ctx.canvas.undoAgentCall(canvasId, 'agent-update-params')).toBe('undone')
     expect(ctx.canvas.read(canvasId).nodes.find(node => node.id === videoNode)?.data).toMatchObject({
       title: '用户改名的码头镜头',
-      params: { resolution: '720p', durationSeconds: 6 },
+      params: { resolution: '720p', durationSeconds: 8 },
     })
     ctx.canvas.undo(canvasId, personOrigin)
     expect(ctx.canvas.read(canvasId).nodes.find(node => node.id === videoNode)?.data).toMatchObject({
       title: '码头镜头',
-      params: { resolution: '720p', durationSeconds: 6 },
+      params: { resolution: '720p', durationSeconds: 8 },
     })
     expect(ctx.canvas.read(canvasId).edges).toMatchObject([
       { kind: 'media', source: uploadNode, target: videoNode, targetSlot: 'referenceImages' },

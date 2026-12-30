@@ -2,7 +2,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { expect, test, type Locator } from 'playwright/test'
-import { catServer, draw, orange, place, redraw } from './cat-script.ts'
+import { ask, catServer, draw, orange, place, redraw, selection } from './cat-script.ts'
 import { withApp } from './fixtures.ts'
 
 test.describe('「画一只猫」演示脚本（第 1–8 步）', () => {
@@ -46,9 +46,25 @@ test.describe('「画一只猫」演示脚本（第 1–8 步）', () => {
       const node = page.locator('.react-flow__node-image_generation')
       const approve = page.getByRole('button', { name: /Allow once|允许一次/ })
       try {
+        await chat(ask)
+        await expect(page.getByText(selection, { exact: true })).toBeVisible()
+        await expect(approve).toHaveCount(0)
+        expect(requests).toHaveLength(0)
         await chat(draw)
         await expect(node.locator('[data-author="agent"]')).toBeVisible()
         await page.screenshot({ path: test.info().outputPath('agent-badge.png') })
+        const approval = page.locator('[data-approval-card="interactive"]')
+        await expect(approval).toContainText('GPT image 1 · 1024x1024 · 1:1')
+        await expect(approval.getByText(/GPT image 1/)).toHaveCount(1)
+        await expect(approval.getByText(/1024x1024/)).toHaveCount(1)
+        await expect(page.getByText('用 GPT image 1 生成 1 张 1024x1024（1:1）图片，预计 0.042 USD。', { exact: true })).toBeVisible()
+        expect(requests).toHaveLength(0)
+        for (const colorScheme of ['light', 'dark'] as const) {
+          await page.emulateMedia({ colorScheme })
+          await expect(page.locator('body')).toHaveCSS('background-color',
+            colorScheme === 'dark' ? 'rgb(37, 36, 33)' : 'rgb(250, 249, 246)')
+          await page.screenshot({ animations: 'disabled', path: test.info().outputPath(`approval-${colorScheme}.png`) })
+        }
         await approve.click()
         await expect(node.locator('[data-run-status="submitting"], [data-run-status="running"]').first()).toBeVisible()
         await page.screenshot({ path: test.info().outputPath('running.png') })
@@ -69,7 +85,7 @@ test.describe('「画一只猫」演示脚本（第 1–8 步）', () => {
       const cards = page.locator('[data-card-kind="image"][data-task-status="succeeded"]')
       await expect(cards).toHaveCount(1)
       await expect(page.getByText('橘猫已生成', { exact: true })).toBeVisible()
-      await expect(page.locator('button[data-turn-process="1"]')).toHaveAttribute('aria-expanded', 'false')
+      await expect(page.locator('button[data-turn-process="2"]')).toHaveAttribute('aria-expanded', 'false')
       await expect(cards.locator('figure img')).toBeVisible()
       await cards.getByRole('button', { name: /View on canvas|在画布中查看/ }).click()
       await expect(node).toHaveClass(/selected/)
@@ -82,7 +98,8 @@ test.describe('「画一只猫」演示脚本（第 1–8 步）', () => {
       await expect(page.getByText('黑猫已生成', { exact: true })).toBeVisible()
       await expect(cards).toHaveCount(2)
       await completed(node, home, 'agent', 2)
-      expect(requests).toMatchObject([{ prompt: orange }, { prompt: '黑猫' }])
+      await expect(page.getByText(selection, { exact: true })).toHaveCount(1)
+      expect(requests).toMatchObject([{ prompt: orange, size: '1024x1024' }, { prompt: '黑猫', size: '1024x1024' }])
       await page.screenshot({ path: test.info().outputPath('redraw.png') })
     }, { llm: catServer, beforeImage: () => gate.promise })
   })

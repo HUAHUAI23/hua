@@ -12,6 +12,7 @@ import type { ApprovalTargets } from './approval-targets.ts'
 import { installCanvasSelection } from './canvas-selection.ts'
 import { taskTools, type TaskHandler } from './tasks.ts'
 
+export { assistantGeneration, chooseGenerationDefault, generationDetails } from './canvas-generation.ts'
 export { approvalTargets, type ApprovalTargets } from './approval-targets.ts'
 export type { CanvasSelection } from '@hua/canvas/selection'
 export { productionProject, type CanvasSelectionEvent } from './canvas-selection.ts'

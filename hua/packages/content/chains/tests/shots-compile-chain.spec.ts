@@ -114,6 +114,7 @@ it('按请求顺序只生成选中镜头，保留手改并按文档顺序回放�
     edges: [{ kind: 'continuation', source: 'sh_aaaa-video' }], report: { mode: 'first_frame', durationSeconds: 8 },
   })
   expect(host.services.generation.spec).toHaveBeenCalledTimes(2)
+  expect(() => result.apply()).toThrow('HUA_CHAIN_PLAN_BLOCKED')
   expect(result.run.progress).toEqual({ completed: 2, total: 2 })
   expect(result.outcome?.usage.metrics.calls).toBe(3)
   expect(host.preview.mock.calls.filter(([event]) => event.kind === 'text').map(([event]) => [event.unit, event.attempt])).toEqual([[0, 1], [0, 2], [1, 1]])
@@ -201,7 +202,7 @@ it('共用一次授权的上传快照，逐镜隔离手改并复核 Host 的组�
     },
   }))
   const host = await setup(resources)
-  const request = host.intent('#shot 1 [sh_aaaa]\n---\n甲。\n#shot 2 [sh_bbbb]\n---\n乙。', [a, b])
+  const request = host.intent('#shot 1 [sh_aaaa]\nduration: 6s\n---\n甲。\n#shot 2 [sh_bbbb]\nduration: 6s\n---\n乙。', [a, b])
   const result = await host.run({
     ...request, uploads: [mediaId], edits: [{ shotId: a, firstFrame: '手改起幅 @upload_1' }],
   }, [draft('镜头缓推。'), draft('@upload_1 中的人开口 @voice_lin。')])

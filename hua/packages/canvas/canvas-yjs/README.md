@@ -4,6 +4,8 @@ Host provider for authoritative canvas rooms. It restores each room from its lat
 
 桌面端通过配置传入当前 hua 配置目录，画布列表的 `desktopProfileDir` 供引用菜单识别默认工作区。其他启动方式省略此字段。
 
+`canvas.edit` 的 `set_generation_default` 操作与助手共用画布写入路径。两类默认值独立存放在 Y.Doc 的 `meta`，随画布复制、备份及恢复。
+
 `canvas.create` 在默认工作区登记完成后解析会话归属。
 
 `canvas.create` 在默认工作区准备失败时返回 `canvas/workspace-unavailable`，此时尚未写入画布，可以重试。

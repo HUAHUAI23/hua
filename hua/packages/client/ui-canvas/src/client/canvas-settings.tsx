@@ -1,9 +1,10 @@
-/** Local preferences for the models and parameters used to create nodes on one canvas. */
+/** Generation choices shared by the active canvas and its assistant. */
 import { useCallback, useState, type ReactNode } from 'react'
 import type { PropsRenderSlots } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { Button, Dialog, Notice, Select } from '@hua/ui-kit/client'
-import type { CanvasId } from '@hua/ids'
+import type { CanvasGenerationChoice as Choice, CanvasGenerationDefaults } from '@hua/canvas/types'
 import type { GenerationModelOption } from '../types.ts'
+import { durationOptions } from '@hua/contracts'
 import { ModelControls } from './model-toolbar.tsx'
 import type { GenerationNodeParams } from './model-params-form.tsx'
 import { reconcileModelParams } from './model-params.ts'
@@ -11,56 +12,21 @@ import type { CanvasTranslate } from './node-registry.ts'
 import css from './canvas-settings.module.css'
 
 type Kind = GenerationModelOption['kind']
-type Choice = { model: string; params: GenerationNodeParams }
-type Defaults = Partial<Record<Kind, Choice>>
 
-function isChoice(value: unknown): value is Choice {
-  return typeof value === 'object' && value !== null && 'model' in value && typeof value.model === 'string'
-    && 'params' in value && typeof value.params === 'object' && value.params !== null && !Array.isArray(value.params)
-    && Object.values(value.params).every(item => typeof item === 'string' || typeof item === 'boolean' || Number.isFinite(item))
+interface Preferences {
+  defaults: CanvasGenerationDefaults
+  error: boolean
+  saving: boolean
+  update: (kind: Kind, choice?: Choice) => void
 }
 
-function read(key: string): Defaults {
-  const raw = localStorage.getItem(key)
-  if (!raw) return {}
-  const stored: unknown = JSON.parse(raw)
-  if (typeof stored !== 'object' || !stored) throw new Error('Invalid canvas defaults')
-  const defaults: Defaults = {}
-  for (const kind of ['image', 'video'] as const) {
-    const choice: unknown = Reflect.get(stored, kind)
-    if (choice === undefined) continue
-    if (!isChoice(choice)) throw new Error('Invalid generation defaults')
-    defaults[kind] = choice
-  }
-  return defaults
-}
-
-function load(key: string) {
-  try {
-    return { key, defaults: read(key), error: false }
-  } catch {
-    return { key, defaults: {} as Defaults, error: true }
-  }
-}
-
-/** Persist only explicit choices. Failed writes keep the last saved selection.
- * @param canvasId - Owner of the preferences in this desktop profile.
- * @returns Saved choices and the per-kind update action.
- */
-export function useCanvasDefaults(canvasId: CanvasId) {
-  const key = 'hua.canvas.generation.' + canvasId
-  const [state, setState] = useState(() => load(key))
-  if (state.key !== key) setState(load(key))
-  const update = useCallback((kind: Kind, choice?: Choice) => {
-    const defaults = { ...state.defaults, [kind]: choice }
-    try {
-      localStorage.setItem(key, JSON.stringify(defaults))
-      setState({ key, defaults, error: false })
-    } catch {
-      setState({ ...state, error: true })
-    }
-  }, [key, state])
-  return { ...state, update }
+function durationRange(model: GenerationModelOption, params?: GenerationNodeParams) {
+  const options = durationOptions(model.ui, params)
+  if (!options?.seconds.length) return
+  const { seconds } = options
+  const first = seconds[0]
+  return first !== undefined && seconds.length > 1 && seconds.every((n, i) => n === first + i)
+    ? `${seconds[0]}–${seconds.at(-1)}` : seconds.join(' / ')
 }
 
 /** Resolve against today's connections without applying a missing model's parameters to a different model.
@@ -72,13 +38,13 @@ export function useCanvasDefaults(canvasId: CanvasId) {
 export function generationChoice(kind: Kind, models: readonly GenerationModelOption[] = [], choice?: Choice) {
   const available = models.filter(item => item.kind === kind && item.hasConnection !== false)
   const pinned = available.find(item => item.key === choice?.model)
-  const model = pinned ?? available[0]
+  const model = choice ? pinned : available[0]
   const params = pinned && choice && Object.keys(choice.params).length ? reconcileModelParams(choice.params, pinned.ui) : undefined
   return { model, params, available, missing: !!choice && !pinned }
 }
 
 interface Props extends Partial<PropsRenderSlots<'hua.canvas.prompts'>> {
-  preferences: ReturnType<typeof useCanvasDefaults>
+  preferences: Preferences
   models: readonly GenerationModelOption[]
   t: CanvasTranslate
   openModels?: (() => void) | undefined
@@ -131,14 +97,16 @@ function GenerationSection({ kind, preferences, models, t }: Pick<Props, 'prefer
   const follow = available[0] ? t('followModel') + ' · ' + available[0].displayName : t('followModel')
   const { update } = preferences
   const choose = useCallback((value: string) => {
-    update(kind, value ? { model: value, params: {} } : undefined)
-  }, [kind, update])
+    const selected = available.find(item => item.key === value)
+    update(kind, selected ? { model: selected.key, params: selected.ui.defaults } : undefined)
+  }, [available, kind, update])
   const change = useCallback((next: GenerationNodeParams) => {
-    if (model) update(kind, { model: model.key, params: next })
+    if (model) update(kind, { model: model.key, params: reconcileModelParams(next, model.ui) })
   }, [kind, model, update])
+  const range = kind === 'video' && model && durationRange(model, params)
   return <section className={css.group} data-capability={kind} aria-label={heading}>
     <h3>{heading}</h3>
-    <Select aria-label={heading} value={choice?.model ?? ''} disabled={!available.length && !choice}
+    <Select aria-label={heading} value={choice?.model ?? ''} disabled={preferences.saving || (!available.length && !choice)}
       options={[
         { value: '', label: follow },
         ...(missing && choice ? [{ value: choice.model, label: choice.model, disabled: true }] : []),
@@ -147,8 +115,9 @@ function GenerationSection({ kind, preferences, models, t }: Pick<Props, 'prefer
       onChange={choose} />
     {missing && <p role="status">{t('missingDefault')}</p>}
     {model && <div className={css.controls}>
-      <ModelControls ui={model.ui} values={params ?? {}} t={t}
+      <ModelControls ui={model.ui} values={params ?? {}} t={t} disabled={preferences.saving} referenceDuration
         onChange={change} />
     </div>}
+    {range && <p>{t('referenceDurationRange').replace('{range}', range)}</p>}
   </section>
 }

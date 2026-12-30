@@ -347,6 +347,23 @@ Source: [`hua/packages/canvas/flows/src/contract.ts`](../../hua/packages/canvas/
 
 Source: [`hua/packages/content/chains/src/applications.ts`](../../hua/packages/content/chains/src/applications.ts)
 
+<a id="huachainsplan-adjusted--emit"></a>
+
+#### `hua/chains/plan-adjusted` — emit
+
+本地计划的时长调整已提交。
+
+```ts cordis-catalog
+/**
+ * 本地计划的时长调整已提交。
+ * @mode emit
+ * @param event - 订阅方据此读取同一运行的新快照。
+ */
+'hua/chains/plan-adjusted'(event: ChainPlanAdjustedEvent): void
+```
+
+Source: [`hua/packages/content/chains/src/controller.ts`](../../hua/packages/content/chains/src/controller.ts)
+
 <a id="huachainsprogress--emit"></a>
 
 #### `hua/chains/progress` — emit
