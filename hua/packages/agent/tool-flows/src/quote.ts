@@ -21,8 +21,20 @@ class InputError extends ToolArgsError {
 export function binding(ctx: Context, exec: ToolExecution) {
   if (!exec.agent) throw new InputError('HUA_CANVAS_AGENT_REQUIRED', '请在对话中调用。')
   const sessionId = exec.agent.session.id
-  const canvasId = ctx.canvasSelection.target(ctx.canvas, exec.agent.session, exec)
+  const canvasId = ctx.canvasSelection.current(ctx.canvas, exec.agent.session)
+  if (!canvasId) throw new InputError('HUA_CANVAS_NOT_FOUND', '请先选择有生成目标的画布。')
   return { sessionId, canvasId }
+}
+
+function resolveInput(ctx: Context, snapshot: CanvasSnapshot, id: CanvasNode['id'], inputs: readonly CanvasNode['id'][], kind: 'image' | 'video') {
+  try {
+    return resolveNodeQuoteInput(ctx, snapshot, id, inputs)
+  } catch (error) {
+    if (error instanceof GenerationError && error.code === 'HUA_GEN_CONNECTION_MISSING') {
+      throw new InputError(error.code, `${kind} 模型连接不可用，请用户检查连接或重新选择模型。`)
+    }
+    throw error
+  }
 }
 
 async function price(ctx: Context, snapshot: CanvasSnapshot, { id, data }: CanvasNode, inputs: readonly CanvasNode['id'][], exec: ToolExecution) {
@@ -30,7 +42,7 @@ async function price(ctx: Context, snapshot: CanvasSnapshot, { id, data }: Canva
     throw new InputError('HUA_FLOW_TARGET_INVALID', '请选择已设置模型和提示词的生图或视频节点。')
   }
   const kind = data.nodeType === 'image_generation' ? 'image' : 'video'
-  const { source, draft, continuation } = resolveNodeQuoteInput(ctx, snapshot, id, inputs)
+  const { source, draft, continuation } = resolveInput(ctx, snapshot, id, inputs, kind)
   const task = ctx.generation.validate(draft)
   if (task.kind !== kind) throw new FlowError('HUA_FLOW_INPUT_UNSUPPORTED')
   const estimate = await generationQuote(exec, ctx.generation, task, source)
@@ -67,11 +79,6 @@ export async function quote(ctx: Context, args: RunArgs, exec: ToolExecution) {
     const { snapshot, differences } = assistantGeneration(ctx.generation, saved, new Set(plan.map(item => item.node.id)), args.userOverride)
     const resolved = new Map(snapshot.nodes.map(node => [node.id, node]))
     const id = 'nodeId' in target ? target.nodeId : target.groupId
-    for (const { node: { data } } of plan) {
-      if ('mediaView' in data && data.model && !ctx.generation.models.has(data.model)) {
-        throw new InputError('HUA_GEN_MODEL_NOT_FOUND', '流程中的模型不可用。请用户选择其他模型并更新节点，或重新启用插件。')
-      }
-    }
     const items = await Promise.all(plan.map(async ({ node, inputs }) => ({
       ...await price(ctx, snapshot, resolved.get(node.id) ?? node, inputs, exec), inputs,
     })))

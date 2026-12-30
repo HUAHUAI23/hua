@@ -10,7 +10,7 @@ import type { TaskOrigin } from '@hua/contracts'
 import type {} from '@hua/flows'
 import { newSlotItemId } from '@hua/ids'
 import { taskApprovalDigest, type GenTask } from '@hua/gen-tasks'
-import { resolveCanvasGeneration, quoteStillValid, taskQuote, type CostEstimate } from '@hua/generation'
+import { modelParamsUi, resolveCanvasGeneration, sourceFrameUi, quoteStillValid, taskQuote, type CostEstimate } from '@hua/generation'
 import type { AssetScope, ImageResultPolicy } from '@hua/story-assets'
 import type {} from '@hua/style-profiles'
 import { Big } from 'big.js'
@@ -35,7 +35,8 @@ interface Args {
 function plan(ctx: Context, args: Args, exec: ToolExecution) {
   if (!exec.agent) throw new ToolArgsError(['请在对话中调用。'])
   const sessionId = exec.agent.session.id
-  const canvasId = ctx.canvasSelection.target(ctx.canvas, exec.agent.session, exec)
+  const canvasId = ctx.canvasSelection.current(ctx.canvas, exec.agent.session)
+  if (!canvasId) throw chooseGenerationDefault('image')
   const { projectId } = ctx.canvas.get(canvasId)
   const scope: AssetScope = projectId ? { kind: 'project', id: projectId } : { kind: 'canvas', id: canvasId }
   const style = ctx.styleProfiles.read(scope)?.image
@@ -52,7 +53,7 @@ function plan(ctx: Context, args: Args, exec: ToolExecution) {
     && ctx.connections.selector.candidates({ kind: 'image', source, model: item.key }).length)
   if (!model && edit) throw new ToolArgsError(['修改原图需要支持参考图的生图模型和可用连接，请更换模型或检查连接。'])
   if (!model) throw new ToolArgsError(['默认生图模型不可用，请用户重新选择模型或恢复连接。'])
-  const { params, differences } = resolveCanvasGeneration(choice, model.key, {}, model.ui)
+  const { params, differences } = resolveCanvasGeneration(choice, model.key, {}, model.ui ?? modelParamsUi(ctx.generation.models.get(model.key)), sourceFrameUi(ctx.generation.models, choice, model.key))
   const policy = args.resultPolicy ?? 'primary'
   const redraw = edit || args.operation === 'regenerate' || (args.operation === undefined && args.regenerate) || policy !== 'primary'
   const seen = new Set<string>()
@@ -93,7 +94,7 @@ function plan(ctx: Context, args: Args, exec: ToolExecution) {
     const label = edit && original ? `修改 @${original.refKey} · ${title}` : title
     return [{ ref, variant, title, label, params, draft, validated, request: imageRequest(asset, variant, style, policy) }]
   })
-  if (!items.length) throw new ToolArgsError([skipped.join('；') || '请至少提供一个资产或状态引用。'])
+  if (!items.length && !skipped.length) throw new ToolArgsError(['请至少提供一个资产或状态引用。'])
   return { sessionId, callId: exec.callId, canvasId, source, model: model.displayName, items, skipped, differences }
 }
 
@@ -106,6 +107,11 @@ async function quote(ctx: Context, args: Args, exec: ToolExecution) {
     throw new ToolArgsError(['此调用已提交，请核对原任务。'])
   }
   const input = plan(ctx, args, exec)
+  if (!input.items.length) {
+    if (exec.name !== 'estimate_asset_images') throw new ToolArgsError([input.skipped.join('；')])
+    const estimate: CostEstimate = { amount: 0, currency: 'UNPRICED', metrics: { images: 0 } }
+    return { input, prices: [], estimate }
+  }
   const prices = await Promise.all(input.items.map(item => ctx.generation.quote(item.validated, input.source, exec.signal)))
   exec.signal.throwIfAborted()
   const first = prices[0]
@@ -195,17 +201,32 @@ export function registerGeneration(ctx: Context) {
     return { result, summary: `${ref}：${result.detail}，节点 ${result.nodeId}` }
   })
   const quotes = new WeakMap<ToolExecution, Quote>()
+  const parameters = {
+    refs: { type: 'array', required: true, items: { type: 'string' }, description: '已选用的资产名称、资产引用或状态引用，每项一张。' },
+    request: { type: 'string', description: '用户对这批图片的补充要求。' },
+    model: { type: 'string' }, userOverride: { type: 'boolean' },
+    operation: { type: 'string', enum: ['create', 'edit', 'regenerate'], description: '首次生成用 create，修改当前主图用 edit（需要支持参考图的模型），重做用 regenerate。' },
+    resultPolicy,
+    regenerate: { type: 'boolean', description: '明确重做时开启，默认替换主图并保留旧图。' },
+  } as const
+  ctx.huaTools.register(defineHuaTool({
+    name: 'estimate_asset_images', description: '用 generate_asset_images 的相同参数只读核价，去重并列出跳过项。',
+    parameters,
+    hua: { sideEffect: 'read', kind: 'instant', requires: ['canvas', 'story-assets'], produces: [] },
+    output: { schema: { type: 'string' }, render: (_args, value) => huaToolText(value) },
+    async execute(args, exec) {
+      const { input, estimate } = await quote(ctx, args, exec)
+      const items = input.items.map(item => ({ ref: item.ref, ...generationDetails(ctx.generation, item.validated) }))
+      return JSON.stringify({
+        items, count: items.reduce((total, item) => total + item.count, 0), skipped: input.skipped,
+        source: input.source, differences: input.differences, estimate: { amount: estimate.amount, currency: estimate.currency },
+      })
+    },
+  }))
   const tool = defineHuaTool({
     name: 'generate_asset_images',
     description: '为一个或多个已选用的角色、场景或道具生成参考图，自动结合描述、画面风格和补充要求。每项自动放到画布并关联资产，立即返回逐项节点和任务 ID，后台通知报告关联的图片引用。只在用户要求生成时调用，部分失败时只重试失败项，默认跳过已有图片或进行中的状态。',
-    parameters: {
-      refs: { type: 'array', required: true, items: { type: 'string' }, description: '已选用的资产名称、资产引用或状态引用，每项一张。' },
-      request: { type: 'string', description: '用户对这批图片的补充要求。' },
-      model: { type: 'string' }, userOverride: { type: 'boolean' },
-      operation: { type: 'string', enum: ['create', 'edit', 'regenerate'], description: '首次生成用 create，修改当前主图用 edit（需要支持参考图的模型），重做用 regenerate。' },
-      resultPolicy,
-      regenerate: { type: 'boolean', description: '明确重做时开启，默认替换主图并保留旧图。' },
-    },
+    parameters,
     hua: {
       sideEffect: 'spend', kind: 'job', requires: ['canvas', 'story-assets'], produces: ['gen-task', 'story-asset-image'],
       async estimate(args, exec) {

@@ -1,6 +1,6 @@
 /** Resolve the frame axes declared by a generation model, including combined pixel sizes. */
 import type { CanvasGenerationChoice, CanvasSnapshot } from '@hua/canvas'
-import { ModelKeySchema, type CanvasNode, type ModelKey } from '@hua/contracts'
+import { ModelKeySchema, type durationOptions, type CanvasNode, type ModelKey } from '@hua/contracts'
 import { z } from 'zod'
 import type { ModelParamField, ModelParamsUi, ModelRegistry, ModelSpec } from './index.ts'
 
@@ -74,17 +74,17 @@ export function modelParamsUi(spec: ModelSpec, fieldsSchema?: Record<string, unk
 
 type Params = Readonly<Record<string, unknown>>
 
-/** @returns Positive shot lengths in seconds. Negative automatic modes are not shot lengths. */
-export function supportedDurations(ui?: ModelParamsUi): number[] {
-  const field = ui?.fields.find(item => item.key === 'durationSeconds')
-  const seconds = field?.options?.map(option => Number(option.value)).filter(n => Number.isSafeInteger(n) && n > 0)
-  if (seconds?.length) return seconds
-  if (!field?.min || !field.max) return []
-  const { min, max, step = 1 } = field
-  if (![min, max, step].every(n => Number.isSafeInteger(n) && n > 0)) return []
-  const length = Math.floor((max - min) / step) + 1
-  if (length > 10_000) throw new RangeError('Too many video duration options')
-  return Array.from({ length }, (_, i) => min + i * step)
+/** @returns The saved model's frame table when a different model is requested. */
+export function sourceFrameUi(models: ModelRegistry | undefined, choice: CanvasGenerationChoice | undefined, target: ModelKey | undefined) {
+  if (!choice || choice.model === target) return
+  const key = ModelKeySchema.parse(choice.model)
+  return models?.has(key) ? modelParamsUi(models.get(key)) : undefined
+}
+
+/** @returns Tool guidance without presenting automatic timing as a negative shot length. */
+export function durationHint({ seconds, automatic }: NonNullable<ReturnType<typeof durationOptions>>) {
+  const choices = seconds.length ? '可选时长（秒）' + seconds.join('、') : ''
+  return [choices, automatic && '自动（-1）'].filter(Boolean).join('，') || '当前配置没有可用时长'
 }
 
 function frameKeys(ui?: ModelParamsUi) {
@@ -126,14 +126,14 @@ export function frameDetails(ui: ModelParamsUi | undefined, params: Params) {
 /** Fill only the shared frame axes. Other UI choices, particularly reference duration, belong to manual creation. */
 export function resolveCanvasGeneration(
   choice: CanvasGenerationChoice | undefined, model: ModelKey | undefined,
-  params: Extract<CanvasNode['data'], { nodeType: 'video_generation' }>['params'], ui?: ModelParamsUi,
+  params: Extract<CanvasNode['data'], { nodeType: 'video_generation' }>['params'], ui?: ModelParamsUi, source?: ModelParamsUi,
 ) {
   const selected = model ?? (choice && ModelKeySchema.parse(choice.model))
   const differences: string[] = []
   const resolved = { ...params }
   if (choice && choice.model !== selected) {
     differences.push(`model: ${choice.model} → ${selected}`)
-    const before = frameDetails(undefined, choice.params)
+    const before = frameDetails(source, choice.params)
     const frame = ui?.frame
     // Different providers may spell the same axes differently or encode both in one size.
     for (const axis of ['resolution', 'ratio'] as const) {
@@ -175,7 +175,7 @@ export function withCanvasDefaults(snapshot: CanvasSnapshot, models: ModelRegist
     const choice = defaults[data.nodeType === 'image_generation' ? 'image' : 'video']
     if (!choice) return node
     const key = data.model ?? ModelKeySchema.parse(choice.model)
-    const { params } = resolveCanvasGeneration(choice, key, data.params, models.has(key) ? modelParamsUi(models.get(key)) : undefined)
+    const { params } = resolveCanvasGeneration(choice, key, data.params, models.has(key) ? modelParamsUi(models.get(key)) : undefined, sourceFrameUi(models, choice, key))
     return { ...node, data: { ...data, model: key, params } }
   }) }
 }

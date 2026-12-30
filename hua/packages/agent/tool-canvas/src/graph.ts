@@ -16,7 +16,7 @@ import {
   type SelectedOutput,
 } from '@hua/contracts'
 import type { EdgeId, NodeId } from '@hua/ids'
-import { deriveMergedObjectSpecFromZod, deriveValueSpecFromZod, formatContractIssues, type DerivedObjectSchemaSpec } from './contract-schema.ts'
+import { validateGenerationNodeConfig, deriveMergedObjectSpecFromZod, deriveValueSpecFromZod, formatContractIssues, type DerivedObjectSchemaSpec } from './contract-schema.ts'
 import { canvasToolMetadata } from './metadata.ts'
 import { CanvasToolError, canvasFailure, canvasForAgent, requireAgent, type CanvasToolLogger } from './tool-utils.ts'
 
@@ -309,10 +309,18 @@ export function graphTools(canvas: CanvasService, logger: CanvasToolLogger): Hua
 
         const agent = requireAgent(exec.agent)
         const canvasId = canvasForAgent(canvas, agent, logger, exec.name)
+        const snapshot = canvas.read(canvasId)
+        for (const edge of parsedEdges) {
+          if (edge.kind !== 'media' || edge.targetSlot !== 'referenceImages') continue
+          const data = snapshot.nodes.find(item => item.id === edge.target)?.data
+          if (data?.nodeType === 'video_generation') {
+            validateGenerationNodeConfig(agent.ctx.get('generation'), data.nodeType, data.model, data.params, data.prompt, '', true)
+          }
+        }
         let beforeIds = new Set<EdgeId>()
         let seq: number
         try {
-          beforeIds = new Set(canvas.read(canvasId).edges.map(edge => edge.id))
+          beforeIds = new Set(snapshot.edges.map(edge => edge.id))
           seq = canvas.apply(
             canvasId,
             parsedEdges.map((edge): CanvasOp => ({ op: 'connect', edge })),

@@ -8,7 +8,7 @@ Hua 只注册 `hua-general`。Host 按 `locale` 提供中英文名称和描述�
 
 `@hua/preset-general/media-access` 在 `media_view` 和 `asset_attach_image` 执行前核对会话绑定和来源媒体。项目画布通过 `mediaStore.projectAccess` 检查有效引用，独立画布只接受当前节点保留的所有上传版本、输入、生成结果或本画布的故事资产图片。缺少绑定或授权时沿用错误码 `HUA_DIRECTOR_MEDIA_DENIED`，不会保存附件或新增资产图片引用。
 
-助手在画布首次生成前请用户选择模型和画幅设置并保存，之后按画布默认值报价。提交前说明参数、数量和预计费用。视频按每镜内容选择支持的时长。
+助手在画布首次生成前请用户选择模型和画幅设置并保存，之后按画布默认值报价。提交前按节点或组、资产请求、原任务分别调用 `estimate_generation`、`estimate_asset_images`、`estimate_retry`，说明参数、数量和预计费用。视频按每镜内容选择支持的时长。
 
 单节点和整组执行都由 `@hua/policy` 按用户自主度、同类授权、阈值和预算裁决。它在审批后复核报价、额度来源与已入账费用，记录 `hua/approval`。超出预算返回 `HUA_POLICY_BUDGET_EXCEEDED`，报价或来源变化返回 `HUA_SPEND_NOT_APPROVED`。缺少策略时 agent-kit 拒绝花费。旧会话的 `hua/spend-authorized` 只供回放。
 

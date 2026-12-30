@@ -5,11 +5,11 @@ import { brandString } from '@deepseek-ai/dsh-brand'
 import { HarnessError } from '@deepseek-ai/dsh-error'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import type { ToolExecution } from '@deepseek-ai/dsh-tools'
-import { GenerationError, resolveCanvasGeneration, supportedDurations } from '@hua/generation'
+import { GenerationError, resolveCanvasGeneration, sourceFrameUi, durationHint } from '@hua/generation'
 import { CanvasError } from '@hua/canvas'
-import type { ChainKey, ChainRequest, ChainRunId, ChainScope } from '@hua/chains'
+import { parseStoryboardDocument, type ChainKey, type ChainRequest, type ChainRunId, type ChainScope } from '@hua/chains'
 import {
-  CanvasIdSchema, DocumentIdSchema, MediaObjectIdSchema, ModelKeySchema, ModelParamsSchema, ShotIdSchema,
+  durationOptions, allowsDuration, CanvasIdSchema, DocumentIdSchema, MediaObjectIdSchema, ModelKeySchema, ModelParamsSchema, ShotIdSchema,
 } from '@hua/contracts'
 import { UUID_V7_PATTERN, type CanvasId } from '@hua/ids'
 import type { StyleProfileId } from '@hua/style-profiles'
@@ -195,30 +195,39 @@ export function parseChainRunRequest(args: object, bound: BoundScope, ctx: Conte
       if (!model) throw new ChainToolInputError('HUA_CHAIN_INVALID_INPUT', `请先用 canvas_get_defaults 让用户选择 ${kind} 模型。`)
       const generation = ctx.get('generation')
       const connections = ctx.get('connections')
-      if (choice?.model === model && connections && !connections.selector.candidates({ kind, model, source: connections.sourceFor(kind) }).length) {
-        throw new ChainToolInputError('HUA_CHAIN_MODEL_UNAVAILABLE', `默认模型 ${model} 不可用，请用户重新选择。`)
+      if (connections && !connections.selector.candidates({ kind, model, source: connections.sourceFor(kind) }).length) {
+        throw new ChainToolInputError('HUA_CHAIN_MODEL_UNAVAILABLE', `${kind} 模型 ${model} 没有可用连接，请用户重新选择。`)
       }
       let spec
       try {
         spec = generation?.spec(model)
       } catch (error) {
         if (!(error instanceof GenerationError)) throw error
-        throw new ChainToolInputError('HUA_CHAIN_MODEL_UNAVAILABLE', `模型 ${model} 不可用，请用户重新选择。`)
+        throw new ChainToolInputError('HUA_CHAIN_MODEL_UNAVAILABLE', `${kind} 模型 ${model} 不可用，请用户重新选择。`)
       }
-      const { params, differences } = resolveCanvasGeneration(choice, model, input?.params ?? {}, spec?.ui)
+      const { params, differences } = resolveCanvasGeneration(choice, model, input?.params ?? {}, spec?.ui, sourceFrameUi(generation?.models, choice, model))
       if (differences.length) {
         if (!userOverride) throw new ChainToolInputError('HUA_CHAIN_INVALID_INPUT', '与画布默认值不同，仅当用户明确要求时可传 userOverride。')
         notes.push(`${kind} 按用户要求调整 ${differences.join('，')}`)
       }
-      const seconds = supportedDurations(spec?.ui)
-      if (seconds.length) {
-        const hint = '可选时长（秒）' + seconds.join('、')
-        if (params.durationSeconds !== undefined && !seconds.includes(Number(params.durationSeconds))) {
-          throw new ChainToolInputError('HUA_CHAIN_INVALID_INPUT', hint)
-        }
+      const options = durationOptions(spec?.ui, params)
+      if (kind === 'video' && options) {
+        const hint = durationHint(options)
+        if (!allowsDuration(options, params.durationSeconds)) throw new ChainToolInputError('HUA_CHAIN_INVALID_INPUT', hint)
         notes.push(hint)
+        const reference = durationOptions(spec?.ui, params, true)
+        if (reference && reference.seconds.length !== options.seconds.length) notes.push('使用参考图时' + durationHint(reference))
       }
       return { model, params }
+    }
+    function needsFrame() {
+      const documents = ctx.get('documents')
+      if (!documents) return !!firstFrame
+      const { documentId, version, range } = rest.storyboard
+      const { document, content } = documents.read(documentId, { version, ...(range && { range }) })
+      if (!sameScope(document.scope, bound.scope)) throw new ChainToolInputError('HUA_CHAIN_FORBIDDEN', '只能读取当前作用域的分镜。')
+      const source = parseStoryboardDocument(content)
+      return source.ok && source.shots.some(shot => shot.shotId && rest.shotIds.includes(shot.shotId) && shot.firstFrame)
     }
     return stripUndefined({
       scope: bound.scope,
@@ -227,7 +236,7 @@ export function parseChainRunRequest(args: object, bound: BoundScope, ctx: Conte
       idempotencyKey,
       intent: {
         ...rest, canvasId: bound.canvasId, video: resolve('video', video),
-        ...((firstFrame || defaults?.image) && { firstFrame: resolve('image', firstFrame) }),
+        ...(needsFrame() && { firstFrame: resolve('image', firstFrame) }),
       },
     }) as ChainRequest<'shots_compile'>
   }

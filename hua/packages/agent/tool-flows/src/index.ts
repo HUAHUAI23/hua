@@ -69,11 +69,11 @@ export function apply(ctx: Context): void {
     },
   } as const
   const parameters = {
-    nodeId: { type: 'string' }, groupId: { type: 'string', description: 'flow_group 或 node_group ID。' }, memberIds: { type: 'array', items: { type: 'string' } },
+    nodeId: { type: 'string' }, groupId: { type: 'string', description: 'node_group/flow_group' }, memberIds: { type: 'array', items: { type: 'string' } },
     userOverride: { type: 'boolean' },
   } as const
   ctx.huaTools.register(defineHuaTool({
-    name: 'estimate_generation', description: '提交前核对节点或组的参数、数量和预计费用，不生成。',
+    name: 'estimate_generation', description: '只读核对节点、组或下游的参数、数量和费用。',
     parameters: { ...parameters, downstream: { type: 'boolean' }, until: { type: 'string' } },
     hua: { sideEffect: 'read', kind: 'instant', requires: ['canvas'], produces: [] },
     output: { schema: { type: 'string' }, render: (_args, value) => huaToolText(value) },
@@ -130,14 +130,14 @@ export function apply(ctx: Context): void {
   }
   ctx.huaTools.register(defineHuaTool({
     name: 'flow_run',
-    description: '按用户要求运行 nodeId 或 groupId（普通组含嵌套生成节点），可用 memberIds 限定。汇总审批后返回 runId，可能收费，勿自动重试。',
+    description: '按要求运行节点或组（普通组含嵌套，可限 memberIds）。合计审批，返回 runId，可能收费，勿自动重试。',
     parameters,
     hua, output, execute,
   }))
   ctx.huaTools.register(defineHuaTool({
     name: 'run_downstream',
-    description: '按用户要求运行下游（含起止节点），汇总审批后返回 runId，可能收费，勿自动重试。',
-    parameters: { nodeId: requiredString, userOverride: { type: 'boolean' }, until: { type: 'string', description: '可达终点的节点 ID，省略则运行所有下游。' } },
+    description: '按要求运行下游含起止节点。合计审批，返回 runId，可能收费，勿自动重试。',
+    parameters: { nodeId: requiredString, userOverride: { type: 'boolean' }, until: { type: 'string', description: '可达终点，默认全部下游。' } },
     hua, output, execute,
   }))
 

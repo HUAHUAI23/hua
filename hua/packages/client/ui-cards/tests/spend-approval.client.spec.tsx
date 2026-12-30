@@ -244,6 +244,24 @@ describe('SpendApprovalCard', () => {
     expect(view.container.querySelector('[title]')).toBeNull()
   })
 
+  it.each(['en', 'zh'] as const)('shows single-node settings once in %s while retaining other price fields', lang => {
+    const t = createLocale(lang)
+    const dict = lang === 'en' ? en : zh
+    const targets = shot('A')
+    const settings = { model: 'GPT Image 1', resolution: '1536x1024', ratio: '3:2', count: 1 }
+    const view = render(<SpendApprovalCard requestKey="approval:10" callId="call-pending" action="generate_image"
+      targets={{ ...targets, nodes: [{ ...targets.nodes[0]!, settings }] }} model={settings.model}
+      spec={{ size: settings.resolution, quality: 'high' }} estimate={{ amount: 0.25, currency: 'USD' }}
+      sessionSpent={{ amount: 0.4, currency: 'USD' }} quotaSource="byok" canAnswer={() => true}
+      onAllowOnce={vi.fn(async () => {})} onAllowSession={vi.fn(async () => {})} onReject={vi.fn(async () => {})} t={t} />)
+    expect(view.getAllByText(/GPT Image 1/)).toHaveLength(1)
+    expect(view.getAllByText(/1536x1024/)).toHaveLength(1)
+    expect(view.getByText(/high/)).toBeTruthy()
+    for (const label of [dict.approvalFieldEstimate, dict.approvalFieldSessionSpent, dict.approvalFieldSource]) {
+      expect(view.getByText(label)).toBeTruthy()
+    }
+  })
+
   it.each(['en', 'zh'] as const)('renders %s pending card with action, target, model, estimate, quota source, and 3 actions', (lang) => {
     const t = createLocale(lang)
     const dict = lang === 'en' ? en : zh

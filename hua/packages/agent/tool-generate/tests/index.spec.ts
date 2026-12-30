@@ -19,7 +19,7 @@ import { AccountError } from '@hua/account'
 import * as generation from '@hua/generation'
 import { openAIImageSpec } from '@hua/generation-openai-images'
 import { newCanvasId, newConnectionId, newEdgeId, newGenTaskId, newProjectId, newMediaObjectId, newNodeId, newSlotItemId } from '@hua/ids'
-import { volcengineSeedance20Spec, volcengineSeedance25Spec } from '@hua/model-catalog'
+import { GOOGLE_GENAI_MODEL_SPECS, VOLCENGINE_ARK_MODEL_SPECS, volcengineSeedreamProSpec, volcengineSeedance20Spec, volcengineSeedance25Spec } from '@hua/model-catalog'
 import { assert, describe, expect, it, onTestFinished, vi } from 'vitest'
 import * as plugin from '../src/index.ts'
 
@@ -179,6 +179,37 @@ describe.each(['image', 'video'] as const)('example vendor %s', kind => {
       ? [['reference', first.source.mediaObjectId]]
       : [['first_frame', first.source.mediaObjectId], ['last_frame', last.source.mediaObjectId]])
   })
+})
+
+it('keeps the saved 2K frame during image pricing and submission after changing only the model', async () => {
+  const { ctx, nodes, generationDefaults, invoke, create, approve } = await setup()
+  const target = GOOGLE_GENAI_MODEL_SPECS.find(spec => spec.key.includes('imagen-4'))!
+  ctx.generation.models.register(target)
+  ctx.generation.models.register(volcengineSeedreamProSpec)
+  generationDefaults.image = { model: volcengineSeedreamProSpec.key, params: { size: '2816x1584' } }
+  nodes[0] = { ...nodes[0]!, data: { ...image, model: target.key, params: {} } }
+  const quote = vi.spyOn(ctx.generation, 'quote')
+  expect((await invoke({ nodeId, userOverride: true })).isError).toBe(false)
+  expect(approve).toHaveBeenCalledOnce()
+  const params = { imageSize: '2K', aspectRatio: '16:9' }
+  expect(quote.mock.calls[0]?.[0].params).toMatchObject(params)
+  expect(create.mock.calls[0]?.[0].draft.params).toMatchObject(params)
+})
+
+it('quotes automatic edit timing for both Seedance variants with a reference video', async () => {
+  for (const model of VOLCENGINE_ARK_MODEL_SPECS.filter(spec => spec.key.includes('seedance-2-5'))) {
+    const { ctx, nodes, generationDefaults, invokeTool, approve, create } = await setup('queued', 'video')
+    ctx.generation.models.register(model)
+    generationDefaults.video = { model: model.key, params: {} }
+    const params = { omniReferenceTaskType: 'edit', durationSeconds: -1 }
+    nodes[0] = { ...nodes[0]!, data: { ...video, model: model.key, params, mediaSlots: { referenceVideos: [{
+      id: newSlotItemId(), order: 0, required: true, source: { type: 'media_object', mediaObjectId: mediaId },
+    }] } } }
+    const result = await invokeTool('generate_video', { nodeId })
+    expect(result.error).toBeUndefined()
+    expect(approve).toHaveBeenCalledOnce()
+    expect(create.mock.calls[0]?.[0].draft.params).toMatchObject(params)
+  }
 })
 
 it('stores automatic manual timing without offering it as a shot length', async () => {
@@ -829,6 +860,24 @@ it('writes only the missing version for the latest failed run without starting a
   expect(retry).not.toHaveBeenCalled()
   expect(approve).not.toHaveBeenCalled()
   expect(create).not.toHaveBeenCalled()
+})
+
+it.each(['direct', 'confirm'] as const)('quotes the original failure without approving or retrying the edited node in %s mode', async mode => {
+  const { ctx, nodes, task, tasks, invokeTool, approve, retry, resolveSource, removePolicy } = await manualTasks()
+  removePolicy()
+  ctx.provide('huaSpendPolicy', { approve, generationMode: () => mode })
+  tasks.set(taskId, { ...task, providerFailureConfirmed: true })
+  nodes[0] = { ...nodes[0]!, data: { ...image, params: { size: '1024x1024', quality: 'low' } } }
+  resolveSource.mockReturnValue('cloud')
+  const result = await invokeTool('estimate_retry', { taskId })
+  assert(typeof result.value === 'string')
+  expect(JSON.parse(result.value)).toMatchObject({ count: 1, source: 'byok',
+    items: [{ resolution: '1536x1024', ratio: '3:2' }], estimate: { amount: task.estimate.amount, currency: 'USD' } })
+  expect(result.value).not.toContain('private')
+  tasks.set(taskId, { ...task, status: 'unknown' })
+  expect((await invokeTool('estimate_retry', { taskId })).isError).toBe(true)
+  expect(approve).not.toHaveBeenCalled()
+  expect(retry).not.toHaveBeenCalled()
 })
 
 it.each([true, false])('uses only the failed video draft for a retry preview with original frame = %s', async hasFrame => {

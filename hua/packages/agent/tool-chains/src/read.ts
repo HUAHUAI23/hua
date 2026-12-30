@@ -52,8 +52,7 @@ export function finish(ctx: Context, run: ChainRun, origin: TaskInitiator, planI
   const candidate = outcome.status === 'succeeded' ? outcome.candidate : undefined
   if (candidate && candidate.chain !== run.chain) throw new ChainError('HUA_CHAIN_OUTPUT_INVALID')
   const blockedShotIds = candidate?.chain === 'shots_compile'
-    ? candidate.graph.items.filter(item => isPlanItemBlocked(item)
-      || item.report.adjustments.some(adjustment => adjustment.code === 'duration_clamped')).map(item => item.identity.shotId) : []
+    ? candidate.graph.items.filter(isPlanItemBlocked).map(item => item.identity.shotId) : []
   let receipt: ApplyReceipt | undefined
   let errorCode = 'errorCode' in outcome ? outcome.errorCode : undefined
   let guidance = ''

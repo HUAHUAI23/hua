@@ -119,10 +119,11 @@ export const PlanItemSchema = z.strictObject({
 
 /**
  * @param item - 单镜编译报告。
- * @returns 存在阻塞引用或错误诊断时为 true，警告和已记录的调整允许插入。
+ * @returns 引用阻塞、错误诊断或镜头时长被改写时禁止插入。
  */
 export function isPlanItemBlocked(item: { report: CompileReport }): boolean {
   return item.report.blockedRefs.length > 0 || item.report.issues.some(issue => issue.severity === 'error')
+    || item.report.adjustments.some(adjustment => adjustment.code === 'duration_clamped')
 }
 
 /** 文档内镜号。 */

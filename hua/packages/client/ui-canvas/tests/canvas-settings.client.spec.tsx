@@ -55,6 +55,24 @@ it('shows the supported reference duration and only submits the edited choice to
   expect(duration).toHaveProperty('value', '7')
 })
 
+it('updates the supported seconds and the selected value together when resolution changes', () => {
+  const model = { ...video, ui: { defaults: { resolution: '720p', durationSeconds: 6 }, fields: [
+    { key: 'resolution', section: 'basic', label: 'resolution', kind: 'select',
+      options: ['720p', '1080p'].map(value => ({ value, label: value })) },
+    { ...video.ui.fields[0]!, min: 4, step: 2, durationLimits: [{ resolution: '1080p', values: [8] }] },
+  ] } } as const
+  const preferences = { defaults: { video: { model: model.key, params: model.ui.defaults } }, error: false, saving: false, update: vi.fn() }
+  const props = { models: [model], onClose: vi.fn(), t: (key: string) => key === 'referenceDurationRange' ? 'seconds {range}' : key }
+  const view = render(<CanvasSettings {...props} preferences={preferences} />)
+  expect(screen.getByText('seconds 4 / 6 / 8')).toBeTruthy()
+  fireEvent.change(screen.getByLabelText('resolution'), { target: { value: '1080p' } })
+  const next = { model: model.key, params: { resolution: '1080p', durationSeconds: 8 } }
+  expect(preferences.update).toHaveBeenCalledWith('video', next)
+  view.rerender(<CanvasSettings {...props} preferences={{ ...preferences, defaults: { video: next } }} />)
+  expect(screen.getByText('seconds 8')).toBeTruthy()
+  expect(screen.getByLabelText('referenceDuration').querySelectorAll('option')).toHaveLength(1)
+})
+
 it('avoids silently switching models and resumes the saved model when reconnected', () => {
   expect(generationChoice('video', [video, { ...other, hasConnection: false }], pinned))
     .toMatchObject({ model: undefined, params: undefined, missing: true })

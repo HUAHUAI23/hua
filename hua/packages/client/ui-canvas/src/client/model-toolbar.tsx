@@ -1,5 +1,6 @@
 /** ModelSpec controls for the generation dock. Popovers stay in the top layer above the scrolling dock. */
-import { useId, useState, type ReactNode } from 'react'
+import { durationOptions } from '@hua/contracts'
+import { useCallback, useId, useState, type ReactNode } from 'react'
 import {
   IconCheckOutlineRegular, IconChevronDownOutlineRegular, IconClockOutlineRegular,
   IconLayersOutlineRegular, IconSlidersTwoOutlineRegular, IconWindowOutlineRegular,
@@ -163,21 +164,26 @@ function optionLabel(option: ModelParamOption, t: CanvasTranslate) {
   }
 }
 
-function durationField(field: ModelParamField, fixed: boolean, fallback: unknown): ModelParamField {
-  if (fixed) return { ...field, options: field.options?.filter(option => option.value === '-1') ?? [] }
-  const { min, max, step = 1 } = field
-  if (field.kind !== 'integer' || min === undefined || max === undefined || step <= 0) return field
-  const length = Math.floor((max - min) / step) + 1
-  if (length > 100 || length <= 0) return field
-  return { ...field, kind: 'select', defaultValue: field.defaultValue ?? (typeof fallback === 'number' ? fallback : min), options: Array.from({ length }, (_, index) => {
-    const value = min + index * step
-    return { value: String(value), label: String(value) + 's' }
-  }) }
+function durationField(field: ModelParamField, options: ReturnType<typeof durationOptions>, fallback: unknown): ModelParamField {
+  if (!options || options.seconds.length > 100) return field
+  const values = options.automatic ? [-1, ...options.seconds] : options.seconds
+  if (values[0] === undefined) return field
+  return { ...field, kind: 'select', defaultValue: field.defaultValue ?? (typeof fallback === 'number' ? fallback : values[0]),
+    options: values.map(value => field.options?.find(item => item.value === String(value)) ?? { value: String(value), label: String(value) + 's' }) }
 }
 
 /** Present each model's declared parameters once, with dependent options updated in the same edit. */
-export function ModelControls(props: Controls & { personGeneration?: string | undefined; referenceDuration?: boolean }) {
-  const { ui, values, onChange, disabled = false, t } = props
+export function ModelControls(props: Controls & { personGeneration?: string | undefined; referenceDuration?: boolean; referenceImages?: boolean }) {
+  const { ui, values, disabled = false, t, referenceImages, onChange: change } = props
+  const onChange = useCallback<Controls['onChange']>(next => {
+    const options = durationOptions(ui, next, referenceImages)
+    const value = next.durationSeconds ?? ui.defaults.durationSeconds
+    if (options && typeof value === 'number' && !(value === -1 ? options.automatic : options.seconds.includes(value))) {
+      const fallback = options.automatic ? -1 : options.seconds[0]
+      if (fallback !== undefined) next = { ...next, durationSeconds: fallback }
+    }
+    change(next)
+  }, [ui, referenceImages, change])
   const drafts = useParamDrafts(props)
   const mode = values.omniReferenceTaskType
   const layers = values.layerDecomposition === true
@@ -193,7 +199,7 @@ export function ModelControls(props: Controls & { personGeneration?: string | un
     if (key === 'count' && field.kind === 'integer') {
       return field.max === 1 ? null : <CountPicker {...props} field={field} key={key} />
     }
-    const current = key === 'durationSeconds' ? durationField(field, mode === 'edit', ui.defaults[key]) : field
+    const current = key === 'durationSeconds' ? durationField(field, durationOptions(ui, values, props.referenceImages), ui.defaults[key]) : field
     const name = fieldNames.find(item => item === key)
     const translated = current.options ? { ...current, options: current.options.map(option => ({
       ...option, label: optionLabel(option, t),
@@ -239,7 +245,7 @@ export function ModelControls(props: Controls & { personGeneration?: string | un
     {drafts.notices}
     <div className={css.basic} data-param-section="basic">
       {first.map(control)}
-      {frame && <FramePicker {...props} frame={frame} />}
+      {frame && <FramePicker {...props} onChange={onChange} frame={frame} />}
       {rest.filter(field => field.section === 'basic').map(control)}
     </div>
     <Popup variant="advanced" label={t('advancedParams')} disabled={disabled} trigger={<IconSlidersTwoOutlineRegular size={18} />}>

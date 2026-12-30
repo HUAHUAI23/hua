@@ -790,7 +790,7 @@
       },
       "assets": [],
       "uploads": [],
-      "graphInsertable": true,
+      "graphInsertable": false,
       "shots": [
         {
           "input": {
@@ -805,8 +805,8 @@
           },
           "expected": {
             "identity": { "documentId": "doc_sb_dur", "shotId": "sh_dur_over_max" },
-            "status": "planned",
-            "insertable": true,
+            "status": "blocked",
+            "insertable": false,
             "mode": "text_to_video",
             "durationSeconds": 15,
             "renderedPromptContains": ["A slow push-in across the empty courtyard."],
@@ -835,8 +835,8 @@
           },
           "expected": {
             "identity": { "documentId": "doc_sb_dur", "shotId": "sh_dur_under_min" },
-            "status": "planned",
-            "insertable": true,
+            "status": "blocked",
+            "insertable": false,
             "mode": "text_to_video",
             "durationSeconds": 4,
             "renderedPromptContains": ["Quick insert of a ticking watch."],
@@ -1013,8 +1013,8 @@
           },
           "expected": {
             "identity": { "documentId": "doc_sb_mode", "shotId": "sh_mode_first_frame" },
-            "status": "planned",
-            "insertable": true,
+            "status": "blocked",
+            "insertable": false,
             "mode": "first_frame",
             "durationSeconds": 12,
             "renderedPromptContains": [

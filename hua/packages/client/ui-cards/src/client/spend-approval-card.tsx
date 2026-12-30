@@ -241,6 +241,13 @@ interface ApprovalMetaProps extends TargetProps {
 }
 
 function ApprovalDetails({ action, target, targets, locate, model, spec, estimate, sessionSpent, quotaSource, t }: ApprovalMetaProps) {
+  const settings = targets?.nodes.length === 1 ? targets.nodes[0]?.settings : undefined
+  const remaining = spec && Object.fromEntries(Object.entries(spec).filter(([key, value]) => {
+    if (!settings) return true
+    if (['size', 'imageSize', 'resolution'].includes(key)) return value !== settings.resolution
+    if (['ratio', 'aspectRatio'].includes(key)) return value !== settings.ratio
+    return true
+  }))
   const sourceLabel = quotaSource === 'cloud' ? t('sourceCloud') : quotaSource === 'byok' ? t('sourceByok') : undefined
   const estimateText = estimate
     ? formatCredits(estimate, t) ?? (quotaSource === 'cloud'
@@ -262,16 +269,16 @@ function ApprovalDetails({ action, target, targets, locate, model, spec, estimat
           <dd>{target}</dd>
         </div>
       )}
-      {model !== undefined && (
+      {model !== undefined && model !== settings?.model && (
         <div className={css.approvalField}>
           <dt>{t('approvalFieldModel')}</dt>
           <dd>{model}</dd>
         </div>
       )}
-      {spec !== undefined && (
+      {remaining && Object.keys(remaining).length > 0 && (
         <div className={css.approvalField}>
           <dt>{t('approvalFieldSpec')}</dt>
-          <dd>{formatSpec(spec, t)}</dd>
+          <dd>{formatSpec(remaining, t)}</dd>
         </div>
       )}
       <div className={css.approvalField}>

@@ -87,6 +87,55 @@ async function setup() {
   return { ...host, getMedia, bindings, registration, agent, scope, approval, names, calls, call, draw, create, outcomes, settle, tasks }
 }
 
+it('资产图仅换模型时用原尺寸表换算目标尺寸，报价与节点和任务一致', async () => {
+  const { ctx, scope, call, storyAssets, create } = await setup()
+  const source = ModelKeySchema.parse('image/test/source')
+  const model = ModelKeySchema.parse('image/test/target')
+  for (const [key, size] of [[source, '2304x1536'], [model, '1536x1024']] as const) {
+    ctx.generation.models.register({ ...openAIImageSpec, key, ui: { fields: [], defaults: {}, frame: {
+      resolutionKey: 'size', resolutions: [{ value: '2K', label: '2K' }], ratios: [{ value: '3:2', label: '3:2' }],
+      sizes: { '2K': { '3:2': size } },
+    } } })
+  }
+  const person = { author: 'person', clientId: 'test' } as const
+  ctx.canvas.apply(scope.id, [{ op: 'set_generation_default', kind: 'image',
+    choice: { model: source, params: { size: '2304x1536' } } }], person)
+  storyAssets.upsert(scope, { type: 'character', name: '林雾' }, { author: 'person' })
+  const request = { refs: ['林雾'], model, userOverride: true }
+  const result = await call('estimate_asset_images', request)
+  if (typeof result.value !== 'string') throw new Error('缺少估价')
+  expect(JSON.parse(result.value)).toMatchObject({ items: [{ resolution: '2K', ratio: '3:2' }] })
+  expect((await call('generate_asset_images', request)).isError).toBe(false)
+  expect(create.mock.calls[0]?.[0].draft.params).toMatchObject({ size: '1536x1024' })
+  expect(ctx.canvas.read(scope.id).nodes[0]?.data).toMatchObject({ model, params: { size: '1536x1024' } })
+})
+
+it.each([false, true])('只读核价按资产状态去重并跳过已有主图和在途任务，与提交数量和金额一致，直接生成 %s', async direct => {
+  const { ctx, agent, scope, names, call, draw, approval, create, storyAssets, outcomes } = await setup()
+  ctx.huaPolicy.setDirect(agent.session, direct)
+  for (const name of names) storyAssets.upsert(scope, { type: 'character', name }, { author: 'person' })
+  const refs = [names[0]!, '@林雾', '@夏舟']
+  const quote = async (): Promise<unknown> => {
+    const result = await call('estimate_asset_images', { refs, request: '白底正面' })
+    expect(result.isError).toBe(false)
+    if (typeof result.value !== 'string') throw new Error('缺少估价')
+    return JSON.parse(result.value)
+  }
+  const saved = ctx.canvas.read(scope.id)
+  const preview = await quote()
+  expect(preview).toMatchObject({ count: 2, items: [{ ref: names[0] }, { ref: '@夏舟' }], skipped: [] })
+  expect(create).not.toHaveBeenCalled()
+  expect(approval).not.toHaveBeenCalled()
+  expect(ctx.canvas.read(scope.id)).toEqual(saved)
+  outcomes.push('succeeded', 'queued')
+  expect((await draw(refs)).isError).toBe(false)
+  expect(create).toHaveBeenCalledTimes(2)
+  const amounts = create.mock.calls.map(([input]) => ctx.generation.estimate(ctx.generation.validate(input.draft)).amount)
+  expect(preview).toMatchObject({ estimate: { amount: amounts[0]! + amounts[1]! } })
+  expect(await quote()).toMatchObject({ count: 0, items: [], skipped: [expect.stringContaining('已有图片'), expect.any(String)], estimate: { amount: 0 } })
+  expect(approval).toHaveBeenCalledTimes(direct ? 0 : 1)
+})
+
 it('抽出剧本里的角色并给每个人画一张定妆照', async () => {
   const { ctx, scope, names, calls, call, draw, approval, create, documents, storyAssets } = await setup()
   const doc = documents.create(scope, { kind: 'script', title: '渡口', author: 'person', content: '短发林雾遇见长发夏舟。' })

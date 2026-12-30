@@ -55,6 +55,8 @@ test.describe('「画一只猫」演示脚本（第 1–8 步）', () => {
         await page.screenshot({ path: test.info().outputPath('agent-badge.png') })
         const approval = page.locator('[data-approval-card="interactive"]')
         await expect(approval).toContainText('GPT image 1 · 1024x1024 · 1:1')
+        await expect(approval.getByText(/GPT image 1/)).toHaveCount(1)
+        await expect(approval.getByText(/1024x1024/)).toHaveCount(1)
         await expect(page.getByText('用 GPT image 1 生成 1 张 1024x1024（1:1）图片，预计 0.042 USD。', { exact: true })).toBeVisible()
         expect(requests).toHaveLength(0)
         for (const colorScheme of ['light', 'dark'] as const) {

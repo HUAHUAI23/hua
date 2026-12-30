@@ -1,7 +1,12 @@
 /** Check the user's per-canvas choices before pricing any new assistant submission. */
 import { ToolArgsError } from '@deepseek-ai/dsh-tools'
 import type { CanvasSnapshot } from '@hua/canvas'
-import { frameDetails, modelParamsUi, resolveCanvasGeneration, supportedDurations, withCanvasDefaults, type GenerationService } from '@hua/generation'
+import { durationOptions, allowsDuration } from '@hua/contracts'
+import { frameDetails, modelParamsUi, resolveCanvasGeneration, sourceFrameUi, durationHint, withCanvasDefaults, type GenerationService } from '@hua/generation'
+
+class ModelUnavailable extends ToolArgsError {
+  override readonly code = 'HUA_GEN_MODEL_NOT_FOUND'
+}
 
 /** Guidance applies before policy decides whether to ask for spend approval. */
 export function chooseGenerationDefault(kind: 'image' | 'video') {
@@ -20,17 +25,18 @@ export function assistantGeneration(
     const choice = saved.generationDefaults?.[kind]
     if (!choice) throw chooseGenerationDefault(kind)
     const model = data.model
-    if (!model || !generation.models.has(model)) continue
+    if (!model || !generation.models.has(model)) {
+      throw new ModelUnavailable([`${kind} 模型 ${model} 不可用，请用户重新启用插件或重新选择模型，勿自动替换。`])
+    }
     const ui = modelParamsUi(generation.models.get(model))
-    const changed = resolveCanvasGeneration(choice, model, data.params, ui).differences
+    const changed = resolveCanvasGeneration(choice, model, data.params, ui, sourceFrameUi(generation.models, choice, model)).differences
     if (changed.length) {
       if (!userOverride) throw new ToolArgsError([`节点与画布默认值不同（${changed.join('，')}），请先对齐。仅用户明确要求时传 userOverride。`])
       differences.push(`${data.title}：${changed.join('，')}`)
     }
-    const seconds = supportedDurations(ui)
-    const duration = data.params.durationSeconds
-    if (seconds.length && duration !== undefined && !seconds.includes(Number(duration))) {
-      throw new ToolArgsError(['可选时长（秒）' + seconds.join('、')])
+    if (data.nodeType === 'video_generation') {
+      const options = durationOptions(ui, data.params, !!data.mediaSlots.referenceImages?.length)
+      if (options && !allowsDuration(options, data.params.durationSeconds)) throw new ToolArgsError([durationHint(options)])
     }
   }
   return { snapshot, differences }

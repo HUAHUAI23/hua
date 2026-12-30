@@ -279,6 +279,7 @@ KBL-1 已提供的 Host 方法中，`knowledge.updateLibrary`、`knowledge.delet
 | `delete_asset` | 资产 | 是 | `delete_asset` | 引用预览与确认码，或删除结果 |
 | `adopt_asset_image` | 资产 | 是 | `adopt_asset_image` | 选用的主图引用 |
 | `remove_asset_image` | 资产 | 是 | `remove_asset_image` | 已移除的图片引用 |
+| `estimate_asset_images` | 资产 | 是 | `estimate_asset_images` | 按资产请求去重、跳过已有图片和在途任务，只读返回参数、数量与费用 |
 | `generate_asset_images` | 资产 | 是 | `generate_asset_images` | 逐项节点和任务，完成后回报关联图片引用 |
 | `asset_video` | 资产 | 是 | `asset_video` | 已关联或解除关联的视频 ID |
 | `asset_voice` | 资产 | 是 | `asset_voice` | 角色声音媒体 ID，主声音在前 |
@@ -330,6 +331,7 @@ KBL-1 已提供的 Host 方法中，`knowledge.updateLibrary`、`knowledge.delet
 | `list_node_attempts` | 任务 | 是 | `list_node_attempts` | 当前节点的生成尝试、时间、提示词与错误码 |
 | `retry_download` | 任务 | 是 | `retry_download` | 沿用任务恢复原产物下载 |
 | `retry_save` | 任务 | 是 | `retry_save` | 去重写回原节点版本 |
+| `estimate_retry` | 任务 | 是 | `estimate_retry` | 按失败任务原始草稿与来源只读核价 |
 | `retry_task` | 任务 | 是 | `retry_task` | 失败任务重新估价审批后返回原任务 ID 和状态版本 |
 | `check_task` | 任务 | 是 | `check_task` | 状态、进度、费用、结果 ID 和失败原因，查询工作台任务时核对回执（#816） |
 | `cancel_task` | 任务 | 是 | `cancel_task` | 取消结果与已发生费用（#816） |

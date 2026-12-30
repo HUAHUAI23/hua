@@ -2,6 +2,7 @@ import { ReadableStream } from 'node:stream/web'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import { executeModelToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import { FakeConnectionsService } from '@hua/connections'
+import { GenerationError } from '@hua/generation'
 import { FlowError } from '@hua/flows'
 import { openAIImageSpec } from '@hua/generation-openai-images'
 import { newConnectionId, newGenTaskId, newProjectId, newSlotItemId } from '@hua/ids'
@@ -60,6 +61,35 @@ it('quotes each output without submitting, and requires a choice even in direct 
   expect(ask).not.toHaveBeenCalled()
   expect(create).not.toHaveBeenCalled()
   expect(run).not.toHaveBeenCalled()
+})
+
+it('never creates or selects a canvas for a failed estimate', async () => {
+  const { ctx, open, invoke, a } = await setup()
+  const empty = await open('without-canvas')
+  const create = vi.spyOn(ctx.canvas, 'create')
+  const select = vi.spyOn(ctx.canvasSelection, 'select')
+  expect((await invoke({ nodeId: a }, 'estimate_generation', empty)).isError).toBe(true)
+  expect(create).not.toHaveBeenCalled()
+  expect(select).not.toHaveBeenCalled()
+  expect(ctx.canvasSelection.current(ctx.canvas, empty.session)).toBeUndefined()
+})
+
+it.each(['estimate_generation', 'flow_run', 'run_downstream'])('checks the filled model before %s', async name => {
+  const { ctx, id, invoke, run, create } = await setup()
+  const { created: { draft } } = ctx.canvas.apply(id, [
+    { op: 'set_generation_default', kind: 'image', choice: { model: volcengineSeedreamProSpec.key, params: {} } },
+    { op: 'add_node', tempId: 'draft', node: { nodeType: 'image_generation', title: '无模型', prompt: '桥' } },
+  ], person)
+  const result = await invoke({ nodeId: draft }, name)
+  expect(result.error?.message).toMatch(/image.*重新选择/)
+  ctx.generation.models.register(volcengineSeedreamProSpec)
+  vi.spyOn(ctx.connections, 'resolveSource').mockImplementation(() => {
+    throw new GenerationError('offline', 'HUA_GEN_CONNECTION_MISSING')
+  })
+  const offline = await invoke({ nodeId: draft }, name)
+  expect(offline.error?.message).toMatch(/image.*连接.*重新选择/)
+  expect(run).not.toHaveBeenCalled()
+  expect(create).not.toHaveBeenCalled()
 })
 
 it('checks all models before pricing any member of a group', async () => {

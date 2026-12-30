@@ -412,6 +412,18 @@ it.each([
   expect(applyChain).not.toHaveBeenCalled()
 })
 
+it('keeps a reloaded candidate with a clamped duration out of the canvas', async () => {
+  const { view, applyChain } = review('shots_compile', 'direct', {
+    graph: { items: [{ identity: { shotId: 's02', documentId: 'doc' }, report: {
+      issues: [], blockedRefs: [], adjustments: [{ code: 'duration_clamped', before: 9, after: 8 }],
+    } }] },
+  })
+  const insert = await view.findByText(en.chainInsert)
+  expect(insert.hasAttribute('disabled')).toBe(true)
+  fireEvent.click(insert)
+  expect(applyChain).not.toHaveBeenCalled()
+})
+
 it('disables the entire graph and locates a blocked reference and source document', async () => {
   const { view, applyChain, locateAsset, openDocument, scope } = review('shots_compile', 'direct', {
     graph: { items: [{ identity: { shotId: 's02', documentId: 'doc' }, report: {

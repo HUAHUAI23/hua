@@ -254,14 +254,15 @@ export function createCanvasUpdateNodeTool(
       }
       const patch = promptBinder(canvasId, lookup)(parsed.data)
 
-      // Validate only edits to model or params so other fields stay editable while an existing draft's configuration is outdated.
+      // Keep unrelated fields editable while a draft's generation settings are outdated.
       if ((patch.nodeType === 'image_generation' || patch.nodeType === 'video_generation')
-        && (patch.model !== undefined || patch.params !== undefined)) {
+        && (patch.model !== undefined || patch.params !== undefined || patch.mediaSlots?.referenceImages?.length)) {
         const currentGen = existing && existing.data.nodeType === patch.nodeType ? existing.data : undefined
         const effectiveModel = patch.model !== undefined ? patch.model : currentGen?.model
         const effectiveParams = patch.params ?? currentGen?.params
         const effectivePrompt = patch.prompt ?? currentGen?.prompt
-        validateGenerationNodeConfig(getGeneration?.(), patch.nodeType, effectiveModel, effectiveParams, effectivePrompt)
+        validateGenerationNodeConfig(getGeneration?.(), patch.nodeType, effectiveModel, effectiveParams, effectivePrompt, '',
+          !!(patch.mediaSlots ?? currentGen?.mediaSlots)?.referenceImages?.length)
       }
 
       const ops = buildUpdateOps(nodeId, patch, snapshot, existing)

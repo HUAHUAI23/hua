@@ -28,6 +28,8 @@ Host 工具通过 `@hua/agent-kit` 注册 `asset_list`、`asset_read`、`create_
 
 先只读核对，再用 `askRefs` 指定需要用户决定的造型引用。提问卡仅询问相关缺图，用户可上传、让 AI 补图、仅本次忽略或另写要求。答复和已记录的忽略只在当前用户消息、画布、阶段、目标内容和所问造型的输入版本一致时有效。镜号或节点换序、其他造型的任务进度或出图不影响决定，回执按答题后的最新状态列出待补项。上传后原样采用时用 `asset_attach_image` 并设 `isPrimary=true`，重新核对后只对明确要求补齐的剩余造型调用 `generate_asset_images`。提问不报价、不启动任务，授权沿用生成设置。
 
+`estimate_asset_images` 使用与 `generate_asset_images` 相同的请求，按资产状态去重，返回跳过原因、实际出图数量、参数与费用。它不创建节点、不申请审批、不提交任务。
+
 `generate_asset_images`（`spend` / `job`）接受已入库的资产名、资产引用或状态引用数组 `refs`。例如用户在 `extract_assets` 的候选卡片上选用林雾和夏舟后，助手可直接调用 `generate_asset_images({"refs":["林雾","夏舟"],"request":"白底正面"})`。沿用画布的生图模型、分辨率和画幅。仅用户明确指定其他模型时传 `model` 和 `userOverride`，结果列出差异。提示词包含资产类别、名称、状态、描述、已定图片风格及补充要求。
 
 同一状态只提交一次。整批经 agent-kit 授权后才用同一 Agent 来源放置节点，各节点走 flows 和 genTasks。提交后立即逐项返回节点、任务 ID、已挂载的 Job ID 和当前状态。任务结算时，助手通过原会话的后台通知收到状态引用、节点与结果摘要。成功项在摘要和结构化结果的 `imageRef` 中返回关联图片引用，失败项说明如何重试。普通补图即使显式传入 `primary` 也跳过已有图。明确要求附加图或候选图时可以继续生成。所有操作都跳过生成中和结果待核实的状态。重试只传失败项，下载失败按原任务重试下载。修改或重做传 `operation: "edit"` 或 `"regenerate"`，也可传 `regenerate: true`。修改和重做默认替换主图并保留旧图。修改会将当前造型主图用于报价、审批预览和画布参考图输入，原图不可用或模型不支持时不提交。`resultPolicy` 可指定 `primary`、`additional`（附加图）或 `candidate`（多来几张看看）。`asset_read` 列出候选原因及可能过期的原因，用 `adopt_asset_image` 采用，或用 `remove_asset_image` 放弃。

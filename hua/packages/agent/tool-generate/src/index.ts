@@ -97,7 +97,7 @@ async function quote(ctx: Context, args: { nodeId: string; userOverride?: boolea
       throw new NodeInputError(error.code, '请用 canvas_read 确认画布和生图节点仍然存在。')
     }
     if (error instanceof GenerationError || error instanceof FlowError) {
-      if (error.code === 'HUA_GEN_CONNECTION_MISSING') throw new NodeInputError(error.code, CONNECTION_MISSING)
+      if (error.code === 'HUA_GEN_CONNECTION_MISSING') throw new NodeInputError(error.code, 'image 模型连接不可用，请用户重新选择或检查连接。')
       throw new NodeInputError(error.code, error.code === 'HUA_GEN_MODEL_NOT_FOUND' ? MODEL_UNAVAILABLE : '请选择生图节点，检查模型、提示词、参数和参考图后重新估价。')
     }
     throw new HarnessError('无法确认生图费用，请检查画布和模型配置。', 'HUA_GEN_ESTIMATE_UNAVAILABLE')
@@ -175,7 +175,7 @@ async function quoteVideo(ctx: Context, args: { nodeId: string; userOverride?: b
     if (error instanceof CloudQuoteError || error instanceof InputMediaError) throw new NodeInputError(error.code, error.message)
     if (error instanceof CanvasError) throw new NodeInputError(error.code, '请用 canvas_read 确认画布和视频生成节点仍然存在。')
     if (error instanceof GenerationError || error instanceof FlowError) {
-      if (error.code === 'HUA_GEN_CONNECTION_MISSING') throw new NodeInputError(error.code, CONNECTION_MISSING)
+      if (error.code === 'HUA_GEN_CONNECTION_MISSING') throw new NodeInputError(error.code, 'video 模型连接不可用，请用户重新选择或检查连接。')
       throw new NodeInputError(error.code, error.code === 'HUA_GEN_MODEL_NOT_FOUND' ? MODEL_UNAVAILABLE : '请选择视频生成节点，检查模型、提示词、参数和参考媒体后重新估价。')
     }
     throw new HarnessError('无法确认视频生成费用，请检查画布和模型配置。', 'HUA_GEN_ESTIMATE_UNAVAILABLE')
@@ -250,7 +250,7 @@ export function apply(ctx: Context): void {
   ctx.huaTools.register(defineHuaTool({
     name: 'generate_image',
     replay: replayGeneration(ctx, 'image', cards),
-    description: '按用户要求提交生图节点，按策略审批，返回后台任务 ID。可能收费。',
+    description: '按用户要求提交生图，可能收费，返回任务 ID。',
     parameters: {
       nodeId: { type: 'string', required: true }, userOverride: { type: 'boolean' },
     },
@@ -336,7 +336,7 @@ export function apply(ctx: Context): void {
   ctx.huaTools.register(defineHuaTool({
     name: 'generate_video',
     replay: replayGeneration(ctx, 'video', videoCards),
-    description: '按用户要求提交视频节点，按策略审批，返回异步任务 ID。可能收费。',
+    description: '按用户要求提交视频，可能收费，返回任务 ID。',
     parameters: { nodeId: { type: 'string', required: true }, userOverride: { type: 'boolean' } },
     hua: {
       sideEffect: 'spend', kind: 'job',
@@ -471,13 +471,25 @@ async function retryQuote(ctx: Context, id: string, exec: ToolExecution) {
   const digest = inputDigest(task.draft, validated, task.source)
   const quoted = await price(ctx, task.source, validated, exec)
   const { canvasId, nodeId } = task.origin
-  const targets = approvalTargets(ctx.canvas, ctx.canvas.read(canvasId), [{ id: nodeId, draft: task.draft, retry: true, settings: generationDetails(ctx.generation, validated) }])
-  return { taskId: task.id, statusVersion: task.statusVersion, digest, targets, ...quoted }
+  const settings = generationDetails(ctx.generation, validated)
+  const targets = approvalTargets(ctx.canvas, ctx.canvas.read(canvasId), [{ id: nodeId, draft: task.draft, retry: true, settings }])
+  return { taskId: task.id, statusVersion: task.statusVersion, digest, targets, settings, ...quoted }
 }
 
 function registerRetry(ctx: Context) {
   type Quote = Awaited<ReturnType<typeof retryQuote>>
   const quotes = new WeakMap<ToolExecution, Quote>()
+  ctx.huaTools.register(defineHuaTool({
+    name: 'estimate_retry', description: '重试前按失败任务原参数与来源只读核价。',
+    parameters: { taskId: { type: 'string', required: true } },
+    hua: { sideEffect: 'read', kind: 'instant', produces: [] },
+    output: { schema: { type: 'string' }, render: (_args, value) => huaToolText(value) },
+    async execute({ taskId }, exec) {
+      const { settings: item, source, estimate } = await retryQuote(ctx, taskId, exec)
+      return JSON.stringify({ taskId, items: [item], count: item.count, source,
+        estimate: { amount: estimate.amount, currency: estimate.currency } })
+    },
+  }))
   ctx.huaTools.register(defineHuaTool({
     name: 'retry_task',
     replay(args, exec) {
@@ -491,7 +503,7 @@ function registerRetry(ctx: Context) {
         return Promise.resolve({ taskId: task.id, status: task.status, statusVersion: task.statusVersion })
       }
     },
-    description: '用户明确要求重试已确认失败的生成任务时，按原参数和来源重新估价、审批并入队，可能收费。未知结果勿重试。恢复产物请用 retry_download 或 retry_save。',
+    description: '仅按用户明确要求重试已确认失败的原任务，需审批，可能收费。结果未知勿重试，恢复用 retry_download 或 retry_save。',
     parameters: { taskId: { type: 'string', required: true } },
     hua: {
       sideEffect: 'spend', kind: 'job',

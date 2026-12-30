@@ -4,6 +4,7 @@ import type { PropsRenderSlots } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { Button, Dialog, Notice, Select } from '@hua/ui-kit/client'
 import type { CanvasGenerationChoice as Choice, CanvasGenerationDefaults } from '@hua/canvas/types'
 import type { GenerationModelOption } from '../types.ts'
+import { durationOptions } from '@hua/contracts'
 import { ModelControls } from './model-toolbar.tsx'
 import type { GenerationNodeParams } from './model-params-form.tsx'
 import { reconcileModelParams } from './model-params.ts'
@@ -19,12 +20,13 @@ interface Preferences {
   update: (kind: Kind, choice?: Choice) => void
 }
 
-function durationRange(model: GenerationModelOption) {
-  const field = model.ui.fields.find(item => item.key === 'durationSeconds')
-  if (!field) return
-  const options = field.options?.map(item => Number(item.value)).filter(n => n > 0)
-  if (options?.length) return options.join(' / ')
-  if (field.min && field.max) return `${field.min}–${field.max}` + (field.step && field.step > 1 ? ` (+${field.step})` : '')
+function durationRange(model: GenerationModelOption, params?: GenerationNodeParams) {
+  const options = durationOptions(model.ui, params)
+  if (!options?.seconds.length) return
+  const { seconds } = options
+  const first = seconds[0]
+  return first !== undefined && seconds.length > 1 && seconds.every((n, i) => n === first + i)
+    ? `${seconds[0]}–${seconds.at(-1)}` : seconds.join(' / ')
 }
 
 /** Resolve against today's connections without applying a missing model's parameters to a different model.
@@ -101,7 +103,7 @@ function GenerationSection({ kind, preferences, models, t }: Pick<Props, 'prefer
   const change = useCallback((next: GenerationNodeParams) => {
     if (model) update(kind, { model: model.key, params: reconcileModelParams(next, model.ui) })
   }, [kind, model, update])
-  const range = kind === 'video' && model && durationRange(model)
+  const range = kind === 'video' && model && durationRange(model, params)
   return <section className={css.group} data-capability={kind} aria-label={heading}>
     <h3>{heading}</h3>
     <Select aria-label={heading} value={choice?.model ?? ''} disabled={preferences.saving || (!available.length && !choice)}

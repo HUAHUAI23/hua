@@ -24,8 +24,8 @@ it('keeps the versioned identity and plugin list stable across locales', () => {
   expect(zh).toMatchObject({ id: 'hua-general', name: 'Hua 助手' })
   expect(en.name).toBe('Hua assistant')
   expect(en.description).not.toBe(zh.description)
-  expect(personaVersion).toBe('hua-general/v7')
-  expect(createHash('sha256').update(persona).digest('hex')).toBe('23aed15eea90ed955a647dd6361750328068d289488587bb110fdf1040f2e296')
+  expect(personaVersion).toBe('hua-general/v8')
+  expect(createHash('sha256').update(persona).digest('hex')).toBe('4949e1030bd9ff5ae84a2f3e243b8e90316be2f51c763c9d4e46938b31cd6c55')
   expect(persona).not.toMatch(/\{\{|\d{4}|canvas_|generate_image|media_view|nodeId|schema|任务状态/)
   expect(zh.plugins[0]).toEqual({ id: 'persona', name: '@deepseek-ai/dsh-persona', config: { prefix: persona } })
   expect(en.plugins).toStrictEqual(zh.plugins)
@@ -254,7 +254,7 @@ it('isolates tools and services across sessions and intersects Agent restriction
     'adopt_asset_image', 'asset_attach_image', 'asset_list', 'asset_read', 'asset_video', 'asset_voice', 'cancel_task', 'canvas_add_nodes',
     'canvas_connect', 'canvas_disconnect', 'canvas_export_media', 'canvas_get_defaults', 'canvas_group', 'canvas_import_media', 'canvas_move_nodes', 'canvas_read', 'canvas_remove_nodes',
     'canvas_select_output', 'canvas_set_default', 'canvas_ungroup', 'canvas_update_node', 'check_doc_sources', 'check_task',
-    'copy_asset', 'create_asset', 'create_canvas', 'create_connection', 'create_variant', 'delete_asset', 'delete_variant', 'doc_create', 'doc_list', 'doc_read', 'doc_save', 'estimate_generation', 'flow_run', 'generate_image', 'generate_video',
+    'copy_asset', 'create_asset', 'create_canvas', 'create_connection', 'create_variant', 'delete_asset', 'delete_variant', 'doc_create', 'doc_list', 'doc_read', 'doc_save', 'estimate_generation', 'estimate_retry', 'flow_run', 'generate_image', 'generate_video',
     'knowledge_add', 'knowledge_always', 'knowledge_create', 'knowledge_deleted', 'knowledge_list', 'knowledge_move', 'knowledge_read', 'knowledge_reference', 'knowledge_remove', 'knowledge_restore', 'knowledge_save', 'knowledge_search',
     'list_canvases', 'list_connections', 'list_doc_versions', 'list_model_prices', 'list_models', 'list_node_attempts', 'list_reserved_refs', 'list_tasks', 'list_vendors', 'manage_canvas', 'media_view', 'open_canvas', 'prepare_asset_node', 'read_model_price', 'read_model_source', 'read_usage',
     'redo_edit', 'reference_analyze', 'reference_read', 'reference_update', 'remove_asset_image', 'remove_connection', 'remove_model_price', 'restore_doc_version', 'retry_download', 'retry_save', 'retry_task', 'run_downstream', 'save_model_price', 'select_model_source',

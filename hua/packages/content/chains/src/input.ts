@@ -210,7 +210,7 @@ export function resolveContext(input: ChainRequest, services: Readers) {
   const capabilities: { video?: ModelCapabilities; firstFrame?: ModelCapabilities } = {}
   function model(slot: 'video' | 'firstFrame', { model, params }: ChainIntents['shots_compile']['video']) {
     const spec = services.generation.spec(model)
-    if (slot === 'video') timing = videoTiming(spec)
+    if (slot === 'video') timing = videoTiming(spec, params)
     capabilities[slot] = spec.capabilities
     return { model, params, capabilities: capabilities[slot] }
   }
