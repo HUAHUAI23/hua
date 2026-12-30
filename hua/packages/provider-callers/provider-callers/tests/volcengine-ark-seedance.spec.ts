@@ -61,6 +61,19 @@ describe('Seedance cancellation', () => {
 })
 
 describe('Seedance HTTP replay', () => {
+  it('sends reviewed frame references verbatim and rejects malformed asset IDs before POST', async () => {
+    const { context, requests } = replay(...successFlow)
+    const video = { ...task, media: [{ mediaObjectId: 'local', kind: 'image', role: 'first_frame' }] }
+    for (const url of ['asset://', 'asset://a/b', 'asset://a?token=1']) {
+      await expect(caller.start(video, { ...context, resolveMedia: () => url })).rejects.toMatchObject({ code: 'HUA_GEN_INVALID_CONFIG' })
+    }
+    expect(requests).toHaveLength(0)
+    await caller.start(video, { ...context, resolveMedia: () => 'asset://reviewed-1' })
+    expect(await requests[0]?.json()).toMatchObject({
+      content: [{ type: 'text' }, { type: 'image_url', image_url: { url: 'asset://reviewed-1' } }],
+    })
+  })
+
   it('submits resolved frames through GEN and follows the provider receipt to both expiring outputs', async () => {
     const { context, requests } = replay(...successFlow)
     const service = new HuaGenerationService()

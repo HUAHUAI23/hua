@@ -94,3 +94,5 @@ Host 的默认实现由 `createPersistentLocalTasks` 提供，并通过 `local_t
 直接生成任务的授权与草稿、模型、来源及账号绑定。排队或恢复不重新询价，不改变提交令牌和结果未知时的恢复策略。
 
 云端任务的 `cloudDisplay` 只含展示阶段、暂停原因和同一状态版本内的展示序号。账号切换、断网、取消意图与核账变化通过任务更新通知刷新卡片。自备密钥任务的 `modelDisplay` 表示生成插件停用后的暂停与恢复，`revision` 在同一状态版本内排序，只保存在本次运行的内存中，重启后按插件是否可用重新判断。取回按钮传 `retry(id, { downloadOnly: true })`，原回执不可用或任务已变化时拒绝重提。
+
+真人视频草稿带 `realPersonMode: true`。有输入的任务先在 queued 阶段检查访问权限，通过 `TaskMediaReview` 等待全部备案引用，再进入 submitting。准备期限由 `preparationDeadlineMs` 控制（默认 30 分钟），认领提交时才开始计算 `defaultDeadlineMs`。准备失败、超时或停止按原有终态释放预算和素材占用，不发付费请求。未发送就退回队列时恢复原准备截止时间。重启沿用当前阶段的期限，准备中的任务按任务 ID 接续，已进入 submitting 仍只核对回执。首选连接与重试连接必须同属已备案的素材空间。
