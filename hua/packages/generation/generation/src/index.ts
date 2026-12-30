@@ -487,8 +487,12 @@ export interface GenerationService {
    * @returns The draft accepted by validate, before model-specific transforms.
    */
   fromCanvasNode(canvasId: CanvasId, nodeId: NodeId): GenerationTaskDraft
-  /** Resolve defaults, validate parameters and validate media capabilities. */
-  validate(draft: GenerationTaskDraft): ValidatedGeneration
+  /**
+   * @param draft 保存的草稿或待提交的输入。
+   * @param phase 默认检查新提交的中转条件。核对已有回执和结果时只校验模型、参数与媒体规格。
+   * @returns 解析后的模型配置与输入。
+   */
+  validate(draft: GenerationTaskDraft, phase?: 'submission' | 'recovery'): ValidatedGeneration
   /** Estimate cost from the same parsed config passed to the caller. */
   estimate(task: ValidatedGeneration): CostEstimate
   /**
@@ -574,14 +578,14 @@ export class HuaGenerationService implements GenerationService {
     return draft
   }
 
-  validate(draft: GenerationTaskDraft): ValidatedGeneration {
+  validate(draft: GenerationTaskDraft, phase: 'submission' | 'recovery' = 'submission'): ValidatedGeneration {
     const parsedDraft = parseDraft(draft)
     const spec = this.models.get(parsedDraft.model)
     let params: Readonly<Record<string, unknown>>
     try {
       // Parse defaults before checking media capabilities so the same resolved config is used by estimate and submit.
       params = spec.paramsSchema.parse(parsedDraft.params)
-      if (parsedDraft.media.some(item => item.kind === 'video')) validateLocalReferenceVideo(parsedDraft.model, this.ctx)
+      if (phase === 'submission' && parsedDraft.media.some(item => item.kind === 'video')) validateLocalReferenceVideo(parsedDraft.model, this.ctx)
       validateMedia(spec.capabilities, parsedDraft.media)
       const config = spec.prepareConfig({ params, media: parsedDraft.media })
       const parsedConfig = spec.parseConfig(config)

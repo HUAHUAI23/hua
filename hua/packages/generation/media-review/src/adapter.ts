@@ -6,13 +6,14 @@ import type { MediaObject, OpenedMedia } from '@hua/media-store'
 import type { HttpTransport } from '@hua/provider-callers'
 import { z } from 'zod'
 
-const failures = z.enum(['auth_failed', 'permission_denied', 'space_unavailable', 'rejected', 'source_unreachable', 'transient'])
+const failures = z.enum(['auth_failed', 'permission_denied', 'space_unavailable', 'rejected', 'source_unreachable', 'upload_timeout', 'transient'])
 export type ReviewFailure = z.infer<typeof failures>
 
 /** 插件只返回错误类别。限流表示请求被明确拒收，不占上传次数。 */
 export class ReviewError extends HarnessError {
   constructor(readonly failure: ReviewFailure, readonly throttled = false) {
-    super('素材备案未完成，请检查备案配置或素材后重试。', 'HUA_MEDIA_REVIEW_' + failure.toUpperCase())
+    super(failure === 'upload_timeout' ? '素材上传超时，请检查网络或减小文件后重试。' : '素材备案未完成，请检查备案配置或素材后重试。',
+      'HUA_MEDIA_REVIEW_' + failure.toUpperCase())
     this.name = 'ReviewError'
   }
 }

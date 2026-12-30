@@ -12,6 +12,7 @@ GEN 提供图片、视频和音频生成的 Host 服务定义。它维护 `Model
 - `generation` Typert namespace 暴露安全的模型列表与单模型公开能力信息，不暴露 ModelSpec 的 schema、闭包或 caller。
 - caller 仅在上游明确拒收且可重试时抛出 `RetryableSubmissionRejection`。普通 `HUA_GEN_PROVIDER_RETRYABLE` 允许重试幂等查询，提交时无法据此判断是否受理。
 - 真实模式的 BYOK 任务由 Host 按次注入 `resolveMedia`。Seedance 通过 `hua/generation/can-relay-video` 在估价审批前检查是否有可用的参考视频中转，提交时再次检查。手动运行节点或向下重跑时，网关保留 `HUA_GEN_REFERENCE_VIDEO_REQUIRES_HTTPS`，画布提示参考视频只接受公网 HTTPS 地址。
+- `validate(draft, 'recovery')` 用于查询已有提交和取回结果，保留模型、参数与媒体规格检查，跳过当前中转预检。排队任务和重新生成仍使用默认校验。
 - 持久任务、轮询恢复、结果下载和媒体入库由 TSK 与 MED 负责。
 - 生成不经过 `ctx.llm`，也不注册 Agent 工具或 UI。
 

@@ -8,4 +8,6 @@ Host 按[模块规格](../../../docs/modules/MRV.md)管理视频任务的素材�
 
 运行 `node hua/scripts/verify-media-review.ts` 检查通用服务新增的厂商依赖。包测试也执行该检查。
 
+`uploadTimeoutMs` 单独限制每次原件上传，默认 600000 毫秒。凭据解析和普通请求使用 `requestTimeoutMs`，默认 60000 毫秒。图片中转结束后重新计算备案请求时限。任务取消或到期会停止等待，最后一个使用者退出时中止共享上传。上传超时返回 `HUA_MEDIA_REVIEW_UPLOAD_TIMEOUT`，不禁用连接，也不发起视频生成。尚未提交备案的中转副本也按记录 ID 回收。
+
 同时注册中转并声明 `limits.video` 的适配器可为支持的模型提供参考视频地址。`videoRelay` 按当前连接、模型和配置选择，配置变化或插件停用后拒绝继续提交。预检事件 `hua/generation/can-relay-video` 只检查自带密钥的候选连接，不读取凭据。

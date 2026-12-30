@@ -9,7 +9,7 @@ import { createHttpTransport } from '@hua/provider-callers'
 import { checkMedium, ReviewError, safeFailure, type MediaRelay, type ReviewAdapter, type ReviewOperation, type ReviewRelay } from './adapter.ts'
 import { Bindings, untilAbort, type ReviewHost } from './bindings.ts'
 import { Records, type ReviewRecord } from './records.ts'
-import { Config, publicUrl, Scheduler } from './scheduler.ts'
+import { Config, publicUrl, Scheduler, type Upload } from './scheduler.ts'
 import { MEDIA_REVIEW_MIGRATIONS } from './schema.ts'
 
 export { Config, MEDIA_REVIEW_MIGRATIONS, ReviewError }
@@ -50,6 +50,7 @@ export interface VideoRelay {
 
 /** gen-tasks 依赖的唯一备案端口。 */
 export interface TaskMediaReview {
+  waitForVideoRelay(request: Pick<ReviewRequest, 'model' | 'candidates' | 'signal'>): Promise<void>
   videoRelay(connection: ConnectionRecord, model: string): VideoRelay | undefined
   prepare(request: ReviewRequest): Promise<PreparedReview>
   release(db: SqliteSession, taskId: GenTaskId): void
@@ -129,6 +130,23 @@ export class MediaReviewService implements TaskMediaReview {
   }
 
   /**
+   * @param request 重启时待提交的模型、候选连接与任务取消信号。
+   * @returns 有中转可用或已配置的适配器均已注册后返回，提交前仍须预检。
+   */
+  async waitForVideoRelay(request: Pick<ReviewRequest, 'model' | 'candidates' | 'signal'>): Promise<void> {
+    const signal = AbortSignal.any([request.signal, this.#lifetime.signal])
+    const bindings = this.#bindings
+    while (true) {
+      signal.throwIfAborted()
+      const choices = request.candidates()
+      if (choices.some(item => this.videoRelay(item, request.model))) return
+      if (!bindings.all().some(row => !bindings.registrations.has(row.adapter)
+        && choices.some(item => bindings.matches(row, item)))) return
+      await this.#wait(signal)
+    }
+  }
+
+  /**
    * @param connection 目标生成连接。
    * @param model 仅允许适配器明确支持且声明了视频限制的模型。
    * @returns 不含凭据的临时中转，连接不适用时为空。
@@ -143,13 +161,12 @@ export class MediaReviewService implements TaskMediaReview {
     const current = () => !lifetime.signal.aborted && bindings.all().some(row => row.adapter === binding.adapter
       && row.space === binding.space && row.secrets === binding.secrets && row.settings === binding.settings
       && bindings.matches(row, connection))
-    const execute = async <T>(signal: AbortSignal, run: (context: ReviewOperation) => Promise<T>) => {
-      const bounded = AbortSignal.any([signal, lifetime.signal, AbortSignal.timeout(bindings.timeoutMs)])
+    const execute = async <T>(signal: AbortSignal, run: (context: ReviewOperation, upload: Upload) => Promise<T>) => {
       try {
-        return await untilAbort(bounded, async () => {
+        return await this.#scheduler.timed(AbortSignal.any([signal, lifetime.signal]), async (bounded, upload) => {
           if (!current()) throw new ReviewError('space_unavailable')
           const { context } = await bindings.open(binding, adapter, bounded)
-          return run(context)
+          return run(context, upload)
         })
       } catch (error) {
         throw safeFailure(error)
@@ -157,11 +174,11 @@ export class MediaReviewService implements TaskMediaReview {
     }
     return {
       current,
-      put: (key, mediaId, signal) => execute(signal, async context => {
+      put: (key, mediaId, signal) => execute(signal, async (context, upload) => {
         const file = await bindings.host.mediaStore.open(mediaId, undefined, context.signal)
         try {
           checkMedium(adapter, 'video', file.object)
-          return publicUrl(await relay.put(context, key, file))
+          return publicUrl(await upload(() => relay.put(context, key, file)))
         } finally {
           if (!file.stream.locked) await file.stream.cancel()
         }
@@ -208,6 +225,7 @@ export class MediaReviewService implements TaskMediaReview {
       }
       if (used.length !== inputs.size || used.some(item => !inputs.has(item.media_id))) throw new ReviewError('rejected')
       const failed = used.find(item => item.state === 'rejected' || item.state === 'failed')
+      if (failed?.failure === 'upload_timeout') throw new ReviewError('upload_timeout')
       if (failed) throw new ReviewError(failed.state === 'rejected' ? 'rejected' : 'transient')
       const pending = used.filter(item => item.state !== 'ready').sort((a, b) => this.#scheduler.dueAt(a) - this.#scheduler.dueAt(b))[0]
       if (pending) {
@@ -215,7 +233,7 @@ export class MediaReviewService implements TaskMediaReview {
         if (!kind) throw new ReviewError('rejected')
         const wait = this.#scheduler.dueAt(pending) - Date.now()
         if (wait > 0) await delay(wait, undefined, { signal })
-        else await untilAbort(signal, () => this.#scheduler.advance(pending, kind, entry, binding))
+        else await this.#scheduler.advance(pending, kind, entry, binding, signal)
         continue
       }
       const references = new Map<MediaObjectId, string>()

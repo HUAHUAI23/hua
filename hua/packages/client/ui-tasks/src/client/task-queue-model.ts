@@ -253,6 +253,8 @@ export function mapTaskErrorLocaleKey(errorCode?: string): TasksLocaleKey {
       return 'errorResultExpired'
     case 'HUA_TASK_DEADLINE_EXCEEDED':
       return 'errorDeadlineExceeded'
+    case 'HUA_MEDIA_REVIEW_UPLOAD_TIMEOUT':
+      return 'mediaUploadTimeout'
     case 'HUA_TASK_ROUTE_UNAVAILABLE':
       return 'errorRouteUnavailable'
     case 'HUA_TASK_CANCELLED':

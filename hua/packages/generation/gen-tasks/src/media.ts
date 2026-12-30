@@ -3,6 +3,7 @@ import type { CanvasService } from '@hua/canvas'
 import { InputMediaError, type CloudMediaInputPreparer, type MediaInput, type ValidatedGeneration } from '@hua/generation'
 import type { CanvasId, MediaObjectId } from '@hua/ids'
 import type { MediaStoreHost } from '@hua/media-store'
+import { ReviewError } from '@hua/media-review'
 import type { ProviderMediaResolver } from '@hua/provider-callers'
 import type { GenTask } from './index.ts'
 
@@ -89,7 +90,8 @@ export async function prepareMedia(
           throw new InputMediaError('参考视频需要可用的 HTTPS 中转，请检查连接与素材。', 'HUA_GEN_REFERENCE_VIDEO_REQUIRES_HTTPS')
         }
         if (resolved.has(id)) continue
-        const url = await videos.put(id, signal).catch(() => {
+        const url = await videos.put(id, signal).catch((error: unknown) => {
+          if (error instanceof ReviewError && error.failure === 'upload_timeout') throw error
           throw new InputMediaError('参考视频中转失败，请检查存储权限、格式和文件大小。')
         })
         resolved.set(id, { kind, url })
@@ -127,7 +129,7 @@ export async function prepareMedia(
     }
   } catch (error) {
     signal.throwIfAborted()
-    if (error instanceof InputMediaError) throw error
+    if (error instanceof InputMediaError || error instanceof ReviewError) throw error
     throw new InputMediaError('无法读取参考素材，请检查画布权限或重新导入。')
   }
   return (item, requestSignal) => {

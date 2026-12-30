@@ -65,6 +65,7 @@ it('composes and mounts the generation services from the Hua base profile', asyn
     ['hua-generation-volcengine-ark', '@hua/generation-volcengine-ark'],
     ['hua-generation-route', '@hua/generation-route'],
     ['hua-media-review', '@hua/media-review'],
+    ['hua-media-review-volcengine', '@hua/media-review-volcengine'],
     ['hua-gen-tasks', '@hua/gen-tasks'],
     ['hua-usage', '@hua/usage'],
     ['hua-flows', '@hua/flows'],
@@ -77,6 +78,7 @@ it('composes and mounts the generation services from the Hua base profile', asyn
     ['hua-preset-general', '@hua/preset-general'],
   ])
   expect(entries.find(entry => entry.id === 'hua-media-review')?.disabled).toBeFalsy()
+  expect(entries.find(entry => entry.id === 'hua-media-review-volcengine')?.disabled).toBeFalsy()
 
   const context = new Context()
   const database = openTestDatabase()

@@ -46,6 +46,7 @@ export function localizeGenerationError(error: unknown, t: CanvasTranslate, isVi
   if (code === 'HUA_FLOW_NO_OUTPUT') return t('flowNoOutput')
   if (code === 'HUA_FLOW_STORAGE_FAILED') return t('flowStorageFailed')
   if (code === 'HUA_TASK_DEADLINE_EXCEEDED') return t('taskDeadlineExceeded')
+  if (code === 'HUA_MEDIA_REVIEW_UPLOAD_TIMEOUT') return t('mediaUploadTimeout')
   if (code === 'HUA_TASK_DOWNLOAD_FAILED') return t('taskDownloadFailed')
   if (
     code === 'HUA_TASK_DOWNLOAD_RECOVERY_UNAVAILABLE'
