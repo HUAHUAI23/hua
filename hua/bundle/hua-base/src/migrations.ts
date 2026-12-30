@@ -11,6 +11,7 @@ import { DOCUMENT_MIGRATIONS } from '@hua/documents/migrations'
 import { REFERENCE_VIDEO_MIGRATIONS } from '@hua/reference-video-local/migrations'
 import { migrations as KNOWLEDGE_MIGRATIONS } from '@hua/knowledge/migrations'
 import { CONNECTION_MIGRATIONS } from '@hua/connections/migrations'
+import { MEDIA_REVIEW_MIGRATIONS } from '@hua/media-review/migrations'
 import { GEN_TASK_MIGRATIONS, LOCAL_TASK_MIGRATIONS } from '@hua/gen-tasks/migrations'
 import { USAGE_MIGRATIONS } from '@hua/usage/migrations'
 import { FLOW_MIGRATIONS } from '@hua/flows/migrations'
@@ -34,6 +35,7 @@ export const HUA_MIGRATIONS: readonly ModuleMigrations[] = [
   { module: 'reference_video', migrations: REFERENCE_VIDEO_MIGRATIONS },
   { module: 'knowledge', migrations: KNOWLEDGE_MIGRATIONS },
   { module: 'connections', migrations: CONNECTION_MIGRATIONS },
+  { module: 'media_review', migrations: MEDIA_REVIEW_MIGRATIONS },
   { module: 'gen_tasks', migrations: GEN_TASK_MIGRATIONS },
   { module: 'local_tasks', migrations: LOCAL_TASK_MIGRATIONS },
   { module: 'usage', migrations: USAGE_MIGRATIONS },

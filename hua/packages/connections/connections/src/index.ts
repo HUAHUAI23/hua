@@ -267,6 +267,8 @@ export interface SelectionRequest {
   readonly kind: ConnectionKind
   readonly model: string
   readonly source: 'byok' | 'cloud'
+  /** 素材备案限定的连接。空列表禁止选线，未传时不限制。 */
+  readonly allowedConnectionIds?: readonly ConnectionId[]
   /** Connections already attempted for this task submission. */
   readonly excludedConnectionIds?: readonly ConnectionId[]
 }
@@ -407,6 +409,7 @@ export class ConnectionSelector {
         && (record.pluginVendor || pluginModel
           ? this.vendors.serves(record, request.model)
           : connectionServes(record, request.model))
+        && (!request.allowedConnectionIds || request.allowedConnectionIds.includes(record.id))
         && !excluded.has(record.id)
         && record.health !== 'half_open' && (record.health !== 'open' || now >= retryAt))
       .sort((left, right) => compareConnections(left.record, right.record))

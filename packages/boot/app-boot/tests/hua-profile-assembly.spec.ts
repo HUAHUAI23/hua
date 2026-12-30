@@ -64,6 +64,7 @@ it('composes and mounts the generation services from the Hua base profile', asyn
     ['hua-generation-openai-images', '@hua/generation-openai-images'],
     ['hua-generation-volcengine-ark', '@hua/generation-volcengine-ark'],
     ['hua-generation-route', '@hua/generation-route'],
+    ['hua-media-review', '@hua/media-review'],
     ['hua-gen-tasks', '@hua/gen-tasks'],
     ['hua-usage', '@hua/usage'],
     ['hua-flows', '@hua/flows'],
@@ -75,6 +76,7 @@ it('composes and mounts the generation services from the Hua base profile', asyn
     ['hua-reference-host', '@hua/tool-reference/host'],
     ['hua-preset-general', '@hua/preset-general'],
   ])
+  expect(entries.find(entry => entry.id === 'hua-media-review')?.disabled).toBeFalsy()
 
   const context = new Context()
   const database = openTestDatabase()

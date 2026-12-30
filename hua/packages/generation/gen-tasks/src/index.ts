@@ -8,6 +8,7 @@ import type { SessionId } from '@deepseek-ai/dsh-session'
 import type { CostEstimate, GenerationTaskDraft, ValidatedGeneration, ConnectionRoute } from '@hua/generation'
 import { GenerationTaskDraftSchema, GenerationError, InputMediaError, RetryableSubmissionRejection, HUA_GEN_ERROR_CODES, quoteExpired, quoteStillValid } from '@hua/generation'
 import type { GenerationRouteResolver } from '@hua/generation-route'
+import { ReviewError, type PreparedReview, type TaskMediaReview } from '@hua/media-review'
 import type { ConnectionRecord } from '@hua/connections'
 import { type ConnectionId, type GenTaskId, newGenTaskId, uuidv7 } from '@hua/ids'
 import { ConnectionIdSchema, GenTaskIdSchema, MediaObjectIdSchema, TaskInitiatorSchema, TaskOriginSchema, GenTaskStatusSchema, type TaskOrigin, type GenTaskStatus } from '@hua/contracts'
@@ -28,7 +29,7 @@ import { MediaError, type ImportOptions, type MediaOwnerScope, type MediaStoreHo
 import { canvasProject, type CanvasService } from '@hua/canvas'
 import { GEN_TASK_MIGRATIONS } from './schema.ts'
 import { deriveCloudTaskDisplayPhase, checkCloudTaskBinding, type CloudTaskBinding } from './cloud-recovery.ts'
-import { cloudInputPreparer, prepareMedia } from './media.ts'
+import { canReadInput, cloudInputPreparer, prepareMedia } from './media.ts'
 import { Receipts, type DeliveryReceipts } from './receipts.ts'
 
 export type { DeliveryLease, DeliveryReceipts, TaskNotice } from './receipts.ts'
@@ -43,7 +44,7 @@ export { GEN_TASK_MIGRATIONS, LOCAL_TASK_MIGRATIONS } from './schema.ts'
 
 /** Stable errors exposed by the generation-task service. */
 export const HUA_TASK_ERROR_CODES = [
-  'HUA_TASK_APPROVAL_REQUIRED', 'HUA_TASK_INVALID_INPUT', 'HUA_TASK_NOT_FOUND', 'HUA_TASK_STATE_CONFLICT',
+  'HUA_TASK_MEDIA_REVIEW_FAILED', 'HUA_TASK_APPROVAL_REQUIRED', 'HUA_TASK_INVALID_INPUT', 'HUA_TASK_NOT_FOUND', 'HUA_TASK_STATE_CONFLICT',
   'HUA_TASK_SUBMISSION_UNKNOWN', 'HUA_TASK_DOWNLOAD_FAILED', 'HUA_TASK_RESULT_EXPIRED',
   'HUA_TASK_DEADLINE_EXCEEDED', 'HUA_TASK_ROUTE_UNAVAILABLE', 'HUA_TASK_OWNER_MISMATCH', 'HUA_TASK_CANCELLED', 'HUA_TASK_CANCEL_UNCONFIRMED', 'HUA_TASK_PERSISTENCE_FAILED',
 ] as const
@@ -154,7 +155,12 @@ export interface GenTaskDependencies {
   readonly validate: (draft: GenerationTaskDraft) => ValidatedGeneration
   readonly estimate: (task: ValidatedGeneration) => CostEstimate
   readonly quoteCloud: (task: ValidatedGeneration, signal: AbortSignal) => Promise<CostEstimate>
-  readonly selectConnection: (request: { kind: ValidatedGeneration['kind']; model: string; source: ConnectionSource; excludedConnectionIds?: readonly ConnectionRecord['id'][] }) => ConnectionRecord
+  readonly mediaReview?: TaskMediaReview | undefined
+  readonly candidates?: (request: { kind: ValidatedGeneration['kind']; model: string; source: ConnectionSource }) => readonly ConnectionRecord[]
+  readonly selectConnection: (request: {
+    kind: ValidatedGeneration['kind']; model: string; source: ConnectionSource
+    excludedConnectionIds?: readonly ConnectionId[]; allowedConnectionIds?: readonly ConnectionId[]
+  }) => ConnectionRecord
   readonly reportConnectionSuccess: (selection: ConnectionRecord) => void
   readonly reportConnectionFailure: (selection: ConnectionRecord, errorCode: GenerationError['code']) => void
   readonly releaseConnection: (selection: ConnectionRecord) => void
@@ -254,6 +260,8 @@ export const Config = Schema.object({
   globalConcurrency: Schema.natural().min(1).max(Number.MAX_SAFE_INTEGER).default(4),
   /** Concurrent poll requests on one bound connection. */
   perConnectionConcurrency: Schema.natural().min(1).max(Number.MAX_SAFE_INTEGER).default(2),
+  /** 真人视频从排队到备案就绪并认领提交的期限。 */
+  preparationDeadlineMs: delayMs.default(1_800_000),
   defaultDeadlineMs: delayMs.default(900_000),
   downloadRetryLimit: Schema.natural().max(Number.MAX_SAFE_INTEGER).default(3),
   pollBackoffMs: Schema.array(Schema.natural().min(1).max(2_147_483_647)).min(1).default([2000, 4000, 8000, 16000, 30000]),
@@ -305,8 +313,12 @@ class PollSlots {
   }
 }
 
+type ReviewDraft = GenerationTaskDraft | ReturnType<typeof GenerationTaskDraftSchema.parse>
+
 interface Attempt {
   readonly token: string
+  /** 未发送就退回队列时恢复原期限。 */
+  readonly queuedDeadlineAt: number
   readonly connection: ConnectionRecord
   readonly selection?: ConnectionRecord
   readonly validated: ValidatedGeneration
@@ -365,6 +377,7 @@ export class GenTasksService implements GenTasks {
   #displayRevision = Date.now()
   #offline = false
   readonly #paused = new Set<GenTaskId>()
+  readonly #preparing = new Map<GenTaskId, { controller: AbortController; deadline: ReturnType<typeof setTimeout> }>()
   readonly #waitingForVendor = new Map<GenTaskId, { model: string; deadline: ReturnType<typeof setTimeout> }>()
   readonly #modelDisplay = new Map<GenTaskId, ModelTaskDisplay>()
   readonly #pollSlots: PollSlots
@@ -434,6 +447,16 @@ export class GenTasksService implements GenTasks {
     return new Receipts(this.dependencies.database, leaseMs)
   }
 
+  #needsReview(draft: ReviewDraft, validated?: ValidatedGeneration): boolean {
+    if (!draft.realPersonMode || !(validated?.media.length || draft.media?.length)) return false
+    const kind = validated?.kind ?? this.dependencies.modelKind?.(draft.model) ?? draft.model.split('/')[0]
+    return kind === 'video'
+  }
+
+  #queuedDeadline(now: number, draft: ReviewDraft, validated?: ValidatedGeneration): number {
+    return now + (this.#needsReview(draft, validated) ? this.#config.preparationDeadlineMs : this.#config.defaultDeadlineMs)
+  }
+
   create(input: Parameters<GenTasks['create']>[0]): GenTask {
     if (this.#disposed) throw new GenTaskError('HUA_TASK_STATE_CONFLICT')
     const idempotencyKey = input.idempotencyKey.trim()
@@ -447,7 +470,7 @@ export class GenTasksService implements GenTasks {
     if (input.approvalDigest !== undefined && digest !== input.approvalDigest) throw new GenTaskError('HUA_TASK_APPROVAL_REQUIRED')
     const now = this.#now()
     const id = newGenTaskId()
-    const deadlineAt = now + this.#config.defaultDeadlineMs
+    const deadlineAt = this.#queuedDeadline(now, input.draft, validated)
     try {
       this.dependencies.database.transaction(db => {
         const upstream = input.upstreamTaskIds ?? []
@@ -506,7 +529,9 @@ export class GenTasksService implements GenTasks {
   #requeueUnsent(task: GenTask, attempt: Attempt): void {
     const now = this.#now()
     this.dependencies.database.transaction(db => {
-      updateTaskState(this.dependencies.mediaStore, db, task, 'queued', now, { submissionToken: null }, attempt.token)
+      updateTaskState(this.dependencies.mediaStore, db, task, 'queued', now, {
+        submissionToken: null, deadlineAt: attempt.queuedDeadlineAt,
+      }, attempt.token)
       db.run(`UPDATE gen_task_attempts SET state='failed',settled_at=?,error_code='HUA_GEN_CONNECTION_MISSING'
         WHERE task_id=? AND attempt=? AND submission_token=?`, [now, task.id, task.attempt, attempt.token])
     })
@@ -529,6 +554,10 @@ export class GenTasksService implements GenTasks {
   vendorChanged(event: { keys: readonly string[]; available: boolean }): void {
     if (this.#disposed) return
     if (!event.available) {
+      for (const id of this.#preparing.keys()) {
+        const task = this.requireTask(id)
+        if (event.keys.includes(task.model)) this.#pauseForVendor(task)
+      }
       for (const [id, attempt] of this.#active) {
         if (attempt.connection.source !== 'byok' || !event.keys.includes(attempt.validated.model)) continue
         const task = this.requireTask(id)
@@ -659,6 +688,8 @@ export class GenTasksService implements GenTasks {
       }
       if (!retryDownload && submissionBlocked(db, [taskId])) throw new GenTaskError('HUA_TASK_CANCELLED')
       const target = retryDownload ? 'downloading' : 'queued'
+      const draft = GenerationTaskDraftSchema.parse(parseJson(prior.draft_json))
+      const deadlineAt = retryDownload ? now + this.#config.defaultDeadlineMs : this.#queuedDeadline(now, draft)
       const update = db.run(`UPDATE gen_tasks SET status=?,status_version=status_version+1,
         retry_approval_json=CASE WHEN ?='downloading' THEN retry_approval_json ELSE ? END,
         submission_token=CASE WHEN ?='downloading' THEN submission_token ELSE NULL END,
@@ -666,14 +697,13 @@ export class GenTasksService implements GenTasks {
         provider_result_json=CASE WHEN ?='downloading' THEN provider_result_json ELSE NULL END,
         cloud_cancel_requested_at=NULL,error_code=NULL,error_detail=NULL,settled_at=NULL,next_poll_at=NULL,deadline_at=?,updated_at=? WHERE id=? AND status=? AND status_version=?`,
       [target, target, options.approval ? JSON.stringify(options.approval) : null,
-        target, target, target, now + this.#config.defaultDeadlineMs, now, taskId, prior.status, integer(prior.status_version)])
+        target, target, target, deadlineAt, now, taskId, prior.status, integer(prior.status_version)])
       if (Number(update.changes) !== 1) throw new GenTaskError('HUA_TASK_STATE_CONFLICT')
       if (options.approval) {
         const { sessionId, callId } = options.approval.initiator
         db.run(`UPDATE gen_tasks SET retry_calls_json=json_insert(retry_calls_json,'$[#]',json_object('sessionId',?,'callId',?))
           WHERE id=?`, [sessionId, callId, taskId])
       }
-      const draft = GenerationTaskDraftSchema.parse(parseJson(prior.draft_json))
       inputRefs(this.dependencies.mediaStore, db, taskId, draft, 'ref')
       if (retryDownload) db.run("UPDATE gen_task_attempts SET state='downloading',error_code=NULL,settled_at=NULL WHERE task_id=? AND attempt=?",
         [taskId, integer(prior.attempt)])
@@ -870,6 +900,7 @@ export class GenTasksService implements GenTasks {
     for (const job of this.#jobs.values()) job.release()
     for (const controller of this.#downloads.values()) controller.abort()
     this.#downloads.clear()
+    for (const id of this.#preparing.keys()) this.#stop(id)
     for (const id of this.#waitingForVendor.keys()) this.#stop(id)
     for (const [id, attempt] of this.#active) {
       const task = this.requireTask(id)
@@ -1031,8 +1062,48 @@ export class GenTasksService implements GenTasks {
     })
   }
 
+  async #prepareReview(task: GenTask, validated: ValidatedGeneration): Promise<PreparedReview | undefined> {
+    const { id } = task
+    const controller = new AbortController()
+    const deadline = this.#deadline(task)
+    this.#preparing.set(id, { controller, deadline })
+    try {
+      const { mediaReview, mediaStore, candidates } = this.dependencies
+      const canvas = this.dependencies.canvas?.()
+      if (task.source !== 'byok' || !mediaReview || !canvas
+        || validated.media.some(item => !canReadInput(canvas, mediaStore, task, validated.kind, item))
+        || task.draft.media?.some(item => item.kind === 'image' && !validated.media.some(input =>
+          input.kind === 'image' && input.mediaObjectId === item.mediaObjectId))) throw new ReviewError('rejected')
+      const request = { model: validated.model, kind: validated.kind, source: task.source }
+      const review = await mediaReview.prepare({
+        taskId: id, model: validated.model, media: validated.media, signal: controller.signal,
+        candidates: () => candidates?.(request) ?? this.dependencies.listConnections(validated.kind),
+      })
+      if (controller.signal.aborted || this.#cancelIfBlocked(task)) return
+      if (this.#now() >= task.deadlineAt) {
+        this.#expire(id)
+        return
+      }
+      return review
+    } catch (error) {
+      if (controller.signal.aborted || this.#cancelIfBlocked(task)) return
+      this.#transition(task, 'failed', {
+        errorCode: 'HUA_TASK_MEDIA_REVIEW_FAILED',
+        errorDetail: error instanceof ReviewError ? error.code : '素材备案未完成，请检查设置和素材权限。',
+      })
+      return
+    } finally {
+      clearTimeout(deadline)
+      if (this.#preparing.get(id)?.controller === controller) this.#preparing.delete(id)
+    }
+  }
+
+  #stillQueued(task: GenTask): boolean {
+    return !this.#disposed && this.get(task.id)?.statusVersion === task.statusVersion && !this.#cancelIfBlocked(task)
+  }
+
   async #submit(id: GenTaskId, recovering = false): Promise<void> {
-    if (this.#disposed) return
+    if (this.#disposed || this.#preparing.has(id)) return
     const task = this.get(id)
     if (!task || task.status !== 'queued') return
     if (this.#cancelIfBlocked(task)) return
@@ -1047,12 +1118,27 @@ export class GenTasksService implements GenTasks {
     }
     let validated: ValidatedGeneration
     let connection: ConnectionRecord
+    let review: PreparedReview | undefined
+    const permitted = () => review ? {
+      allowedConnectionIds: this.dependencies.listConnections(validated.kind).filter(review.allows).map(item => item.id),
+    } : {}
     try {
       validated = this.dependencies.validate(task.draft)
-      connection = task.source === 'cloud' || (recovering && task.connectionId !== undefined)
+      if (this.#needsReview(task.draft, validated)) {
+        review = await this.#prepareReview(task, validated)
+        if (!review || !this.#stillQueued(task)) return
+        if (review.signal.aborted) {
+          this.#schedule(task)
+          return
+        }
+      }
+      connection = task.source === 'cloud' || (!review && recovering && task.connectionId !== undefined)
         ? this.#boundConnection(task, validated)
-        : this.dependencies.selectConnection({ kind: validated.kind, model: validated.model, source: task.source })
-      if (connection.source !== task.source) throw new GenTaskError('HUA_TASK_ROUTE_UNAVAILABLE')
+        : this.dependencies.selectConnection({ kind: validated.kind, model: validated.model, source: task.source, ...permitted() })
+      if (connection.source !== task.source || (review && !review.allows(connection))) {
+        this.dependencies.releaseConnection(connection)
+        throw new GenTaskError('HUA_TASK_ROUTE_UNAVAILABLE')
+      }
     } catch (error) {
       if (this.#waitForVendor(task, error)) return
       this.#transition(task, 'failed', {
@@ -1066,22 +1152,25 @@ export class GenTasksService implements GenTasks {
       const now = this.#now()
       const current = db.get(`SELECT status,attempt,
         CASE WHEN retry_approval_json IS NULL THEN approval_digest ELSE json_extract(retry_approval_json,'$.digest') END AS approval_digest
-        FROM gen_tasks WHERE id=?`, [id])
+        FROM gen_tasks WHERE id=? AND status_version=?`, [id, task.statusVersion])
       if (current?.status !== 'queued') return false
+      if (review && now >= task.deadlineAt) return 'expired'
+      const deadlineAt = review ? now + this.#config.defaultDeadlineMs : task.deadlineAt
       const attempt = Number(current.attempt) + 1
       const result = db.run(`UPDATE gen_tasks SET status='submitting',status_version=status_version+1,attempt=?,
-        submission_token=?,connection_id=?,cloud_inputs_json=NULL,updated_at=? WHERE id=? AND status='queued' AND status_version=?`,
-      [attempt, submissionToken, connection.id, now, id, task.statusVersion])
+        submission_token=?,connection_id=?,cloud_inputs_json=NULL,deadline_at=?,updated_at=? WHERE id=? AND status='queued' AND status_version=?`,
+      [attempt, submissionToken, connection.id, deadlineAt, now, id, task.statusVersion])
       if (Number(result.changes) !== 1) return false
       recordSubmission(db, id, now)
       return { approvalDigest: current.approval_digest }
     })
-    if (!claimed) {
+    if (!claimed || claimed === 'expired') {
       if (task.source === 'byok') this.dependencies.releaseConnection(connection)
+      if (claimed === 'expired') this.#transition(task, 'failed', { errorCode: 'HUA_TASK_DEADLINE_EXCEEDED' })
       return
     }
     let submitting = this.requireTask(id)
-    let attempt = this.#activate(submitting, submissionToken, connection, validated, 'unsent', task.source === 'byok' ? connection : undefined)
+    let attempt = this.#activate(submitting, submissionToken, connection, validated, task, task.source === 'byok' ? connection : undefined)
     this.#notify(submitting, 'queued')
     const excluded = new Set<string>()
     while (true) {
@@ -1103,8 +1192,8 @@ export class GenTasksService implements GenTasks {
           this.#rejectApproval(submitting)
           return
         }
-        const resolveMedia = process.env.HUA_MODEL_MODE === 'real' && route.source === 'byok' && validated.media.length
-          ? await prepareMedia(this.dependencies.mediaStore, this.dependencies.canvas?.(), task, validated, signal)
+        const resolveMedia = (review || process.env.HUA_MODEL_MODE === 'real') && route.source === 'byok' && validated.media.length
+          ? await prepareMedia(this.dependencies.mediaStore, this.dependencies.canvas?.(), task, validated, signal, review?.references)
           : undefined
         signal.throwIfAborted()
         if (this.#cancelIfBlocked(submitting, attempt.selection)) return
@@ -1116,6 +1205,10 @@ export class GenTasksService implements GenTasks {
         }
         const checkSubmission = () => {
           signal.throwIfAborted()
+          if (review && !review.allows(attempt.connection)) {
+            attempt.submission = 'unsent'
+            throw new InputMediaError('备案配置已变化，请检查连接后重新生成。')
+          }
           if (this.#cancelIfBlocked(submitting, attempt.selection)) {
             attempt.submission = 'unsent'
             throw new GenTaskError('HUA_TASK_CANCELLED')
@@ -1125,6 +1218,7 @@ export class GenTasksService implements GenTasks {
           checkSubmission()
           attempt.submission = 'sent'
         }
+        if (review) checkSubmission()
         if (route.source === 'cloud' && !cloudInputs) beforeStart()
         startedAt = this.#now()
         try {
@@ -1155,6 +1249,14 @@ export class GenTasksService implements GenTasks {
       } catch (error) {
         if (this.#active.get(id) !== attempt) return
         if (this.#pauseIfUnbound(submitting)) return
+        if (review?.signal.aborted && (attempt.submission === 'unsent' || error instanceof RetryableSubmissionRejection)) {
+          this.#requeueUnsent(submitting, attempt)
+          this.#stop(id)
+          const queued = this.requireTask(id)
+          this.#notify(queued, 'submitting')
+          this.#schedule(queued)
+          return
+        }
         if (attempt.submission === 'unsent' && error instanceof InputMediaError) {
           if (attempt.selection) this.dependencies.releaseConnection(attempt.selection)
           this.#transition(submitting, 'failed', { errorCode: error.code, errorDetail: error.message })
@@ -1175,8 +1277,8 @@ export class GenTasksService implements GenTasks {
           let next: ConnectionRecord
           try {
             next = this.dependencies.selectConnection({ kind: validated.kind, model: validated.model, source: task.source,
-              excludedConnectionIds: [...excluded] as ConnectionRecord['id'][] })
-            if (next.source !== task.source || next.kind !== validated.kind || excluded.has(String(next.id))) {
+              ...permitted(), excludedConnectionIds: [...excluded] as ConnectionRecord['id'][] })
+            if (next.source !== task.source || next.kind !== validated.kind || excluded.has(String(next.id)) || (review && !review.allows(next))) {
               this.dependencies.releaseConnection(next)
               this.#transition(submitting, 'failed', { ...rejection, errorCode: 'HUA_TASK_ROUTE_UNAVAILABLE' })
               return
@@ -1199,7 +1301,7 @@ export class GenTasksService implements GenTasks {
             attempt.controller.abort()
             clearTimeout(attempt.deadline)
             submitting = switched.task
-            attempt = this.#activate(switched.task, switched.token, next, validated, 'unsent', next)
+            attempt = this.#activate(switched.task, switched.token, next, validated, task, next)
             continue
           } catch (switchError) {
             this.dependencies.releaseConnection(next)
@@ -1286,11 +1388,12 @@ export class GenTasksService implements GenTasks {
     }, Math.max(0, task.deadlineAt - this.#now()))
   }
 
-  #activate(task: GenTask, token: string, connection: ConnectionRecord, validated: ValidatedGeneration, submission: Attempt['submission'], selection?: ConnectionRecord): Attempt {
+  #activate(task: GenTask, token: string, connection: ConnectionRecord, validated: ValidatedGeneration, queued: GenTask | 'recovering', selection?: ConnectionRecord): Attempt {
     const { id } = task
     const attempt: Attempt = {
       token, connection: { ...connection }, ...(selection && { selection }), validated,
-      controller: new AbortController(), submission,
+      controller: new AbortController(), submission: queued === 'recovering' ? 'recovering' : 'unsent',
+      queuedDeadlineAt: queued === 'recovering' ? task.deadlineAt : queued.deadlineAt,
       deadline: this.#deadline(task),
     }
     this.#active.set(id, attempt)
@@ -1546,7 +1649,7 @@ export class GenTasksService implements GenTasks {
 
   #expire(id: GenTaskId): void {
     const attempt = this.#active.get(id)
-    if (!attempt && !this.#waitingForVendor.has(id)) return
+    if (!attempt && !this.#waitingForVendor.has(id) && !this.#preparing.has(id)) return
     const task = this.requireTask(id)
     if (task.status !== 'running' && task.status !== 'submitting' && task.status !== 'queued') {
       this.#stop(id)
@@ -1561,6 +1664,12 @@ export class GenTasksService implements GenTasks {
   }
 
   #stop(id: GenTaskId): void {
+    const preparing = this.#preparing.get(id)
+    if (preparing) {
+      this.#preparing.delete(id)
+      clearTimeout(preparing.deadline)
+      preparing.controller.abort()
+    }
     const waiting = this.#waitingForVendor.get(id)
     if (waiting) {
       clearTimeout(waiting.deadline)
@@ -1617,6 +1726,7 @@ export class GenTasksService implements GenTasks {
             [id, resource.role, resource.slot, resource.mediaId, resource.ordinal])
         }
         updateTaskState(this.dependencies.mediaStore, db, task, 'succeeded', now, { settledAt: now, providerResultJson: null })
+        if (task.draft.realPersonMode) this.dependencies.mediaReview?.release(db, id)
         db.run("UPDATE gen_task_attempts SET state='succeeded',settled_at=? WHERE task_id=? AND attempt=?", [now, id, task.attempt])
       })
     } catch (error) {
@@ -1834,6 +1944,7 @@ export class GenTasksService implements GenTasks {
     const settledAt = isSettled(to) ? now : null
     const token = this.#active.get(id)?.token
     updateTaskState(this.dependencies.mediaStore, db, task, to, now, { nextPollAt: null, ...fields, settledAt }, token)
+    if (settledAt !== null && task.draft.realPersonMode) this.dependencies.mediaReview?.release(db, id)
     if (status !== 'queued') db.run('UPDATE gen_task_attempts SET state=?,settled_at=?,error_code=? WHERE task_id=? AND attempt=?', [
       to, settledAt, fields.errorCode ?? null, id, attempt,
     ])
@@ -1956,6 +2067,8 @@ export function apply(ctx: Context, config: Config): void {
     modelKind: key => ctx.generation.listModels().find(model => model.key === key)?.kind,
     estimate: task => ctx.generation.estimate(task),
     quoteCloud: (task, signal) => ctx.generation.quote(task, 'cloud', signal),
+    get mediaReview() { return ctx.get('mediaReview') },
+    candidates: request => ctx.connections.selector.candidates(request),
     selectConnection: request => ctx.connections.select(request),
     reportConnectionSuccess: selection => { ctx.connections.selector.reportSuccess(selection) },
     reportConnectionFailure: (selection, errorCode) => { ctx.connections.selector.reportFailure(selection, errorCode) },
@@ -2232,7 +2345,7 @@ function updateTaskState(store: MediaStoreHost, db: SqliteSession, task: GenTask
   const values: (string | number | null)[] = [to, now]
   for (const [key, value] of Object.entries(fields)) {
     const column = ({ submissionToken: 'submission_token', nextPollAt: 'next_poll_at', errorCode: 'error_code', errorDetail: 'error_detail', providerTaskId: 'provider_task_id',
-      providerFailureConfirmed: 'provider_failure_confirmed', providerResultJson: 'provider_result_json',
+      deadlineAt: 'deadline_at', providerFailureConfirmed: 'provider_failure_confirmed', providerResultJson: 'provider_result_json',
       usageJson: 'usage_json', settledAt: 'settled_at' } as Record<string, string>)[key]
     if (column) {
       set.push(`${column}=?`)

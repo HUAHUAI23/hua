@@ -1,0 +1,383 @@
+import { ReadableStream } from 'node:stream/web'
+import { Context } from '@deepseek-ai/cordis'
+import * as plugin from '../src/index.ts'
+import { afterEach, expect, it, vi } from 'vitest'
+import { openTestDatabase } from '@hua/db'
+import { newConnectionId, newGenTaskId, newMediaObjectId } from '@hua/ids'
+import { MEDIA_REVIEW_MIGRATIONS, MediaReviewService, ReviewError, type Inspection, type ReviewAdapter, type ReviewHost, type ReviewRequest } from '../src/index.ts'
+
+const model = 'video/test/demo'
+const label = { en: 'Token', zh: '令牌' }
+const limits = { image: { formats: ['image/png'], maxBytes: 32, width: [20, 100], height: [20, 100], aspectRatio: [0.5, 2] } } satisfies ReviewAdapter['limits']
+const adapter: ReviewAdapter = {
+  apiVersion: 1, id: 'file', name: 'File', helpUrl: 'https://help.invalid', credential: 'connection', source: 'file',
+  settings: [], supports: [model], reviews: ['image'], limits,
+  appliesTo: connection => connection.format === 'demo' && !('secretRef' in connection),
+  setup: async () => 'space', submit: async () => 'remote', find: async () => undefined,
+  inspect: async (_ctx, id) => ({ state: 'ready', ref: 'asset://' + id }),
+}
+const own: ReviewAdapter = {
+  ...adapter, id: 'url', name: 'URL', credential: 'own', source: 'url',
+  settings: [
+    { type: 'secret', key: 'token', label },
+    { type: 'text', key: 'group', label, default: 'default' },
+    { type: 'select', key: 'region', label, options: [{ value: 'east', label }], default: 'east' },
+  ],
+  remove: async () => {},
+}
+const cleanup: Array<() => void> = []
+afterEach(() => {
+  while (cleanup.length) cleanup.pop()?.()
+  vi.useRealTimers()
+})
+
+function fixture() {
+  const db = openTestDatabase()
+  cleanup.push(db.cleanup)
+  const { database } = db
+  database.registerMigrations('media_review', MEDIA_REVIEW_MIGRATIONS)
+  const connection = {
+    id: newConnectionId(), kind: 'video', source: 'byok', upstream: 'demo', format: 'demo', baseUrl: 'https://video.invalid/api',
+    secretRef: 'TEST_KEY', models: [model], weight: 1, enabled: true, health: 'healthy', healthScore: 1,
+  } as const
+  const mediaObjectId = newMediaObjectId()
+  const file = {
+    id: mediaObjectId, mime: 'image/png', status: 'ready', width: 40, height: 40, bytes: 1, sha256: '1'.repeat(64),
+    fps: null, durationMs: null, hasAudio: false, purpose: 'upload', sourceKind: 'stream',
+  } as const
+  const vault = new Map([['TEST_KEY', 'connection-token']])
+  const request = vi.fn<ReviewHost['transport']['request']>(async () => new Response())
+  const host: ReviewHost = {
+    database, connections: { list: () => [connection] }, transport: { request },
+    mediaStore: {
+      get: () => file,
+      open: async () => ({ object: file, range: { start: 0, end: 0 }, stream: new ReadableStream({
+        start(controller) { controller.enqueue(Uint8Array.of(42)); controller.close() },
+      }) }),
+    },
+    credentials: {
+      resolve: async ref => ({ value: vault.get(ref)!, source: 'keychain' }),
+      set: async (ref, value) => { vault.set(ref, value) },
+      unset: async ref => { vault.delete(ref) },
+    },
+  }
+  const start = () => {
+    const service = new MediaReviewService(host, { pollMs: 5, retryMs: 5, throttleMs: 5 })
+    cleanup.push(() => { service.dispose() })
+    return service
+  }
+  const input: ReviewRequest = {
+    taskId: newGenTaskId(), model, media: [{ mediaObjectId, kind: 'image', role: 'reference' }],
+    candidates: () => host.connections.list(), signal: new AbortController().signal,
+  }
+  return { database, start, service: start(), input, host, connection, id: connection.id, request, vault, mediaObjectId }
+}
+
+it('rejects invalid declarations atomically, including duplicate fields, options, defaults and limits', () => {
+  const { service, id } = fixture()
+  for (const patch of [
+    { apiVersion: 2 }, { id: '' }, { helpUrl: 'http://help.invalid' }, { submit: null }, { settings: [] },
+    { settings: [...own.settings, own.settings[0]] }, { supports: [''] }, { limits: {} },
+    { limits: { image: { ...limits.image, width: [40, 30] } } },
+    { settings: [own.settings[0], { ...own.settings[2], default: 'missing' }] },
+    { settings: [own.settings[0], { ...own.settings[2], options: [{ value: 'a', label }, { value: 'a', label }] }] },
+  ]) expect(() => service.register({ ...own, ...patch } as ReviewAdapter)).toThrow(ReviewError)
+  expect(service.settings(id).adapters).toEqual([])
+  const unregister = service.register(own)
+  expect(() => service.register(own)).toThrow(ReviewError)
+  unregister()
+  service.register(own)
+  unregister()
+  expect(service.settings(id).adapters).toHaveLength(1)
+})
+
+it('checks own settings, keeps secrets in the keychain and never publishes raw exceptions', async () => {
+  const { service, id, database, vault, input } = fixture()
+  const secret = 'private-value-12'
+  const remove = vi.fn<NonNullable<ReviewAdapter['remove']>>().mockRejectedValueOnce(new ReviewError('auth_failed')).mockResolvedValue(undefined)
+  const dispose = vi.fn(async () => {})
+  service.registerRelay(async () => ({ url: 'https://temporary.invalid/?signature=secret', dispose }))
+  const submit = vi.fn<ReviewAdapter['submit']>(async (ctx, upload) => {
+    expect(ctx.settings).toEqual({ token: secret, group: 'default', region: 'east' })
+    expect(upload).toMatchObject({ source: 'url', url: 'https://temporary.invalid/?signature=secret' })
+    return 'remote'
+  })
+  const stop = service.register({ ...own, submit, remove })
+  for (const values of [{}, { token: '' }, { token: secret, region: 'bad' }, { token: secret, unknown: 'value' }]) {
+    await expect(service.configure(id, own.id, values)).rejects.toThrow(ReviewError)
+  }
+  const saved = await service.configure(id, own.id, { token: secret })
+  expect(saved.values).toEqual({ group: 'default', region: 'east' })
+  expect([...vault.values()].join()).toContain(secret)
+  await service.prepare(input)
+  expect(dispose).toHaveBeenCalledOnce()
+  expect(submit).toHaveBeenCalledOnce()
+  expect(JSON.stringify([service.list(), saved, database.read(db => db.all('SELECT * FROM media_review_bindings'))])).not.toContain(secret)
+  stop()
+  expect(service.settings(id).available).toBe(false)
+  service.register({ ...own, remove, setup: async () => { throw new Error(secret) } })
+  const rejected = service.configure(id, own.id, { token: secret })
+  await expect(rejected).rejects.toMatchObject({ failure: 'transient' })
+  await expect(rejected).rejects.not.toHaveProperty('cause')
+  await expect(rejected).rejects.not.toThrow(secret)
+  expect(service.settings(id).available).toBe(true)
+  vi.useFakeTimers()
+  database.transaction(db => { service.release(db, input.taskId) })
+  vi.setSystemTime(Date.now() + 599_999)
+  await service.cleanup()
+  expect(remove).not.toHaveBeenCalled()
+  vi.setSystemTime(Date.now() + 1)
+  await service.cleanup()
+  expect(remove).toHaveBeenCalledOnce()
+  expect(service.settings(id).available).toBe(true)
+  vi.setSystemTime(Date.now() + 300_000)
+  await service.cleanup()
+  expect(service.list()).toEqual([])
+})
+
+it('shares a file review and applies connection authentication only to the allowed path', async () => {
+  const { service, id, database, input, request, connection, mediaObjectId } = fixture()
+  const submit = vi.fn<ReviewAdapter['submit']>(async (ctx, upload) => {
+    if (upload.source !== 'file') throw new ReviewError('rejected')
+    expect((await upload.stream.getReader().read()).value).toEqual(Uint8Array.of(42))
+    await expect(ctx.transport.request('https://video.invalid/other')).rejects.toThrow()
+    await ctx.transport.request(connection.baseUrl + '/upload')
+    return 'shared'
+  })
+  service.register({ ...adapter, submit })
+  await service.configure(id, adapter.id, {})
+  const other = { ...input, taskId: newGenTaskId() }
+  const [one, two] = await Promise.all([service.prepare(input), service.prepare(other)])
+  expect(one.references.get(mediaObjectId)).toBe('asset://shared')
+  expect(two.references).toEqual(one.references)
+  expect(submit).toHaveBeenCalledOnce()
+  expect(request).toHaveBeenCalledOnce()
+  expect(new Request(request.mock.calls[0]![0]).headers.get('authorization')).toBe('Bearer connection-token')
+  expect(one.allows({ ...connection, secretRef: 'CHANGED' })).toBe(false)
+  database.transaction(db => { service.release(db, input.taskId) })
+  expect(service.list()[0]?.release_at).toBeNull()
+  database.transaction(db => { service.release(db, other.taskId) })
+  vi.useFakeTimers()
+  vi.setSystemTime(Date.now() + 600_001)
+  await service.cleanup()
+  expect(service.list()).toEqual([])
+})
+
+it.each(['failed', 'rejected'] as const)('starts a new review after %s while existing users keep the failure', async state => {
+  const { database, service, input, id, mediaObjectId } = fixture()
+  const failure = state === 'failed' ? 'transient' : 'rejected'
+  const submit = vi.fn<ReviewAdapter['submit']>().mockRejectedValue(new ReviewError(failure))
+  const find = vi.fn(adapter.find)
+  const remove = vi.fn<NonNullable<ReviewAdapter['remove']>>()
+  service.register({ ...adapter, submit, find, remove })
+  await service.configure(id, adapter.id, {})
+  const waiting = { ...input, taskId: newGenTaskId() }
+  await Promise.all([input, waiting].map(request => expect(service.prepare(request)).rejects.toMatchObject({ failure })))
+  const old = service.list()[0]!
+  expect(old).toMatchObject({ state, attempts: state === 'failed' ? 5 : 0 })
+  expect(submit).toHaveBeenCalledTimes(state === 'failed' ? 5 : 1)
+  database.transaction(db => { service.release(db, input.taskId) })
+
+  submit.mockClear().mockResolvedValue('new')
+  find.mockClear()
+  const next = { ...input, taskId: newGenTaskId() }
+  const prepared = await service.prepare(next)
+  expect(prepared.references.get(mediaObjectId)).toBe('asset://new')
+  await expect(service.prepare(waiting)).rejects.toMatchObject({ failure })
+  expect(submit).toHaveBeenCalledOnce()
+  expect(submit.mock.calls[0]?.[1].name).not.toBe('hua-' + old.id)
+  expect(service.list().find(row => row.id === old.id)?.tasks).toEqual([waiting.taskId])
+
+  vi.useFakeTimers()
+  database.transaction(db => { service.release(db, waiting.taskId) })
+  vi.setSystemTime(Date.now() + 600_000)
+  await service.cleanup()
+  expect(find).toHaveBeenCalledTimes(state === 'failed' ? 1 : 0)
+  expect(remove).not.toHaveBeenCalled()
+  expect(service.list()).toMatchObject([{ state: 'ready', remote_id: 'new', tasks: [next.taskId] }])
+})
+
+it('starts a new review while deleting an older copy and retries only the old removal', async () => {
+  const { database, service, input, id, mediaObjectId } = fixture()
+  const submit = vi.fn<ReviewAdapter['submit']>().mockResolvedValueOnce('old').mockResolvedValue('new')
+  const remove = vi.fn<NonNullable<ReviewAdapter['remove']>>()
+    .mockRejectedValueOnce(new ReviewError('permission_denied')).mockResolvedValue(undefined)
+  service.register({ ...adapter, submit, remove })
+  await service.configure(id, adapter.id, {})
+  await service.prepare(input)
+  vi.useFakeTimers()
+  database.transaction(db => { service.release(db, input.taskId) })
+  vi.setSystemTime(Date.now() + 600_000)
+  await service.cleanup()
+  const old = service.list()[0]!
+  expect(old).toMatchObject({ state: 'deleting', failure: 'permission_denied' })
+  const next = { ...input, taskId: newGenTaskId() }
+  const prepared = await service.prepare(next)
+  expect(prepared.references.get(mediaObjectId)).toBe('asset://new')
+  expect(service.list().find(row => row.id === old.id)).toEqual(old)
+  vi.setSystemTime(Date.now() + 300_000)
+  await service.cleanup()
+  expect(remove.mock.calls.map(([, remote]) => remote)).toEqual(['old', 'old'])
+  expect(service.list()).toMatchObject([{ state: 'ready', remote_id: 'new', tasks: [next.taskId] }])
+})
+
+it('keeps the copy for cleanup when inspection rejects an accepted upload', async () => {
+  const { database, service, input, id } = fixture()
+  const remove = vi.fn<NonNullable<ReviewAdapter['remove']>>().mockResolvedValue(undefined)
+  service.register({ ...adapter, remove, inspect: async () => ({ state: 'rejected' }) })
+  await service.configure(id, adapter.id, {})
+  await expect(service.prepare(input)).rejects.toMatchObject({ failure: 'rejected' })
+  expect(service.list()).toMatchObject([{ state: 'rejected', attempts: 1, remote_id: 'remote' }])
+  vi.useFakeTimers()
+  database.transaction(db => { service.release(db, input.taskId) })
+  vi.setSystemTime(Date.now() + 600_000)
+  await service.cleanup()
+  expect(remove).toHaveBeenCalledWith(expect.anything(), 'remote')
+})
+
+it('pauses on unload, reopens a submitting record after restart and finds its stable name before any upload', async () => {
+  const { service, start, input, id } = fixture()
+  const sent = Promise.withResolvers<string>()
+  const submit = vi.fn<ReviewAdapter['submit']>(async (_ctx, upload) => {
+    sent.resolve(upload.name)
+    return new Promise<string>(() => {})
+  })
+  const stop = service.register({ ...adapter, submit })
+  await service.configure(id, adapter.id, {})
+  const pending = service.prepare(input)
+  const name = await sent.promise
+  stop()
+  expect(service.list()[0]?.state).toBe('submitting')
+  service.dispose()
+  await expect(pending).rejects.toThrow()
+  const next = start()
+  const resumed = next.prepare(input)
+  const find = vi.fn<ReviewAdapter['find']>(async () => 'recovered')
+  next.register({ ...adapter, submit, find })
+  await resumed
+  expect(find).toHaveBeenCalledWith(expect.anything(), name)
+  expect(submit).toHaveBeenCalledOnce()
+  expect(next.progress(input.taskId)).toEqual({ total: 1, ready: 1 })
+})
+
+it('rejects out-of-range inputs before acquiring or uploading any material', async () => {
+  const { service, input, id, host } = fixture()
+  const submit = vi.fn(adapter.submit)
+  service.register({ ...adapter, submit })
+  await service.configure(id, adapter.id, {})
+  const file = host.mediaStore.get(input.media[0]!.mediaObjectId)!
+  for (const patch of [{ mime: 'image/jpeg' as const }, { width: null }, { height: 10 }, { width: 100 }, { bytes: 33 }]) {
+    host.mediaStore.get = () => ({ ...file, ...patch })
+    await expect(service.prepare(input)).rejects.toMatchObject({ failure: 'rejected' })
+  }
+  expect(submit).not.toHaveBeenCalled()
+  expect(service.list()).toEqual([])
+})
+
+it('resumes after adapter reactivation and looks up an interrupted submit without sending it twice', async () => {
+  const { service, input, id } = fixture()
+  const sent = Promise.withResolvers<undefined>()
+  const late = Promise.withResolvers<string>()
+  const submit = vi.fn<ReviewAdapter['submit']>(() => {
+    sent.resolve(undefined)
+    return late.promise
+  })
+  const disable = service.register({ ...adapter, submit })
+  await service.configure(id, adapter.id, {})
+  const work = service.prepare(input)
+  await sent.promise
+  disable()
+  late.resolve('late')
+  await new Promise(resolve => setImmediate(resolve))
+  expect(service.progress(input.taskId).ready).toBe(0)
+  service.register({ ...adapter, submit, find: async () => 'found' })
+  expect([...(await work).references.values()]).toEqual(['asset://found'])
+  expect(submit).toHaveBeenCalledOnce()
+})
+
+it('distinguishes throttling, a lost response and a pending inspection', async () => {
+  const { service, input, id } = fixture()
+  const submit = vi.fn<ReviewAdapter['submit']>()
+    .mockRejectedValueOnce(new ReviewError('transient', true))
+    .mockRejectedValueOnce(new Error('private-provider-message'))
+  const find = vi.fn<ReviewAdapter['find']>().mockResolvedValueOnce('found')
+  const inspect = vi.fn<ReviewAdapter['inspect']>()
+    .mockResolvedValueOnce({ state: 'processing' }).mockResolvedValueOnce({ state: 'ready', ref: 'asset://found' })
+  service.register({ ...adapter, submit, find, inspect })
+  await service.configure(id, adapter.id, {})
+  await service.prepare(input)
+  expect(submit).toHaveBeenCalledTimes(2)
+  expect(find).toHaveBeenCalledOnce()
+  expect(inspect).toHaveBeenCalledTimes(2)
+  expect(service.list()[0]).toMatchObject({ state: 'ready', failure: null, attempts: 1 })
+})
+
+it('waits for every distinct medium and keeps the same local file separate in two account spaces', async () => {
+  const { service, host, connection, id, input, mediaObjectId } = fixture()
+  const other = { ...connection, id: newConnectionId() }
+  const second = newMediaObjectId()
+  const file = host.mediaStore.get(mediaObjectId)!
+  host.connections = { list: () => [connection, other] }
+  host.mediaStore.get = key => ({ ...file, id: key })
+  const wait = Promise.withResolvers<Inspection>()
+  const last = Promise.withResolvers<undefined>()
+  let serial = 0
+  const submit = vi.fn<ReviewAdapter['submit']>(async () => String(++serial))
+  service.register({
+    ...adapter, submit, setup: async ctx => ctx.connection.id,
+    inspect: async (_ctx, remote) => {
+      if (remote === '2') {
+        last.resolve(undefined)
+        return wait.promise
+      }
+      return { state: 'ready', ref: 'asset://' + remote }
+    },
+  })
+  await service.configure(id, adapter.id, {})
+  await service.configure(other.id, adapter.id, {})
+  const work = service.prepare({ ...input, media: [...input.media, { mediaObjectId: second, kind: 'image', role: 'last_frame' }] })
+  await last.promise
+  expect(service.progress(input.taskId)).toEqual({ total: 2, ready: 1 })
+  wait.resolve({ state: 'ready', ref: 'asset://2' })
+  const ready = await work
+  expect(ready.references.size).toBe(2)
+  expect(ready.allows(other)).toBe(false)
+  const next = await service.prepare({ ...input, taskId: newGenTaskId(), candidates: () => [other] })
+  expect(next.references.get(mediaObjectId)).toBe('asset://3')
+  expect(submit).toHaveBeenCalledTimes(3)
+})
+
+it('does not send an unreviewed image when a reactivated plugin no longer supports the connection', async () => {
+  const { service, input, id } = fixture()
+  const disable = service.register(adapter)
+  await service.configure(id, adapter.id, {})
+  await service.prepare(input)
+  disable()
+  service.register({ ...adapter, appliesTo: () => false })
+  await expect(service.prepare(input)).rejects.toMatchObject({ failure: 'space_unavailable' })
+  expect(service.settings(id).available).toBe(false)
+})
+
+it('installs the Host service twice and preserves a single migration and binding', async () => {
+  const { host, id } = fixture()
+  const db = openTestDatabase()
+  cleanup.push(db.cleanup)
+  for (const first of [true, false]) {
+    const ctx = new Context()
+    ctx.provide('huaDb', db.database)
+    ctx.provide('connections', host.connections)
+    ctx.provide('credentials', host.credentials)
+    ctx.provide('mediaStore', host.mediaStore)
+    try {
+      await ctx.plugin(plugin)
+      const disable = ctx.mediaReview.register(adapter)
+      if (first) await ctx.mediaReview.configure(id, adapter.id, {})
+      expect(ctx.mediaReview.settings(id).available).toBe(true)
+      disable()
+      expect(ctx.mediaReview.settings(id).available).toBe(false)
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  }
+  expect(db.database.read(tx => tx.all("SELECT version FROM hua_migrations WHERE module='media_review'"))).toEqual([{ version: 1 }])
+})
