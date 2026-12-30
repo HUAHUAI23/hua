@@ -733,22 +733,79 @@ it('manages only released registrations, never exposing provider references or d
   expect(row).toMatchObject({ state: 'ready', accounts: [{ name: 'demo', id }], tasks: [input.taskId], cleanupAt: null, canDelete: false })
   expect(JSON.stringify(row)).not.toContain('asset://')
   expect(() => service.retry(row.id)).toThrow(ReviewError)
-  await expect(service.remove(row.id)).rejects.toThrow(ReviewError)
+  await expect(service.remove(row.id, true)).rejects.toThrow(ReviewError)
   expect(remove).not.toHaveBeenCalled()
   database.transaction(db => { service.release(db, input.taskId) })
   expect(service.registrations()[0]?.canDelete).toBe(true)
   const other = { ...input, taskId: newGenTaskId() }
   await service.prepare(other)
-  await expect(service.remove(row.id)).rejects.toThrow(ReviewError)
+  await expect(service.remove(row.id, true)).rejects.toThrow(ReviewError)
   database.transaction(db => { service.release(db, other.taskId) })
-  const deleting = service.remove(row.id)
-  await expect(service.remove(row.id)).rejects.toThrow(ReviewError)
+  const deleting = service.remove(row.id, true)
+  await expect(service.remove(row.id, true)).rejects.toThrow(ReviewError)
   await expect(deleting).rejects.toThrow(ReviewError)
   expect(service.registrations()[0]).toMatchObject({ state: 'deleting', canDelete: true })
-  await service.remove(row.id)
+  await service.remove(row.id, true)
   expect(remove).toHaveBeenCalledTimes(2)
   expect(service.registrations()).toEqual([])
   expect(() => service.retry('')).toThrow(ReviewError)
+})
+
+it.each(['deleted', 'uninstalled', 'invalid', 'missing-key'])('pauses cleanup and requires local confirmation when %s', async reason => {
+  const { service, id, host, input, database } = fixture()
+  const remove = vi.fn<NonNullable<ReviewAdapter['remove']>>().mockRejectedValue(new ReviewError('auth_failed'))
+  const setup = vi.fn(adapter.setup)
+  const uninstall = service.register({ ...adapter, setup, remove })
+  await service.configure(id, adapter.id, {})
+  await service.prepare(input)
+  const row = service.registrations()[0]!
+  if (reason === 'missing-key') host.credentials.resolve = async () => { throw new Error('Missing key') }
+  if (reason === 'deleted') host.connections = { list: () => [] }
+  if (reason === 'uninstalled') uninstall()
+  if (reason === 'invalid') {
+    setup.mockRejectedValueOnce(new ReviewError('permission_denied'))
+    await expect(service.configure(id, adapter.id)).rejects.toThrow(ReviewError)
+  }
+  await expect(service.remove(row.id, false)).rejects.toThrow(ReviewError)
+  database.transaction(db => { service.release(db, input.taskId) })
+  vi.useFakeTimers()
+  vi.setSystemTime(Date.now() + 600_001)
+  await service.cleanup()
+  const paused = service.registrations()[0]!
+  expect(paused).toMatchObject({ cleanupPaused: true, canDelete: true, remoteDeletion: false, canRetry: false })
+  vi.setSystemTime(Date.now() + 600_001)
+  await service.cleanup()
+  expect(service.registrations()).toEqual([paused])
+  await expect(service.remove(row.id, true)).rejects.toThrow(ReviewError)
+  if (reason === 'uninstalled') {
+    const disable = service.register({ ...adapter, remove })
+    await expect(service.remove(row.id, false)).rejects.toThrow(ReviewError)
+    disable()
+  }
+  await service.remove(row.id, false)
+  expect(service.list()).toEqual([])
+  expect(remove).not.toHaveBeenCalled()
+})
+
+it('cancels an in-flight manual retry without warning on shutdown', async () => {
+  const { service, id, input, database } = fixture()
+  const started = Promise.withResolvers<AbortSignal>()
+  const submit = vi.fn<ReviewAdapter['submit']>().mockResolvedValueOnce('first').mockImplementation(async context => {
+    started.resolve(context.signal)
+    await new Promise<void>(resolve => { context.signal.addEventListener('abort', () => { resolve() }, { once: true }) })
+    throw new ReviewError('transient')
+  })
+  service.register({ ...adapter, submit, inspect: async () => ({ state: 'rejected' }) })
+  await service.configure(id, adapter.id, {})
+  await expect(service.prepare(input)).rejects.toThrow(ReviewError)
+  database.transaction(db => { service.release(db, input.taskId) })
+  service.retry(service.list()[0]!.id)
+  const signal = await started.promise
+  using warning = vi.spyOn(process, 'emitWarning')
+  service.dispose()
+  await new Promise(resolve => setImmediate(resolve))
+  expect(signal.aborted).toBe(true)
+  expect(warning).not.toHaveBeenCalledWith(expect.anything(), { code: 'HUA_MEDIA_REVIEW_RETRY' })
 })
 
 it('resumes a single manual retry after restart and shares the new reference with the next task', async () => {

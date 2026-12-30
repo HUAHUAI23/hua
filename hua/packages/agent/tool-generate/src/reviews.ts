@@ -58,10 +58,10 @@ export function registerReviews(ctx: Context) {
       if (!item?.canDelete) throw new ToolArgsError(['备案不可删除，请刷新列表或等待使用任务结束。'])
       const confirmation = createHash('sha256').update(JSON.stringify([exec.agent?.session.id, item])).digest('hex')
       if (args.confirmation !== confirmation) {
-        const action = item.remoteDeletion ? '删除厂商副本和本机备案记录' : '厂商不支持删除，仅清理本机备案记录'
+        const action = item.remoteDeletion ? '删除厂商副本和本机备案记录' : '仅清理本机备案记录，厂商处的副本仍在，需要到厂商控制台删除'
         return JSON.stringify({ deleted: false, item, confirmation, summary: action + '，保留本机原件。请先征得用户确认。' })
       }
-      await ctx.mediaReview.remove(item.id)
+      await ctx.mediaReview.remove(item.id, item.remoteDeletion)
       return JSON.stringify({ deleted: true, id: item.id })
     },
   }))

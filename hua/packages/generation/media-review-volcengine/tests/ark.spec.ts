@@ -94,6 +94,8 @@ it.each([
 it.each([
   [{ FailureReason: 'DownloadFailed', Message: signed }, 'source_unreachable'],
   [{ FailureReason: '  ', FailedReason: 'AccessDenied' }, 'permission_denied'],
+  [{ Message: 'This URL was rejected by the project.' }, 'rejected'],
+  [{ FailedReason: '该项目不允许下载URL' }, 'rejected'],
   [{ Message: 'ContentRejected' }, 'rejected'],
   [{ FailureReason: null, Message: ' ' }, 'unspecified'],
   [{ FailedReason: { private: signed } }, 'unspecified'],

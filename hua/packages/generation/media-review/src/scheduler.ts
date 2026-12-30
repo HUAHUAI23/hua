@@ -1,7 +1,7 @@
 /** 单机 Host 共享每份备案的在途请求。重启后的工作依据 SQLite 中的状态继续。 */
 import { z } from 'zod'
 import { type MediaInput } from '@hua/generation'
-import { failures, ReviewError, safeFailure, type ReviewAdapter, type ReviewOperation, type ReviewRelay } from './adapter.ts'
+import { failures, ReviewError, safeFailure, type ReviewAdapter, type ReviewFailure, type ReviewOperation, type ReviewRelay } from './adapter.ts'
 import { Bindings, checkedId, untilAbort, type Binding, type Registration } from './bindings.ts'
 import { Records, type ReviewRecord } from './records.ts'
 
@@ -200,12 +200,16 @@ export class Scheduler {
       const delayMs = item.remote_id ? this.config.pollMs * 2 : Math.min(600_000, this.config.retryMs * 2 ** Math.max(0, item.attempts - 1))
       this.records.save(item, { failure, next_at: now + delayMs })
     } else {
-      this.bindings.host.database.transaction(db => db.run(`UPDATE media_review_bindings SET failure=?,updated_at=?
-        WHERE connection_id=? AND adapter=? AND identity=? AND space=? AND secrets=? AND settings=?`,
-      [failure, now, binding.connection_id, binding.adapter, binding.identity, binding.space, binding.secrets, binding.settings]))
-      this.bindings.host.changed?.()
+      this.#invalidate(binding, failure)
       this.records.save(item, { failure, next_at: now })
     }
+  }
+
+  #invalidate(binding: Binding, failure: ReviewFailure) {
+    this.bindings.host.database.transaction(db => db.run(`UPDATE media_review_bindings SET failure=?,updated_at=?
+      WHERE connection_id=? AND adapter=? AND identity=? AND space=? AND secrets=? AND settings=?`,
+      [failure, Date.now(), binding.connection_id, binding.adapter, binding.identity, binding.space, binding.secrets, binding.settings]))
+    this.bindings.host.changed?.()
   }
 
   binding(item: ReviewRecord) {
@@ -216,15 +220,25 @@ export class Scheduler {
   busy(id: string) { return this.#pending.has(id) }
 
   async cleanup() {
-    for (const item of this.records.due([...this.bindings.registrations.keys()])) {
-      await this.remove(item, false)
-    }
+    const connections = this.bindings.host.connections.list('video')
+    const active = this.bindings.all().filter(row => this.bindings.registrations.has(row.adapter)
+      && connections.some(connection => this.bindings.matches(row, connection)))
+    for (const item of this.records.due(active)) await this.remove(item)
   }
 
-  async remove(item: ReviewRecord, immediate: boolean) {
+  async remove(item: ReviewRecord, confirmedRemote?: boolean) {
+    const immediate = confirmedRemote !== undefined
     const entry = this.bindings.registrations.get(item.adapter)
-    if (!entry || this.busy(item.id) || !this.records.claimRemoval(item, immediate)) {
+    const binding = entry && this.binding(item)
+    // 确认期间连接或插件可能变化，不能扩大或缩小已确认的删除范围。
+    if (immediate && confirmedRemote !== !!(binding && entry.adapter.remove)) throw new ReviewError('space_unavailable')
+    if (!immediate && !binding) return
+    if (this.busy(item.id) || !this.records.claimRemoval(item, immediate)) {
       if (immediate) throw new ReviewError('space_unavailable')
+      return
+    }
+    if (!entry || !binding) {
+      this.records.finishRemoval(item.id)
       return
     }
     await this.#once(item.id, async () => {
@@ -234,11 +248,16 @@ export class Scheduler {
         // 上传与写入 submitting 之间也可能退出。中转键不依赖厂商回执。
         const relay = item.state === 'ready' ? undefined : entry.relay
         if (removeAsset || relay) {
-          const binding = this.binding(item)
-          if (!binding) throw new ReviewError('space_unavailable')
           const signal = AbortSignal.any([lifetime.signal, AbortSignal.timeout(this.config.requestTimeoutMs)])
           await untilAbort(signal, async () => {
-            const { context } = await this.bindings.open(binding, adapter, signal)
+            const { context } = await this.bindings.open(binding, adapter, signal).catch((error: unknown) => {
+              const failure = safeFailure(error)
+              // 打不开保存的配置才暂停该绑定。删除权限可以与上传权限不同。
+              if (!signal.aborted && ['auth_failed', 'space_unavailable'].includes(failure.failure)) {
+                this.#invalidate(binding, failure.failure)
+              }
+              throw failure
+            })
             if (removeAsset) await removeCopy(adapter, context, item)
             await relay?.remove(context, 'hua-' + item.id)
           })

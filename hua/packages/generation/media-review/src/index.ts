@@ -44,6 +44,7 @@ export interface ReviewSummary {
   cleanupAt: number | null
   canRetry: boolean
   canDelete: boolean
+  cleanupPaused: boolean
   remoteDeletion: boolean
 }
 
@@ -105,6 +106,7 @@ export class MediaReviewService implements TaskMediaReview {
     this.#timer.unref()
     this.#manualTimer = setInterval(() => {
       void this.#advanceManual().catch(() => {
+        if (this.lifetime.aborted) return
         process.emitWarning('手动备案暂未完成，将在下个周期重试。', { code: 'HUA_MEDIA_REVIEW_RETRY' })
       })
     }, options.pollMs)
@@ -250,15 +252,16 @@ export class MediaReviewService implements TaskMediaReview {
       const accounts = connections.filter(connection => bindings.some(row => row.adapter === item.adapter
         && row.space === item.space && row.connection_id === connection.id))
         .map(({ id, upstream }) => ({ id, name: upstream }))
-      const idle = item.release_at !== null && !this.#scheduler.busy(item.id) && !!entry
-      const canRetry = idle && (item.state === 'failed' || item.state === 'rejected')
+      const idle = item.release_at !== null && !this.#scheduler.busy(item.id)
+      const available = !!entry && bindings.some(row => row.adapter === item.adapter && row.space === item.space
+        && connections.some(connection => this.#bindings.matches(row, connection)))
+      const canRetry = available && idle && (item.state === 'failed' || item.state === 'rejected')
         && !records.some(row => row.media_id === item.media_id && row.adapter === item.adapter && row.space === item.space
           && row.state !== 'failed' && row.state !== 'rejected' && row.state !== 'deleting')
-        && !!this.#scheduler.binding(item)
       return {
         id: item.id, mediaId: item.media_id, provider: entry?.adapter.name ?? item.adapter, accounts,
         state: item.state, failure: item.failure, tasks: item.tasks, cleanupAt: item.release_at, canRetry,
-        canDelete: idle, remoteDeletion: !!entry?.adapter.remove,
+        canDelete: idle, cleanupPaused: !available, remoteDeletion: available && !!entry.adapter.remove,
       }
     })
   }
@@ -297,9 +300,9 @@ export class MediaReviewService implements TaskMediaReview {
     return this.#records.retry(item)
   }
 
-  /** @param id 已确认删除的备案。@returns 清理完成，不删除本机原件。 */
-  remove(id: string): Promise<void> {
-    return this.#scheduler.remove(this.#records.get(id), true)
+  /** @param id 已确认删除的备案。@param remoteDeletion 确认时是否包含厂商副本。@returns 清理完成，不删除本机原件。 */
+  remove(id: string, remoteDeletion: boolean): Promise<void> {
+    return this.#scheduler.remove(this.#records.get(id), remoteDeletion)
   }
 
   async prepare(request: ReviewRequest): Promise<PreparedReview> {
@@ -442,9 +445,11 @@ export class ReviewController extends TypertRemoteService {
   @Remote('retry')
   retry(id: string): string { return this.ctx.mediaReview.retry(id) }
 
-  /** @param id 用户确认删除的备案。@returns 清理完成。 */
+  /** @param id 用户确认删除的备案。@param remoteDeletion 预览中是否包含厂商副本。@returns 清理完成。 */
   @Remote('deleteRegistration')
-  async deleteRegistration(id: string): Promise<void> { await this.ctx.mediaReview.remove(id) }
+  async deleteRegistration(id: string, remoteDeletion: boolean): Promise<void> {
+    await this.ctx.mediaReview.remove(id, remoteDeletion)
+  }
 
   /** @param id 视频连接。@returns 适配器声明和当前检查状态。 */
   @Remote('settings')

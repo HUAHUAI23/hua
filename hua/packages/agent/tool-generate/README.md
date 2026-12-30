@@ -12,7 +12,7 @@ Host 插件通过 `@hua/agent-kit` 注册 `generate_image` 和 `generate_video`�
 
 `list_model_prices` 和 `read_model_price` 查询对话模型每百万 token 的单价与币种。`save_model_price` 和 `remove_model_price` 只改本地单价，不改变云端计费。来源 `user`、`builtin`、`missing` 分别表示用户设置、内置价和缺价，缺价不能视为免费。
 
-`canvas_set_real_person_mode` 按用户选择修改当前画布的真人模式，开启前检查视频连接。 `list_media_reviews` 只返回当前画布或项目可读的备案和有权查看的任务。备案的 `failure` 只包含错误类别，未提供原因的拒绝为 `unspecified`，无错误时为 `null`。`retry_media_review` 不触发生成。`delete_media_review` 先返回影响和本会话确认码，用户确认后再传码删除。占用、账号或状态变化需重新确认。
+`canvas_set_real_person_mode` 按用户选择修改当前画布的真人模式，开启前检查视频连接。 `list_media_reviews` 只返回当前画布或项目可读的备案和有权查看的任务。备案的 `failure` 只包含错误类别，未提供原因的拒绝为 `unspecified`，无错误时为 `null`。`retry_media_review` 不触发生成。`delete_media_review` 先返回影响和本会话确认码，用户确认后再传码删除。连接、备案配置或插件不可用时仅清理本机记录，厂商副本需到厂商控制台删除。占用、账号、状态或删除范围变化需重新确认。
 
 `canvas_get_defaults` 按类型列出当前选择、可用模型与推荐参数。`canvas_set_default` 在用户选定后保存该类默认值，传 `clear` 清除。两者均不触发生成。
 

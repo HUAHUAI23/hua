@@ -1329,7 +1329,7 @@ it('scopes registration tools to readable media and invalidates confirmation aft
   const { ctx, invokeTool, create } = await setup()
   const item = {
     id: 'review', mediaId, provider: 'Studio', accounts: [], tasks: [], state: 'failed', failure: 'upload_timeout',
-    canRetry: true, canDelete: true, cleanupAt: 1, remoteDeletion: true,
+    canRetry: true, canDelete: true, cleanupAt: 1, cleanupPaused: false, remoteDeletion: true as boolean,
   } satisfies import('@hua/media-review').ReviewSummary
   const outside = { ...item, id: 'other', mediaId: newMediaObjectId() }
   const remove = vi.fn(async () => {})
@@ -1349,14 +1349,15 @@ it('scopes registration tools to readable media and invalidates confirmation aft
   assert(typeof preview.value === 'string')
   const { confirmation } = JSON.parse(preview.value) as { confirmation: string }
   expect(confirmation).toBeTruthy()
-  item.cleanupAt++
+  item.remoteDeletion = false
   const stale = await invokeTool('delete_media_review', { id: item.id, confirmation })
   expect(remove).not.toHaveBeenCalled()
   assert(typeof stale.value === 'string')
   const next = JSON.parse(stale.value) as { confirmation: string }
+  expect(stale.value).toContain('需要到厂商控制台删除')
   expect(next.confirmation).not.toBe(confirmation)
   await invokeTool('delete_media_review', { id: item.id, confirmation: next.confirmation })
-  expect(remove).toHaveBeenCalledExactlyOnceWith(item.id)
+  expect(remove).toHaveBeenCalledExactlyOnceWith(item.id, false)
   expect((await invokeTool('canvas_set_real_person_mode', { enabled: true })).isError).toBe(true)
   expect((await invokeTool('canvas_set_real_person_mode', { enabled: false })).isError).toBe(false)
   expect(apply).toHaveBeenCalledWith(canvasId, [{ op: 'set_real_person_mode', enabled: false }], expect.objectContaining({ author: 'agent' }))
