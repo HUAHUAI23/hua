@@ -106,18 +106,21 @@ function normalize(text: string): string {
   return text.normalize('NFKC').toLocaleLowerCase('und')
 }
 
-function selectImage(asset: Asset, explicit: readonly string[], text: string, episode?: VariantId): Image | undefined {
+function* promptVariants(asset: Asset, explicit: readonly string[], text: string) {
   for (const key of explicit) {
     const variant = asset.variants.find(item => item.refKey === key)
-    const image = variant && primary(asset, variant.id)
-    if (image) return image
+    if (variant) yield variant.id
   }
   for (const variant of asset.variants) {
     if (variant.stateKey === 'base') continue
-    if (text.includes(normalize(variant.stateKey)) || text.includes(normalize(variant.title))) {
-      const image = primary(asset, variant.id)
-      if (image) return image
-    }
+    if (text.includes(normalize(variant.stateKey)) || text.includes(normalize(variant.title))) yield variant.id
+  }
+}
+
+function selectImage(asset: Asset, explicit: readonly string[], text: string, episode?: VariantId): Image | undefined {
+  for (const id of promptVariants(asset, explicit, text)) {
+    const image = primary(asset, id)
+    if (image) return image
   }
   return (episode && primary(asset, episode)) ?? primary(asset, asset.defaultVariantId)
 }
@@ -135,6 +138,17 @@ function stateText(text: string, refs: readonly ExtractedReference[]): string {
 function selectionHints(text: string, occurrences: readonly ExtractedReference[]) {
   const explicit = occurrences.filter(ref => ref.kind === 'variant').map(ref => ref.refKey)
   return { explicit, states: stateText(text, occurrences) }
+}
+
+/**
+ * @param asset Asset mentioned by its asset key in this prompt.
+ * @param text One encoded prompt.
+ * @returns The intended look before falling back to an available image.
+ */
+export function requestedPromptVariant(asset: Asset, text: string): VariantId {
+  const { explicit, states } = selectionHints(text, extractReferences(text))
+  for (const id of promptVariants(asset, explicit, states)) return id
+  return asset.defaultVariantId
 }
 
 /**

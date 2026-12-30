@@ -44,9 +44,9 @@ it('routes tools to versioned instructions and stops at the requested deliverabl
   const get = await directorGuides()
   for (const [name, revision, trigger, chains, evidence] of [
     ['director-brief', 4, '剧本', ['write_script', 'revise_script', 'split_text_to_canvases'], '剧本版本'],
-    ['director-look', 5, '风格', ['set_style', 'extract_assets', 'asset_list', 'create_variant'], '@ref'],
-    ['director-board', 4, '分镜', ['write_storyboard', 'revise_storyboard', 'compile_shots'], 'PlanGraph'],
-    ['director-finish', 5, '看片', ['watch_video', 'review_shots'], '成片媒体引用'],
+    ['director-look', 6, '风格', ['set_style', 'extract_assets', 'asset_list', 'create_variant', 'check_visual_inputs', 'generate_asset_images', 'asset_attach_image'], '@ref'],
+    ['director-board', 5, '分镜', ['write_storyboard', 'revise_storyboard', 'compile_shots', 'check_visual_inputs'], 'PlanGraph'],
+    ['director-finish', 6, '看片', ['watch_video', 'review_shots', 'check_visual_inputs'], '成片媒体引用'],
   ] as const) {
     const guide = await get(name)
     expect(guide?.description).toContain(trigger)
