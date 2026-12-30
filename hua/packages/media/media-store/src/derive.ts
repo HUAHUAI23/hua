@@ -361,7 +361,11 @@ export class Derivatives implements MediaDerive {
   }
 
   private async schedule(object: MediaObject, recipe: Recipe, caller: AbortSignal) {
-    return this.withSlot(caller, signal => this.produce(object, recipe, signal))
+    const poster = recipe.kind === 'poster'
+    const result = await this.withSlot(caller, signal => this.produce(object, recipe, signal, poster))
+    // Return the slot to queued work before retrying the shared poster with a fresh deadline.
+    if (result) return result
+    return this.withSlot(caller, signal => this.produce(object, recipe, signal, false))
   }
 
   recordImageEdit(input: ImageEditRecordInput, session?: SqliteSession): ImageEditLineage {
@@ -561,7 +565,9 @@ export class Derivatives implements MediaDerive {
     this.notify({ id, mediaId, kind, status: 'failed', errorCode: reason.code })
   }
 
-  private async produce(object: MediaObject, recipe: Recipe, signal: AbortSignal): Promise<MediaDerivative> {
+  private produce(object: MediaObject, recipe: Recipe, signal: AbortSignal, retryTimeout: false): Promise<MediaDerivative>
+  private produce(object: MediaObject, recipe: Recipe, signal: AbortSignal, retryTimeout: boolean): Promise<MediaDerivative | undefined>
+  private async produce(object: MediaObject, recipe: Recipe, signal: AbortSignal, retryTimeout: boolean) {
     const db = this.store.database
     const mediaId = object.id
     const { kind, generatorVersion, timesMs } = recipe
@@ -584,6 +590,7 @@ export class Derivatives implements MediaDerive {
     try {
       result = await recipe.generate(signal)
     } catch (error) {
+      if (retryTimeout && signal.reason instanceof DOMException && signal.reason.name === 'TimeoutError') return
       const reason = error instanceof MediaError ? error : failed()
       // Shutdown leaves the running row for recovery on next start.
       if (!this.stop.signal.aborted) this.markFailed(id, mediaId, kind, reason)
