@@ -224,12 +224,21 @@ describe('renderFootnoteSection edge shapes', () => {
   })
 })
 
+it('leaves text without a source position unmarked', () => {
+  const container = renderNodes([text('unmapped')], { ...makeContext(), sourceOffset: 1 })
+  expect(container.textContent).toBe('unmapped')
+  expect(container.querySelector('span')).toBeNull()
+})
+
 it('exposes source offsets for settled text only when requested', () => {
   const text = '## A &amp; B'
   const { container, rerender } = render(<MarkdownText text={text} />)
   expect(container.querySelector('[data-source-start]')).toBeNull()
   rerender(<MarkdownText text={text} sourcePositions />)
   expect(container.querySelector('[data-source-start="3"][data-source-end="12"]')?.textContent).toBe('A & B')
+  rerender(<MarkdownText text={'\uFEFF' + text + '\r\n\r\n🌁**港口**'} sourcePositions />)
+  expect(container.querySelector('[data-source-start="4"][data-source-end="13"]')?.textContent).toBe('A & B')
+  expect(container.querySelector('[data-source-start="21"][data-source-end="23"]')?.textContent).toBe('港口')
   rerender(<MarkdownText text={text} sourcePositions streaming />)
   expect(container.querySelector('[data-source-start]')).toBeNull()
 })

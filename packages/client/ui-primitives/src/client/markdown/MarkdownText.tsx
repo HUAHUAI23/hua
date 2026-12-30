@@ -16,7 +16,7 @@ import type { ReactNode } from 'react'
 import clsx from 'clsx'
 import { copyKatexAsTex } from './copy-tex.ts'
 import { IncrementalMarkdownParser } from './incremental.ts'
-import { parseGfm, parseGfmWithMath } from './parse.ts'
+import { markdownSourceStart, parseGfm, parseGfmWithMath } from './parse.ts'
 import {
   collectReferenceTargets, createReferenceTargets, renderBlocks, renderFootnoteSection,
   wrapBlockChildren,
@@ -41,7 +41,7 @@ function renderSettled(
   collectReferenceTargets(root.children, targets)
   const context: MarkdownRenderContext = {
     streaming: false,
-    sourcePositions,
+    sourceOffset: sourcePositions ? markdownSourceStart(text) : undefined,
     labels,
     fileMentions,
     pathImages,
@@ -178,7 +178,8 @@ class StreamingRenderer {
  * HTML as nothing instead of literal text, for documents written for HTML
  * renderers, such as package READMEs. `textInteractionSource` marks the
  * existing root as a source for text selection interactions. `sourcePositions`
- * marks settled text nodes with their half-open UTF-16 source ranges. Decoded
+ * marks settled text nodes with half-open UTF-16 ranges in the original
+ * string, counting any leading byte order mark. Decoded
  * text can differ from the source between those offsets.
  * The provider's `openFile` enables local Markdown links in settled messages,
  * including `#L24` / `#L24-L30` fragments and `:24` / `:24-30` / `:24:5` suffixes

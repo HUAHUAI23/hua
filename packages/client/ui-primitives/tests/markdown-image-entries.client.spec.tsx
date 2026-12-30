@@ -126,7 +126,9 @@ it('keeps image-only links as one activation target', () => {
 
 it.each([parseGfm, parseGfmWithMath])('recovers standalone bare-space paths without promoting code or escaped syntax', (parse) => {
   const source = '![图](/work/test workspace/测试文件/图.png)'
-  expect(parse(source).children[0]).toMatchObject({ children: [{ type: 'image', url: '/work/test workspace/测试文件/图.png' }] })
+  for (const prefix of ['', '\uFEFF']) {
+    expect(parse(prefix + source).children[0]).toMatchObject({ children: [{ type: 'image', url: '/work/test workspace/测试文件/图.png' }] })
+  }
   for (const example of ['`' + source + '`', '```md\n' + source + '\n```', '\\' + source, 'Example: ' + source,
     '![图](https://example.com/test image.png)', '![图](/work/test (image).png)']) {
     expect(JSON.stringify(parse(example))).not.toContain('"type":"image"')

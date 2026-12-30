@@ -84,21 +84,36 @@ it.each([zh, en])('按发送时的语言还原多行选段，区分原文、上�
 
 const source = '正文：夜晚，灯塔的光落在海上。尾声'
 const original = '夜晚，灯塔的光落在海上。'
-function preview() {
+function preview(content = source, { start, end } = { start: 3, end: 3 + original.length }, proposal = '清晨，灯塔的光落在岸边。') {
   HTMLElement.prototype.scrollIntoView = vi.fn()
   const apply = vi.fn()
   const store = new Map<string, string>()
   const storage = { getItem: (key: string) => store.get(key) ?? null, setItem: (key: string, text: string) => { store.set(key, text) } }
   createPlaceStore(storage).write({ reviews: { work: {
-    key: 'work', source, start: 3, end: 3 + original.length,
-    instruction: '改时间和地点', versions: ['清晨，灯塔的光落在岸边。'], index: 0,
+    key: 'work', source: content, start, end,
+    instruction: '改时间和地点', versions: [proposal], index: 0,
   } } })
   const place = createPlaceStore(storage)
   const element = (identity: string, content: string) =>
     <SelectionEditor identity={identity} title="雾港" source={content} conversation={undefined} apply={apply}
       free={false} disabled={false} t={key => zh[key]} place={place}><textarea defaultValue={content} /></SelectionEditor>
-  const { rerender } = render(element('work', source))
+  const { rerender } = render(element('work', content))
   return { apply, place, switchTo: (identity: string, content: string) => { rerender(element(identity, content)) } }
+}
+
+for (const prefix of ['', '\uFEFF']) {
+  it.each([
+    ['## 雾港\n\n林岚出场。', 'h2', '雾港', '## 晴天\n\n林岚出场。'],
+    ['## 雾港\n\n林岚出场。', 'p', '林岚出场。', '## 雾港\n\n晴天'],
+    ['海上**起雾**了。', 'strong', '起雾', '海上**晴天**了。'],
+  ])(`接受修改时保留选区外的原文（${prefix ? '有' : '无'} BOM）%s %s`, (markdown, selector, selected, expected) => {
+    const text = prefix + markdown
+    const range = selectMarkdown(text, selector)
+    expect(text.slice(range.start, range.end)).toBe(selected)
+    const { apply } = preview(text, range, '晴天')
+    fireEvent.click(screen.getByRole('button', { name: zh.acceptPassage }))
+    expect(apply).toHaveBeenCalledExactlyOnceWith(prefix + expected)
+  })
 }
 
 it('重启恢复后逐处接受、放弃，一次写入且不触及两端文字', () => {

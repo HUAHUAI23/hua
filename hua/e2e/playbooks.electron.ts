@@ -800,7 +800,7 @@ test('跨标题选段，写作中可提问，停下后逐处修改未完成稿�
   const draft = stagedText()
   const requests: string[] = []
   const prompts: string[] = []
-  const opening = '# 雾港密信\n\n雨夜，渡船驶入港口。\n\n## 灯塔\n\n林岚在栈桥尽头发现一封密信。'
+  const opening = '\uFEFF# 雾港密信\n\n雨夜，渡船驶入港口。\n\n## 灯塔\n\n林岚在栈桥尽头发现一封密信。'
   const ending = '\n\n汽笛从海面上响起。\n\n> 林岚出场。\n> 船靠岸。'
   await withApp(async app => {
     const { page } = app
