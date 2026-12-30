@@ -97,7 +97,8 @@ function App() {
       action: 'generate_image',
       targets: {
         canvasId: '018f2f4e-7a50-7cc0-8a12-0d8d4ef0b002', title: '第一集',
-        nodes: [{ nodeId: '018f2f4e-7a50-7cc0-8a12-0d8d4ef0b001', name: '镜头 1（晨光）', video: false }],
+        nodes: [{ nodeId: '018f2f4e-7a50-7cc0-8a12-0d8d4ef0b001', name: '镜头 1（晨光）', video: false,
+          settings: { model: 'GPT Image 1', resolution: '1536x1024', ratio: '3:2', count: 1 } }],
       },
       model: 'GPT Image 1',
       estimate: { amount: 0.25, currency: 'USD' },
@@ -114,7 +115,11 @@ function App() {
       data: {
         callId: 'call-hist-approved',
         action: 'generate_video',
-        target: '分组 · 第一幕转场',
+        targets: {
+          canvasId: '018f2f4e-7a50-7cc0-8a12-0d8d4ef0b002', title: '第一集',
+          nodes: [{ nodeId: '018f2f4e-7a50-7cc0-8a12-0d8d4ef0b003', name: '第一幕转场', video: true,
+            settings: { model: 'Seedance 1.0', resolution: '720p', ratio: '16:9', duration: 6, count: 1 } }],
+        },
         model: 'Seedance 1.0',
         estimate: { amount: 0.8, currency: 'USD' },
         quotaSource: 'cloud',
@@ -231,6 +236,9 @@ describe.skipIf(!chromium)('SpendApprovalCard real theme browser acceptance', ()
         await page.goto(`http://127.0.0.1:${address.port}/?theme=${theme}`, { waitUntil: 'networkidle' })
         await page.waitForSelector('[data-approval-card="interactive"]', { timeout: 10_000 })
 
+        const details = await page.evaluate(() => document.body.innerText)
+        expect(details).toContain('GPT Image 1 · 1536x1024 · 3:2')
+        expect(details).toContain('Seedance 1.0 · 720p · 16:9 · 6 秒')
         const colors = await page.evaluate(() => {
           const btn = document.querySelector('[data-approval-card="interactive"] footer button:last-child:enabled')
           const badges = Array.from(document.querySelectorAll('[data-approval-card]'), card => {

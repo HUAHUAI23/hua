@@ -82,8 +82,9 @@ function reference(row: Row, owner: string, id: string, role: string, scope: Own
   } else if (owner === 'compose_job') {
     ref.kind = 'movie'
     ref.source = 'generated'
-    const details = !projectId && scope?.details?.(id, row.id)
+    const details = scope?.details?.(id, row.id)
     if (details) ref.canvasId = details.canvasId
+    if (details?.title) ref.title = details.title
   } else if (canvasId) {
     const details = scope?.details?.(id, row.id)
     if (scope?.details && !details) return

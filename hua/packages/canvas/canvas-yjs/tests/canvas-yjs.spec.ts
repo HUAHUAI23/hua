@@ -1,5 +1,5 @@
 import { ReadableStream } from 'node:stream/web'
-import { dirname } from 'node:path'
+import { dirname, join } from 'node:path'
 import { Config as MediaConfig, MEDIA_MIGRATIONS } from '@hua/media-store'
 import { MediaGc } from '../../../media/media-store/src/gc.ts'
 import { Store } from '../../../media/media-store/src/store.ts'
@@ -11,7 +11,7 @@ import { newCanvasId, newEdgeId, newGenTaskId, newMediaObjectId, newNodeId, newP
 import { Context } from '@deepseek-ai/cordis'
 import * as Y from 'yjs'
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
-import { openTestDatabase } from '../../../foundation/db/src/index.ts'
+import { Config as DbConfig, HuaDatabase, openTestDatabase, resolveConfig, restoreDatabase } from '../../../foundation/db/src/index.ts'
 import { pasteNodes } from '../src/clipboard.ts'
 import { apply, CanvasRemoteController, CANVAS_MIGRATIONS, CanvasServiceController, CanvasYjsProviderService, type Config } from '../src/index.js'
 
@@ -586,6 +586,40 @@ describe('@hua/canvas-yjs', () => {
     const desktopProfileDir = '/home/user/.hua/profiles/hua'
     const remote = new CanvasRemoteController(context, { ...config, desktopProfileDir })
     expect(await remote.list()).toEqual({ items: [], views: [], desktopProfileDir })
+  })
+
+  it('persists each generation choice independently across copying, undo, restart and backup restore', () => {
+    const database = createDatabase(databases)
+    const context = new Context()
+    contexts.push(context)
+    new CanvasServiceController(context, createProvider(database, providers))
+    const canvas = context.canvas
+    const { id } = canvas.create({ title: 'Original' })
+    const image = { model: 'image/example', params: { size: '2K' } }
+    const video = { model: 'video/example', params: { durationSeconds: 8 } }
+    const set = { op: 'set_generation_default', kind: 'image', choice: image } as const
+    expect(() => canvas.apply(id, [{ ...set, choice: { ...image, model: ' ' } }], origin)).toThrow()
+    canvas.apply(id, [set], origin)
+    canvas.apply(id, [{ ...set, kind: 'video', choice: video }], { author: 'person', clientId: 'second' })
+    const copy = canvas.manage({ action: 'duplicate', canvasId: id, title: 'Copy' })
+    const backup = database.database.backup()
+    canvas.undo(id, origin)
+    expect(canvas.read(id).generationDefaults).toEqual({ video })
+    canvas.apply(id, [{ ...set, kind: 'video', choice: null }], origin)
+    const reopened = createProvider(database, providers)
+    expect(reopened.read(copy.id).generationDefaults).toEqual({ image, video })
+    expect(reopened.read(id).generationDefaults).toBeUndefined()
+
+    const home = dirname(database.path)
+    const target = resolveConfig(DbConfig({ path: join(home, 'restored.db') }), { HUA_HOME: home })
+    restoreDatabase(target, backup)
+    const restored = HuaDatabase.open(target)
+    try {
+      const provider = new CanvasYjsProviderService(restored, config)
+      try {
+        for (const canvasId of [id, copy.id]) expect(provider.read(canvasId).generationDefaults).toEqual({ image, video })
+      } finally { provider.dispose() }
+    } finally { restored.close() }
   })
 
   it('reopens a copy with independent node and edge identities and no session or undo history', () => {

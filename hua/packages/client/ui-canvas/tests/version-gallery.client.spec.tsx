@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { useSyncExternalStore } from 'react'
 import * as Y from 'yjs'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -307,7 +307,16 @@ describe('VersionGallery & GenerationComposer', () => {
     const second = screen.getByTestId(`version-select-task:${taskId}:1`)
     const thumb = second.querySelector('img')!
     expect(thumb.src).toContain('?v=thumb')
-    fireEvent.error(thumb)
+    vi.useFakeTimers()
+    try {
+      for (const delay of [1000, 3000, 10000]) {
+        fireEvent.error(second.querySelector('img')!)
+        act(() => { vi.advanceTimersByTime(delay) })
+      }
+      fireEvent.error(second.querySelector('img')!)
+    } finally {
+      vi.useRealTimers()
+    }
     expect(second.textContent).toBe('v1 · #2')
     fireEvent.click(second)
     expect(select).toHaveBeenCalledWith({ taskId, index: 1 })

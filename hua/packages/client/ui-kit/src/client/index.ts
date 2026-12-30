@@ -1,5 +1,6 @@
 /** Shared dialog and form components for Hua client packages; usage is described in the package README. */
 
+export { shotEn, shotZh, shotLabel, shotReport, shotGuidance } from './shot-report.ts'
 export { KnowledgeCover, knowledgeCovers } from './KnowledgeCover.tsx'
 export { Button, CloseButton, ToolbarButton, type ButtonProps } from './Button.tsx'
 export { Dialog, type DialogProps } from './Dialog.tsx'
@@ -14,6 +15,8 @@ export {
 } from './Select.tsx'
 export { ProjectCard, ProjectGrid, ProjectMenu, ProjectTime } from './ProjectCard.tsx'
 export { LibraryCard, PromptModuleList, PromptPreview, type LibraryCardProps, type EditableModule, type ModuleListProps } from './PromptLibrary.tsx'
+export { VideoPoster } from './VideoPoster.tsx'
+export { useVideoPoster } from './video-poster.ts'
 export { generationEn, generationZh, generationPause, kitEn, kitZh, type KitLocaleKey, type KitTranslate } from './copy.ts'
 
 /**

@@ -43,14 +43,20 @@ export function formatCredits(estimate: { readonly amount: number; readonly curr
   return estimate.currency === CLOUD_CREDIT_CURRENCY ? t('creditAmount', { amount: String(estimate.amount) }) : undefined
 }
 
+const values: Readonly<Record<string, CanvasCardsLocaleKey>> = {
+  low: 'specLow', medium: 'specMedium', high: 'specHigh', auto: 'approvalAutomatic', adaptive: 'approvalAutomatic',
+  text_to_video: 'shotTextVideo', first_frame: 'shotFirstVideo', first_last_frame: 'shotBothVideo', reference_images: 'shotRefVideo',
+}
+
 /**
  * @param spec - Submitted parameters that decided the price.
  * @param t - Card dictionary.
- * @returns One line such as `Resolution 720p · Quality high`. Unknown parameters keep their submitted name.
+ * @returns One line such as `Resolution 720p · Quality High`. Unknown parameters keep their submitted name.
  */
 export function formatSpec(spec: Readonly<Record<string, string>>, t: Translate): string {
   return Object.entries(spec).map(([name, value]) => {
     const key = Object.hasOwn(SPEC_LABEL_KEYS, name) ? SPEC_LABEL_KEYS[name] : undefined
-    return `${key ? t(key) : name} ${value}`
+    const label = Object.hasOwn(values, value) ? values[value] : undefined
+    return `${key ? t(key) : name} ${label ? t(label) : value}`
   }).join(' · ')
 }

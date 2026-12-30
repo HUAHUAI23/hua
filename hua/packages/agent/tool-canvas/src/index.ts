@@ -13,6 +13,9 @@ import {
   type NodeInit,
 } from '@hua/contracts'
 import { assetNames } from '@hua/story-assets/types'
+import { GenerationError, modelParamsUi, resolveCanvasGeneration, sourceFrameUi, durationHint } from '@hua/generation'
+import type { CanvasGenerationDefaults } from '@hua/canvas'
+import { durationOptions, ModelKeySchema } from '@hua/contracts'
 import type { CanvasId, NodeId } from '@hua/ids'
 import {
   deriveMergedObjectSpecFromZod,
@@ -67,7 +70,7 @@ interface CanvasAddResult {
 
 const addNodeFrameSpec = deriveValueSpecFromZod(NodeFrameSchema, {
   omitKeys: ['parentId'],
-  description: '可选初始画布位置与正数尺寸；省略时由 Host 自动排版。',
+  description: '位置和宽高（正数），默认自动排版。',
 })
 
 const addNodeItemSpec = deriveMergedObjectSpecFromZod(NodeInitSchema, {
@@ -76,15 +79,15 @@ const addNodeItemSpec = deriveMergedObjectSpecFromZod(NodeInitSchema, {
   optionalNestedKeys: ['id', 'order', 'required'],
   extraProperties: { frame: addNodeFrameSpec },
   descriptions: {
-    nodeType: '节点类型，省略时默认为 text。分组请用 canvas_group 创建。',
-    title: '简短节点标题（1–200 字符）。',
-    text: '文本节点正文（text 节点必填非空内容）。',
-    prompt: '生图或生视频提示词。',
-    model: '已登记的生图或生视频模型 key。',
-    params: '模型参数对象，按已登记模型的规格校验。',
-    mediaSlots: '初始输入素材槽位（生图用 inputImages；生视频用 firstFrame、lastFrame、referenceImages/Videos/Audios）。新建时只能用 media_object，上游节点在新建后用 canvas_connect 接入。',
-    media: '本地上传节点关联的媒体库对象信息。',
-    documentId: '文档引用节点关联的文档 ID。',
+    nodeType: '默认 text，分组用 canvas_group。',
+    title: '标题（1–200 字）。',
+    text: 'text 节点必填正文。',
+    prompt: '生成提示词。',
+    model: '已登记的模型 key。',
+    params: '按模型规格填参数。',
+    mediaSlots: '生图用 inputImages，视频用 firstFrame、lastFrame、referenceImages/Videos/Audios。仅传 media_object，上游用 canvas_connect。',
+    media: '上传节点的媒体对象。',
+    documentId: '引用的文档 ID。',
   },
 })
 
@@ -132,25 +135,39 @@ export function createCanvasAddNodesTool(
 ): HuaToolDefinition {
   return defineHuaTool({
     name: 'canvas_add_nodes',
-    description: '在当前会话画布批量新建文本、生图、生视频、本地媒体或文档引用节点。仅在单点或少量节点内容明确时调用；分镜表落画布请优先用分镜编译工具。返回新建节点 ID 与摘要，不触发生成、不收费。',
+    description: '按画布默认值建节点，不生成。视频逐镜定时长，分镜用 compile_shots。',
     hua: canvasToolMetadata.canvas_add_nodes,
     parameters: {
+      userOverride: { type: 'boolean', description: '仅用户明确要求不同参数时启用。' },
       nodes: {
         type: 'array', required: true,
-        description: '要新建的一个或多个节点（默认由 Host 自动分配 ID 与坐标）。',
         items: addNodeItemSpec,
       },
     },
     output,
     execute(args, exec): Promise<CanvasAddResult> {
       const agent = requireAgent(exec.agent)
-      if (Object.keys(args).some(key => key !== 'nodes')) {
+      if (Object.keys(args).some(key => key !== 'nodes' && key !== 'userOverride')) {
         throw new CanvasToolError('HUA_CANVAS_INVALID_ARGS', 'Provide only the nodes to add. Hua assigns author, Session, call ID, and node IDs.')
       }
       if (args.nodes.length === 0) throw new CanvasToolError('HUA_CANVAS_INVALID_ARGS', 'Provide at least one node.')
       const generation = getGeneration?.()
-      const drafts = args.nodes.map((rawNode, index) => parseAddNodeItem(rawNode, index, generation))
       const canvasId = canvasForAgent(canvas, agent, logger, 'canvas_add_nodes')
+      const defaults = canvas.read?.(canvasId).generationDefaults
+      const drafts = args.nodes.map((rawNode, index) => parseAddNodeItem(rawNode, index, generation, defaults, args.userOverride))
+      const connections = agent.ctx.get('connections')
+      for (const { node } of drafts) {
+        if (!connections || (node.nodeType !== 'image_generation' && node.nodeType !== 'video_generation')) continue
+        const kind = node.nodeType === 'image_generation' ? 'image' : 'video'
+        if (node.model && node.model === defaults?.[kind]?.model) {
+          try {
+            connections.resolveSource(kind, node.model)
+          } catch (error) {
+            if (!(error instanceof GenerationError) || error.code !== 'HUA_GEN_CONNECTION_MISSING') throw error
+            throw new CanvasToolError(error.code, `${kind} 默认模型没有可用连接，请用户恢复连接或重新选择。`)
+          }
+        }
+      }
       const origin = {
         author: 'agent',
         sessionId: agent.session.id,
@@ -189,6 +206,7 @@ export function apply(ctx: Context): void {
 }
 
 interface ParsedAddDraft {
+  readonly guidance?: string
   readonly node: NodeInit
   readonly frame?: NodeFrame
 }
@@ -197,6 +215,7 @@ function parseAddNodeItem(
   raw: unknown,
   index: number,
   generation: GenerationModelLookup | undefined,
+  defaults?: CanvasGenerationDefaults, userOverride?: boolean,
 ): ParsedAddDraft {
   const prefix = `Node ${index + 1}: `
   const invalid = (message: string) => new CanvasToolError('HUA_CANVAS_INVALID_ARGS', `${prefix}${message}`)
@@ -225,9 +244,34 @@ function parseAddNodeItem(
     throw invalid(formatContractIssues(parsedNode.error))
   }
   const node = parsedNode.data
+  const notes: string[] = []
 
   if (node.nodeType === 'image_generation' || node.nodeType === 'video_generation') {
-    validateGenerationNodeConfig(generation, node.nodeType, node.model, node.params, node.prompt, prefix)
+    const kind = node.nodeType === 'image_generation' ? 'image' : 'video'
+    const choice = defaults?.[kind]
+    const key = node.model ?? (choice && ModelKeySchema.parse(choice.model))
+    const spec = key && generation?.models.has(key) ? generation.models.get(key) : undefined
+    if (choice && key === choice.model && generation && !spec) {
+      throw new CanvasToolError('HUA_GEN_MODEL_NOT_FOUND', `${prefix}${kind} 默认模型 ${key} 不可用，请用户重新选择。`)
+    }
+    const ui = spec && modelParamsUi(spec)
+    if (choice) {
+      const resolved = resolveCanvasGeneration(choice, key, node.params ?? {}, ui, sourceFrameUi(generation?.models, choice, key))
+      if (resolved.differences.length) {
+        if (!userOverride) throw invalid('与画布默认值不同，仅当用户明确要求时可传 userOverride。')
+        notes.push('按用户要求调整 ' + resolved.differences.join('，'))
+      }
+      node.model = key
+      node.params = resolved.params
+    }
+    if (kind === 'video') {
+      const options = durationOptions(ui, node.params, !!node.mediaSlots?.referenceImages?.length)
+      if (options) {
+        const hint = durationHint(options)
+        notes.push(hint)
+      }
+    }
+    validateGenerationNodeConfig(generation, node.nodeType, node.model, node.params, node.prompt, prefix, !!node.mediaSlots?.referenceImages?.length)
   }
 
   let frame: NodeFrame | undefined
@@ -239,7 +283,7 @@ function parseAddNodeItem(
     frame = parsedFrame.data
   }
 
-  return { node, ...(frame === undefined ? {} : { frame }) }
+  return { node, ...(notes.length && { guidance: notes.join('。') }), ...(frame === undefined ? {} : { frame }) }
 }
 
 function applyNodes(
@@ -267,7 +311,7 @@ function toToolResult(
   result: ApplyResult,
   input: readonly ParsedAddDraft[],
 ): CanvasAddResult {
-  const nodes = input.map(({ node }, index): AddedCanvasNode => {
+  const nodes = input.map(({ node, guidance }, index): AddedCanvasNode => {
     const id: NodeId | undefined = result.created[String(index)]
     if (id === undefined) {
       throw new CanvasToolError(
@@ -275,7 +319,7 @@ function toToolResult(
         'Canvas accepted the write but did not return every node ID. Read the canvas before retrying this action.',
       )
     }
-    return { id, type: node.nodeType, title: node.title, summary: summarizeNode(node) }
+    return { id, type: node.nodeType, title: node.title, summary: [summarizeNode(node), guidance].filter(Boolean).join(' · ') }
   })
   return { canvasId, seq: result.seq, nodes }
 }

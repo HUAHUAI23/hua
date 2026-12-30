@@ -21,7 +21,7 @@ import {
 } from '@hua/contracts'
 import { FlowError, resolveNodeQuoteInput, resolveNodeTaskInput, validatePlanReferences, type FlowErrorCode, type FlowRunId, type FlowRunView, type Flows, type NodeRunState } from '@hua/flows'
 import { GenTaskError, type GenTask } from '@hua/gen-tasks'
-import { GenerationError } from '@hua/generation'
+import { GenerationError, modelParamsUi } from '@hua/generation'
 import type { CanvasId, GenTaskId, NodeId } from '@hua/ids'
 import { MediaError } from '@hua/media-store'
 import { z } from 'zod'
@@ -49,7 +49,6 @@ import type {
   ImageModel,
   ImageTarget,
   ImageTask,
-  ModelParamField,
   ModelParamValidationResult,
   ModelParamValue,
   ModelParamsUi,
@@ -66,71 +65,6 @@ import type {
   UpdateCanvasNodeRequest,
   ValidateModelParamsRequest,
 } from './types.ts'
-
-function deriveParamsUiFromJsonSchema(properties: Record<string, unknown> | undefined): ModelParamsUi {
-  const defaults: Record<string, ModelParamValue> = {}
-  const fields: ModelParamField[] = []
-  if (!properties) return { defaults, fields }
-  for (const [key, raw] of Object.entries(properties)) {
-    if (key === 'prompt' || !raw || typeof raw !== 'object') continue
-    const prop = raw as {
-      enum?: unknown[]
-      type?: unknown
-      default?: unknown
-      minimum?: unknown
-      maximum?: unknown
-    }
-    const defaultValue = typeof prop.default === 'string' || typeof prop.default === 'number' || typeof prop.default === 'boolean'
-      ? prop.default
-      : undefined
-    if (defaultValue !== undefined) defaults[key] = defaultValue
-    if (Array.isArray(prop.enum)) {
-      const options = prop.enum
-        .filter((item): item is string | number => typeof item === 'string' || typeof item === 'number')
-        .map(value => ({ label: String(value), value: String(value) }))
-      if (options.length) {
-        fields.push({
-          key,
-          label: key,
-          kind: 'select',
-          section: 'basic',
-          ...(defaultValue !== undefined ? { defaultValue } : {}),
-          options,
-        })
-      }
-      continue
-    }
-    const min = typeof prop.minimum === 'number' ? prop.minimum : undefined
-    const max = typeof prop.maximum === 'number' ? prop.maximum : undefined
-    if (prop.type === 'boolean') {
-      fields.push({ key, label: key, kind: 'boolean', section: 'basic', ...(defaultValue !== undefined ? { defaultValue } : {}) })
-    } else if (prop.type === 'integer') {
-      fields.push({
-        key,
-        label: key,
-        kind: 'integer',
-        section: 'basic',
-        ...(defaultValue !== undefined ? { defaultValue } : {}),
-        ...(min !== undefined ? { min } : {}),
-        ...(max !== undefined ? { max } : {}),
-        step: 1,
-      })
-    } else if (prop.type === 'number') {
-      fields.push({
-        key,
-        label: key,
-        kind: 'number',
-        section: 'basic',
-        ...(defaultValue !== undefined ? { defaultValue } : {}),
-        ...(min !== undefined ? { min } : {}),
-        ...(max !== undefined ? { max } : {}),
-      })
-    } else if (prop.type === 'string') {
-      fields.push({ key, label: key, kind: 'text', section: 'basic', ...(defaultValue !== undefined ? { defaultValue } : {}) })
-    }
-  }
-  return { defaults, fields }
-}
 
 function toNodePatch(request: UpdateCanvasNodeRequest): NodePatch {
   return NodePatchSchema.parse({
@@ -380,7 +314,8 @@ export class CanvasImages extends TypertRemoteService {
   /** Return model-owned choices and defaults without sending executable schemas. */
   @Remote('models')
   models(): ImageModel[] {
-    return this.ctx.generation.models.list('image').map(({ key, displayName, paramsSchema, ui }) => {
+    return this.ctx.generation.models.list('image').map(spec => {
+      const { key, displayName, paramsSchema } = spec
       const { properties } = z.toJSONSchema(paramsSchema, { io: 'input' })
       const fields: ImageField[] = []
       for (const name of ['size', 'quality'] as const) {
@@ -388,15 +323,13 @@ export class CanvasImages extends TypertRemoteService {
         if (!field || typeof field !== 'object' || !field.enum || typeof field.default !== 'string') continue
         fields.push({ key: name, options: field.enum.filter((item): item is string => typeof item === 'string'), initial: field.default })
       }
-      const resolvedUi = ui ?? deriveParamsUiFromJsonSchema(properties)
+      const resolvedUi = modelParamsUi(spec, properties)
       return { key, displayName, fields, ui: resolvedUi }
     })
   }
 
   private resolveSpecUi(spec: ReturnType<Context['generation']['models']['get']>): ModelParamsUi {
-    if (spec.ui) return spec.ui
-    const { properties } = z.toJSONSchema(spec.paramsSchema, { io: 'input' })
-    return deriveParamsUiFromJsonSchema(properties)
+    return modelParamsUi(spec)
   }
 
   /** Return all image and video generation models with ModelSpec UI metadata and connection status. */

@@ -41,6 +41,7 @@ import type { TextStore } from './store.ts'
 import type { DocumentContent } from './document/contract.ts'
 import { binaryDocumentPath, matchingDocumentPreviews } from './document/registry.ts'
 import type { DocumentPreviewDefinition } from './document/registry.ts'
+import { mediaPath, mediaType } from '../media.ts'
 import { unviewableBinaryPath } from './document/unviewable.ts'
 import { PLAIN_BODY_ID } from './text/index.ts'
 import { clearLineMark, loadedPages, lastLineLoaded, markLine, scrollToLine } from './text/lines.ts'
@@ -90,13 +91,19 @@ export function TextPreview({
   const state = useStore(s => s.byTab[tab.id])
   const definitions = useDocumentPreviews(value => value)
   const unviewable = useMemo(() => unviewableBinaryPath(file.path), [file.path])
+  const type = mediaType(file.path)
+  const [failedMedia, setFailedMedia] = useState<string>()
+  const mediaSrc = type && meta.value && mediaPath + '?' + new URLSearchParams({
+    sessionId: file.sessionId, path: file.path, version: meta.value.version,
+  }).toString()
+  const onMediaError = useCallback(() => { setFailedMedia(mediaSrc) }, [mediaSrc])
   const candidates = useMemo(() => {
     const matched = matchingDocumentPreviews(definitions, file.path)
     if (matched.length > 0 && binaryDocumentPath(definitions, file.path)) return matched
-    if (matched.length === 0 && unviewable) return matched
+    if (matched.length === 0 && (unviewable || type)) return matched
     const fallback = definitions.find(definition => definition.id === PLAIN_BODY_ID)
     return fallback === undefined ? matched : [...matched, fallback]
-  }, [definitions, file.path, unviewable])
+  }, [definitions, file.path, unviewable, type])
   const selected = candidates.find(candidate => candidate.id === state?.rendererId) ?? candidates[0]
   const mode = selected?.loading
   const contentRendererId = mode === 'renderer' ? selected?.id : undefined
@@ -269,10 +276,19 @@ export function TextPreview({
       </PreviewFrame>
     )
   }
+  if (selected === undefined && type && mediaSrc && failedMedia !== mediaSrc) {
+    const Player = type.startsWith('video/') ? 'video' : 'audio'
+    return <PreviewFrame {...frame} handoff={handoff} data-textpreview-state="media" data-textpreview-url={tab.contentId}>
+      <div className={css.mediaBody} data-textpreview-body>
+        <Player key={mediaSrc} src={mediaSrc} controls playsInline preload="metadata" aria-label={pathPartsOf(displayPath).name}
+          onError={onMediaError} />
+      </div>
+    </PreviewFrame>
+  }
   // A known binary suffix with no matching renderer never reads: no plain-text
   // fallback, no viewer control, only the path, the unsupported line, and the
   // contributions that hand the file to the Host.
-  if (selected === undefined && unviewable) {
+  if (selected === undefined && (type ? meta.status !== 'loading' && meta.status !== 'none' : unviewable)) {
     const { name: unsupportedName } = pathPartsOf(displayPath)
     return (
       <PreviewFrame {...frame} handoff={handoff} data-textpreview-state="unsupported" data-textpreview-url={tab.contentId}>

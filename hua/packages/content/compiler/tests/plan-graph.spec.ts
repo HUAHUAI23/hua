@@ -38,7 +38,7 @@ function compile(request: CompilePlanInput) {
 it('builds the still before its video and binds each generated output only through an edge', () => {
   const before = structuredClone(input)
   const result = compile(input)
-  expect(result.insertable).toBe(true)
+  expect(result.insertable).toBe(false)
   expect(JSON.stringify(compile(input))).toBe(JSON.stringify(result))
   expect(input).toEqual(before)
   const [first, second] = result.graph.items

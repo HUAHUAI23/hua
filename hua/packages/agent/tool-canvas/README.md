@@ -13,8 +13,8 @@
 | `open_canvas` | `draft` | — | 仅切换当前会话的操作目标，不导航或改绑主会话。 |
 | `undo_edit` | `draft` | `undoAgentCall` | 用原始写入序号撤销当前会话的调用。 |
 | `redo_edit` | `draft` | `redoAgentCall` | 用同一原始序号恢复已撤销的调用。 |
-| `canvas_read` | `read` | —（`canvas.read`） | 没有操作画布时返回空节点和连线，省略画布 ID。分页读取当前画布节点与关联连线摘要，或按 `nodeIds` + `depth: "full"` 读取完整节点字段与关联连线。 |
-| `canvas_add_nodes` | `draft` | `add_node` | 批量新建 `text`、`image_generation`、`video_generation`、`local_upload`、`document_ref` 节点，可选指定初始 `frame`。 |
+| `canvas_read` | `read` | —（`canvas.read`） | 没有操作画布时返回空节点和连线，省略画布 ID。概要包含画布生成默认值。分页读取当前画布节点与关联连线摘要，或按 `nodeIds` + `depth: "full"` 读取完整节点字段与关联连线。 |
+| `canvas_add_nodes` | `draft` | `add_node` | 批量新建 `text`、`image_generation`、`video_generation`、`local_upload`、`document_ref` 节点，可选指定初始 `frame`。模型与画幅按画布设置补齐，视频按实际参数和参考图返回可选时长。调整参数或接入参考图时也校验时长。仅当用户明确指定其他设置时传 `userOverride`，差异写入回执。 |
 | `canvas_update_node` | `draft` | `update_node`（跨槽位移动上游连线时同事务组合 `disconnect` + `connect`；`crop` 走 `canvas.cropImage`） | 修改单个已有节点的可编辑内容字段（标题、正文、提示词、模型、参数、媒体输入槽位、本地媒体或文档引用），或按比例（`original`/`1:1`/`16:9`/`9:16`/`4:3`/`3:4`/`free`）、主体位置与像素选框非破坏性裁切图片。上传节点没有版本记录或指定 `asNewNode` 时在右侧新建图片节点，其余情况追加新版本。 |
 | `canvas_move_nodes` | `draft` | `move`（移动分组时含全部后代；移出最后一个成员时保留空组） | 批量修改任意类型节点的位置 `position`、空组或非分组节点的尺寸 `size`，或将分组内节点移出分组（`detach: true`）。 |
 | `canvas_remove_nodes` | `draft` | `remove_node` | 批量删除普通节点及其关联连线（解组已独立拆分为 `canvas_ungroup`）。 |

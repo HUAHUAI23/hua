@@ -64,6 +64,7 @@ async function setup() {
       return store.commitApplication(reserved.id, { kind: 'document', runId, documentId: newDocumentId(), version: 1 })
     }),
   } satisfies chains.Chains
+  ctx.provide('chainPreview', { preview: vi.fn(), adjustDurations: vi.fn() })
   ctx.provide('chains', service)
   await ctx.plugin(TypertRegistry)
   await ctx.plugin(RemoteAccess)
@@ -154,7 +155,7 @@ it('跨域和同项目其他画布均不能代为应用计划', async () => {
     chain: 'shots_compile', application: 'direct', progress: { completed: 1, total: 1 }, status: 'succeeded',
   }
   service.get.mockReturnValue(run)
-  for (const method of ['get', 'outcome', 'cancel', 'apply']) {
+  for (const method of ['get', 'outcome', 'cancel', 'apply', 'adjustDurations']) {
     const args = method === 'apply' ? { runId, selection } : { runId }
     await expect(invoke(method, args)).rejects.toMatchObject({ code: 'HUA_CHAIN_FORBIDDEN' })
   }

@@ -55,18 +55,31 @@ async function importSample(page) {
 /** Load a still through the media address the canvas uses, require the sample's dimensions and keep the PNG as evidence. */
 async function saveStill(page, mediaId, variant, directory, name) {
   const base64 = await page.evaluate(async url => {
-    const image = new Image()
-    image.src = url
-    await image.decode()
-    if (image.naturalWidth !== 128) throw new Error(`Unexpected still width: ${String(image.naturalWidth)}`)
     const response = await fetch(url)
-    if (!response.ok) throw new Error(`Still request returned HTTP ${String(response.status)}`)
+    const type = response.headers.get('content-type') ?? 'unknown'
+    const status = `Still request returned HTTP ${String(response.status)} (${type})`
+    const blob = await response.blob()
+    if (!response.ok || !type.startsWith('image/')) {
+      const code = (await blob.text()).match(/\bHUA_MEDIA_[A-Z_]+\b/u)?.[0]
+      throw new Error(`${status}: ${code ?? 'no media error code'}`)
+    }
+    const image = new Image()
+    const src = URL.createObjectURL(blob)
+    try {
+      image.src = src
+      await image.decode()
+    } catch (error) {
+      throw new Error(`${status}: ${String(error)}`, { cause: error })
+    } finally {
+      URL.revokeObjectURL(src)
+    }
+    if (image.naturalWidth !== 128) throw new Error(`${status}: unexpected width ${String(image.naturalWidth)}`)
     const reader = new FileReader()
     const loaded = new Promise((resolve, reject) => {
       reader.addEventListener('load', resolve, { once: true })
       reader.addEventListener('error', () => { reject(reader.error) }, { once: true })
     })
-    reader.readAsDataURL(await response.blob())
+    reader.readAsDataURL(blob)
     await loaded
     return String(reader.result).split(',')[1]
   }, `/hua/media/${encodeURIComponent(mediaId)}?v=${variant}`)

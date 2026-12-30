@@ -2,7 +2,7 @@
 import { useCallback, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import type { CanvasId, NodeId } from '@hua/ids'
-import type { LibraryMedia } from '@hua/media-store/library-types'
+import { reserveMediaName, type LibraryMedia } from '@hua/media-store/library-types'
 import { Button, Dialog, Select } from '@hua/ui-kit/client'
 import type { LibraryIds, LibraryNode, LibraryRemoval, LibraryUses } from '../types.ts'
 import type { StoryAssetsBoardProps } from './StoryAssetsBoard.tsx'
@@ -93,8 +93,12 @@ export function LibraryControls({ items, detail, library, destinations, t, close
   }, [t])
   const save = useCallback(() => {
     void run(async () => {
+      const used = new Set<string>()
+      const locations = usage.data ?? await library.uses(items.map(entry => entry.id))
       for (const entry of items) {
-        const name = entry.source === 'upload' && entry.title ? entry.title : entry.id + '.' + entry.mime.slice(entry.mime.indexOf('/') + 1)
+        const origin = locations.find(use => use.mediaId === entry.id && use.canvasId === entry.sourceCanvasId)
+        const title = entry.kind === 'movie' ? entry.title || destinations.find(dest => dest.value === entry.sourceCanvasId)?.label : origin?.nodeTitle
+        const name = reserveMediaName(used, title?.trim() || mediaTitle(entry, t), entry.mime)
         try {
           if (!await library.save(entry, name)) return
         } catch {
@@ -103,7 +107,7 @@ export function LibraryControls({ items, detail, library, destinations, t, close
         }
       }
     })
-  }, [items, library, run, t])
+  }, [items, library, run, t, usage.data, destinations])
   const remove = useCallback(() => {
     void run(async () => {
       if (!usage.data || usage.isFetching || usage.isError) return

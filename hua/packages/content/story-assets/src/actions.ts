@@ -1,7 +1,7 @@
 /** 状态保存与画布节点准备共用 Host 当前数据，写入来源由调用入口提供。 */
 import type { Context } from '@deepseek-ai/cordis'
 import { CanvasError, type CanvasOrigin } from '@hua/canvas'
-import { CanvasIdSchema, type TaskInitiator } from '@hua/contracts'
+import { CanvasIdSchema, ModelKeySchema, type TaskInitiator } from '@hua/contracts'
 import { resultPolicySchema } from './image-policy.ts'
 import { imageProducers } from './image-nodes.ts'
 import {
@@ -110,12 +110,14 @@ export class AssetActions {
       return { canvasId, nodeId: id, created: false }
     }
 
+    const choice = snapshot.generationDefaults?.image
     const tempId = 'asset-image-node'
     const applied = this.ctx.canvas.apply(canvasId, [{
       op: 'add_node',
       tempId,
       node: {
         nodeType: 'image_generation',
+        ...(choice && { model: ModelKeySchema.parse(choice.model), params: choice.params }),
         assetVariantId: variant.id,
         title: buildNodeTitle(detail, variant),
         prompt: buildInitialPrompt(detail, variant),

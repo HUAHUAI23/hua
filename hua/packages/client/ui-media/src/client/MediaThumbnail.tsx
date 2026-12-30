@@ -1,7 +1,8 @@
+import { VideoPoster } from '@hua/ui-kit/client'
 import { useCallback, useState } from 'react'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import {
-  resolveThumbUrl,
+  resolveOriginalUrl, resolveThumbUrl,
   type MediaViewerItem,
   type MediaViewerOpenRequest,
   type MediaViewerSource,
@@ -41,6 +42,7 @@ export function MediaThumbnail({
   className,
 }: MediaThumbnailProps) {
   const thumbUrl = resolveThumbUrl(item)
+  const videoThumb = item.kind === 'video' && thumbUrl
   const [failed, setFailed] = useState(!thumbUrl)
   const [attempt, setAttempt] = useState(0)
 
@@ -62,7 +64,8 @@ export function MediaThumbnail({
       data-source={source}
       onClick={handleOpen}
     >
-      {!failed && thumbUrl ? (
+      {videoThumb && <VideoPoster className={css.thumbnailImage} src={videoThumb} original={resolveOriginalUrl(item)} alt={alt} />}
+      {!videoThumb && (!failed && thumbUrl ? (
         <img
           key={attempt}
           className={css.thumbnailImage}
@@ -97,7 +100,7 @@ export function MediaThumbnail({
             </span>
           )}
         </span>
-      )}
+      ))}
       {item.kind === 'video' && (
         <span className={css.thumbnailBadge}>{t('videoBadge')}</span>
       )}

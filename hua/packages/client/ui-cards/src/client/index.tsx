@@ -195,12 +195,6 @@ export function Card(props: Props) {
         })}</small>
         {meta.error && <p>{meta.error.code} · {t(`composeStage_${meta.error.stage}`)}
           {meta.error.itemIndex !== undefined && t('composeItem', { index: String(meta.error.itemIndex) })}</p>}
-        {meta.outputMediaId && <small>{t('composeMedia')} <code className={css.mediaId}>{meta.outputMediaId}</code></small>}
-        <details>
-          <summary>{t('composeTask')}</summary>
-          <code className={css.mediaId}>compose_status · {meta.taskId}</code>
-          {meta.schema === 'hua.compose.final-cut.v1' && <small>{t('composeJob')} · {meta.jobId}</small>}
-        </details>
         {meta.outputMediaId && <PreviewCut key={meta.outputMediaId} id={meta.outputMediaId} actions={props.actions} t={t} />}
       </section>
     )
@@ -436,6 +430,7 @@ function registerCards(ctx: Context): void {
     openPrompt: (ability, locale) => { ctx.emit('hua/prompts/open', ability, locale) },
     watchChain: (session, id, signal) => ctx.remote.chains.watch(session, id, signal),
     cancelChain: async (session, id) => { unwrap(await ctx.remote.chains.cancel(session, id)) },
+    adjustDurations: async (session, id) => unwrap(await ctx.remote.chains.adjustDurations(session, id)),
     applyChain: async (session, id, selection) => { unwrap(await ctx.remote.chains.apply(session, id, selection)) },
     openPlaybook: target => { ctx.emit('hua/playbooks/navigate', target) },
     openModelPrice: modelKey => { ctx.emit('hua/models/open-price', modelKey) },

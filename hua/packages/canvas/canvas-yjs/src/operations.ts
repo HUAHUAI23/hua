@@ -1,13 +1,26 @@
 /** Host operation staging. Only the final projection reaches the Yjs writer. */
+import { z } from 'zod'
 import { CanvasError, collectGroupMemberIds, findSection, groupDisplayPositions, type CanvasOp, type CanvasOrigin, type CanvasSnapshot } from '@hua/canvas'
 import {
-  CanvasSectionSchema, EdgeInitSchema, NodeFrameSchema, NodeIdSchema, NodeInitSchema, NodePatchSchema, NodeTitleSchema,
+  ModelKeySchema, CanvasSectionSchema, EdgeInitSchema, NodeFrameSchema, NodeIdSchema, NodeInitSchema, NodePatchSchema, NodeTitleSchema,
   type CanvasEdge, type CanvasNode, type NodeData, type NodeFrame, type NodeInit, type NodePatch,
 } from '@hua/contracts'
 import { newEdgeId, newNodeId, newSlotItemId, type NodeId } from '@hua/ids'
 import { layoutSectionRows } from './section-layout.ts'
 import { canvasNodeSizes } from './types.ts'
 import type { CanvasWrite } from './index.ts'
+
+const choiceSchema = z.strictObject({
+  model: ModelKeySchema.refine(model => model.trim() === model && !!model),
+  params: z.record(z.string().trim().min(1), z.union([z.number(), z.boolean(), z.string().min(1)])),
+})
+
+/** Validate the choice both on entry and when opening persisted documents. */
+export function parseChoice(value: unknown) {
+  const parsed = choiceSchema.safeParse(value)
+  if (!parsed.success) throw invalidOperation('Invalid canvas generation defaults', parsed.error)
+  return parsed.data
+}
 
 /**
  * @param message - Invalid operation detail.
@@ -149,6 +162,11 @@ export function stageOperations(snapshot: CanvasSnapshot, ops: readonly CanvasOp
 
   for (const op of ops) {
     switch (op.op) {
+      case 'set_generation_default': {
+        if (!['image', 'video'].includes(op.kind)) throw invalidOperation('Invalid generation kind')
+        writes.push({ kind: 'generation_default', media: op.kind, choice: op.choice === null ? null : parseChoice(op.choice) })
+        break
+      }
       case 'add_node': {
         const init = NodeInitSchema.safeParse(op.node)
         if (!init.success) throw invalidOperation('Canvas node initialization is invalid', init.error)

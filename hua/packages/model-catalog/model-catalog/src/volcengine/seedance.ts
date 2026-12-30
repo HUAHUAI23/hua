@@ -377,10 +377,15 @@ function createClassicSeedanceParamsSchema(model: string, profile: ClassicSeedan
   })
 }
 
+function durationChoices(values: readonly number[]) {
+  return values.map(value => ({ label: value === -1 ? 'Auto' : `${value}s`, value: String(value) }))
+}
+
 function classicSeedanceFields(profile: ClassicSeedanceProfile): readonly ModelParamField[] {
   const resolutions = VOLCENGINE_VIDEO_RESOLUTIONS.filter(res => res !== '1080p' || profile.supports1080p)
   const fields: ModelParamField[] = [
-    { key: 'durationSeconds', label: 'Duration', kind: 'integer', section: 'basic', defaultValue: 5, min: profile.duration.min, max: profile.duration.max, step: 1 },
+    { key: 'durationSeconds', label: 'Duration', kind: 'select', section: 'basic', defaultValue: 5,
+      options: durationChoices([-1, ...Array.from({ length: profile.duration.max - profile.duration.min + 1 }, (_, i) => profile.duration.min + i)]) },
     { key: 'ratio', label: 'Ratio', kind: 'select', section: 'basic', defaultValue: '16:9', options: frameOptions(VOLCENGINE_VIDEO_RATIOS) },
     { key: 'resolution', label: 'Resolution', kind: 'select', section: 'basic', defaultValue: '720p', options: frameOptions(resolutions) },
     { key: 'generateAudio', label: 'Generate audio', kind: 'boolean', section: 'advanced', defaultValue: true },
@@ -575,10 +580,7 @@ export const volcengineSeedance20MiniSpec: ModelSpec = {
         kind: 'select',
         section: 'basic',
         defaultValue: 5,
-        options: VOLCENGINE_SEEDANCE_2_0_MINI_DURATIONS.map(value => ({
-          label: value === -1 ? 'Auto' : `${value}s`,
-          value: String(value),
-        })),
+        options: durationChoices(VOLCENGINE_SEEDANCE_2_0_MINI_DURATIONS),
       },
       { key: 'ratio', label: 'Ratio', kind: 'select', section: 'basic', defaultValue: '16:9', options: frameOptions(VOLCENGINE_VIDEO_RATIOS) },
       { key: 'resolution', label: 'Resolution', kind: 'select', section: 'basic', defaultValue: '720p', options: frameOptions(VOLCENGINE_VIDEO_720P_RESOLUTIONS) },
@@ -679,14 +681,12 @@ function seedance25Fields(resolutions: readonly string[]): readonly ModelParamFi
     { key: 'omniReferenceTaskType', label: 'Reference task type', kind: 'select', section: 'basic', defaultValue: 'auto', options: frameOptions(VOLCENGINE_SEEDANCE_2_5_TASK_TYPES) },
     {
       key: 'durationSeconds',
+      durationLimits: [{ taskType: 'edit', values: [-1] }],
       label: 'Duration',
       kind: 'select',
       section: 'basic',
       defaultValue: -1,
-      options: VOLCENGINE_SEEDANCE_2_5_DURATIONS.map(value => ({
-        label: value === -1 ? 'Auto' : `${value}s`,
-        value: String(value),
-      })),
+      options: durationChoices(VOLCENGINE_SEEDANCE_2_5_DURATIONS),
     },
     { key: 'ratio', label: 'Ratio', kind: 'select', section: 'basic', defaultValue: 'adaptive', options: frameOptions(VOLCENGINE_VIDEO_RATIOS) },
     { key: 'resolution', label: 'Resolution', kind: 'select', section: 'basic', defaultValue: '720p', options: frameOptions(resolutions) },

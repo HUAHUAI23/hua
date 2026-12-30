@@ -24,8 +24,8 @@ it('keeps the versioned identity and plugin list stable across locales', () => {
   expect(zh).toMatchObject({ id: 'hua-general', name: 'Hua 助手' })
   expect(en.name).toBe('Hua assistant')
   expect(en.description).not.toBe(zh.description)
-  expect(personaVersion).toBe('hua-general/v6')
-  expect(createHash('sha256').update(persona).digest('hex')).toBe('41223e01aac3e9e782deb52e91993f6114a9ae8e8ec7c3b289f3e9eddea73091')
+  expect(personaVersion).toBe('hua-general/v8')
+  expect(createHash('sha256').update(persona).digest('hex')).toBe('4949e1030bd9ff5ae84a2f3e243b8e90316be2f51c763c9d4e46938b31cd6c55')
   expect(persona).not.toMatch(/\{\{|\d{4}|canvas_|generate_image|media_view|nodeId|schema|任务状态/)
   expect(zh.plugins[0]).toEqual({ id: 'persona', name: '@deepseek-ai/dsh-persona', config: { prefix: persona } })
   expect(en.plugins).toStrictEqual(zh.plugins)
@@ -107,7 +107,7 @@ it('loads versioned guides through the shared skill tool and respects user restr
     arguments: { name: 'director-board' }, signal: new AbortController().signal,
   })
   expect(loaded.isError).toBe(false)
-  expect(JSON.stringify(loaded.content)).toContain('# director-board/v5')
+  expect(JSON.stringify(loaded.content)).toContain('# director-board/v6')
   agent.ctx.tools.restrict({ deny: ['skill'] })
   const restricted = await executeModelToolFixture(ctx, {
     agent, name: 'skill', callId: ToolCallId('restricted-guide'),
@@ -121,7 +121,7 @@ it('loads versioned guides through the shared skill tool and respects user restr
   if (!restricted.isError) await downstream()
   expect(downstream).not.toHaveBeenCalled()
   await expect(ctx.skills.get('director-board', { scope: agent })).resolves.toMatchObject({
-    metadata: { version: 'director-board/v5' },
+    metadata: { version: 'director-board/v6' },
   })
 })
 
@@ -147,7 +147,7 @@ it('records director guide gates and downstream reachability in mock model round
   expect(JSON.stringify(successPlayback.requests[0]?.messages)).toContain('指南缺失、受限或加载失败时，停止该阶段并说明原因')
   const instructions = successPlayback.requests[1]?.messages.find(message => message.role === 'tool')
   expect(instructions?.content).toEqual(success.results[0]?.content)
-  expect(JSON.stringify(instructions?.content)).toContain('# director-board/v5')
+  expect(JSON.stringify(instructions?.content)).toContain('# director-board/v6')
   expect(JSON.stringify(instructions?.content)).toContain('只要分镜时交付并停止，不编译或生成')
   expect(success.events.some(event => event.type === 'tool/call' && event.data.name === 'canvas_read')).toBe(true)
 
@@ -173,7 +173,7 @@ it('records director guide gates and downstream reachability in mock model round
   expect(restrictedFailure?.content).toEqual([{ type: 'text', text: 'Error: unknown tool "skill"' }])
 })
 
-it.each([['director-board', 5], ['director-finish', 6]])('rebuilds recorded %s history without loading a replacement body', async (name, revision) => {
+it.each([['director-board', 6], ['director-finish', 6]])('rebuilds recorded %s history without loading a replacement body', async (name, revision) => {
   const { ctx, open } = await host({ filmServices: true })
   const agent = await open('director-history')
   agent.session.append('turn/start', { turn: 1 })
@@ -252,9 +252,9 @@ it('isolates tools and services across sessions and intersects Agent restriction
   const tools = () => ctx.tools.getAll(agent).map(row => row.name).sort()
   expect(tools()).toEqual([
     'adopt_asset_image', 'asset_attach_image', 'asset_list', 'asset_read', 'asset_video', 'asset_voice', 'cancel_task', 'canvas_add_nodes',
-    'canvas_connect', 'canvas_disconnect', 'canvas_export_media', 'canvas_group', 'canvas_import_media', 'canvas_move_nodes', 'canvas_read', 'canvas_remove_nodes',
-    'canvas_select_output', 'canvas_ungroup', 'canvas_update_node', 'check_doc_sources', 'check_task',
-    'copy_asset', 'create_asset', 'create_canvas', 'create_connection', 'create_variant', 'delete_asset', 'delete_variant', 'doc_create', 'doc_list', 'doc_read', 'doc_save', 'flow_run', 'generate_image', 'generate_video',
+    'canvas_connect', 'canvas_disconnect', 'canvas_export_media', 'canvas_get_defaults', 'canvas_group', 'canvas_import_media', 'canvas_move_nodes', 'canvas_read', 'canvas_remove_nodes',
+    'canvas_select_output', 'canvas_set_default', 'canvas_ungroup', 'canvas_update_node', 'check_doc_sources', 'check_task',
+    'copy_asset', 'create_asset', 'create_canvas', 'create_connection', 'create_variant', 'delete_asset', 'delete_variant', 'doc_create', 'doc_list', 'doc_read', 'doc_save', 'estimate_generation', 'estimate_retry', 'flow_run', 'generate_image', 'generate_video',
     'knowledge_add', 'knowledge_always', 'knowledge_create', 'knowledge_deleted', 'knowledge_list', 'knowledge_move', 'knowledge_read', 'knowledge_reference', 'knowledge_remove', 'knowledge_restore', 'knowledge_save', 'knowledge_search',
     'list_canvases', 'list_connections', 'list_doc_versions', 'list_model_prices', 'list_models', 'list_node_attempts', 'list_reserved_refs', 'list_tasks', 'list_vendors', 'manage_canvas', 'media_view', 'open_canvas', 'prepare_asset_node', 'read_model_price', 'read_model_source', 'read_usage',
     'redo_edit', 'reference_analyze', 'reference_read', 'reference_update', 'remove_asset_image', 'remove_connection', 'remove_model_price', 'restore_doc_version', 'retry_download', 'retry_save', 'retry_task', 'run_downstream', 'save_model_price', 'select_model_source',
@@ -326,6 +326,7 @@ it('quotes a continuation video node in hua-base assembly using sibling media se
   const agent = await open('continuation-assembly')
   const { id: canvasId } = ctx.canvas.create({ title: '接续测试' })
   ctx.canvas.bindSession(canvasId, agent.session.id)
+  ctx.canvas.apply(canvasId, [{ op: 'set_generation_default', kind: 'video', choice: { model: continuationVideoSpec.key, params: {} } }], { author: 'person', clientId: 'assembly-test' })
   const shot1Id = newNodeId()
   const shot2Id = newNodeId()
   const videoId = newMediaObjectId()

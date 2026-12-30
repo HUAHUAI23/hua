@@ -466,7 +466,7 @@ test('个人浏览器版支持文字创作、原件下载、画布编辑、生�
     const result = page.waitForEvent('download')
     await movie.click()
     const video = await result
-    expect(video.suggestedFilename()).toBe('video.mp4')
+    expect(video.suggestedFilename()).toBe('未命名画布 1.mp4')
     expect((await readFile(await video.path())).toString('ascii', 4, 8)).toBe('ftyp')
     expect(requests).toHaveLength(1)
   })

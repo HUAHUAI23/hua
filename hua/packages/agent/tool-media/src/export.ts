@@ -4,14 +4,14 @@ import { beginTransfer } from '@hua/restart-guard'
 import { randomUUID } from 'node:crypto'
 import { constants, createReadStream } from 'node:fs'
 import { pipeline } from 'node:stream/promises'
-import { copyFile, link, lstat, open, rm, stat } from 'node:fs/promises'
-import { join } from 'node:path'
+import { copyFile, link, lstat, open, readdir, rm, stat } from 'node:fs/promises'
+import { basename, join } from 'node:path'
 import type { Context, Logger } from '@deepseek-ai/cordis'
 import { ToolArgsError, type GenericCallView, type ToolExecution } from '@deepseek-ai/dsh-tools'
 import { defineHuaTool, huaToolText, type HuaToolDefinition } from '@hua/agent-kit'
 import { CanvasError, type CanvasMeta, type CanvasService, type CanvasSnapshot } from '@hua/canvas'
 import { parseStoryboardDocument } from '@hua/chains'
-import { hasJianyingExtension, JIANYING_EXTENSION_GUIDE_PATH } from '@hua/compose'
+import { publishMovie, hasJianyingExtension, JIANYING_EXTENSION_GUIDE_PATH } from '@hua/compose'
 import { readCanvasPlanShotBindings } from '@hua/compose-planner'
 import {
   NodeIdSchema, ShotIdSchema,
@@ -21,6 +21,7 @@ import type {} from '@hua/db'
 import type {} from '@hua/documents'
 import { effectiveOutput } from '@hua/flows'
 import type { CanvasId, MediaObjectId, NodeId } from '@hua/ids'
+import { reserveMediaName } from '@hua/media-store/library-types'
 import { extensions, MediaError, type MediaObject, type MediaStore } from '@hua/media-store'
 import { runMediaTransferJob, type MediaTransferProgress } from './job.ts'
 import { CanvasMediaToolError, ensureExportDirectory, resolveSessionSandbox } from './sandbox.ts'
@@ -718,7 +719,7 @@ export function createCanvasExportMediaTool(
         const exportPlans = plannedEntries.map((entry, idx) => {
           const index = idx + 1
           const prefix = String(index).padStart(padWidth, '0')
-          const stem = sanitizeFileStem(entry.node.data.title, entry.hint, entry.kind)
+          const stem = sanitizeFileStem(entry.node.data.title.replace(/\.(?:mp4|webm|mp3|wav|m4a|ogg|png|jpe?g|webp|gif)$/iu, ''), entry.hint, entry.kind)
           const suffix = entry.variantTotal > 1 ? `-${entry.variantIndex + 1}` : ''
           const ext = extensions[entry.media.mime]
           const fileName = `${prefix}-${stem}${suffix}.${ext}`
@@ -759,13 +760,15 @@ export function createCanvasExportMediaTool(
             const sandbox = await resolveSessionSandbox(ctx, agent, 'write', signal)
             const exportDir = await ensureExportDirectory(args.directory, sandbox, signal)
 
-            // 预检媒体文件、字幕与清单 不存在，确保绝不覆盖任何已有文件。
+            // 字幕和清单使用固定名称，媒体重名时追加序号。
             await assertTargetAbsent(join(exportDir.canonicalDir, MANIFEST_FILE_NAME), MANIFEST_FILE_NAME)
             if (srt !== undefined) {
               await assertTargetAbsent(join(exportDir.canonicalDir, SUBTITLE_FILE_NAME), SUBTITLE_FILE_NAME)
             }
+            const names = new Set((await readdir(exportDir.canonicalDir)).map(name => name.normalize('NFC').toLowerCase()))
             for (const plan of exportPlans) {
-              await assertTargetAbsent(join(exportDir.canonicalDir, plan.item.fileName), plan.item.fileName)
+              const fileName = reserveMediaName(names, plan.item.fileName, plan.media.mime)
+              plan.item = { ...plan.item, fileName }
             }
 
             const totalFiles = exportPlans.length
@@ -941,21 +944,19 @@ export function createCanvasExportMediaTool(
  * @param exec - 调用会话和取消信号。
  * @param directory - 用户指定的目标目录。
  * @param mediaId - 已通过任务归属检查的成片媒体。
- * @param taskId - 用作文件名的合成任务 UUID。
+ * @param fileName - 取自成片来源的 MP4 文件名。
  * @returns 相对目录和文件名。
  */
-export async function exportMovieFile(ctx: Context, exec: ToolExecution, directory: string, mediaId: MediaObjectId, taskId: string): Promise<string> {
+export async function exportMovieFile(ctx: Context, exec: ToolExecution, directory: string, mediaId: MediaObjectId, fileName: string): Promise<string> {
   const { signal } = exec
   const store = ctx.mediaStore
   const object = store.get(mediaId)
   if (!object) throw new CanvasMediaToolError('HUA_COMPOSE_MEDIA_UNAVAILABLE', '成片媒体不可用，请检查本地文件。')
-  if (!/^[a-f0-9-]+$/.test(taskId)) throw new ToolArgsError(['合成任务 ID 无效。'])
-  const fileName = `${taskId}.mp4`
+  if (basename(fileName) !== fileName || !fileName.endsWith('.mp4')) throw new ToolArgsError(['成片文件名无效。'])
   try {
     const sandbox = await resolveSessionSandbox(ctx, exec.agent, 'write', signal)
     const { canonicalDir, displayDir } = await ensureExportDirectory(directory, sandbox, signal)
     const target = join(canonicalDir, fileName)
-    await assertTargetAbsent(target, fileName)
     await using _transfer = beginTransfer(ctx)
     const temporary = join(canonicalDir, `.hua-${randomUUID()}.tmp`)
     const file = await open(temporary, 'wx', 0o600)
@@ -965,8 +966,7 @@ export async function exportMovieFile(ctx: Context, exec: ToolExecution, directo
         throw new CanvasMediaToolError('HUA_COMPOSE_EXPORT_FAILED', '成片复制不完整，请检查源文件。')
       }
       signal.throwIfAborted()
-      await publishCopy(temporary, target)
-      return join(displayDir, fileName)
+      return join(displayDir, await publishMovie(temporary, target, signal))
     } finally {
       await file.close()
       await rm(temporary, { force: true })
@@ -974,9 +974,6 @@ export async function exportMovieFile(ctx: Context, exec: ToolExecution, directo
   } catch (cause) {
     signal.throwIfAborted()
     if (cause instanceof CanvasMediaToolError) throw cause
-    if (cause instanceof Error && 'code' in cause && cause.code === 'EEXIST') {
-      throw new CanvasMediaToolError('HUA_MEDIA_EXPORT_EXISTS', '目标文件已存在，请选择其他目录。', { cause })
-    }
     throw new CanvasMediaToolError('HUA_COMPOSE_EXPORT_FAILED', '导出成片失败，请检查文件、目录权限和磁盘空间。', { cause })
   }
 }

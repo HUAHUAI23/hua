@@ -14,6 +14,10 @@ export interface ShotCapabilities {
   /** Whether a reference audio input must be paired with an image or video input. */
   readonly referenceAudioRequiresVisualInput: boolean
   readonly defaultDurationSeconds: number
+  /** Automatic-only editing keeps the model's sentinel out of the positive seconds report. */
+  readonly automaticOnly?: boolean
+  /** Unconstrained models preserve source timings without advertising them as model choices. */
+  readonly undeclaredDurations?: boolean
   /** Positive seconds offered per mode. An absent or empty list disables the mode. */
   readonly durations: Readonly<Partial<Record<Mode, readonly number[]>>>
 }
@@ -46,12 +50,18 @@ export function resolveVideoMode(video: ResolvedPrompt, model: ShotCapabilities,
   }
   report.mode = mode
   const durations = model.durations[mode]
-  if (!durations?.length) {
+  const duration = settings.sourceDuration ?? settings.duration
+  if (model.automaticOnly && durations) {
+    if (duration?.kind === 'seconds') report.issues.push({ code: 'automatic_duration_required', severity: 'error' })
+    return mode
+  }
+  if (!durations || durations[0] === undefined) {
     report.issues.push({ code: 'no_supported_video_mode', severity: 'error' })
     return mode
   }
-  const duration = settings.sourceDuration ?? settings.duration
-  const requested = duration?.kind === 'seconds' ? duration.seconds : model.defaultDurationSeconds
+  if (!model.undeclaredDurations) report.availableDurationSeconds = [...durations]
+  const requested = duration?.kind === 'seconds' ? duration.seconds
+    : durations.includes(model.defaultDurationSeconds) ? model.defaultDurationSeconds : durations[0]
   const seconds = durations.reduce((best, candidate) => {
     const difference = Math.abs(candidate - requested) - Math.abs(best - requested)
     return difference < 0 || (difference === 0 && candidate < best) ? candidate : best

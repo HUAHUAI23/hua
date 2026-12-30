@@ -87,7 +87,7 @@ export function ResultActionsRow({ session, canvas, node, item, index, video, ac
     <button type="button" disabled={busy} onClick={() => { void request('regenerate') }}>
       {t(pending === 'regenerate' ? 'sending' : 'regenerate')}
     </button>
-    <a href={item.fullUrl} download={label}>{t('downloadResult')}</a>
+    <a href={item.fullUrl} download={item.fileName ?? label}>{t('downloadResult')}</a>
     {saved ? <span role="status">{t('saved')}</span> : <button type="button" disabled={busy} aria-expanded={form}
       onClick={() => { setForm(!form); setFailure(undefined) }}>{t('saveResult')}</button>}
     {form && <form className={css.assetForm} aria-label={t('saveResult')} onSubmit={event => {

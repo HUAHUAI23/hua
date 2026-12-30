@@ -1,7 +1,6 @@
-import { useCallback, useRef, useState, type PointerEvent, type WheelEvent } from 'react'
+import { useCallback, useLayoutEffect, useRef, useState, type PointerEvent } from 'react'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import {
-  clampZoom,
   formatBytes,
   MAX_ZOOM,
   MIN_ZOOM,
@@ -43,36 +42,57 @@ export function ImageViewer({ item, t, onClose }: ImageViewerProps) {
   const url = resolveOriginalUrl(item)
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>(url ? 'loading' : 'error')
   const [attempt, setAttempt] = useState(0)
-  const [zoom, setZoom] = useState(1)
-  const [pan, setPan] = useState<PanOffset>({ x: 0, y: 0 })
+  const viewport = useRef<HTMLDivElement>(null)
+  const [available, setAvailable] = useState<{ width: number; height: number }>()
+  const [view, setView] = useState<{ scale?: number; pan: PanOffset }>({ pan: { x: 0, y: 0 } })
   const [dragging, setDragging] = useState(false)
   const [natural, setNatural] = useState<{ width: number; height: number } | undefined>(undefined)
   const dragRef = useRef<DragOrigin | null>(null)
 
-  const handleZoomIn = useCallback(() => {
-    setZoom(current => clampZoom(current + ZOOM_STEP))
+  useLayoutEffect(() => {
+    const element = viewport.current
+    if (!element || typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(([entry]) => {
+      if (entry) setAvailable(entry.contentRect)
+    })
+    observer.observe(element)
+    return () => { observer.disconnect() }
   }, [])
 
-  const handleZoomOut = useCallback(() => {
-    setZoom(current => clampZoom(current - ZOOM_STEP))
-  }, [])
+  const fit = natural && available && available.width && available.height
+    ? Math.min(1, available.width / natural.width, available.height / natural.height)
+    : 1
+  const minimum = Math.min(MIN_ZOOM, fit)
+  const zoom = view.scale ?? fit
+  const { pan } = view
 
-  const handleReset = useCallback(() => {
-    setZoom(1)
-    setPan({ x: 0, y: 0 })
-  }, [])
+  const adjust = useCallback((delta: number, x = 0, y = 0) => {
+    setView(current => {
+      const before = current.scale ?? fit
+      const scale = Math.max(minimum, Math.min(MAX_ZOOM, before + delta))
+      const ratio = scale / before
+      return { scale, pan: { x: x + (current.pan.x - x) * ratio, y: y + (current.pan.y - y) * ratio } }
+    })
+  }, [fit, minimum])
+
+  useLayoutEffect(() => {
+    const element = viewport.current
+    if (!element || status !== 'ready') return
+    const wheel = (event: WheelEvent) => {
+      if (!event.deltaY) return
+      event.preventDefault()
+      const { left, top, width, height } = element.getBoundingClientRect()
+      adjust(event.deltaY < 0 ? ZOOM_STEP : -ZOOM_STEP, event.clientX - left - width / 2, event.clientY - top - height / 2)
+    }
+    element.addEventListener('wheel', wheel, { passive: false })
+    return () => { element.removeEventListener('wheel', wheel) }
+  }, [adjust, status])
 
   const handleRetry = useCallback(() => {
     if (!url) return
     setStatus('loading')
     setAttempt(count => count + 1)
   }, [url])
-
-  const handleWheel = useCallback((event: WheelEvent<HTMLDivElement>) => {
-    event.preventDefault()
-    const delta = event.deltaY < 0 ? ZOOM_STEP : -ZOOM_STEP
-    setZoom(current => clampZoom(current + delta))
-  }, [])
 
   const handlePointerDown = useCallback((event: PointerEvent<HTMLDivElement>) => {
     if (event.button !== 0 || status !== 'ready') return
@@ -92,10 +112,10 @@ export function ImageViewer({ item, t, onClose }: ImageViewerProps) {
   const handlePointerMove = useCallback((event: PointerEvent<HTMLDivElement>) => {
     const drag = dragRef.current
     if (!drag || drag.pointerId !== event.pointerId) return
-    setPan({
+    setView(current => ({ ...current, pan: {
       x: drag.originX + (event.clientX - drag.startX),
       y: drag.originY + (event.clientY - drag.startY),
-    })
+    } }))
   }, [])
 
   const stopDragging = useCallback((event: PointerEvent<HTMLDivElement>) => {
@@ -118,7 +138,7 @@ export function ImageViewer({ item, t, onClose }: ImageViewerProps) {
       className={css.imageViewport}
       data-testid="hua-media-image-viewport"
       data-dragging={dragging}
-      onWheel={handleWheel}
+      ref={viewport}
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
       onPointerUp={stopDragging}
@@ -173,8 +193,8 @@ export function ImageViewer({ item, t, onClose }: ImageViewerProps) {
           type="button"
           className={css.button}
           aria-label={t('zoomOut')}
-          disabled={zoom <= MIN_ZOOM}
-          onClick={handleZoomOut}
+          disabled={status !== 'ready' || zoom <= minimum}
+          onClick={() => { adjust(-ZOOM_STEP) }}
         >
           −
         </button>
@@ -185,18 +205,22 @@ export function ImageViewer({ item, t, onClose }: ImageViewerProps) {
           type="button"
           className={css.button}
           aria-label={t('zoomIn')}
-          disabled={zoom >= MAX_ZOOM}
-          onClick={handleZoomIn}
+          disabled={status !== 'ready' || zoom >= MAX_ZOOM}
+          onClick={() => { adjust(ZOOM_STEP) }}
         >
           +
         </button>
         <button
           type="button"
           className={css.button}
-          disabled={zoom === 1 && pan.x === 0 && pan.y === 0}
-          onClick={handleReset}
+          disabled={view.scale === undefined && pan.x === 0 && pan.y === 0}
+          onClick={() => { setView({ pan: { x: 0, y: 0 } }) }}
         >
           {t('zoomReset')}
+        </button>
+        <button type="button" className={css.button} disabled={status !== 'ready'}
+          onClick={() => { setView({ scale: 1, pan: { x: 0, y: 0 } }) }}>
+          {t('actualSize')}
         </button>
         {item.onCrop && (
           <button

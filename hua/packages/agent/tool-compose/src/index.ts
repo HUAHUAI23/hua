@@ -10,6 +10,7 @@ import {
   ComposeError,
   ComposeTaskIdSchema,
   composeTaskCanvas,
+  movieFileName,
   EditListSchema,
   exportComposeMaterials,
   JIANYING_EXTENSION_GUIDE_PATH,
@@ -253,7 +254,7 @@ function registerComposeTools(ctx: Context): void {
     },
   }))
   ctx.huaTools.register(defineHuaTool({
-    name: 'export_movie', description: '将成功的合成任务导出到会话允许的目录，返回相对路径。以任务 ID 命名 MP4，不覆盖已有文件。',
+    name: 'export_movie', description: '将成功的合成任务导出到会话允许的目录，返回相对路径。使用来源画布名称保存 MP4，重名时自动加序号。',
     parameters: { taskId: requiredString, directory: requiredString },
     hua: { sideEffect: 'draft', kind: 'instant' },
     output: { schema: { type: 'object', additionalProperties: false, properties: { taskId: requiredString, path: requiredString } }, render },
@@ -264,7 +265,7 @@ function registerComposeTools(ctx: Context): void {
       if (task.status !== 'succeeded' || !task.outputMediaId) {
         throw new HarnessError('该任务没有可导出的成片，请用 check_task 查看进度。', 'HUA_COMPOSE_NOT_FOUND')
       }
-      return { taskId, path: await exportMovieFile(ctx, exec, directory, task.outputMediaId, owned.taskId) }
+      return { taskId, path: await exportMovieFile(ctx, exec, directory, task.outputMediaId, movieFileName(ctx, owned.projectId, owned.taskId)) }
     },
   }))
   ctx.huaTools.register(defineHuaTool({

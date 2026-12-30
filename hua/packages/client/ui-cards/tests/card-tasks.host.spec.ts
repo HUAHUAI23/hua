@@ -56,7 +56,7 @@ function setup(initial?: GenTask) {
     variant === 'thumb' ? `/hua/media/${id}?v=thumb&rev=1` : `/hua/media/${id}`
   ))
   ctx.provide('genTasks', { get, retry, cancel })
-  ctx.provide('mediaStore', { urlFor })
+  ctx.provide('mediaStore', { urlFor, get: () => ({ mime: 'video/mp4' }) })
   ctx.provide('remoteAccess', {})
   ctx.provide('typert', {})
   ctx.provide('typertGateway', { register: vi.fn(() => () => {}) })
@@ -100,7 +100,8 @@ describe('CardTasksRemote', () => {
         { role: 'output', slot: 'primary', mediaId: mediaA, ordinal: 0 },
       ],
     })
-    const { remote, urlFor } = setup(task)
+    const { ctx, remote, urlFor } = setup(task)
+    ctx.provide('canvas', { read: () => ({ nodes: [{ id: task.origin.nodeId, data: { title: '长街/雨夜' } }] }) })
     const snapshot = remote.get({
       canvasId: task.origin.canvasId,
       nodeId: task.origin.nodeId,
@@ -112,8 +113,8 @@ describe('CardTasksRemote', () => {
       statusVersion: 4,
       source: 'byok',
       media: [
-        { id: mediaA, thumbUrl: `/hua/media/${mediaA}?v=thumb&rev=1`, fullUrl: `/hua/media/${mediaA}` },
-        { id: mediaB, thumbUrl: `/hua/media/${mediaB}?v=thumb&rev=1`, fullUrl: `/hua/media/${mediaB}` },
+        { id: mediaA, fileName: '长街-雨夜.mp4', thumbUrl: `/hua/media/${mediaA}?v=thumb&rev=1`, fullUrl: `/hua/media/${mediaA}` },
+        { id: mediaB, fileName: '长街-雨夜 (1).mp4', thumbUrl: `/hua/media/${mediaB}?v=thumb&rev=1`, fullUrl: `/hua/media/${mediaB}` },
       ],
     })
     expect(urlFor).toHaveBeenCalledWith(mediaA, 'thumb')

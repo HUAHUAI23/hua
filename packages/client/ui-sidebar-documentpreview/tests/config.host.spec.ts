@@ -1,4 +1,4 @@
-/** The Host entry declares the browser preview limits as synced Config and serves nothing itself. */
+/** The Host entry declares the browser preview limits as synced Config. */
 import { Context } from '@deepseek-ai/cordis'
 import { expect, it, onTestFinished } from 'vitest'
 import * as host from '../src/index.ts'
@@ -16,7 +16,7 @@ it('resolves each limit object to the shared defaults and rejects out-of-range l
   expect(() => host.Config({ excel: { timeoutMs: 2_147_483_648 } })).toThrow()
 })
 
-it('activates without Host behavior', async () => {
+it('activates without the optional Web server and file reader', async () => {
   const ctx = new Context()
   onTestFinished(async () => { await ctx.fiber.dispose() })
   const fiber = ctx.plugin(host, {})

@@ -151,7 +151,7 @@ it('重连补读并忽略旧进度，失败保留上次预览，卸载只断开�
   let reset = () => {}
   const signals: AbortSignal[] = []
   const cancel = vi.fn<ComposeActions['cancel']>().mockResolvedValue('running')
-  const save = vi.fn<ComposeActions['save']>().mockRejectedValueOnce(new Error()).mockResolvedValue('saved')
+  const save = vi.fn<ComposeActions['save']>().mockRejectedValueOnce(new Error()).mockResolvedValue({ kind: 'saved', fileName: '雨夜 (1).mp4' })
   const actions: ComposeActions = {
     ...idleTasks, plan: vi.fn(), create: vi.fn(), validate: vi.fn(), cancel, save,
     onReset(listener) { reset = listener; return () => { reset = () => {} } },
@@ -181,7 +181,7 @@ it('重连补读并忽略旧进度，失败保留上次预览，卸载只断开�
   click(zh.composeSave)
   await screen.findByText(zh.composeSaveFailed)
   click(zh.composeSave)
-  await screen.findByText(zh.composeSaved)
+  await screen.findByText(zh.composeSaved + ' 雨夜 (1).mp4')
   expect(save).toHaveBeenCalledWith({ projectId: scope.projectId, taskId: success.taskId })
   view.unmount()
   expect(signals[1]?.aborted).toBe(true)
@@ -244,7 +244,7 @@ it('同一项目有多份成片时优先预览并保存当前画布提交的版�
   vi.stubGlobal('dshDesktop', {})
   const session = createComposeSession()
   session.update({ draft, result: { kind: 'submitted', taskId: 'mine' } })
-  const save = vi.fn<ComposeActions['save']>().mockResolvedValue('saved')
+  const save = vi.fn<ComposeActions['save']>().mockResolvedValue({ kind: 'saved', fileName: '雨夜 (1).mp4' })
   const actions: ComposeActions = {
     ...idleTasks, plan: vi.fn(), create: vi.fn(), validate: vi.fn(), save,
     async *watch(_owner, signal) {
@@ -258,7 +258,7 @@ it('同一项目有多份成片时优先预览并保存当前画布提交的版�
   render(<ComposeEditor actions={actions} session={session} scope={scope} t={key => zh[key]} />)
   expect((await screen.findByLabelText(zh.composePreview)).getAttribute('src')).toBe('/hua/media/mine')
   click(zh.composeSave)
-  await screen.findByText(zh.composeSaved)
+  await screen.findByText(zh.composeSaved + ' 雨夜 (1).mp4')
   expect(save).toHaveBeenCalledWith({ projectId: scope.projectId, taskId: 'mine' })
 })
 
@@ -422,9 +422,19 @@ it('单选共享媒体的副本、倒序添加及删除后，重开保留原节�
   onTestFinished(() => { session.update({ draft: undefined }) })
   const view = render(<ComposeEditor actions={actions} session={session} scope={canvas} sources={sources} t={key => zh[key]} />)
   const titles = () => screen.getAllByRole('group', { name: /^片段/ }).map(row => row.querySelector('strong')?.textContent)
-  fireEvent.click(screen.getAllByRole('checkbox')[1]!)
+  const choice = screen.getAllByRole('checkbox')[1]!
+  const cover = choice.closest('label')!.querySelector('img')!
+  expect(cover.src).toContain('?v=poster')
+  fireEvent.error(cover)
+  expect(choice.closest('label')?.querySelector('[data-video-poster="waiting"]')).toBeTruthy()
+  fireEvent.click(choice)
   click(zh.composeAdd + ' (1)')
   expect(titles()).toEqual(['镜头 2'])
+  const timeline = screen.getByRole('group', { name: '片段 1' })
+  const frame = timeline.querySelector('img')!
+  expect(frame.src).toBe(cover.src)
+  fireEvent.error(frame)
+  expect(timeline.querySelector('[data-video-poster="waiting"]')).toBeTruthy()
   click(zh.composeAdd)
   fireEvent.click(screen.getAllByRole('checkbox')[0]!)
   click(zh.composeAdd + ' (1)')
