@@ -11,6 +11,7 @@ import { assetNames } from '@hua/story-assets/types'
 import { AssetActions, AssetError } from '@hua/story-assets'
 
 import { registerGeneration, resultPolicy } from './generate.ts'
+import { visualTool } from './check-visuals.ts'
 import { deletionPreview } from './references.ts'
 
 export const name = 'hua-tool-assets'
@@ -116,6 +117,10 @@ function changedMeta(action: 'upsert' | 'attach_image', value: Record<string, un
 
 /** Register asset tools against the same Host service used by the UI. */
 export function apply(ctx: Context): void {
+  ctx.inject(['genTasks', 'styleProfiles', 'huaDb'], scope => {
+    const tool = visualTool(scope)
+    scope.effect(() => scope.huaTools.register(tool), tool.name)
+  })
   ctx.inject(['generation', 'connections', 'genTasks', 'flows', 'styleProfiles', 'huaDb'], registerGeneration)
   const register = (tool: Parameters<typeof ctx.huaTools.register>[0]) => ctx.effect(() => ctx.huaTools.register(tool), tool.name)
 

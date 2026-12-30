@@ -19,6 +19,7 @@
     "@deepseek-ai/dsh-agent": "workspace:~",
     "@deepseek-ai/dsh-error": "workspace:~",
     "@deepseek-ai/dsh-tools": "workspace:~",
+    "@deepseek-ai/dsh-user-questions": "workspace:~",
     "@hua/canvas": "workspace:~",
     "@hua/media-store": "workspace:~",
     "@hua/story-assets": "workspace:~"
@@ -47,6 +48,7 @@
     "@deepseek-ai/dsh-session": "workspace:~",
     "@deepseek-ai/dsh-tool-testkit": "workspace:~",
     "@deepseek-ai/dsh-tools": "workspace:~",
+    "@deepseek-ai/dsh-user-questions": "workspace:~",
     "@hua/canvas": "workspace:~",
     "@hua/canvas-yjs": "workspace:~",
     "@hua/contracts": "workspace:~",

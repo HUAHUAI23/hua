@@ -12,6 +12,8 @@ A skill is a reusable set of task-specific instructions. The following skills ar
 - \`director-brief\`: 筹备短片或编写、修订剧本时使用。
 - \`director-finish\`: 需要按分镜生成或重做镜头、跟踪任务、看片审阅、选版、合成成片、用 Blender 等外部程序制作或更新素材、导出画布或交给剪映继续编辑时使用。
 - \`director-look\`: 需要确定视觉风格、提取或绑定角色、场景和道具时使用。
+- \`hua-plugin\`: 用户要制作、修改或排查 Hua 插件，或要在界面上增加入口、面板、工具时使用。
+- \`model-plugin\`: 用户给出生图或生视频厂商的接口文档，要把新模型接入 Hua，或要修改、排查已接入的模型插件时使用。
 </available_skills>
 
 If the user names a skill, or the task clearly matches a skill's description, call the \`skill\` tool with the exact skill name before taking task actions. Load all applicable skills, then follow their full instructions. This catalog contains summaries only; do not infer or follow a skill's instructions until it has been loaded.
@@ -20,7 +22,7 @@ A user may also invoke a skill directly; its <skill_content> block then appears 
       "type": "text",
     },
   ],
-  "descriptions": 1869,
+  "descriptions": 1965,
   "facts": [
     [
       "Canvas overview:
@@ -42,7 +44,7 @@ Load referenced resources only as needed.
 </skill_resources>
 
 <skill_instructions>
-# director-board/v4
+# director-board/v5
 
 ## 核对分镜
 
@@ -59,7 +61,8 @@ Load referenced resources only as needed.
 
 只要求预览时，列出候选镜头、时长、引用和依赖，请用户在工作台查看编译预览。只要预览就停在这里，不写画布。
 
-- **阻塞**。如第二镜缺少渡口参考图，指出镜号和缺项，整份计划暂停插入，不能跳过阻塞项直接写入。
+- 生成分镜图前，按 \`documentId\` 和本次 \`shotIds\` 调用 \`check_visual_inputs\`（stage 为 storyboard）。只对影响本次且用户未决定的缺图传 \`askRefs\`，按 \`director-look\` 处理上传、AI 补图或仅本次忽略。
+- **阻塞**。若编译仍有无效引用，说明镜号和缺项，整份计划暂停插入，不能跳过阻塞项直接写入。
 - **过期或手改**。先用 \`canvas_read\` 核对画布。若依据已变，列出差异和受影响的接续镜头，保留手改和已接受素材，不直接覆盖。只重编用户确认的范围。
 
 ## 确认插入
@@ -86,7 +89,7 @@ Load referenced resources only as needed.
       "type": "text",
     },
   ],
-  "schemas": 11197,
+  "schemas": 12566,
   "tools": [
     "skill",
     "canvas_read",

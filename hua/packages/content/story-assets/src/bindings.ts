@@ -14,23 +14,32 @@ function taskFor(ctx: Context, row: SqliteRow) {
   return ctx.genTasks.list({ origin, limit: 1 })[0]
 }
 
-/** 同一调用不会再次提交。其他调用只补画已知失败或缺图的目标。 */
-export function priorImage(ctx: Context, variant: AssetVariant, session: string, call: string) {
+/** 查询尚未绑定、不能重新提交的任务。已失败的下载只能重试下载。 */
+export function pendingImages(ctx: Context, variant: AssetVariant) {
   const rows = ctx.huaDb.read(db => db.all(
-    'SELECT * FROM asset_image_requests WHERE variant_id=? AND (linked=0 OR (session_id=? AND call_id=?)) ORDER BY rowid DESC',
-    [variant.id, session, call],
+    'SELECT origin_json,task_id FROM asset_image_requests WHERE variant_id=? AND linked=0 ORDER BY rowid DESC',
+    [variant.id],
   ))
-  for (const row of rows) {
-    if (row.session_id === session && row.call_id === call) return '此调用已提交，请核对原任务'
+  return rows.flatMap(row => {
     const task = taskFor(ctx, row)
     // 流程提交失败时没有持久任务，也不会向供应商派发。
-    if (!task) continue
-    if (task.status === 'unknown') return '提交结果待核实，勿重复生成'
-    if (task.status === 'succeeded') return `已出图，待核对绑定 ${task.id}`
-    if (task.status === 'failed' && task.errorCode === 'HUA_TASK_DOWNLOAD_FAILED') return `请只重试下载 ${task.id}`
-    if (task.status !== 'failed' && task.status !== 'cancelled') return `正在生成 ${task.id}`
-  }
-  return undefined
+    if (!task || task.status === 'cancelled') return []
+    if (task.status === 'failed' && task.errorCode !== 'HUA_TASK_DOWNLOAD_FAILED') return []
+    const reason = task.status === 'unknown' ? '提交结果待核实，勿重复生成'
+      : task.status === 'succeeded' ? '已出图，待核对绑定'
+      : task.status === 'failed' ? '请只重试下载' : '正在生成'
+    return [{ taskId: task.id, status: task.status, reason }]
+  })
+}
+
+/** 同一调用不会再次提交。其他调用只补画已知失败或缺图的目标。 */
+export function priorImage(ctx: Context, variant: AssetVariant, session: string, call: string) {
+  if (ctx.huaDb.read(db => db.get(
+    'SELECT 1 FROM asset_image_requests WHERE variant_id=? AND session_id=? AND call_id=?',
+    [variant.id, session, call],
+  ))) return '此调用已提交，请核对原任务'
+  const pending = pendingImages(ctx, variant)[0]
+  return pending && `${pending.reason} ${pending.taskId}`
 }
 
 /** 在计费前记录节点和状态，不从模型填写的标题或提示词推断绑定目标。 */
