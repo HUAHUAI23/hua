@@ -13,12 +13,12 @@ const kind = { ...text, enum: ['llm', 'image', 'video', 'audio'] } as const
 const models = { type: 'array', items: text, description: '[] 选厂商全部模型' } as const
 const fields = {
   kind, upstream: text, format: text, vendor: text, baseUrl: text,
-  settings: { type: 'object', additionalProperties: true, properties: {}, description: '仅 list_vendors 的非密钥项' },
+  settings: { type: 'object', additionalProperties: true, properties: {}, description: '仅非密钥项' },
   endpoints: {
     type: 'object', additionalProperties: false, properties: { imageGeneration: text, imageEdit: text, videoCreate: text, videoQuery: text },
-    description: '中转路径 / 开头，可含 {model}。改图限 OpenAI Images。视频成对，查询含 {id}。{} 清空',
+    description: '中转路径',
   },
-  includeCatalog: { type: 'boolean', description: '含厂商全部对话模型，从空列表追加时启用' },
+  includeCatalog: { type: 'boolean' },
   chatModelNames: { type: 'object', additionalProperties: true, properties: {} },
   models, visionModels: { type: 'array', items: text },
   modelAliases: { type: 'object', additionalProperties: true, properties: {} },
@@ -88,11 +88,11 @@ export function registerConnectionTools(ctx: Context): void {
     }))
   }
 
-  instant('list_connections', '列出连接、模型及健康和密钥状态。', 'read', { kind },
+  instant('list_connections', '查连接、模型和状态。', 'read', { kind },
     async (remote, args) => (await remote.list(args.kind)).map(connection))
-  instant('list_vendors', '查厂商、用途、协议、地址和模型。', 'read', {},
+  instant('list_vendors', '查厂商和接入参数。', 'read', {},
     remote => remote.vendors())
-  instant('test_connection', '免费测连接，可列对话模型。付费测试限本人。', 'read',
+  instant('test_connection', '免费测连接或列对话模型。', 'read',
     { id: required, listModels: { type: 'boolean' } },
     async (remote, { id, listModels }) => {
       if (listModels) {
@@ -103,11 +103,11 @@ export function registerConnectionTools(ctx: Context): void {
       const { ok, outcome, latencyMs, status, path } = await remote.test(id)
       return { id, ok, outcome, latencyMs, status, path }
     })
-  instant('create_connection', '新建连接，upstream 为显示名。返回填密钥位置，勿索取或传入密钥。', 'draft', {
+  instant('create_connection', '新建连接，勿传密钥。', 'draft', {
     ...fields, kind: { ...kind, required: true }, upstream: required, format: required,
     baseUrl: required, models: { ...models, required: true },
   }, async (remote, args) => saved(await remote.upsert(ConnectionSettingsInputSchema.parse({ ...args, source: 'byok' }))))
-  instant('update_connection', '局部更新连接，勿传密钥。跨源须本人重新授权。', 'draft',
+  instant('update_connection', '局部更新连接，勿传密钥。', 'draft',
     { id: required, ...fields }, async (remote, args) => {
       const current = ctx.connections.list().find(item => item.id === args.id)
       if (!current) throw new HarnessError('连接不存在。', 'HUA_GEN_CONNECTION_MISSING')

@@ -10,7 +10,7 @@ export const inject = ['skills']
 /** 示例与正文一起发给模型，不要求助手能读取安装目录。 */
 const hostFiles = ['package.json', 'cordis.patch.yml', 'index.js']
 const pluginExample = [...hostFiles, 'client.js', 'locale/zh.json', 'locale/en.json'].map(file => `example/${file}`)
-const modelTemplate = hostFiles.map(file => `template/${file}`)
+const modelTemplate = [...hostFiles, 'review.js'].map(file => `template/${file}`)
 
 function markdownGuide(guideName: string, description: string, revision: number, examples: readonly string[] = []) {
   return {
@@ -35,7 +35,7 @@ const guides = [
   markdownGuide('director-board', '需要制作、修改分镜或从现有分镜编译生成计划时使用。', 6),
   markdownGuide('director-finish', '需要按分镜生成或重做镜头、跟踪任务、看片审阅、选版、合成成片、用 Blender 等外部程序制作或更新素材、导出画布或交给剪映继续编辑时使用。', 6),
   markdownGuide('hua-plugin', '用户要制作、修改或排查 Hua 插件，或要在界面上增加入口、面板、工具时使用。', 3, pluginExample),
-  markdownGuide('model-plugin', '用户要按接口文档接入生图、生视频模型或中转站，配置认证，或修改、排查生成插件时使用。', 2, modelTemplate),
+  markdownGuide('model-plugin', '按接口文档接入或排查生图、生视频、中转站、认证及素材备案插件。', 3, modelTemplate),
 ]
 
 const catalog: SkillCandidate[] = guides.map(guide => ({

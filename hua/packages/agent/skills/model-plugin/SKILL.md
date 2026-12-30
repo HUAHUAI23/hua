@@ -1,6 +1,6 @@
 ---
 name: model-plugin
-description: 用户要按接口文档接入生图、生视频模型或中转站，配置认证，或修改、排查生成插件时使用。
+description: 按接口文档接入或排查生图、生视频、中转站、认证及素材备案插件。
 ---
 
 ## 要做成什么
@@ -56,6 +56,12 @@ channels: [{ key: 'video/volcengine/doubao-seedance-2-0-260128', format: 'studio
 
 `channels` 中每个已有模型和格式对应一个调用器。模型参数、能力和参考价沿用原定义。用 `task.config` 里的参数构造报文，厂商另有命名时先读 `context.modelAliases?.[task.model]`。不支持的参数或素材在提交前明确拒绝。安装后用 `list_vendors` 确认新渠道提供原模型，画布模型不会增加。提醒用户中转站实际收费可能不同。
 
+## 连接工具
+
+用 `list_vendors` 核对厂商、用途、协议、地址、模型和配置项。用 `create_connection` 或 `update_connection` 时，`upstream` 是显示名，`settings` 只传厂商声明的非密钥项。告诉用户返回的密钥填写位置。跨源修改须本人重新授权。付费测试由用户操作。对话连接从空模型列表追加时用 `includeCatalog: true` 保留全部目录模型。
+
+中转站只改路径时用 `endpoints`。路径以 / 开头，可含 `{model}`。图片用 `imageGeneration`，只有 OpenAI Images 可单设 `imageEdit`。视频成对填写 `videoCreate` 和 `videoQuery`，查询路径须含 `{id}`。传空对象清空自定义路径。
+
 ## 认证与配置
 
 默认由 Hua 发送 `Authorization: Bearer 密钥`。单个原样密钥放在其他请求头时只加 `keyHeader: 'Api-Key'`。需要多个密钥或其他参数时，在厂商声明中用 `settings` 写表单。每项必填，字段名唯一，选项值唯一，标签同时写中英文。至少声明一个 `secret`。不写界面代码。
@@ -72,6 +78,24 @@ authHeaders: { 'X-Client': 'client', 'Api-Key': 'token', 'X-Region': 'region' },
 ```
 
 `authHeaders` 把请求头名映射到字段名，须覆盖全部密钥。需要签名时改用 `sign`，其写法为 `async sign({ request, settings, signal })`，根据文档用请求副本、普通配置和密钥计算并返回请求头对象。签名器不发请求，不记录参数，只在这次调用内使用密钥。两种方式只能选一种，都不与 `keyHeader` 混用。调用器从 `context.settings` 读取普通字段，例如项目名。密钥由用户在设置页一次填齐，不传给助手。连接测试同样经过认证。
+
+## 接入视频素材备案
+
+用户只需要备案时，先用 `list_connections` 和 `list_models` 查视频连接和完整模型键。请用户提供素材接口文档，核对以下信息。
+
+- 适用的厂商、连接格式、地址和模型，哪些参考图、视频或音频必须备案。查明 MIME 类型、字节上限、宽高、宽高比和时长范围（毫秒），以及生成接口接受的引用格式。
+- 开通说明、认证、免费检查接口和素材空间的范围。确认是复用连接密钥还是另填密钥，账号或项目变化后如何区分空间。
+- 直接传文件还是传公网 HTTPS 地址，厂商何时读完原件。查提交路径、素材名规则、返回的编号、按名称查找的精确匹配与分页方式、状态和拒绝码、删除接口及权限。缺少找回方式时先向用户核实，不能假定上传失败。
+
+单独安装时沿用包和补丁模板，换成唯一的包名和插件 ID，用 `template/review.js` 作为 `index.js`。与生成插件合并时，在 `inject` 加入 `mediaReview`，把适配器和辅助函数并入同一个文件，在原有 `apply` 中增加模板的 `ctx.effect`。用 `ctx.mediaReview.register` 注册，停用时由 Hua 释放。
+
+1. 用 `appliesTo` 匹配不含密钥的连接，`supports` 列出视频模型键，`reviews` 与 `limits` 按素材类型一一对应。可在限制中用 `width`、`height`、`aspectRatio`、`durationMs` 声明最小值和最大值组成的数组。
+2. `credential: 'connection'` 由 Host 加认证，`settings` 不含密钥项。`credential: 'own'` 至少声明一个 secret，用上面的双语字段声明表单，在本次请求中读取 `context.settings` 完成认证。只用 `context.transport.request`。用 `setup` 做免费检查，返回稳定且不含密钥的空间标识，不把不同账号的素材混用。
+3. `submit` 只发一次，返回素材编号。模板用 `source: 'file'` 读取 `upload.stream`。厂商只收地址时改用 `source: 'url'` 和 `upload.url`，须有可用中转。若需专属中转，在注册的第二个参数提供 `setup(context)`、`put(context, key, file)`（返回临时 HTTPS 地址）和 `remove(context, key)`。不要自行公开文件。
+4. `find` 用提交时相同的名称规则找回编号。仅确定不存在时返回 undefined，结果不明、重名或页未查完时抛错。`inspect` 每次查询一次，返回 processing、ready 和 ref，或 rejected 和可选的 failure。只有明确错误码才分类，整句说明按 rejected 处理。支持删除才实现 `remove`，删除指定编号，成功后无需返回值。
+5. Hua 生成表单、保管密钥、校验素材、安排中转、保存占用和进度、调度查询与重试、处理暂停和重启、在生成前替换引用并安排清理。插件不保存任务、不自行轮询或重传。
+
+按上面的安装步骤核对加载结果。用模拟服务验证免费检查和找回，再请用户在「设置 → 生成模型」的视频连接展开「素材备案」，自行填密钥并点「检查并保存」。连接测试不等于备案检查。未经同意不上传素材、不试生成。用 `list_media_reviews` 查当前项目或画布的状态。删除前用 `delete_media_review` 预览并征得确认，说明仅清理本机记录时需另到厂商控制台删除副本。
 
 ## 不能改的约定
 
