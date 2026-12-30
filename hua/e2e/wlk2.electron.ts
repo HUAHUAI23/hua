@@ -58,5 +58,13 @@ test('竖图、30 秒视频和波形卡片并排展示，切换主题保留进�
         colorScheme === 'dark' ? 'rgb(37, 36, 33)' : 'rgb(250, 249, 246)')
       await page.screenshot({ animations: 'disabled', path: test.info().outputPath(`canvas-${colorScheme}.png`) })
     }
+
+    const node = page.locator('.react-flow__node-local_upload').filter({ has: track })
+    await node.click({ position: { x: 8, y: 8 } })
+    await node.locator('[data-audio-player] button').click()
+    await expect(node.locator('audio')).toHaveJSProperty('paused', false)
+    await page.locator('[data-node-toolbar]').getByRole('button', { name: /fullscreen|全屏查看/i }).click()
+    await expect(page.locator('dialog audio')).toHaveJSProperty('paused', false)
+    await expect(node.locator('audio')).toHaveJSProperty('paused', true)
   }, { mediaImport: true })
 })

@@ -702,6 +702,7 @@ export function Surface({
           ...(update.createdAt !== undefined ? { createdAt: update.createdAt } : {}),
           ...(update.updatedAt !== undefined ? { updatedAt: update.updatedAt } : {}),
           ...(update.error !== undefined ? { error: update.error } : {}),
+          ...(update.submission && { submission: update.submission }),
           ...(update.cloudDisplay && { cloudDisplay: update.cloudDisplay }),
           ...(update.modelDisplay && { modelDisplay: update.modelDisplay }),
           ...(update.byok && { byok: true }),

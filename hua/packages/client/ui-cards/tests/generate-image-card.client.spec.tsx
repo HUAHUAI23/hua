@@ -125,6 +125,29 @@ describe('GenerateImageCard', () => {
     }
   })
 
+  it.each(['queued', 'submitting', 'running', 'downloading', 'failed'] as const)('shows expandable submitted inputs while %s', async status => {
+    const { props, taskId, actions } = fixture('zh')
+    const url = '/hua/media/' + newMediaObjectId()
+    actions.getTask.mockResolvedValueOnce({
+      taskId, status, statusVersion: 2, media: [], submission: {
+        model: 'image/openai/gpt-image-1', prompt: '湖面微光', resolution: '1024x1536',
+        references: [{ kind: 'image', role: 'reference', url },
+          { kind: 'audio', role: 'reference', url: '/hua/media/' + newMediaObjectId() }],
+      },
+    })
+    const view = render(<Card {...props as ComponentProps<typeof Card>} />)
+    const summary = await view.findByText(zh.requestTitle)
+    expect(summary.closest('details')?.open).toBe(false)
+    expect(view.container.querySelector('[data-submission] audio')).toBeNull()
+    fireEvent.click(summary)
+    expect(summary.closest('details')?.open).toBe(true)
+    await vi.waitFor(() => { expect(view.container.querySelector('[data-submission] audio')).toBeTruthy() })
+    expect(view.getByText('湖面微光')).toBeTruthy()
+    expect(view.getByText('GPT Image 1 · 1024x1536')).toBeTruthy()
+    expect(view.container.querySelector('[data-submission] img')?.getAttribute('src')).toBe(url + '?v=thumb')
+    expect(actions.retryTask).not.toHaveBeenCalled()
+  })
+
   it('renders only one card per taskId and merges out-of-order and duplicate statusVersion events', async () => {
     const mediaId = newMediaObjectId()
     const { props, taskId, emitSnapshot } = fixture('en')

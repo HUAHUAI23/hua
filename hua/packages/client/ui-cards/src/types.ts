@@ -39,6 +39,7 @@ export interface CardTaskSnapshot {
   readonly statusVersion: number
   readonly cloudDisplay?: import('@hua/gen-tasks').CloudTaskDisplay
   readonly modelDisplay?: import('@hua/gen-tasks').ModelTaskDisplay
+  readonly submission?: import('@hua/ui-kit').SubmittedGeneration
   /** Only local polling stopped. The provider may still charge for the task. */
   readonly localCancellation?: true
   readonly errorCode?: string

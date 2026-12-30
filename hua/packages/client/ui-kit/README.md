@@ -115,3 +115,5 @@ fireEvent.click(screen.getByRole('menuitem', { name: '剧本' }))
 `KnowledgeCover` 接收库的 `cover` 字段和可选宽度，按 300∶380 显示。内置标识见 `knowledgeCovers`，自定义封面使用内嵌 WebP 图片。空值和未知标识使用山谷图案，不请求外部地址。
 
 `AudioPlayer` 供画布、角色声音、配乐与素材库试听使用。它接收原件地址、名称和可选时长，播放时暂停同一窗口内其他试听，点击波形或用方向键可跳转。
+
+Host 用 `submittedGeneration` 从任务记录中提取提交参数和按顺序排列的本地素材地址。客户端用 `Submission` 显示和复制，不传递完整的厂商配置。

@@ -52,6 +52,7 @@ export interface CanvasNodeRuntimeState {
   unknownConfirmed?: boolean
   error?: string
   byok?: boolean
+  submission?: NonNullable<CanvasNodeRunStateUpdate['submission']>
   cloudDisplay?: import('@hua/gen-tasks').CloudTaskDisplay
   modelDisplay?: import('@hua/gen-tasks').ModelTaskDisplay
   errorCode?: string

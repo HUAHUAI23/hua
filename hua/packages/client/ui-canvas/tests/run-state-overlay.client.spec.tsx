@@ -96,6 +96,15 @@ class AsyncQueue<T> {
 describe('NodeRunOverlay states and interactions', () => {
   const nodeId = newNodeId()
 
+  it.each(['queued', 'running', 'downloading', 'failed'] as const)('selects the node through its %s media overlay', status => {
+    const select = vi.fn()
+    render(<div onClick={select}>
+      <NodeRunOverlay nodeId={nodeId} nodeType="video_generation" runtime={{ status }} t={t} />
+    </div>)
+    fireEvent.click(screen.getByTestId('node-run-bar'))
+    expect(select).toHaveBeenCalledOnce()
+  })
+
   it('explains a task paused by a removed model instead of showing progress, until it resumes', () => {
     const paused = { status: 'running', byok: true, modelDisplay: { revision: 1, unavailable: true } } as const
     const props = { nodeId, nodeType: 'image_generation', t } as const

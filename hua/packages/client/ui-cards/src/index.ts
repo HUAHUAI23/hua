@@ -1,3 +1,4 @@
+import { submittedGeneration } from '@hua/ui-kit'
 import type { Context } from '@deepseek-ai/cordis'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
@@ -352,6 +353,7 @@ export class CardTasksRemote extends TypertRemoteService {
       source: task.source,
       ...(task.cloudDisplay && { cloudDisplay: task.cloudDisplay }),
       ...(task.modelDisplay && { modelDisplay: task.modelDisplay }),
+      submission: submittedGeneration(task),
       media,
     }
   }

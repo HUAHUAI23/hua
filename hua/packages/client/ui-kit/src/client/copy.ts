@@ -62,6 +62,10 @@ export type KitTranslate = (key: KitLocaleKey) => string
 
 /** Guidance shared by the task queue, generation cards and canvas. */
 export const generationEn = {
+  requestTitle: 'Submitted prompt and settings', requestCopy: 'Copy details', requestCopied: 'Copied',
+  requestCopyFailed: 'Could not copy. Select the text to copy it manually.', requestEmpty: 'No prompt',
+  requestSeconds: 's', requestAuto: 'Auto duration', requestMedia: 'Reference media',
+  requestImage: 'Image', requestVideo: 'Video', requestAudio: 'Audio', requestFirst: 'First frame', requestLast: 'Last frame',
   modelPaused: 'Model unavailable. This task has not been sent. Turn the plugin back on to resume, or cancel the task.',
   modelPendingReceipt: 'Model unavailable. The provider may have accepted and charged for this task. Turn the plugin back on to check the original request. Do not resubmit.',
   modelAccepted: 'Model unavailable. The provider accepted the task. Turn the plugin back on to resume tracking. Stopping tracking will not cancel the remote task or prevent charges.',
@@ -72,6 +76,10 @@ export const generationEn = {
 
 /** Chinese guidance for the same task states. */
 export const generationZh: Record<keyof typeof generationEn, string> = {
+  requestTitle: '本次提交的提示词和参数', requestCopy: '复制详情', requestCopied: '已复制',
+  requestCopyFailed: '复制失败，请选中文字手动复制', requestEmpty: '未填写提示词',
+  requestSeconds: '秒', requestAuto: '自动时长', requestMedia: '参考素材',
+  requestImage: '图片', requestVideo: '视频', requestAudio: '音频', requestFirst: '首帧', requestLast: '尾帧',
   modelPaused: '模型不可用，任务已暂停。尚未发送，重新启用插件后继续，也可取消任务。',
   modelPendingReceipt: '模型不可用，任务已暂停。尚未收到回执，厂商可能已受理并计费。请重新启用插件核对原请求，勿重复提交。',
   modelAccepted: '模型不可用，任务已暂停。厂商已受理，重新启用插件后继续查询。停止跟踪只在本机生效，厂商仍可能计费。',

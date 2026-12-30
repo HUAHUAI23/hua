@@ -91,7 +91,11 @@ describe('CardTasksRemote', () => {
   it('projects persistent task state with same-origin thumbnail URLs from mediaStore.urlFor', () => {
     const mediaA = newMediaObjectId()
     const mediaB = newMediaObjectId()
+    const reference = newMediaObjectId()
     const task = createTask({
+      draft: { model: ModelKeySchema.parse('openai/gpt-image-1'), params: { prompt: 'Blue lake' },
+        media: [{ kind: 'image', mediaObjectId: reference }] },
+      config: { size: '1024x1536', privateOption: 'do not expose' },
       status: 'succeeded',
       statusVersion: 4,
       resources: [
@@ -108,6 +112,8 @@ describe('CardTasksRemote', () => {
       taskId: task.id,
     })
     expect(snapshot).toEqual({
+      submission: { model: task.model, prompt: 'Blue lake', resolution: '1024x1536',
+        references: [{ kind: 'image', role: 'reference', url: '/hua/media/' + reference }] },
       taskId: task.id,
       status: 'succeeded',
       statusVersion: 4,

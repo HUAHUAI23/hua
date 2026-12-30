@@ -455,10 +455,12 @@ export function createNodeRuntimeStore(): NodeRuntimeStore {
               return { id: current.runId }
             }
             const remoteBeforeRetry = remote.get(nodeId)
+            const submission = current?.submission
             optimistic.set(nodeId, {
               ...(current?.runId ? { runId: current.runId } : {}),
               ...(current?.createdAt !== undefined ? { createdAt: current.createdAt } : {}),
               status: 'downloading',
+              ...(submission && { submission }),
               submitting: true,
             })
             notify(nodeId)
@@ -479,6 +481,7 @@ export function createNodeRuntimeStore(): NodeRuntimeStore {
                   optimistic.set(nodeId, {
                     runId: handle.id,
                     status: 'downloading',
+                    ...(submission && { submission }),
                     ...(handle.createdAt !== undefined ? { createdAt: handle.createdAt } : {}),
                     ...(cancellingRuns.has(handle.id) ? { cancelling: true } : {}),
                   })
@@ -522,6 +525,7 @@ export function createNodeRuntimeStore(): NodeRuntimeStore {
                     ...(update.createdAt !== undefined ? { createdAt: update.createdAt } : {}),
                     ...(update.updatedAt !== undefined ? { updatedAt: update.updatedAt } : {}),
                     ...(update.error !== undefined ? { error: update.error } : {}),
+                    ...(update.submission && { submission: update.submission }),
                     ...(update.cloudDisplay && { cloudDisplay: update.cloudDisplay }),
                     ...(update.byok && { byok: true }),
                     ...(update.errorCode !== undefined ? { errorCode: update.errorCode } : {}),

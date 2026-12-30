@@ -3,7 +3,7 @@ import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { ResultActionsRow, type ResultActions } from './result-actions.tsx'
 import type { GenTaskStatus } from '@hua/contracts'
 import type { CanvasId, MediaObjectId, NodeId } from '@hua/ids'
-import { Dialog, generationPause, useVideoPoster } from '@hua/ui-kit/client'
+import { Dialog, generationPause, Submission, useVideoPoster } from '@hua/ui-kit/client'
 import type { MediaViewerOpenRequest } from '@hua/ui-media/client'
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { CardTaskMedia, CardTaskRetryTarget, CardTaskSnapshot, CardTaskTarget } from '../types.ts'
@@ -358,6 +358,7 @@ export function GenerationCard({ session, meta, callId, t, actions }: Generation
       <span>{task.modelName}<small>{detailText}</small></span>
       {(task.status !== 'succeeded' || !task.media.length) && viewCanvas}
     </div>
+    {task.submission && <Submission key={task.taskId} value={task.submission} modelName={task.modelName} t={t} collapsed />}
     {activeStage >= 0 && task.status !== 'succeeded' && !modelPaused && !cloud?.pause && cloud?.phase !== 'cancel_pending' && cloud?.phase !== 'reconciling' && (
       <ol className={css.stageTrack} aria-label={title}>
         {VIDEO_STAGES.map((stage, index) => {
