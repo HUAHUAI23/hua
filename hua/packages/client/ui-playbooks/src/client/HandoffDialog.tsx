@@ -19,6 +19,19 @@ export interface Destinations {
   readonly renderFactorySlot?: PropsRenderFactories['renderFactorySlot']
 }
 
+function productionTitle(t: TranslateFn, title: string, chosen: readonly { episode: number | null }[]): string {
+  const ranges: { first: number, last: number }[] = []
+  for (const { episode } of chosen) {
+    if (episode === null) continue
+    const previous = ranges.at(-1)
+    if (previous && previous.last + 1 === episode) previous.last = episode
+    else ranges.push({ first: episode, last: episode })
+  }
+  if (!ranges.length) return formatMessage(t('productionTitle'), { title })
+  const episodes = ranges.map(({ first, last }) => first === last ? String(first) : `${first}–${last}`).join(t('listSeparator'))
+  return formatMessage(t(chosen.length === 1 ? 'productionEpisode' : 'productionEpisodes'), { title, episodes })
+}
+
 interface Props {
   view: ScriptView
   actions: PlaybooksActions
@@ -78,7 +91,7 @@ export function HandoffDialog({ view, actions, destinations, place, t, onClose, 
         setFailed(true)
         return
       }
-      await actions.startProduction(target.workspaceId, message, summary, signal)
+      await actions.startProduction(target.workspaceId, productionTitle(t, workTitle, chosen), message, summary, signal)
       place.write({ handoffs: { ...place.read().handoffs, [view.id]: target.workspaceId } })
       if (!signal.aborted) onReady()
     } catch {

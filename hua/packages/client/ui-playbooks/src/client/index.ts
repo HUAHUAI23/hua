@@ -358,13 +358,15 @@ function registerPlaybooks(ctx: Context): void {
     reconcile: id => ctx.remote.playbooks.reconcile(id).then(unwrap),
     decide: (edit, id, action) => ctx.remote.playbooks.decide(edit, id, action).then(unwrap),
     exportWork: (id, options) => ctx.remote.playbooks.exportWork(id, options).then(unwrap),
-    async startProduction(workspaceId, message, summary, signal) {
+    async startProduction(workspaceId, title, message, summary, signal) {
       const sessions = ctx.get('sessions')
       const conversation = ctx.get('conversation')
       if (!conversation || !sessions || !isClientSessions(sessions)) throw new Error('HUA_PLY_STORAGE_FAILED')
       const sessionId = await sessions.create({ workspaceId })
       signal.throwIfAborted()
-      await sessions.using(sessionId, { source: 'huaPlaybooks', signal }, ({ binding }) => {
+      await sessions.using(sessionId, { source: 'huaPlaybooks', signal }, async ({ binding }) => {
+        signal.throwIfAborted()
+        unwrap(await binding.session.rename(title))
         signal.throwIfAborted()
         if (!conversation.input.for(binding.ctx).insertQuote(message, summary)) throw new Error('HUA_PLY_STORAGE_FAILED')
         ctx.uiWorkspace.openSession(sessionId)

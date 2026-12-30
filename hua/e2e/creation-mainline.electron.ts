@@ -656,6 +656,7 @@ test('按新工作区模型走通助手协作创作主线，中途重启后任�
       }
       expect(new Set(sources.map(source => source.documentId)).size).toBe(3)
       expect(sources.map(source => source.version)).toEqual([1, 1, 1])
+      await expect(app.page.locator('[data-row-key^="session:"]').filter({ hasText: '制作《雾港灯塔》第 1–3 集' })).toBeVisible()
       await captureWalkthroughStep(app.page, '06-split-three-canvases', { dark: true })
 
       // 打开第 1 集画布并提取角色和场景

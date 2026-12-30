@@ -188,6 +188,23 @@ describe('ui-permission browser plugin', () => {
     expect(b.catalogCalls()).toBe(1)
   })
 
+  it('uses session wording in /permission only for the built-in write option', async () => {
+    const b = await bench()
+    const sessionId = sid('s1')
+    const workspaceWrite = { label: 'Limited editing', detail: 'Only permitted files' }
+    b.ctx.provide('permissionMenuGroup', id => ({
+      ...(id === sessionId && { workspaceWrite }),
+      options: [], read: async () => 'ask', select: vi.fn(), failure: 'Unavailable',
+    }))
+    b.values.set(sessionId, { currentValue: 'workspace-write' })
+    const options = await b.popup().options({ sessionId }, new AbortController().signal)
+    expect(options.find(option => option.id === 'workspace-write')).toMatchObject({ ...workspaceWrite, active: true })
+    expect(options.find(option => option.id === 'read-only')?.label).toBe('Read Only')
+    b.setCatalog({ ...CATALOG, options: [{ value: 'workspace-write', name: 'Project Files' }] })
+    const custom = await b.popup().options({ sessionId }, new AbortController().signal)
+    expect(custom[0]?.label).toBe('Project Files')
+  })
+
   it('availability follows the session projection; options mark the current value active', async () => {
     const b = await bench()
     const c = b.decoration()!

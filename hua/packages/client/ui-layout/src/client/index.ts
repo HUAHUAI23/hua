@@ -202,8 +202,8 @@ export async function apply(ctx: Context): Promise<() => Promise<void>> {
   ctx.on('hua/workspace/current-session', () => main.getSnapshot() ?? undefined)
   ctx.effect(() => main.subscribe(() => { ctx.emit('hua/workspace/session-changed') }), 'hua-ui-layout: main session')
   // These IDs belong to ensureMainSession even before the first message binds a canvas.
-  ctx.on('workspace/session-hidden', id => id.startsWith('writing-') ? true : undefined)
-  ctx.on('workspace/blank-reserved', id => id.startsWith('canvas-') || id.startsWith('writing-') ? true : undefined)
+  ctx.on('workspace/session-hidden', id => isWritingSession(id) ? true : undefined)
+  ctx.on('workspace/blank-reserved', id => id.startsWith('canvas-') || isWritingSession(id) ? true : undefined)
   const dispose = await ctx.remote.$mount(canvasRemote)
   try {
     const release = await ctx.remote.$mount(layoutRemote)
@@ -213,6 +213,10 @@ export async function apply(ctx: Context): Promise<() => Promise<void>> {
     await dispose()
     throw error
   }
+}
+
+function isWritingSession(id: SessionId): boolean {
+  return id.startsWith('writing-')
 }
 
 function registerCanvas(ctx: Context): void {
@@ -226,6 +230,9 @@ function registerCanvas(ctx: Context): void {
     const ask = 'hua-generate-ask'
     const direct = 'hua-generate-direct'
     return {
+      ...(isWritingSession(sessionId) && {
+        workspaceWrite: { label: t('writingPermission'), detail: t('writingPermissionDetail') },
+      }),
       options: [{ id: ask, label: t('askGeneration') }, { id: direct, label: t('directGeneration') }],
       failure: t('generationSettingFailed'),
       async read() {

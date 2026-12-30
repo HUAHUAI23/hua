@@ -1,4 +1,6 @@
-import { en } from './locales.ts'
+import type { TranslateNS } from '@deepseek-ai/dsh-client-ui-slots/client'
+import type { PresetOption } from '@deepseek-ai/dsh-permission-presets/client'
+import { en, type PERMISSION_ACCESS_NS } from './locales.ts'
 
 /** Machine value of the preset that requires an explicit GUI risk gate. */
 export const FULL_ACCESS_PRESET = 'danger-full-access'
@@ -34,6 +36,12 @@ export function displayPresetName(name: string): string {
   return name.split('-').map(word => word.charAt(0).toUpperCase() + word.slice(1)).join(' ')
 }
 
+function builtInLabelKey(value: string, name: string): PermissionPresetLabelKey | undefined {
+  const key = PRESET_LABEL_KEYS.get(value)
+  if (key !== undefined && (name === value || name === DEFAULT_PRESET_LABELS[key])) return key
+  return undefined
+}
+
 /**
  * Render a permission preset under its product label.
  * @param value - preset machine value.
@@ -46,9 +54,32 @@ export function displayPermissionPreset(
   name: string,
   t?: (key: PermissionPresetLabelKey) => string,
 ): string {
-  const key = PRESET_LABEL_KEYS.get(value)
-  if (key !== undefined && (name === value || name === DEFAULT_PRESET_LABELS[key])) {
-    return t?.(key) ?? DEFAULT_PRESET_LABELS[key]
+  const key = builtInLabelKey(value, name)
+  if (key === undefined) return displayPresetName(name)
+  return t?.(key) ?? DEFAULT_PRESET_LABELS[key]
+}
+
+/** Localized session-specific copy for the standard write preset. */
+export interface WritePresetCopy {
+  readonly label: string
+  readonly detail: string
+}
+
+/**
+ * @param option - preset from the session catalog.
+ * @param t - current access-mode translations.
+ * @param write - session-specific wording for the built-in write preset.
+ * @returns the label and detail shared by the composer and permission command.
+ */
+export function sessionPresetCopy(
+  option: PresetOption,
+  t: TranslateNS<typeof PERMISSION_ACCESS_NS>,
+  write?: WritePresetCopy,
+): { label: string; detail?: string } {
+  if (option.value === AUTO_REVIEW_PRESET) return { label: t('auto.label'), detail: t('auto.description') }
+  if (write && builtInLabelKey(option.value, option.name) === 'preset.workspaceWrite') return write
+  return {
+    label: displayPermissionPreset(option.value, option.name, t),
+    ...(option.description !== undefined && { detail: option.description }),
   }
-  return displayPresetName(name)
 }

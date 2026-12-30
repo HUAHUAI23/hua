@@ -1912,10 +1912,37 @@ describe('交给助手制作', () => {
     fireEvent.click(screen.getByText(zh.handoffPrepare))
     await waitFor(() => { expect(start).toHaveBeenCalledTimes(1) })
     expect(handoff.mock.calls).toEqual([[work.id, 1], [work.id, 2]])
-    const text = start.mock.calls[0]![1]
+    expect(start.mock.calls[0]![1]).toBe('制作《雾港密信》第 1–2 集')
+    const text = start.mock.calls[0]![2]
     for (const episode of [1, 2]) expect(text).toContain(playbooks.handoff(work.id, episode).documentId)
     expect(text).not.toContain('第 3 集')
     expect(text).not.toContain(playbooks.read(work.id, at.outline).checkpoints[0]!.documentId)
+  })
+
+  it('不分集的定稿只用作品名命名制作会话', async () => {
+    const { playbooks, actions, adopt, work } = setup({ method: {
+      ...STAGED_METHOD, stages: STAGED_METHOD.stages.slice(0, 1),
+      delivery: { stageId: at.cast.stageId, stepId: at.cast.stepId },
+    } })
+    await adopt(at.outline)
+    await adopt(at.cast)
+    const start = vi.spyOn(actions, 'startProduction')
+    render(<HandoffDialog view={playbooks.read(work.id, at.cast)} actions={actions} t={createTranslator('zh')}
+      onClose={vi.fn()} onReady={vi.fn()} destinations={destinations} place={createPlaceStore()} />)
+    fireEvent.click(screen.getByText(zh.handoffPrepare))
+    await waitFor(() => { expect(start.mock.calls[0]?.[1]).toBe('制作《雾港密信》') })
+  })
+
+  it('跳选时标题不包含未选集数', async () => {
+    const { playbooks, actions, adopt, work } = setup({ episodes: 3 })
+    for (const position of [at.outline, at.cast, at.episode(1), at.episode(2), at.episode(3)]) await adopt(position)
+    const view = playbooks.read(work.id, at.episode(1))
+    const start = vi.spyOn(actions, 'startProduction')
+    render(<HandoffDialog view={view} actions={actions} t={createTranslator('en')} onClose={vi.fn()} onReady={vi.fn()}
+      destinations={destinations} place={createPlaceStore()} />)
+    fireEvent.click(screen.getAllByRole('checkbox')[2]!)
+    fireEvent.click(screen.getByText('Add to conversation'))
+    await waitFor(() => { expect(start.mock.calls[0]?.[1]).toBe('Produce “雾港密信” · Episodes 1, 3') })
   })
 
   it('把已采用的成稿写入会话输入框，不自动发送', async () => {
@@ -1930,7 +1957,7 @@ describe('交给助手制作', () => {
     expect(screen.getByTestId('handoff-workspace').title).toBe('/b')
     fireEvent.click(await screen.findByText(zh.handoffPrepare))
     await waitFor(() => { expect(start).toHaveBeenCalledTimes(1) })
-    expect(start).toHaveBeenCalledWith(second, expect.stringMatching(new RegExp(`雾港密信[^]*split_text_to_canvases[^]*第 1 集.*v1[^]*${work.id}`)),
+    expect(start).toHaveBeenCalledWith(second, '制作《雾港密信》第 1 集', expect.stringMatching(new RegExp(`雾港密信[^]*split_text_to_canvases[^]*第 1 集.*v1[^]*${work.id}`)),
       expect.objectContaining({ title: '请制作《雾港密信》', body: '第 1 集（v1）' }), expect.any(AbortSignal))
     expect(composer().value).toBe('保留要求')
   })
