@@ -24,7 +24,7 @@ import { GenTasksService, taskProjectScope, type GenTask, type GenTaskDependenci
 import * as generationRoute from '@hua/generation-route'
 import { GenerationError, HuaGenerationService, RetryableSubmissionRejection, taskQuote } from '@hua/generation'
 import { openAIImageSpec } from '@hua/generation-openai-images'
-import { volcengineSeedance20Spec, volcengineSeedreamProSpec } from '@hua/model-catalog'
+import { volcengineSeedance20Spec, volcengineSeedreamProSpec } from '@hua/generation-volcengine-ark'
 import {
   ProviderCallerError,
   VOLCENGINE_ARK_FORMAT,

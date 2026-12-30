@@ -216,7 +216,12 @@ test('命令行断开后桌面版继续轮询，重新接入只取回原结果',
 test('命令行不启用界面插件和网页服务，Host 插件与桌面版一致', async () => {
   const home = await mkdtemp(join(tmpdir(), 'hua-run-'))
   try {
-    const [cli, desktop] = await Promise.all([enabledPlugins('hua-run', home), enabledPlugins('hua', home)])
+    const [cli, desktop, web] = await Promise.all([
+      enabledPlugins('hua-run', home), enabledPlugins('hua', home), enabledPlugins('hua-web', home),
+    ])
+    for (const name of ['@hua/generation-google-genai', '@hua/generation-openai-images', '@hua/generation-volcengine-ark']) {
+      expect([cli, desktop, web].every(profile => profile.has(name))).toBe(true)
+    }
     const isClient = (name: string) => /\/client$|\/(?:dsh-client-)?ui-/u.test(name)
     expect(desktop.size).toBeGreaterThan(150)
     expect(desktop.has('@hua/ui-knowledge')).toBe(true)

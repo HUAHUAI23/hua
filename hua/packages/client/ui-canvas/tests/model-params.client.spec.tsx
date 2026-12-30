@@ -606,8 +606,8 @@ describe('GenerationComposer & video run/cancel', () => {
   })
 
   it('keeps audio while filtering mini and enables submission with a reference image or video', () => {
-    const mini = { ...seedance20Model, key: ModelKeySchema.parse('video/volcengine/doubao-seedance-2-0-mini-260615'),
-      capabilities: { outputKind: 'video' as const, audioNeedsVisualReference: true, supportsReferenceAudio: true,
+    const mini: GenerationModelOption = { ...seedance20Model, key: ModelKeySchema.parse('video/volcengine/doubao-seedance-2-0-mini-260615'),
+      capabilities: { outputKind: 'video', audioNeedsVisualReference: true, supportsReferenceAudio: true,
         supportsReferenceImages: true, supportsReferenceVideos: true }, displayName: 'Seedance 2.0 mini' }
     const node = makeVideoNode({ model: mini.key, prompt: 'Waves', params: { durationSeconds: 6 } })
     const audio = { referenceAudios: [mediaItem()] }

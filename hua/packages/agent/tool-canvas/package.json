@@ -61,11 +61,12 @@
     "@hua/contracts": "workspace:~",
     "@hua/db": "workspace:~",
     "@hua/ids": "workspace:~",
-    "@hua/model-catalog": "workspace:~",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "@testing-library/react": "^16.3.3",
-    "@types/react": "~19.3.2"
+    "@types/react": "~19.3.2",
+    "@hua/generation-volcengine-ark": "workspace:~",
+    "@hua/generation-google-genai": "workspace:~"
   },
   "files": [
     "lib/index.js",

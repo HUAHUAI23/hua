@@ -276,13 +276,13 @@
       name: '@hua/generation-cloud'
       disabled: !!js "process.env.HUA_MODEL_MODE !== 'real' || process.env.HUA_CLOUD_ENVIRONMENT === 'none' || process.env.HUA_ACCOUNT_API_BASE_URL === ''"
 
-    - id: hua-generation-google-genai
+    - id: hua-generation-vendor-google-genai
       name: '@hua/generation-google-genai'
 
-    - id: hua-generation-openai-images
+    - id: hua-generation-vendor-openai-images
       name: '@hua/generation-openai-images'
 
-    - id: hua-generation-volcengine-ark
+    - id: hua-generation-vendor-volcengine-ark
       name: '@hua/generation-volcengine-ark'
 
     - id: hua-generation-route

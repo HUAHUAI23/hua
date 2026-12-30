@@ -1,0 +1,77 @@
+/** 安装包和示例按同一条路径挂载、停用并恢复。 */
+import { Context } from '@deepseek-ai/cordis'
+import { openTestDatabase } from '@hua/db'
+import * as generation from '@hua/generation'
+import * as images from '@hua/generation-openai-images'
+import * as google from '@hua/generation-google-genai'
+import * as ark from '@hua/generation-volcengine-ark'
+import { newConnectionId } from '@hua/ids'
+import * as catalog from '@hua/model-catalog'
+import { expect, it, onTestFinished, vi } from 'vitest'
+import * as connections from '../src/index.ts'
+
+const river = await import(new URL('../../../agent/skills/model-plugin/template/index.js', import.meta.url).href) as {
+  apply: (ctx: Context) => void
+}
+
+it.each([
+  ['openai', images, 1],
+  ['google', google, 5],
+  ['volcengine', ark, 8],
+  ['river', river, 2],
+] as const)('%s registers one complete batch and can resume a saved relay after restart', async (vendor, plugin, count) => {
+  const { database, cleanup } = openTestDatabase()
+  const createHost = async () => {
+    const ctx = new Context()
+    ctx.provide('huaDb', database)
+    await ctx.plugin(generation)
+    await ctx.plugin(catalog)
+    await ctx.plugin(connections)
+    return ctx
+  }
+  let ctx = await createHost()
+  onTestFinished(async () => { await ctx.fiber.dispose(); cleanup() })
+  const spy = vi.spyOn(ctx.connections, 'registerGenerationVendor')
+  const original = ctx.connections.selector.vendors.list()
+  const mounted = await ctx.plugin(plugin)
+  const merged = ctx.connections.selector.vendors.list().filter(row => row.id === vendor)
+  expect(merged).toHaveLength(1)
+  expect(merged[0]?.offers.llm).toEqual(original.find(row => row.id === vendor)?.offers.llm)
+  expect(merged[0]?.offers.image).toBeDefined()
+  expect(spy).toHaveBeenCalledOnce()
+  const batch = spy.mock.calls[0]![0]
+  expect(batch.id).toBe(vendor)
+  expect(batch.probe).toBeDefined()
+  expect(batch.models).toHaveLength(count)
+  expect(ctx.modelCatalog.list()).toHaveLength(count)
+  for (const { spec, callers } of batch.models) {
+    expect(ctx.modelCatalog.get(spec.key).capabilities).toEqual(spec.capabilities)
+    expect(ctx.generation.validate({ model: spec.key, params: { prompt: 'sunrise' } }).kind).toBe(spec.kind)
+    for (const caller of callers) expect(ctx.generation.callers.resolve(caller.format, spec.key)).toBe(caller)
+  }
+  const { spec } = batch.models[0]!
+  const offer = batch.offers[spec.kind]!
+  const request = { model: spec.key, kind: spec.kind, source: 'byok' as const }
+  const saved = ctx.connections.upsert({
+    id: newConnectionId(), vendor, source: 'byok', kind: spec.kind, format: offer.format,
+    upstream: batch.name, baseUrl: 'https://relay.test', models: [], enabled: true, weight: 1,
+    health: 'healthy', healthScore: 1, secretRef: 'TEST_REFERENCE',
+    ...(offer.endpoints && { endpoints: { imageGeneration: '/custom/{model}' } }),
+  })
+  expect(ctx.connections.selector.candidates(request)).toEqual([saved])
+  await mounted.dispose()
+  expect(ctx.connections.selector.vendors.list()).toEqual(original)
+  expect(ctx.generation.listModels()).toEqual([])
+  expect(ctx.modelCatalog.list()).toEqual([])
+  expect(ctx.connections.selector.candidates(request)).toEqual([])
+  for (const { spec, callers } of batch.models) {
+    for (const caller of callers) expect(() => ctx.generation.callers.resolve(caller.format, spec.key)).toThrow()
+  }
+  await ctx.fiber.dispose()
+  ctx = await createHost()
+  expect(ctx.connections.list()).toEqual([saved])
+  expect(ctx.connections.selector.candidates(request)).toEqual([])
+  await ctx.plugin(plugin)
+  expect(ctx.connections.selector.candidates(request)).toEqual([saved])
+  expect(ctx.modelCatalog.list()).toHaveLength(count)
+})

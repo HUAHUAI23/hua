@@ -3,7 +3,8 @@ import { writeFileSync } from 'node:fs'
 import { newConnectionId } from '../packages/foundation/ids/lib/index.js'
 import { createGenerationRouteResolver } from '../packages/generation/generation-route/lib/index.js'
 import { createCaller } from '../packages/generation/generation-openai-images/lib/types/caller.js'
-import { openAIImageSpec, format } from '../packages/generation/generation-openai-images/lib/types/model.js'
+import { imageVendor } from '../packages/generation/generation-openai-images/lib/index.js'
+import { format } from '../packages/generation/generation-openai-images/lib/types/model.js'
 
 export const inject = ['connections', 'generation']
 
@@ -65,10 +66,9 @@ export function apply(ctx) {
       return readReplayResult(response)
     },
   }
-  ctx.effect(() => ctx.generation.models.register(openAIImageSpec), 'replay image spec')
-  ctx.effect(() => ctx.generation.registerCaller(format, caller.key, caller), 'replay image caller')
+  ctx.effect(() => ctx.connections.registerGenerationVendor(imageVendor(caller)), 'replay image vendor')
   if (process.env.HUA_MOCK_IMAGE_CONNECTION !== '0') ctx.effect(() => ctx.connections.selector.register({
-    id: process.env.HUA_MOCK_CONNECTION_ID || newConnectionId(), source: 'byok', kind: 'image', upstream: 'openai', format, baseUrl,
+    id: process.env.HUA_MOCK_CONNECTION_ID || newConnectionId(), source: 'byok', kind: 'image', vendor: 'openai', upstream: 'openai', format, baseUrl,
     models: [caller.key], secretRef: 'HUA_IMAGE_FIXTURE', weight: 1, enabled: true, health: 'healthy', healthScore: 1,
   }), 'replay BYOK connection')
   const lifetime = new AbortController()

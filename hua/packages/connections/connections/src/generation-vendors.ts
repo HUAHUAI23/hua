@@ -1,9 +1,10 @@
 /** 自备密钥的生成厂商按 Host 注册。公开目录只含数据，模型和测试函数随插件释放。 */
 import { GenerationError, type GenerationKind, type GenerationService, type ModelCaller, type ModelSpec } from '@hua/generation'
-import { BUILT_IN_CATALOG, CONNECTION_VENDORS, catalogEntryFromSpec, type ConnectionVendor } from '@hua/model-catalog'
+import { type ModelCatalog, CONNECTION_VENDORS, catalogEntryFromSpec, type ConnectionVendor } from '@hua/model-catalog'
 import type { HttpTransport } from '@hua/provider-callers'
 import { z } from 'zod'
 import { allowedByokUrl } from './byok.ts'
+import { endpointIssue, type EndpointRules } from './endpoints.ts'
 import type { ConnectionRecord } from './index.ts'
 import type { ConnectionTestOutcome } from './probe.ts'
 
@@ -18,15 +19,34 @@ export type GenerationProbe = (input: {
 
 const name = z.string().trim().min(1).max(100)
 const format = name.regex(/^[\w.-]+$/).refine(value => value !== 'hua-cloud')
-const offer = z.strictObject({
-  format, relayFormat: format.optional(), families: name,
-  baseUrl: z.url().refine(allowedByokUrl),
-}).transform(({ format, families, baseUrl, relayFormat }) => ({
-  format, families, baseUrl, ...(relayFormat && { relayFormat }),
+const path = z.string().max(2000).regex(/^\/(?!\/)[^?#\s\\]+$/u)
+const endpoints = z.strictObject({
+  defaults: z.strictObject({
+    imageGeneration: path.optional(), imageEdit: path.optional(), videoCreate: path.optional(), videoQuery: path.optional(),
+  }),
+  root: path.optional(), suffix: path.optional(), queryBefore: path.optional(),
+  cancelSuffix: z.string().regex(/^:[\w.-]+$/u).optional(),
+  imageByPrefix: z.record(name, path).optional(),
+}).transform(({ defaults, root, suffix, queryBefore, cancelSuffix, imageByPrefix }): EndpointRules => ({
+  defaults: Object.fromEntries(Object.entries(defaults).filter(([, value]) => value !== undefined)),
+  ...(root && { root }), ...(suffix && { suffix }), ...(queryBefore && { queryBefore }),
+  ...(cancelSuffix && { cancelSuffix }), ...(imageByPrefix && { imageByPrefix }),
 }))
+const offer = z.strictObject({
+  format, relayFormat: format.optional(), families: name, formatName: name.optional(), endpoints: endpoints.optional(),
+  baseUrl: z.url().refine(allowedByokUrl),
+}).transform(({ format, families, baseUrl, relayFormat, formatName, endpoints }) => ({
+  format, families, baseUrl, ...(relayFormat && { relayFormat }), ...(formatName && { formatName }), ...(endpoints && { endpoints }),
+}))
+const listing = z.strictObject({
+  field: z.enum(['data', 'models']), path, fallback: path.optional(), root: path.optional(),
+  query: z.string().regex(/^\w+=\d+$/u).optional(),
+})
 const metadata = z.strictObject({
+  qualifyModelNames: z.boolean().default(true),
+  keyHeader: z.string().regex(/^x-[a-z0-9-]+$/u).optional(),
   id: name.regex(/^[a-z0-9][a-z0-9_-]*$/), name,
-  icon: z.string().max(96 * 1024).regex(/^data:image\/png;base64,iVBORw0KGgo[A-Za-z0-9+/]+=*$/),
+  icon: z.string().max(96 * 1024).regex(/^data:image\/png;base64,iVBORw0KGgo[A-Za-z0-9+/]+=*$/).optional(),
   keyUrl: z.url({ protocol: /^https$/ }).refine(value => {
     const url = URL.parse(value)
     return url !== null && !url.username && !url.password
@@ -47,12 +67,15 @@ export type GenerationVendor = z.input<typeof metadata> & {
   /** 插件编写时所用的接口版本。与 Host 不一致时拒绝整批注册。 */
   readonly apiVersion: typeof VENDOR_API_VERSION
   readonly models: readonly { readonly spec: PluginSpec; readonly callers: readonly ModelCaller[] }[]
-  readonly probe?: GenerationProbe
+  readonly probe?: GenerationProbe | z.input<typeof listing>
 }
 
 interface Registration {
-  readonly vendor: ConnectionVendor & { readonly icon: string }
-  readonly probe?: GenerationProbe
+  readonly vendor: ConnectionVendor
+  readonly offers: z.output<typeof metadata>['offers']
+  readonly icon?: string
+  readonly keyHeader?: string
+  readonly probe?: GenerationProbe | z.input<typeof listing>
   readonly keys: ReadonlySet<string>
 }
 
@@ -60,11 +83,10 @@ function invalid(message: string): never {
   throw new GenerationError(message, 'HUA_GEN_INVALID_REGISTRATION')
 }
 
-function modelSpec(spec: PluginSpec, vendor: ConnectionVendor, callers: readonly ModelCaller[]): ModelSpec {
+function modelSpec(spec: PluginSpec, vendor: ConnectionVendor, callers: readonly ModelCaller[], qualify: boolean): ModelSpec {
   if (spec.kind === 'audio') invalid('当前版本尚不支持音频生成')
   const use = vendor.offers[spec.kind]
   const key = String(spec.key)
-  if (BUILT_IN_CATALOG.some(entry => entry.key === key)) throw new GenerationError(`模型键已注册：${key}`, 'HUA_GEN_DUPLICATE_MODEL')
   if (!use || !key.startsWith(`${spec.kind}/${vendor.id}/`) || !/^[^/\s]+\/[^/\s]+\/[^/\s]+$/u.test(key)
     || spec.capabilities.outputKind !== spec.kind) invalid(`模型键或用途与厂商不符：${key}`)
   const formats = new Set(spec.apiFormats)
@@ -76,7 +98,7 @@ function modelSpec(spec: PluginSpec, vendor: ConnectionVendor, callers: readonly
   const paramsSchema = typeof spec.paramsSchema === 'function' ? spec.paramsSchema(z) : spec.paramsSchema
   const model = {
     ...spec, paramsSchema,
-    displayName: `${name.parse(spec.displayName)} · ${vendor.name}`,
+    displayName: qualify ? `${name.parse(spec.displayName)} · ${vendor.name}` : name.parse(spec.displayName),
     pricingProfile: spec.pricingProfile ?? {
       currency: 'UNPRICED', estimate: () => ({ currency: 'UNPRICED', amount: 0, metrics: {} }),
     },
@@ -93,11 +115,32 @@ export class GenerationVendors {
   readonly #registered = new Map<string, Registration>()
 
   list(): readonly ConnectionVendor[] {
-    return [...CONNECTION_VENDORS, ...Array.from(this.#registered.values(), item => item.vendor)]
+    const vendors = new Map(CONNECTION_VENDORS.map(vendor => [vendor.id, vendor]))
+    for (const { vendor } of this.#registered.values()) {
+      const chat = vendors.get(vendor.id)
+      vendors.set(vendor.id, chat ? { ...chat, offers: { ...chat.offers, ...vendor.offers } } : vendor)
+    }
+    return [...vendors.values()]
   }
 
   get(id: string | undefined): Registration | undefined {
     return id === undefined ? undefined : this.#registered.get(id)
+  }
+
+  /** 未指定厂商时仅匹配声明了唯一格式的用途。 */
+  resolve(record: Pick<ConnectionRecord, 'kind' | 'format' | 'vendor'>): Registration | undefined {
+    if (record.kind !== 'image' && record.kind !== 'video') return undefined
+    const matches = [...this.#registered.values()].filter(item => {
+      const offer = item.vendor.offers[record.kind]
+      return (!record.vendor || item.vendor.id === record.vendor) && (offer?.format === record.format || offer?.relayFormat === record.format)
+    })
+    return matches.length === 1 ? matches[0] : undefined
+  }
+
+  /** 已注册用途的路径与显示名称。 */
+  offer(record: Pick<ConnectionRecord, 'kind' | 'format' | 'vendor'>): Registration['offers']['image'] {
+    if (record.kind === 'llm') return undefined
+    return this.resolve(record)?.offers[record.kind]
   }
 
   serves(record: ConnectionRecord, key: string): boolean {
@@ -108,18 +151,27 @@ export class GenerationVendors {
       && (!record.models.length || record.models.includes(key))
   }
 
-  register(input: GenerationVendor, generation: GenerationService): () => void {
-    const { apiVersion, models, probe, ...data } = input
+  register(input: GenerationVendor, generation: GenerationService, catalog?: ModelCatalog): () => void {
+    const { apiVersion, models, probe: test, ...data } = input
     // 先核对版本，其他版本的字段含义可能不同。插件是未经类型检查的 JavaScript。
     const version: unknown = apiVersion
     if (version !== VENDOR_API_VERSION) {
       const found = version === undefined ? '没有写明 apiVersion' : `使用 ${JSON.stringify(version)}`
       invalid(`生成厂商接口版本不兼容：插件${found}，当前 Hua 支持 ${String(VENDOR_API_VERSION)}。请更新插件或 Hua`)
     }
-    if (data.offers.audio) invalid('当前版本尚不支持音频生成')
     const parsed = metadata.safeParse(data)
     if (!parsed.success) invalid(`厂商配置无效：${parsed.error.issues[0]?.path.join('.')}`)
-    const { offers, ...fields } = parsed.data
+    const { offers, icon, keyHeader, qualifyModelNames, ...fields } = parsed.data
+    if (offers.audio) invalid('当前版本尚不支持音频生成')
+    for (const kind of ['image', 'video'] as const) {
+      const rules = offers[kind]?.endpoints
+      if (!rules) continue
+      const allowed = kind === 'image' ? ['imageGeneration', 'imageEdit'] as const : ['videoCreate', 'videoQuery'] as const
+      if (!Object.keys(rules.defaults).length || endpointIssue(allowed, rules.defaults)
+        || (kind === 'image' && (rules.queryBefore || rules.cancelSuffix))
+        || (rules.imageByPrefix && (kind !== 'image' || Object.values(rules.imageByPrefix).some(imageGeneration =>
+          endpointIssue(allowed, { imageGeneration }))))) invalid(`厂商接口路径无效：${kind}`)
+    }
     const vendor = {
       ...fields, offers: {
         ...(offers.image && { image: offers.image }),
@@ -127,15 +179,19 @@ export class GenerationVendors {
       },
     }
     for (const existing of this.list()) {
+      if (!this.get(vendor.id) && existing.offers.llm && existing.id === vendor.id
+        && existing.name === vendor.name && existing.keyUrl === vendor.keyUrl) continue
       if (existing.id === vendor.id) invalid(`厂商 ID 已注册：${vendor.id}`)
       if (existing.name.trim().toLowerCase() === vendor.name.toLowerCase()) invalid(`厂商名已注册：${vendor.name}`)
     }
-    if (probe !== undefined && typeof probe !== 'function') invalid('连接测试必须是函数')
-    if (!models.length) invalid('请为厂商提供至少一个模型')
+    const probe = typeof test === 'function' ? test : listing.optional().safeParse(test)
+    if (typeof probe !== 'function' && !probe.success) invalid('无效的连接测试声明')
+    const checkedProbe = typeof probe === 'function' ? probe : probe.data
+    if (!Array.isArray(input.models) || !models.length) invalid('请为厂商提供至少一个模型')
     for (const kind of Object.keys(vendor.offers)) {
       if (!models.some(model => model.spec.kind === kind)) invalid(`厂商缺少 ${kind} 模型`)
     }
-    const entries = models.map(({ spec, callers }) => ({ spec: modelSpec(spec, vendor, callers), callers }))
+    const entries = models.map(({ spec, callers }) => ({ spec: modelSpec(spec, vendor, callers, qualifyModelNames), callers }))
     const dispose: Array<() => void> = []
     const remove = () => { for (const undo of dispose.splice(0).reverse()) undo() }
     try {
@@ -143,7 +199,8 @@ export class GenerationVendors {
         dispose.push(generation.models.register(spec))
         for (const caller of callers) dispose.push(generation.registerCaller(caller.format, spec.key, caller))
       }
-      this.#registered.set(vendor.id, { vendor, ...(probe && { probe }), keys: new Set(entries.map(entry => entry.spec.key)) })
+      if (catalog) dispose.push(catalog.merge(entries.map(({ spec }) => catalogEntryFromSpec(spec))))
+      this.#registered.set(vendor.id, { vendor, offers, ...(icon && { icon }), ...(keyHeader && { keyHeader }), ...(checkedProbe && { probe: checkedProbe }), keys: new Set(entries.map(entry => entry.spec.key)) })
       dispose.push(() => { this.#registered.delete(vendor.id) })
       return remove
     } catch (error) {

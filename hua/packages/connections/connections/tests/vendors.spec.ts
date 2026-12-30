@@ -1,9 +1,13 @@
 import { Context } from '@deepseek-ai/cordis'
 import { openTestDatabase } from '@hua/db'
+import * as ark from '@hua/generation-volcengine-ark'
+import * as google from '@hua/generation-google-genai'
+import * as images from '@hua/generation-openai-images'
 import { HuaGenerationService } from '@hua/generation'
 import { ModelKeySchema } from '@hua/contracts'
 import { newConnectionId } from '@hua/ids'
-import { GOOGLE_GENAI_MODEL_SPECS, VOLCENGINE_SEEDREAM_SPECS } from '@hua/model-catalog'
+import { GOOGLE_GENAI_MODEL_SPECS } from '@hua/generation-google-genai'
+import { VOLCENGINE_SEEDREAM_SPECS } from '@hua/generation-volcengine-ark'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import * as connections from '../src/index.ts'
 import { ConnectionSettingsInputSchema, ConnectionsRemoteController, type ConnectionInput } from '../src/index.ts'
@@ -18,7 +22,6 @@ async function host() {
   onTestFinished(async () => { await ctx.fiber.dispose() })
   ctx.provide('huaDb', database.database)
   const generation = new HuaGenerationService()
-  for (const spec of [...GOOGLE_GENAI_MODEL_SPECS, ...VOLCENGINE_SEEDREAM_SPECS]) generation.models.register(spec)
   ctx.provide('generation', generation)
   const set = vi.fn(async (_ref: string, _value: string) => {})
   const resolve = vi.fn(async () => ({ source: 'keychain', value: 'demo-key' }))
@@ -28,6 +31,9 @@ async function host() {
     describe: vi.fn(async () => ({ configured: true, writable: true, source: 'keychain', masked: '••••cret' })),
   } as never)
   await ctx.plugin(connections)
+  await ctx.plugin(ark)
+  await ctx.plugin(google)
+  await ctx.plugin(images)
   const remote = (): unknown => ctx.get('connectionsRemote')
   await expect.poll(remote).toBeInstanceOf(ConnectionsRemoteController)
   const controller = remote()
@@ -220,6 +226,10 @@ it('reserves built-ins, rejects audio and invalid addresses, and rolls back the 
   expect(() => register({ models: [{ spec: { ...spec, key: seedream }, callers: [caller] }] })).toThrow(seedream)
   expect(() => register({ offers: { audio: offer } })).toThrow('当前版本尚不支持音频生成')
   expect(() => register({ offers: { image: { ...offer, baseUrl: 'http://river.test' } } })).toThrow('baseUrl')
+  expect(() => register({ models: [] })).toThrow('至少一个模型')
+  expect(() => register({ probe: { field: 'data', path: '//other.test/models' } })).toThrow('连接测试声明')
+  expect(() => register({ offers: { video: { ...offer, endpoints: { defaults: { videoCreate: '/tasks' } } } } })).toThrow('接口路径')
+  expect(() => register({ offers: { image: { ...offer, endpoints: { defaults: { videoCreate: '/tasks' } } } } })).toThrow('接口路径')
   expect(() => register({ models: [...vendor.models, ...vendor.models] })).toThrow(key)
   expect(ctx.generation.models.has(seedream)).toBe(true)
   expect(ctx.generation.models.has(key)).toBe(false)

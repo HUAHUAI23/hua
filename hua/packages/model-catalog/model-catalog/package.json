@@ -24,5 +24,10 @@
     "@hua/generation": "workspace:~",
     "@hua/ids": "workspace:~",
     "zod": "4.6.6"
+  },
+  "devDependencies": {
+    "@hua/generation-volcengine-ark": "workspace:~",
+    "@hua/generation-google-genai": "workspace:~",
+    "@hua/generation-openai-images": "workspace:~"
   }
 }

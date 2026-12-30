@@ -56,8 +56,11 @@ describe('connection-list-domain', () => {
 
   it('treats only connections of a removed plugin vendor as unavailable', () => {
     const plugin = { ...base, vendor: 'river', pluginVendor: true as const }
-    const river = { id: 'river', name: 'River', offers: [] }
+    const river = { id: 'river', name: 'River', canTest: true, offers: vendors.flatMap(row => row.offers) }
+    expect(pluginUnavailable({ ...plugin, vendor: 'openai' }, vendors.map(vendor => ({ ...vendor,
+      offers: vendor.offers.filter(offer => offer.kind === 'llm') })))).toBe(true)
     expect(pluginUnavailable(plugin, vendors)).toBe(true)
+    expect(pluginUnavailable(plugin, [{ ...river, offers: [] }])).toBe(true)
     expect(pluginUnavailable(plugin, [...vendors, river])).toBe(false)
     expect(pluginUnavailable({ ...base, vendor: 'unknown' }, vendors)).toBe(false)
   })

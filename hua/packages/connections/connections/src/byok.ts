@@ -2,6 +2,7 @@
 import { GenerationError } from '@hua/generation'
 import type { HttpTransport } from '@hua/provider-callers'
 import { expandEndpointTemplate, type EndpointOperation } from './endpoints.ts'
+import type { GenerationVendors } from './generation-vendors.ts'
 import type { ConnectionRecord } from './index.ts'
 
 /** @param value 厂商默认地址或用户输入的服务地址。
@@ -48,22 +49,25 @@ export function pathContainsKey(path: string, key: string): boolean {
  * @param signal - 操作取消或连接失效的信号。
  * @param transport - Host HTTP 客户端。
  * @param checkBinding - 发出请求前复核连接，过期时抛错。
+ * @param vendors 当前 Host 注册的请求头与取消路径。
  * @returns 仅向原地址前缀或本次解析出的同源接口发送凭据。
  */
 export function byokTransport(record: ConnectionRecord, key: string, signal: AbortSignal,
-  transport: HttpTransport, checkBinding: () => void): HttpTransport & {
+  transport: HttpTransport, checkBinding: () => void, vendors?: GenerationVendors): HttpTransport & {
     customEndpoint: (operation: EndpointOperation | 'videoCancel', model: string, id?: string) => URL | undefined
   } {
   const base = new URL(record.baseUrl)
   const prefix = base.pathname.replace(/\/+$/, '')
   const resolved = new Set<string>()
+  const vendor = vendors?.resolve(record)
+  const cancelSuffix = vendors?.offer(record)?.endpoints?.cancelSuffix
   return {
     customEndpoint(operation, model, id) {
       const template = record.endpoints?.[operation === 'videoCancel' ? 'videoQuery' : operation]
       if (!template) return undefined
       const url = new URL(base.origin)
       url.pathname = expandEndpointTemplate(template, model, id)
-      if (operation === 'videoCancel' && record.format === 'google-genai') url.pathname += ':cancel'
+      if (operation === 'videoCancel' && cancelSuffix) url.pathname += cancelSuffix
       resolved.add(url.href)
       return url
     },
@@ -77,7 +81,7 @@ export function byokTransport(record: ConnectionRecord, key: string, signal: Abo
       const operation = AbortSignal.any([signal, request.signal])
       operation.throwIfAborted()
       checkBinding()
-      if (record.format === 'google-genai') request.headers.set('x-goog-api-key', key)
+      if (vendor?.keyHeader) request.headers.set(vendor.keyHeader, key)
       else request.headers.set('Authorization', `Bearer ${key}`)
       return transport.request(request, { signal: operation })
     },

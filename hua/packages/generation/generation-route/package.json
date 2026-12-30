@@ -28,6 +28,7 @@
     "@hua/provider-callers": "workspace:~"
   },
   "devDependencies": {
+    "@hua/generation-google-genai": "workspace:~",
     "@hua/db": "workspace:~"
   }
 }

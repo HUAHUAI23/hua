@@ -6,20 +6,9 @@ import { ModelKeySchema } from '@hua/contracts'
 import type { ModelFrameSelector, ModelInfo, ModelParamField, ModelParamsUi, ModelSpec } from '@hua/generation'
 import { GenerationError } from '@hua/generation'
 import { z } from 'zod'
-import { googleImageSpecs } from './google/images.ts'
-import { googleVideoSpecs } from './google/veo.ts'
-import { registerModels } from './register.ts'
-import { VOLCENGINE_ARK_MODEL_SPECS } from './volcengine/index.ts'
-
+export { normalizeMediaInput } from './media.ts'
 export { filterFrameSelector, foldedFrameSelector, frameOptions, splitFrameSelector } from './frame.ts'
-export * from './volcengine/index.ts'
 export * from './vendors.ts'
-export { GOOGLE_GENAI_FORMAT, type GoogleModelSpec } from './google/shared.ts'
-
-/** 内置 Google GenAI 生图和视频模型。 */
-export const GOOGLE_GENAI_MODEL_SPECS = [...googleImageSpecs, ...googleVideoSpecs] as const
-
-const builtInSpecs = [...VOLCENGINE_ARK_MODEL_SPECS, ...GOOGLE_GENAI_MODEL_SPECS]
 
 /** A catalog entry contains public metadata only. */
 export interface CatalogEntry extends ModelInfo {
@@ -121,8 +110,11 @@ export class ModelCatalog {
     this.merge(entries)
   }
 
-  /** Merge entries and reject duplicate keys in the input or existing catalog. */
-  merge(entries: readonly CatalogInput[]): void {
+  /**
+   * @param entries - One batch of public model declarations with unique keys.
+   * @returns Removes only these entries, including after another plugin reuses their keys.
+   */
+  merge(entries: readonly (CatalogInput | CatalogEntry)[]): () => void {
     const seen = new Set<string>()
     const pending = new Map<string, CatalogEntry>()
     for (const raw of entries) {
@@ -135,6 +127,9 @@ export class ModelCatalog {
       pending.set(key, entry)
     }
     for (const [key, entry] of pending) this.#entries.set(key, entry)
+    return () => {
+      for (const [key, entry] of pending) if (this.#entries.get(key) === entry) this.#entries.delete(key)
+    }
   }
 
   /** Return catalog entries in key order. */
@@ -186,73 +181,6 @@ export function catalogEntryFromSpec(spec: ModelSpec, version = 1): CatalogEntry
   }
   return normalizeEntry(CatalogEntrySchema.parse({ ...view, version }))
 }
-
-function toCatalogInput(entry: CatalogEntry): CatalogInput {
-  return {
-    key: String(entry.key),
-    kind: entry.kind,
-    displayName: entry.displayName,
-    ...(entry.description === undefined ? {} : { description: entry.description }),
-    apiFormats: [...entry.apiFormats],
-    capabilities: { ...entry.capabilities },
-    pricing: {
-      currency: entry.pricing.currency,
-      ...(entry.pricing.unitPrices === undefined ? {} : { unitPrices: { ...entry.pricing.unitPrices } }),
-      ...(entry.pricing.billingMetric === undefined ? {} : { billingMetric: entry.pricing.billingMetric }),
-      ...(entry.pricing.tiers === undefined ? {} : { tiers: [...entry.pricing.tiers] }),
-    },
-    ...(entry.ui === undefined ? {} : {
-      ui: {
-        defaults: { ...entry.ui.defaults },
-        fields: entry.ui.fields.map(field => ({
-          key: field.key,
-          label: field.label,
-          kind: field.kind,
-          section: field.section,
-          ...(field.defaultValue === undefined ? {} : { defaultValue: field.defaultValue }),
-          ...(field.min === undefined ? {} : { min: field.min }),
-          ...(field.max === undefined ? {} : { max: field.max }),
-          ...(field.step === undefined ? {} : { step: field.step }),
-          ...(field.options === undefined ? {} : { options: field.options.map(option => ({ ...option })) }),
-        })),
-        ...(entry.ui.frame === undefined ? {} : {
-          frame: {
-            ...(entry.ui.frame.ratioKey === undefined ? {} : { ratioKey: entry.ui.frame.ratioKey }),
-            ratios: entry.ui.frame.ratios.map(option => ({ ...option })),
-            resolutionKey: entry.ui.frame.resolutionKey,
-            resolutions: entry.ui.frame.resolutions.map(option => ({ ...option })),
-            ...(entry.ui.frame.sizes === undefined ? {} : {
-              sizes: Object.fromEntries(
-                Object.entries(entry.ui.frame.sizes).map(([resolution, row]) => [resolution, { ...row }]),
-              ),
-            }),
-          },
-        }),
-      },
-    }),
-    version: entry.version,
-  }
-}
-
-/** Built-in public catalog entries: OpenAI GPT Image 1, Volcengine Ark and Google GenAI. */
-export const BUILT_IN_CATALOG: readonly CatalogInput[] = [
-  {
-    key: 'image/openai/gpt-image-1',
-    kind: 'image',
-    displayName: 'GPT image 1',
-    description: 'OpenAI image generation model.',
-    apiFormats: ['openai-images'],
-    capabilities: {
-      outputKind: 'image',
-      maxInputImages: 16,
-      supportsReferenceImages: true,
-      maxOutputs: 1,
-    },
-    pricing: { currency: 'USD' },
-    version: 1,
-  },
-  ...builtInSpecs.map(spec => toCatalogInput(catalogEntryFromSpec(spec))),
-]
 
 function cloneFrameSelector(frame: ModelFrameSelector): ModelFrameSelector {
   return {
@@ -392,17 +320,11 @@ declare module '@deepseek-ai/cordis' {
   interface Context { modelCatalog: ModelCatalog }
 }
 
-/** Install the built-in public catalog and register built-in ModelSpecs when generation is loaded. */
+/** Install the public catalog for this Host. Generation vendors own their entries. */
 export function apply(ctx: Context): void {
-  const catalog = new ModelCatalog(BUILT_IN_CATALOG)
+  const catalog = new ModelCatalog()
   ctx.effect(() => {
     ctx.provide('modelCatalog', catalog)
     return () => { catalog.clear() }
   }, 'hua-model-catalog.lifecycle')
-  ctx.inject(['generation'], scoped => {
-    scoped.effect(
-      () => registerModels(scoped.generation.models, builtInSpecs),
-      'hua-model-catalog.built-in-models',
-    )
-  })
 }

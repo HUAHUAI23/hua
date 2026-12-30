@@ -4,19 +4,23 @@ import * as generation from '@hua/generation'
 import { describe, expect, it, onTestFinished } from 'vitest'
 import * as catalogPlugin from '../src/index.ts'
 import {
-  BUILT_IN_CATALOG,
-  GOOGLE_GENAI_MODEL_SPECS,
-  ModelCatalog,
+  VOLCENGINE_SEEDREAM_5_PRO_FRAME,
   VOLCENGINE_ARK_FORMAT,
   VOLCENGINE_ARK_MODEL_SPECS,
   VOLCENGINE_SEEDANCE_2_5_MODEL,
   VOLCENGINE_SEEDREAM_5_PRO_MODEL,
   volcengineModelKey,
-} from '../src/index.ts'
+} from '@hua/generation-volcengine-ark'
+import { GOOGLE_GENAI_MODEL_SPECS } from '@hua/generation-google-genai'
+import { openAIImageSpec } from '@hua/generation-openai-images'
+import { ModelCatalog, catalogEntryFromSpec, CatalogEntrySchema } from '../src/index.ts'
+
+const entries = [openAIImageSpec, ...VOLCENGINE_ARK_MODEL_SPECS, ...GOOGLE_GENAI_MODEL_SPECS]
+  .map(spec => CatalogEntrySchema.parse(catalogEntryFromSpec(spec)))
 
 describe('ModelCatalog', () => {
-  it('ships built-in OpenAI, Google GenAI and Volcengine Ark entries with UI metadata', () => {
-    const catalog = new ModelCatalog(BUILT_IN_CATALOG)
+  it('accepts plugin OpenAI, Google GenAI and Volcengine Ark entries with UI metadata', () => {
+    const catalog = new ModelCatalog(entries)
     const imageKeys = catalog.list('image').map(entry => String(entry.key))
     const videoKeys = catalog.list('video').map(entry => String(entry.key))
 
@@ -71,14 +75,14 @@ describe('ModelCatalog', () => {
   })
 
   it('rejects duplicate keys within and across merges', () => {
-    const entry = BUILT_IN_CATALOG[0]
+    const entry = entries[0]
     if (entry === undefined) throw new Error('built-in catalog is empty')
     const catalog = new ModelCatalog([entry])
     expect(() => { catalog.merge([entry]) }).toThrow(expect.objectContaining({ code: 'HUA_GEN_DUPLICATE_MODEL' }))
   })
 
   it('keeps a failed batch out of the catalog', () => {
-    const existing = BUILT_IN_CATALOG[0]
+    const existing = entries[0]
     if (existing === undefined) throw new Error('built-in catalog is empty')
     const existingKey = ModelKeySchema.parse(existing.key)
     const pending = { ...existing, key: ModelKeySchema.parse('image/openai/gpt-image-2'), displayName: 'GPT image 2' }
@@ -95,7 +99,7 @@ describe('ModelCatalog', () => {
   })
 
   it('returns defensive public views without executable fields', () => {
-    const catalog = new ModelCatalog(BUILT_IN_CATALOG)
+    const catalog = new ModelCatalog(entries)
     const view = catalog.publicView()
     const openAiKey = ModelKeySchema.parse('image/openai/gpt-image-1')
     const storedOpenAi = catalog.get(openAiKey)
@@ -121,17 +125,23 @@ describe('ModelCatalog', () => {
     onTestFinished(async () => { await ctx.fiber.dispose() })
 
     await ctx.plugin(generation)
-    const plugin = await ctx.plugin(catalogPlugin)
+    await ctx.plugin(catalogPlugin)
+    expect(ctx.modelCatalog.list()).toEqual([])
+    expect(ctx.generation.listModels()).toEqual([])
+    const dispose = ctx.modelCatalog.merge(entries)
+    const unregister = VOLCENGINE_ARK_MODEL_SPECS.map(spec => ctx.generation.models.register(spec))
 
-    expect(ctx.modelCatalog.list()).toHaveLength(BUILT_IN_CATALOG.length)
-    expect(ctx.generation.listModels()).toHaveLength(VOLCENGINE_ARK_MODEL_SPECS.length + GOOGLE_GENAI_MODEL_SPECS.length)
+    expect(ctx.modelCatalog.list()).toHaveLength(entries.length)
+    expect(ctx.generation.listModels()).toHaveLength(VOLCENGINE_ARK_MODEL_SPECS.length)
 
     const seedanceKey = volcengineModelKey('video', VOLCENGINE_SEEDANCE_2_5_MODEL)
     const validated = ctx.generation.validate({ model: seedanceKey, params: { prompt: '海边日落', durationSeconds: 10 } })
     expect(validated.mode).toBe('async')
     expect(ctx.generation.estimate(validated)).toEqual({ currency: 'CNY', amount: 5, metrics: { durationSeconds: 10 } })
 
-    await plugin.dispose()
+    dispose()
+    expect(ctx.modelCatalog.list()).toEqual([])
+    for (const remove of unregister) remove()
     expect(ctx.generation.listModels()).toHaveLength(0)
     expect(ctx.generation.models.has(seedanceKey)).toBe(false)
   })
@@ -141,23 +151,11 @@ describe('ModelCatalog', () => {
     onTestFinished(async () => { await ctx.fiber.dispose() })
 
     await ctx.plugin(catalogPlugin)
-    expect(ctx.modelCatalog.list()).toHaveLength(BUILT_IN_CATALOG.length)
+    expect(ctx.modelCatalog.list()).toEqual([])
   })
 
-  it('rolls back partial Volcengine Ark registration on duplicate key and filters folded frames', () => {
-    const registry = new generation.ModelRegistry()
-    const seedance25 = VOLCENGINE_ARK_MODEL_SPECS.find(
-      spec => spec.key === volcengineModelKey('video', VOLCENGINE_SEEDANCE_2_5_MODEL),
-    )
-    if (seedance25 === undefined) throw new Error('missing Seedance 2.5 spec')
-    registry.register(seedance25)
-
-    expect(() => catalogPlugin.registerVolcengineArkModels(registry))
-      .toThrow(expect.objectContaining({ code: 'HUA_GEN_DUPLICATE_MODEL' }))
-    expect(registry.list()).toHaveLength(1)
-    expect(registry.has(volcengineModelKey('image', VOLCENGINE_SEEDREAM_5_PRO_MODEL))).toBe(false)
-
-    const narrowed = catalogPlugin.filterFrameSelector(catalogPlugin.VOLCENGINE_SEEDREAM_5_PRO_FRAME, {
+  it('filters folded frames', () => {
+    const narrowed = catalogPlugin.filterFrameSelector(VOLCENGINE_SEEDREAM_5_PRO_FRAME, {
       resolutions: ['1K', '2K'],
       ratios: ['1:1', '16:9'],
     })

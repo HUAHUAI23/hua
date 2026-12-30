@@ -5,6 +5,8 @@ import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type {} from '@deepseek-ai/dsh-client-ui-layout/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
+import type {} from '@deepseek-ai/dsh-client-ui-plugin-manager/client'
+import { GenerationPlugins, type GenerationPluginActions } from './GenerationPlugins.tsx'
 import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import extensionsRemote from '@hua/preset-general/remote'
 import { ExtensionSettings, type ExtensionActions } from './ExtensionSettings.tsx'
@@ -184,6 +186,7 @@ export async function apply(ctx: Context): Promise<() => Promise<void>> {
     ctx.effect(() => ctx.locale.register(NS, { en, zh }), 'hua-ui-settings-models: locales')
     registerSettingsChrome(ctx)
     const tests = createConnectionTests()
+    ctx.inject(['remote.pluginManager'], registerGenerationPlugins)
     ctx.inject(['remote.connections'], scope => { registerBilling(scope, tests) })
     ctx.inject(['remote.connections', 'remote.generation'], scope => { registerModelsSection(scope, tests) })
     ctx.inject(['remote.huaUsage'], registerUsageSection)
@@ -194,6 +197,20 @@ export async function apply(ctx: Context): Promise<() => Promise<void>> {
     await dispose()
     throw error
   }
+}
+
+function registerGenerationPlugins(ctx: Context): void {
+  const actions: GenerationPluginActions = {
+    list: async () => unwrap(await ctx.remote.pluginManager.listPlugins())
+      .filter(row => row.patchId?.startsWith('hua-generation-vendor-')),
+    change: async (id, enabled) => unwrap(await ctx.remote.pluginManager.setPluginEnabled(id, enabled)).application,
+    subscribe: refresh => ctx.remote.$on('plugin-manager/changed', refresh),
+  }
+  const t = ctx.locale.bind(NS)
+  ctx.slots.inject('plugins.item', () => ctx.slots.register({
+    name: 'plugins.item', id: 'hua-generation-vendors', order: 10, locale: NS,
+    label: () => t('generationPlugins'), inject: () => ({ actions }),
+  }, GenerationPlugins))
 }
 
 function registerExtensions(ctx: Context): void {

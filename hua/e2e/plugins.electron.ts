@@ -106,6 +106,35 @@ async function checkLivePlugin(rowId?: string) {
   }, { llm: model.llm })
 }
 
+test('插件页分别启停内置图片和视频厂商，重启保留开关', async () => {
+  test.setTimeout(180_000)
+  await withApp(async app => {
+    const open = async (page: Page) => {
+      await page.getByRole('button', { name: /^(Plugins|插件)$/ }).first().click()
+      await page.locator('[data-plugin-item="hua-generation-vendors"]').getByRole('button').click()
+      return page.locator('[data-plugin-item-detail="hua-generation-vendors"]')
+    }
+    const panel = await open(app.page)
+    const names = ['OpenAI Images', 'Google AI Studio', 'Volcengine · 火山方舟']
+    for (const name of names) {
+      const toggle = panel.getByRole('switch', { name })
+      await expect(toggle).toBeChecked()
+      await toggle.click()
+      await expect(toggle).not.toBeChecked()
+    }
+    await app.page.screenshot({ path: test.info().outputPath('vendors-off.png') })
+    await app.restart()
+    const reopened = await open(app.page)
+    for (const name of names) {
+      const toggle = reopened.getByRole('switch', { name })
+      await expect(toggle).not.toBeChecked()
+      await toggle.click()
+      await expect(toggle).toBeChecked()
+    }
+    await app.page.screenshot({ path: test.info().outputPath('vendors-on.png') })
+  }, { models: 'product', imageConnection: false })
+})
+
 test('生成厂商插件可即时启停，未提供测试和报价仍可保存连接并选择模型', async () => {
   test.setTimeout(180_000)
   const model = scriptedModel()

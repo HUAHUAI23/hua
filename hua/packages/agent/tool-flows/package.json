@@ -24,8 +24,8 @@
     "@deepseek-ai/dsh-llm": "workspace:~",
     "@deepseek-ai/dsh-tool-testkit": "workspace:~",
     "@hua/generation-openai-images": "workspace:~",
-    "@hua/model-catalog": "workspace:~",
-    "@types/big.js": "^6.2.2"
+    "@types/big.js": "^6.2.2",
+    "@hua/generation-volcengine-ark": "workspace:~"
   },
   "dependencies": {
     "@deepseek-ai/dsh-brand": "workspace:~",

@@ -17,7 +17,10 @@
   "peerDependencies": { "@deepseek-ai/cordis": "workspace:~" },
   "devDependencies": {
     "@deepseek-ai/dsh-attachment-local": "workspace:*",
-    "@deepseek-ai/dsh-llm-pi-ai": "workspace:~"
+    "@deepseek-ai/dsh-llm-pi-ai": "workspace:~",
+    "@hua/generation-google-genai": "workspace:~",
+    "@hua/generation-openai-images": "workspace:~",
+    "@hua/generation-volcengine-ark": "workspace:~"
   },
   "dependencies": {
     "@deepseek-ai/dsh-credentials": "workspace:^",

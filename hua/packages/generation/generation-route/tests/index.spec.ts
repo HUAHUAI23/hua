@@ -1,8 +1,13 @@
+import { Context } from '@deepseek-ai/cordis'
+import * as connections from '@hua/connections'
+import { openTestDatabase } from '@hua/db'
+import * as generation from '@hua/generation'
+import * as google from '@hua/generation-google-genai'
 import type { CredentialProvider, ResolvedCredential } from '@deepseek-ai/dsh-credentials'
 import { ConnectionSelector, type ConnectionInput } from '@hua/connections'
 import { newConnectionId, newGenTaskId } from '@hua/ids'
 import type { HttpTransport } from '@hua/provider-callers'
-import { expect, it, vi } from 'vitest'
+import { expect, it, onTestFinished, vi } from 'vitest'
 import { createGenerationRouteResolver, type GenerationRouteResolver } from '../src/index.ts'
 
 const baseUrl = 'https://provider.test/v1'
@@ -163,9 +168,25 @@ it.each(['task', 'lifetime'] as const)('aborts transport and prevents further re
 })
 
 it('passes the connection model names on and sends a Google key only in the Google header', async () => {
-  const modelAliases = { 'image/test/demo': 'relay-demo' }
-  const { resolve, send } = setup({ format: 'google-genai', modelAliases })
-  const route = await resolve()
+  const ctx = new Context()
+  const { database, cleanup } = openTestDatabase()
+  onTestFinished(async () => { await ctx.fiber.dispose(); cleanup() })
+  ctx.provide('huaDb', database)
+  await ctx.plugin(generation)
+  await ctx.plugin(connections)
+  await ctx.plugin(google)
+  const model = google.GOOGLE_GENAI_MODEL_SPECS[0].key
+  const modelAliases = { [model]: 'relay-demo' }
+  const snapshot = ctx.connections.upsert({
+    id: newConnectionId(), kind: 'image', source: 'byok', upstream: 'test', format: 'google-genai', vendor: 'google',
+    baseUrl, secretRef: 'IMAGE_KEY', models: [model], weight: 1, enabled: true, modelAliases, health: 'healthy', healthScore: 1,
+  })
+  const send = vi.fn<HttpTransport['request']>().mockResolvedValue(new Response('ok'))
+  const signal = new AbortController().signal
+  const resolver = createGenerationRouteResolver(ctx.connections, {
+    resolve: async () => ({ source: 'keychain', value: 'mock-key' }),
+  }, { request: send }, signal)
+  const route = await resolver.resolve(snapshot, newGenTaskId(), 'attempt-1', signal)
   expect(route.modelAliases).toEqual(modelAliases)
   await route.transport.request(endpoint)
   const request = send.mock.calls[0]?.[0]

@@ -72,7 +72,6 @@
     "@hua/ids": "workspace:~",
     "@hua/knowledge": "workspace:~",
     "@hua/media-store": "workspace:~",
-    "@hua/model-catalog": "workspace:~",
     "@hua/provider-callers": "workspace:~",
     "@hua/skills": "workspace:~",
     "@hua/story-assets": "workspace:~",
@@ -85,7 +84,9 @@
     "@hua/tool-generate": "workspace:~",
     "@hua/tool-media": "workspace:~",
     "@hua/tool-playbooks": "workspace:~",
-    "@hua/tool-reference": "workspace:~"
+    "@hua/tool-reference": "workspace:~",
+    "@hua/generation-volcengine-ark": "workspace:~",
+    "@hua/generation-google-genai": "workspace:~"
   },
   "dependencies": {
     "@deepseek-ai/cordis-plugin-loader": "workspace:~",

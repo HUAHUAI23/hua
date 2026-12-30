@@ -4,8 +4,8 @@ import { ModelKeySchema } from '@hua/contracts'
 import { GenerationTaskDraftSchema } from '@hua/generation'
 import type { MediaInput, ModelCapabilities, ModelParamField, ModelSpec, PricingProfile } from '@hua/generation'
 import { z } from 'zod'
-import { splitFrameSelector } from '../frame.ts'
-import { normalizeMediaInput } from '../media.ts'
+import { splitFrameSelector } from '@hua/model-catalog'
+import { normalizeMediaInput } from '@hua/model-catalog'
 
 /** 目录与估价使用相同的档位和美元单价。 */
 export interface GooglePricing extends PricingProfile {

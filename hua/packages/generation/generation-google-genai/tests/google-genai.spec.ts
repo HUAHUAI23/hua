@@ -9,8 +9,8 @@ import * as catalog from '@hua/model-catalog'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import * as google from '../src/index.ts'
 
-const specs = catalog.GOOGLE_GENAI_MODEL_SPECS
-const format = catalog.GOOGLE_GENAI_FORMAT
+const specs = google.GOOGLE_GENAI_MODEL_SPECS
+const format = google.GOOGLE_GENAI_FORMAT
 const baseUrl = 'https://genai.example.test/relay/v1beta'
 const secret = 'google-fixture-only'
 const imagen = ModelKeySchema.parse('image/google/imagen-4.0-generate-001')
@@ -43,7 +43,7 @@ async function boot(mode?: 'real' | 'mock') {
       id: ConnectionIdSchema.parse(kind === 'image'
         ? '018f2f4e-7a50-7cc0-8a12-0d8d4ef0b101'
         : '018f2f4e-7a50-7cc0-8a12-0d8d4ef0b102'),
-      kind, source: 'byok', upstream: 'google', format, baseUrl,
+      kind, source: 'byok', vendor: 'google', upstream: 'google', format, baseUrl,
       models: specs.filter(spec => spec.kind === kind).map(spec => spec.key),
       secretRef: 'GOOGLE_TEST_KEY', weight: 1, enabled: true, health: 'healthy', healthScore: 1,
     })
@@ -99,12 +99,12 @@ it.each([false, true])('encodes slashes in Google aliases according to the selec
   ])
 })
 
-it('unregisters every Google caller on unload and leaves catalog models available', async () => {
+it('unregisters every Google caller on unload and removes its models', async () => {
   const { service, plugin } = await boot()
   for (const { key } of specs) expect(service.callers.resolve(format, key).key).toBe(key)
   await plugin.dispose()
   for (const { key } of specs) {
-    expect(service.models.has(key)).toBe(true)
+    expect(service.models.has(key)).toBe(false)
     expect(() => service.callers.resolve(format, key)).toThrow(expect.objectContaining({ code: 'HUA_GEN_CALLER_MISSING' }))
   }
 })

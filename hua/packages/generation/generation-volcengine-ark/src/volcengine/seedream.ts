@@ -13,7 +13,7 @@ import {
   type TaskConfig,
 } from '@hua/generation'
 import { z } from 'zod'
-import { foldedFrameSelector, frameOptions } from '../frame.ts'
+import { foldedFrameSelector, frameOptions } from '@hua/model-catalog'
 import {
   VOLCENGINE_ARK_FORMAT,
   VolcengineMediaInputSchema,

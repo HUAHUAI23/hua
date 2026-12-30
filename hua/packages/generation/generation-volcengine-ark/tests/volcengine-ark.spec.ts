@@ -25,15 +25,16 @@ const ARK_SECRET_VALUE = 'ark-fixture-secret-only'
 
 const SEEDREAM_PRO_KEY = VOLCENGINE_SEEDREAM_5_PRO_KEY
 const SEEDREAM_55_KEY = VOLCENGINE_SEEDREAM_5_5_KEY
-const SEEDANCE_20_KEY = modelCatalog.volcengineSeedance20Spec.key
+const SEEDANCE_20_KEY = volcengineArk.volcengineSeedance20Spec.key
 
 const ALL_ARK_MODEL_KEYS: readonly ModelKey[] = [
   SEEDREAM_PRO_KEY,
   SEEDREAM_55_KEY,
-  ...modelCatalog.VOLCENGINE_SEEDANCE_SPECS.map(spec => spec.key),
+  ...volcengineArk.VOLCENGINE_SEEDANCE_SPECS.map(spec => spec.key),
 ]
 
 const imageConnection = {
+  vendor: 'volcengine',
   id: IMAGE_CONNECTION_ID,
   source: 'byok',
   kind: 'image',
@@ -49,13 +50,14 @@ const imageConnection = {
 } satisfies connections.ConnectionInput
 
 const videoConnection = {
+  vendor: 'volcengine',
   id: VIDEO_CONNECTION_ID,
   source: 'byok',
   kind: 'video',
   upstream: 'volcengine-ark',
   format: VOLCENGINE_ARK_FORMAT,
   baseUrl: ARK_BASE_URL,
-  models: modelCatalog.VOLCENGINE_SEEDANCE_SPECS.map(spec => spec.key),
+  models: volcengineArk.VOLCENGINE_SEEDANCE_SPECS.map(spec => spec.key),
   secretRef: ARK_SECRET_REF,
   weight: 1,
   enabled: true,
@@ -141,8 +143,7 @@ describe('@hua/generation-volcengine-ark registration and disposal', () => {
     for (const key of ALL_ARK_MODEL_KEYS) {
       expect(() => service.callers.resolve(VOLCENGINE_ARK_FORMAT, key))
         .toThrow(expect.objectContaining({ code: 'HUA_GEN_CALLER_MISSING' }))
-      // ModelSpecs belong to @hua/model-catalog and remain registered.
-      expect(service.models.has(key)).toBe(true)
+      expect(service.models.has(key)).toBe(false)
     }
   })
 
@@ -156,6 +157,11 @@ describe('@hua/generation-volcengine-ark registration and disposal', () => {
 
     await ctx.plugin(generation)
     await ctx.plugin(modelCatalog)
+
+    const { database, cleanup } = openTestDatabase()
+    onTestFinished(cleanup)
+    ctx.provide('huaDb', database)
+    await ctx.plugin(connections)
 
     // Pre-register the last Seedance caller so earlier Seedream/Seedance registrations must roll back.
     const existingCaller: generation.ModelCaller = {
@@ -342,7 +348,7 @@ describe('@hua/generation-volcengine-ark Host BYOK integration (HUA_MODEL_MODE=r
     expect(sent.redirect).toBe('error')
     expect(sent.headers.get('authorization')).toBe(`Bearer ${ARK_SECRET_VALUE}`)
     expect(JSON.parse(await sent.text())).toMatchObject({
-      model: modelCatalog.VOLCENGINE_SEEDREAM_5_PRO_MODEL,
+      model: volcengineArk.VOLCENGINE_SEEDREAM_5_PRO_MODEL,
       prompt: '青石板巷口的橘猫',
       size: '2K',
     })

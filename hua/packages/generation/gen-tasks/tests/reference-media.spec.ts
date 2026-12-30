@@ -1,7 +1,8 @@
 import { ReadableStream } from 'node:stream/web'
 import { buffer } from 'node:stream/consumers'
 import { Context } from '@deepseek-ai/cordis'
-import { ConnectionSelector, type ConnectionRecord } from '@hua/connections'
+import * as connections from '@hua/connections'
+import { type ConnectionRecord } from '@hua/connections'
 import { ModelKeySchema } from '@hua/contracts'
 import * as generation from '@hua/generation'
 import * as openai from '@hua/generation-openai-images'
@@ -19,8 +20,8 @@ import * as tasks from '../src/index.ts'
 import { binding, origin } from './fixture.ts'
 
 const cases = [
-  ['Seedream', catalog.volcengineSeedreamProSpec.key, '/images/generations', 'image'],
-  ['Seedance', catalog.volcengineSeedance20Spec.key, '/contents/generations/tasks', 'content.1.image_url.url'],
+  ['Seedream', ark.volcengineSeedreamProSpec.key, '/images/generations', 'image'],
+  ['Seedance', ark.volcengineSeedance20Spec.key, '/contents/generations/tasks', 'content.1.image_url.url'],
   ['Gemini', ModelKeySchema.parse('image/google/gemini-3.1-flash-image-preview'), ':generateContent', 'contents.0.parts.1.inlineData'],
   ['Veo', ModelKeySchema.parse('video/google/veo-3.1-generate-preview'), ':predictLongRunning', 'instances.0.image.inlineData'],
   ['OpenAI', openai.openAIImageSpec.key, '/images/edits', 'image[]'],
@@ -60,15 +61,15 @@ it.each(cases)('sends the original image through the real %s Host adapter', asyn
   ctx.provide('jobs', {})
   await ctx.plugin(generation)
   await ctx.plugin(catalog)
+  await ctx.plugin(connections)
   await ctx.plugin(google)
   await ctx.plugin(ark)
   await ctx.plugin(openai)
   const { kind, apiFormats } = ctx.generation.spec(model)
-  const selector = new ConnectionSelector()
+  const { selector } = ctx.connections
   const format = apiFormats[0]
   if (!format) throw new Error('Missing model format')
-  selector.register({ ...binding, kind, format, models: [model], baseUrl: 'https://relay.invalid' })
-  ctx.provide('connections', { selector, select: selector.select.bind(selector), list: selector.list.bind(selector) })
+  selector.register({ ...binding, kind, format, vendor: model.split('/')[1]!, models: [model], baseUrl: 'https://relay.invalid' })
   let path = ''
   let received: Response | undefined
   const transport: HttpTransport = {

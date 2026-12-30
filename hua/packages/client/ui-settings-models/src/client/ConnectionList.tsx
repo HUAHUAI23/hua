@@ -83,7 +83,7 @@ interface RowProps extends ConnectionRowHandlers {
 function ConnectionRow({ connection, vendors, vendorRevision, test, share, busy, t, onTest, onManage, onToggle, onDelete }: RowProps) {
   const testing = test?.status === 'testing'
   const vendor = vendors.find(item => item.id === connection.vendor)
-  const plugin = connection.pluginVendor || vendor?.canTest !== undefined
+  const plugin = connection.kind !== 'llm' && (connection.pluginVendor || vendor?.canTest !== undefined)
   const reportedUnsupported = test?.status === 'info' && test.messageKey === 'testUnsupported'
   const stale = reportedUnsupported && plugin && (test.vendorRevision ?? 0) !== vendorRevision
   const unsupported = (reportedUnsupported && !stale) || (plugin && (

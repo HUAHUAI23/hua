@@ -31,7 +31,7 @@ import {
   type PromptModulesSettingsActions,
 } from '../src/client/index.ts'
 
-import { seedream, vendors } from './fixtures.client.ts'
+import { imageOperations, videoOperations, seedream, vendors } from './fixtures.client.ts'
 
 afterEach(() => { cleanup() })
 
@@ -622,6 +622,10 @@ describe('ModelsSettingsSection', () => {
       modelAliases: { [model]: 'team/model' },
     }
     const actions = createActions({
+      listVendors: async () => [...vendors, { id: 'google', name: 'Google AI Studio', offers: [{
+        kind, format: 'google-genai', relayFormat: 'google-genai', families: 'Image · Video',
+        models: [{ id: model, name: model }], endpoints: kind === 'video' ? videoOperations : imageOperations,
+      }] }],
       listConnections: async () => [saved],
       testConnection: async () => ({ ok: false, outcome: 'auth', latencyMs: 5, message: '' }),
     })

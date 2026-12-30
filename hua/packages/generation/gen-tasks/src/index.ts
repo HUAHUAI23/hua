@@ -984,7 +984,7 @@ export class GenTasksService implements GenTasks {
     const saved = VideoRouteSchema.safeParse(JSON.parse(text(row?.video_route_json)))
     if (!saved.success || saved.data.format !== connection.format
       || new URL(saved.data.baseUrl).origin !== new URL(connection.baseUrl).origin
-      || (saved.data.endpoints && endpointIssue(connection.format, 'video', saved.data.endpoints))) {
+      || (saved.data.endpoints && endpointIssue(['videoCreate', 'videoQuery'], saved.data.endpoints))) {
       throw new GenerationError('Bound video route unavailable', 'HUA_GEN_CONNECTION_MISSING')
     }
     const { modelAliases: _aliases, endpoints: _paths, ...live } = connection

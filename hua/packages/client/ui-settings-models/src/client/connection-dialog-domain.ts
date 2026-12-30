@@ -1,6 +1,6 @@
 /** Draft, defaults, and validation of the connection dialog. Vendors, addresses, and models come from the Host's vendor list. */
 
-import { endpointIssue, endpointOperations, suggestedQueryEndpoint, type EndpointOperation, type ProviderEndpoints } from '@hua/connections/types'
+import { endpointIssue, endpointOperations, suggestedQueryEndpoint, type EndpointOperation, type EndpointRules, type ProviderEndpoints } from '@hua/connections/types'
 import type {
   ConnectionChannel, ConnectionKind, ConnectionSettingsView, ConnectionVendorView, VendorModelView, VendorOfferView,
 } from '@hua/connections/types'
@@ -19,11 +19,8 @@ export const CUSTOM_FORMAT = 'custom'
 const FORMAT_NAMES: Readonly<Record<string, string>> = {
   'openai-compatible': 'OpenAI Chat Completions',
   'openai-responses': 'OpenAI Responses',
-  'openai-images': 'OpenAI Images',
   anthropic: 'Anthropic Messages',
   google: 'Google Gemini',
-  'google-genai': 'Google GenAI',
-  'volcengine-ark': 'Volcengine Ark',
 }
 
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]'])
@@ -136,14 +133,15 @@ export function createDraft(
 export function editDraft(vendors: readonly ConnectionVendorView[], connection: ConnectionSettingsView): ConnectionDraft {
   const vendor = connection.vendor ?? ''
   const channel = connection.channel ?? 'relay'
-  const automatic = automaticFormat(draftOffer(vendors, { kind: connection.kind, vendor }), channel)
+  const offer = draftOffer(vendors, { kind: connection.kind, vendor })
+  const automatic = automaticFormat(offer, channel)
   const listed = formatChoices(vendors, connection.kind).includes(connection.format)
   return {
     kind: connection.kind,
     vendor,
     channel,
     secret: '',
-    baseUrl: channel === 'relay' && endpointOperations(connection.format, connection.kind).length ? connection.baseUrl : '',
+    baseUrl: channel === 'relay' && endpointOperations(offer?.endpoints).length ? connection.baseUrl : '',
     endpoints: connection.endpoints ?? {},
     name: connection.upstream,
     format: connection.format === automatic ? AUTO_FORMAT : listed ? connection.format : CUSTOM_FORMAT,
@@ -176,10 +174,11 @@ export function formatChoices(vendors: readonly ConnectionVendorView[], kind: Co
 /**
  * Name an API format for display.
  * @param format - Format identifier.
+ * @param vendors - Available plugin declarations.
  * @returns Product name of the format, or the identifier itself.
  */
-export function formatName(format: string): string {
-  return FORMAT_NAMES[format] ?? format
+export function formatName(format: string, vendors: readonly ConnectionVendorView[] = []): string {
+  return vendors.flatMap(vendor => vendor.offers).find(offer => offer.format === format)?.formatName ?? FORMAT_NAMES[format] ?? format
 }
 
 /**
@@ -265,37 +264,32 @@ export function addressHost(address: string): string {
 }
 
 /** @param draft 当前表单。
- * @param format 当前格式。
+ * @param rules 厂商的接口规则。
  * @param operation 刚编辑的操作。
  * @param value 输入值。
  * @returns 提交路径变化时同步自动建议，保留用户手填的查询路径。
  */
-export function editEndpoint(draft: ConnectionDraft, format: string, operation: EndpointOperation, value: string): ProviderEndpoints {
+export function editEndpoint(draft: ConnectionDraft, rules: EndpointRules | undefined, operation: EndpointOperation, value: string): ProviderEndpoints {
   const paths = { ...draft.endpoints, [operation]: value }
-  if (operation === 'videoCreate' && (!paths.videoQuery || paths.videoQuery === suggestedQueryEndpoint(format, draft.endpoints.videoCreate ?? ''))) {
-    paths.videoQuery = suggestedQueryEndpoint(format, value)
+  if (operation === 'videoCreate' && (!paths.videoQuery || paths.videoQuery === suggestedQueryEndpoint(rules, draft.endpoints.videoCreate ?? ''))) {
+    paths.videoQuery = suggestedQueryEndpoint(rules, value)
   }
   return paths
 }
 
 /** @param address 中转地址。
- * @param format 当前格式。
+ * @param rules 厂商的接口规则。
  * @param operation 需要预览的操作。
  * @param model 首个可用模型的上游名称。
  * @returns 对应调用方在未配置中转路径时使用的完整地址模板。
  */
-export function defaultEndpoint(address: URL, format: string, operation: EndpointOperation, model: string): string {
+export function defaultEndpoint(address: URL, rules: EndpointRules | undefined, operation: EndpointOperation, model: string): string {
   const prefix = address.pathname.replace(/\/+$/u, '')
-  const video = operation === 'videoCreate' || operation === 'videoQuery'
-  if (format === 'google-genai') {
-    const base = address.origin + prefix + (video && !prefix.endsWith('/v1beta') ? '/v1beta' : '')
-    if (operation === 'videoQuery') return base + '/{id}'
-    const method = video ? 'predictLongRunning' : model.startsWith('imagen-') ? 'predict' : 'generateContent'
-    return `${base}/models/{model}:${method}`
-  }
-  const base = address.origin + (prefix || (format === 'openai-images' ? '/v1' : '/api/v3'))
-  if (video) return base + '/contents/generations/tasks' + (operation === 'videoQuery' ? '/{id}' : '')
-  return base + (operation === 'imageEdit' ? '/images/edits' : '/images/generations')
+  if (!rules) return ''
+  const suffix = rules.suffix && !prefix.endsWith(rules.suffix) ? rules.suffix : ''
+  const custom = operation === 'imageGeneration' && rules.imageByPrefix
+    ? Object.entries(rules.imageByPrefix).find(([start]) => model.startsWith(start))?.[1] : undefined
+  return address.origin + (prefix || rules.root || '') + suffix + (custom ?? rules.defaults[operation] ?? '')
 }
 
 function addressError(address: string): ModelsSettingsLocaleKey | undefined {
@@ -342,13 +336,13 @@ export function validateDraft(draft: ConnectionDraft, context: ConnectionDraftCo
     if (changesOrigin(draft, connection)) return 'errorSecretForNewAddress'
     return connection.credentialConfigured || !connection.enabled ? undefined : 'errorSecretRequired'
   })()
-  const operations = draft.channel === 'relay' ? endpointOperations(format, draft.kind) : []
+  const operations = draft.channel === 'relay' ? endpointOperations(offer?.endpoints) : []
   const endpoints: ProviderEndpoints = {}
   for (const operation of operations) {
     const path = draft.endpoints[operation]?.trim()
     if (path) endpoints[operation] = path
   }
-  const endpointError = endpointIssue(format, draft.kind, endpoints)
+  const endpointError = endpointIssue(operations, endpoints)
   const baseUrlError = address
     ? addressError(address)
     : draft.channel === 'relay' && (!connection || operations.length > 0) ? 'errorBaseUrlRequired' : undefined

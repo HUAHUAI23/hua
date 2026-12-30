@@ -1,4 +1,6 @@
 import { Context } from '@deepseek-ai/cordis'
+import * as images from '@hua/generation-openai-images'
+import * as generation from '@hua/generation'
 import * as connections from '../src/index.ts'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { ConnectionSelector, ConnectionsRemoteController } from '../src/index.ts'
@@ -124,24 +126,21 @@ it('returns only a provider-generated mask from connection settings', async () =
 
 it('stores a submitted BYOK secret in the keychain and omits it from the remote result', async () => {
   const ctx = new Context()
-  const saved = new ConnectionSelector()
+  const { database, cleanup } = openTestDatabase()
+  onTestFinished(cleanup)
+  ctx.provide('huaDb', database)
+  await ctx.plugin(generation)
+  await ctx.plugin(connections)
+  await ctx.plugin(images)
+  const saved = ctx.connections.selector
   const set = vi.fn(async (_ref: string, _value: string) => {})
-  ctx.provide('connections', {
-    selector: saved, list: () => saved.list(),
-    upsert(input: connections.ConnectionInput) {
-      saved.register(input)
-      return saved.list()[0]!
-    },
-    setSourceFor: vi.fn(),
-    sourceFor: () => 'byok',
-  } as never)
   ctx.provide('credentials', {
     set,
     describe: vi.fn(async () => ({ configured: true, writable: true, source: 'keychain', masked: '••••cret' })),
   } as never)
   const controller = new ConnectionsRemoteController(ctx)
   const result = await controller.upsert({
-    kind: 'image', source: 'byok', upstream: 'provider', format: 'openai-images',
+    kind: 'image', source: 'byok', upstream: 'provider', vendor: 'openai', format: 'openai-images',
     baseUrl: 'https://api.example.test/v1', models: ['image/openai/gpt-image-1'], secret: 'top-secret-value',
   })
   expect(set).toHaveBeenCalledWith(saved.list()[0]?.secretRef, 'top-secret-value')

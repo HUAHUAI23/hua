@@ -256,6 +256,8 @@ function resolveCloudRoute(
   }
 }
 
+type RouteConnections = Pick<ConnectionsService, 'list'> & Partial<Pick<ConnectionsService, 'selector'>>
+
 /**
  * Create a source-isolated route resolver supporting BYOK keychain routes and optional pinned Hua Cloud routes.
  * @param connections - Live connection registry for checking the pinned snapshot.
@@ -266,7 +268,7 @@ function resolveCloudRoute(
  * @returns The resolver for this Host instance.
  */
 export function createGenerationRouteResolver(
-  connections: Pick<ConnectionsService, 'list'>,
+  connections: RouteConnections,
   credentials: Pick<CredentialProvider, 'resolve'>,
   transport: HttpTransport,
   lifetime: AbortSignal,
@@ -288,7 +290,7 @@ export function createGenerationRouteResolver(
       const key = await readKey(credentials, snapshot.secretRef, operation)
       operation.throwIfAborted()
       checkBinding(connections, snapshot)
-      const authenticated = byokTransport(snapshot, key, operation, transport, () => { checkBinding(connections, snapshot) })
+      const authenticated = byokTransport(snapshot, key, operation, transport, () => { checkBinding(connections, snapshot) }, connections.selector?.vendors)
       return {
         connectionId: snapshot.id, source: snapshot.source, format: snapshot.format, baseUrl: snapshot.baseUrl,
         ...(snapshot.modelAliases === undefined ? {} : { modelAliases: snapshot.modelAliases }),
@@ -306,7 +308,7 @@ export function createGenerationRouteResolver(
  * @returns Controllable {@link GenerationRouteResolver} for contract and recovery tests.
  */
 export function createFakeCloudGenerationRouteResolver(options: {
-  readonly connections: Pick<ConnectionsService, 'list'>
+  readonly connections: RouteConnections
   readonly account: CloudAccess
   readonly trustedGatewayOrigin: string
   readonly trustedUploadOrigins?: readonly string[]
@@ -346,7 +348,7 @@ export function createFakeCloudGenerationRouteResolver(options: {
  * @returns 仅限本次调用的传输层。
  */
 export async function reviewTransport(
-  connections: Pick<ConnectionsService, 'list'>, credentials: Pick<CredentialProvider, 'resolve'>,
+  connections: RouteConnections, credentials: Pick<CredentialProvider, 'resolve'>,
   snapshot: ConnectionRecord, credential: 'connection' | 'own', transport: HttpTransport, signal: AbortSignal,
 ): Promise<HttpTransport> {
   signal.throwIfAborted()
@@ -357,7 +359,7 @@ export async function reviewTransport(
     if (!snapshot.secretRef) throw unavailable()
     const key = await readKey(credentials, snapshot.secretRef, signal)
     check()
-    return byokTransport(snapshot, key, signal, transport, check)
+    return byokTransport(snapshot, key, signal, transport, check, connections.selector?.vendors)
   }
   return {
     async request(input, init) {

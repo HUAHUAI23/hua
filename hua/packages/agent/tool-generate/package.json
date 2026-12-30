@@ -29,7 +29,8 @@
     "@hua/db": "workspace:~",
     "@hua/generation-openai-images": "workspace:~",
     "@hua/ids": "workspace:~",
-    "@hua/model-catalog": "workspace:~"
+    "@hua/generation-volcengine-ark": "workspace:~",
+    "@hua/generation-google-genai": "workspace:~"
   },
   "dependencies": {
     "@deepseek-ai/dsh-error": "workspace:~",

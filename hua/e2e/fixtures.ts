@@ -145,9 +145,9 @@ export async function configureByok(home: string, options: ReplayOptions = {}) {
     documentsDirectory: ${JSON.stringify(join(home, 'Documents'))}
 - id: hua-generation-route
   disabled: true
-- id: hua-generation-openai-images
+- id: hua-generation-vendor-openai-images
   disabled: true
-${useAsyncProviders ? `- id: hua-generation-volcengine-ark
+${useAsyncProviders ? `- id: hua-generation-vendor-volcengine-ark
   disabled: true
 - insert:
     - id: hua-async-provider-replay

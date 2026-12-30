@@ -14,7 +14,7 @@ import {
   type TaskConfig,
 } from '@hua/generation'
 import { z } from 'zod'
-import { filterFrameSelector, frameOptions, splitFrameSelector } from '../frame.ts'
+import { filterFrameSelector, frameOptions, splitFrameSelector } from '@hua/model-catalog'
 import {
   VOLCENGINE_ARK_FORMAT,
   VolcengineMediaInputSchema,

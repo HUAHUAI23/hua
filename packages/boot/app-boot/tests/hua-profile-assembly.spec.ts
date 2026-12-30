@@ -10,6 +10,9 @@ import * as promptPacks from '../../../../hua/packages/content/prompt-packs/src/
 import * as generation from '../../../../hua/packages/generation/generation/src/index.ts'
 import * as generationRoute from '../../../../hua/packages/generation/generation-route/src/index.ts'
 import * as usage from '../../../../hua/packages/generation/usage/src/index.ts'
+import * as images from '../../../../hua/packages/generation/generation-openai-images/src/index.ts'
+import * as google from '../../../../hua/packages/generation/generation-google-genai/src/index.ts'
+import * as ark from '../../../../hua/packages/generation/generation-volcengine-ark/src/index.ts'
 import * as modelCatalog from '../../../../hua/packages/model-catalog/model-catalog/src/index.ts'
 
 const HUA_BASE_PATCH = fileURLToPath(new URL('../../../../hua/bundle/hua-base/cordis.patch.yml', import.meta.url))
@@ -60,9 +63,9 @@ it('composes and mounts the generation services from the Hua base profile', asyn
     ['hua-connections', '@hua/connections'],
     ['hua-llm-cloud', '@hua/llm-cloud'],
     ['hua-generation-cloud', '@hua/generation-cloud'],
-    ['hua-generation-google-genai', '@hua/generation-google-genai'],
-    ['hua-generation-openai-images', '@hua/generation-openai-images'],
-    ['hua-generation-volcengine-ark', '@hua/generation-volcengine-ark'],
+    ['hua-generation-vendor-google-genai', '@hua/generation-google-genai'],
+    ['hua-generation-vendor-openai-images', '@hua/generation-openai-images'],
+    ['hua-generation-vendor-volcengine-ark', '@hua/generation-volcengine-ark'],
     ['hua-generation-route', '@hua/generation-route'],
     ['hua-media-review', '@hua/media-review'],
     ['hua-media-review-volcengine', '@hua/media-review-volcengine'],
@@ -93,6 +96,9 @@ it('composes and mounts the generation services from the Hua base profile', asyn
   await context.plugin(generation)
   await context.plugin(modelCatalog)
   await context.plugin(connections)
+  await context.plugin(google)
+  await context.plugin(images)
+  await context.plugin(ark)
   await context.plugin(usage)
   await context.plugin(promptPacks)
   context.provide('credentials', { resolve: async () => undefined })
@@ -114,7 +120,7 @@ it('composes and mounts the generation services from the Hua base profile', asyn
   const resetModule = context.promptPacks.reset('writing.screenplay', 'zh-Hans', targetModule.key, savedModule)
   expect(resetModule).toMatchObject({ key: targetModule.key, source: 'default', content: targetModule.content, rev: 2 })
   for (const kind of ['image', 'video'] as const) {
-    const expectedKeys = modelCatalog.BUILT_IN_CATALOG
+    const expectedKeys = [images.openAIImageSpec, ...google.GOOGLE_GENAI_MODEL_SPECS, ...ark.VOLCENGINE_ARK_MODEL_SPECS]
       .filter(entry => entry.kind === kind)
       .map(entry => entry.key)
       .sort((left, right) => left.localeCompare(right))

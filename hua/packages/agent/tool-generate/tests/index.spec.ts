@@ -19,7 +19,8 @@ import { AccountError } from '@hua/account'
 import * as generation from '@hua/generation'
 import { openAIImageSpec } from '@hua/generation-openai-images'
 import { newCanvasId, newConnectionId, newEdgeId, newGenTaskId, newProjectId, newMediaObjectId, newNodeId, newSlotItemId } from '@hua/ids'
-import { GOOGLE_GENAI_MODEL_SPECS, VOLCENGINE_ARK_MODEL_SPECS, volcengineSeedreamProSpec, volcengineSeedance20Spec, volcengineSeedance25Spec } from '@hua/model-catalog'
+import { GOOGLE_GENAI_MODEL_SPECS } from '@hua/generation-google-genai'
+import { VOLCENGINE_ARK_MODEL_SPECS, volcengineSeedreamProSpec, volcengineSeedance20Spec, volcengineSeedance25Spec } from '@hua/generation-volcengine-ark'
 import { assert, describe, expect, it, onTestFinished, vi } from 'vitest'
 import * as plugin from '../src/index.ts'
 
@@ -39,7 +40,7 @@ const video = {
   params: { durationSeconds: 5, resolution: '720p' }, mediaSlots: {}, mediaView: { versions: [] },
 } satisfies CanvasNode['data']
 
-async function setup(status: GenTaskStatus = 'queued', kind: 'image' | 'video' = 'image', realConnections = false) {
+async function setup(status: GenTaskStatus = 'queued', kind: 'image' | 'video' = 'image', realConnections: boolean | 'vendors' = false) {
   const ctx = new Context()
   const { database, cleanup } = openTestDatabase()
   onTestFinished(async () => {
@@ -74,8 +75,10 @@ async function setup(status: GenTaskStatus = 'queued', kind: 'image' | 'video' =
     fingerprint: vi.fn(), describeChanges: vi.fn(),
   } satisfies CanvasService)
   await ctx.plugin(generation)
-  ctx.generation.models.register(openAIImageSpec)
-  ctx.generation.models.register(volcengineSeedance20Spec)
+  if (realConnections !== 'vendors') {
+    ctx.generation.models.register(openAIImageSpec)
+    ctx.generation.models.register(volcengineSeedance20Spec)
+  }
   let submitted: GenTask | undefined
   const create = vi.fn<GenTasks['create']>(input => {
     const validated = ctx.generation.validate(input.draft)
@@ -103,6 +106,11 @@ async function setup(status: GenTaskStatus = 'queued', kind: 'image' | 'video' =
       describe: vi.fn(async () => ({ configured: true, writable: true, source: 'keychain', masked: '••••abcd' })),
     } as never)
     await ctx.plugin(connectionPlugin)
+    if (realConnections === 'vendors') {
+      await ctx.plugin(await import('@hua/generation-openai-images'))
+      await ctx.plugin(await import('@hua/generation-google-genai'))
+      await ctx.plugin(await import('@hua/generation-volcengine-ark'))
+    }
   } else {
     const connections = new FakeConnectionsService()
     connections.resolveSource = resolveSource
@@ -1034,7 +1042,7 @@ it('selects only the requested source and leaves the generation policy in contro
 })
 
 async function settingsHost() {
-  const host = await setup('queued', 'image', true)
+  const host = await setup('queued', 'image', 'vendors')
   const remote: unknown = host.ctx.get('connectionsRemote')
   assert(remote instanceof connectionPlugin.ConnectionsRemoteController)
   return { ...host, remote }

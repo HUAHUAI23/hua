@@ -22,7 +22,8 @@ export interface ConnectionRowStatus {
  * @returns True when no registered vendor can serve the connection.
  */
 export function pluginUnavailable(connection: ConnectionSettingsView, vendors: readonly ConnectionVendorView[]): boolean {
-  return connection.pluginVendor === true && !vendors.some(item => item.id === connection.vendor)
+  return connection.pluginVendor === true && !vendors.some(item => item.id === connection.vendor
+    && item.offers.some(offer => offer.kind === 'image' || offer.kind === 'video'))
 }
 
 /**

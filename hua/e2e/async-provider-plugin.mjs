@@ -10,7 +10,9 @@ import { newConnectionId } from '../packages/foundation/ids/lib/index.js'
 import { createGenerationRouteResolver } from '../packages/generation/generation-route/lib/index.js'
 import { GenerationError } from '../packages/generation/generation/lib/index.js'
 import { createCaller as createOpenAICaller } from '../packages/generation/generation-openai-images/lib/types/caller.js'
+import { imageVendor } from '../packages/generation/generation-openai-images/lib/index.js'
 import { openAIImageSpec, format as openAIFormat } from '../packages/generation/generation-openai-images/lib/types/model.js'
+import { arkVendor, createVolcengineArkCallers } from '../packages/generation/generation-volcengine-ark/lib/index.js'
 import { VOLCENGINE_ARK_FORMAT, VolcengineArkSeedanceCaller } from '../packages/provider-callers/provider-callers/lib/index.js'
 
 import { prepareThreeShotVideoChain, THREE_SHOT_VIDEO_MODEL_KEY as VIDEO_MODEL_KEY } from './fixtures/three-shot-video-chain.ts'
@@ -201,9 +203,14 @@ export function apply(ctx) {
     },
   }
 
-  ctx.effect(() => ctx.generation.models.register(openAIImageSpec), 'replay image spec')
-  ctx.effect(() => ctx.generation.registerCaller(openAIFormat, imageCaller.key, imageCaller), 'replay image caller')
-  ctx.effect(() => ctx.generation.registerCaller(VOLCENGINE_ARK_FORMAT, videoCaller.key, videoCaller), 'replay video caller')
+  ctx.effect(() => {
+    const { callers, dispose } = createVolcengineArkCallers()
+    const unregister = ctx.connections.registerGenerationVendor(arkVendor(
+      callers.map(caller => caller.key === videoCaller.key ? videoCaller : caller),
+    ))
+    return () => { unregister(); dispose() }
+  }, 'replay video vendor')
+  ctx.effect(() => ctx.connections.registerGenerationVendor(imageVendor(imageCaller)), 'replay image vendor')
 
   const imageConnection = {
     source: 'byok',
@@ -218,7 +225,7 @@ export function apply(ctx) {
     healthScore: 1,
   }
   ctx.effect(() => ctx.connections.selector.register({
-    ...imageConnection,
+    ...imageConnection, vendor: 'openai',
     id: process.env.HUA_MOCK_CONNECTION_ID || newConnectionId(),
     models: [imageCaller.key],
   }), 'replay BYOK image connection')
@@ -258,7 +265,7 @@ export function apply(ctx) {
     id: process.env.HUA_MOCK_VIDEO_CONNECTION_ID || newConnectionId(),
     source: 'byok',
     kind: 'video',
-    upstream: 'volcengine',
+    vendor: 'volcengine', upstream: 'volcengine',
     format: VOLCENGINE_ARK_FORMAT,
     baseUrl: videoBaseUrl,
     models: [videoCaller.key],

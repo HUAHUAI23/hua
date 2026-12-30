@@ -4,7 +4,7 @@ import { credentialRef, type CredentialProvider } from '@deepseek-ai/dsh-credent
 import { byokTransport, pathContainsKey, savedKey } from './byok.ts'
 import type { GenerationVendors } from './generation-vendors.ts'
 import type { ConnectionRecord } from './index.ts'
-import { endpointOperations, validChatId } from './types.ts'
+import { endpointIssue, endpointOperations, validChatId } from './types.ts'
 import { endpoint, protocol } from './llm.ts'
 
 /**
@@ -37,9 +37,9 @@ export interface ConnectionTestResult {
 type Diagnostic = Omit<ConnectionTestResult, 'latencyMs'>
 
 const MAX_LISTING_BYTES = 4 * 1024 * 1024
-/** Provider error codes for an exhausted account, as sent by OpenAI, Volcengine, Anthropic and common relays. */
+/** Provider error codes for an exhausted account, as sent by providers and relays. */
 const QUOTA_ERROR = /insufficient[_ ]?(?:user[_ ]?)?(?:quota|balance|credits?)|accountoverdue|quota[_ ]?exceeded|exceeded_current_quota|credit balance|余额不足|额度不足|欠费/i
-/** Google answers a bad key with HTTP 400, so the status alone does not identify it. */
+/** Some providers answer a bad key with HTTP 400, so the status alone does not identify it. */
 const KEY_ERROR = /api_key_invalid|invalid[_ ]?api[_ ]?key|incorrect api key|api key not valid/i
 
 function failure(outcome: ConnectionTestOutcome, message: string): Diagnostic {
@@ -66,7 +66,7 @@ async function readText(response: Response): Promise<string | undefined> {
   return text + decoder.decode()
 }
 
-function isListing(text: string, google: boolean): boolean {
+function isListing(text: string, modelsField: boolean): boolean {
   let body: unknown
   try {
     body = JSON.parse(text)
@@ -75,7 +75,7 @@ function isListing(text: string, google: boolean): boolean {
     return false
   }
   if (!body || typeof body !== 'object') return false
-  if (google) return 'models' in body && Array.isArray(body.models)
+  if (modelsField) return 'models' in body && Array.isArray(body.models)
   return ('data' in body && Array.isArray(body.data))
     || ('models' in body && body.models !== null && typeof body.models === 'object' && !Array.isArray(body.models))
 }
@@ -90,7 +90,7 @@ function rejected(status: number, text: string): Diagnostic {
 }
 
 interface ListingRequest {
-  readonly google: boolean
+  readonly modelsField: boolean
   readonly headers: Headers
   /** Addresses to try in order while the previous one offers no model list. */
   readonly urls: readonly string[]
@@ -102,21 +102,29 @@ function listingRequest(record: Pick<ConnectionRecord, 'format' | 'kind'>, base:
   if (api === 'anthropic-messages') {
     headers.set('anthropic-version', '2023-06-01')
     headers.set('x-api-key', key)
-    return { google: false, headers, urls: [`${base}/v1/models?limit=${limit}`] }
+    return { modelsField: false, headers, urls: [`${base}/v1/models?limit=${limit}`] }
   }
   if (api === 'google-generative-ai') {
     headers.set('x-goog-api-key', key)
-    return { google: true, headers, urls: [`${base}/models?pageSize=${limit}`] }
+    return { modelsField: true, headers, urls: [`${base}/models?pageSize=${limit}`] }
   }
   headers.set('authorization', `Bearer ${key}`)
   const urls = [`${base}/models`]
-  // Relays that resell media models usually list them at the root of their domain.
-  if (record.kind !== 'llm') urls.push(`${new URL(base).origin}/v1/models`)
-  return { google: false, headers, urls: [...new Set(urls)] }
+  return { modelsField: false, headers, urls }
 }
 
-/** Media formats whose services list models with the same Bearer request as OpenAI. */
-const LISTING_MEDIA_FORMATS = ['openai-images', 'volcengine-ark']
+function mediaListing(plugin: NonNullable<ReturnType<GenerationVendors['get']>>, base: string, key: string): ListingRequest {
+  const probe = plugin.probe
+  if (!probe || typeof probe === 'function') throw new Error('Expected a model listing')
+  const headers = new Headers({ accept: 'application/json' })
+  if (plugin.keyHeader) headers.set(plugin.keyHeader, key)
+  else headers.set('authorization', `Bearer ${key}`)
+  const address = new URL(base)
+  const prefix = address.pathname === '/' ? probe.root ?? '' : ''
+  const urls = [base + prefix + probe.path + (probe.query ? '?' + probe.query : '')]
+  if (probe.fallback) urls.push(address.origin + probe.fallback)
+  return { modelsField: probe.field === 'models', headers, urls: [...new Set(urls)] }
+}
 
 const probeMessages: Record<ConnectionTestOutcome, string> = {
   ok: '连接成功', unverified: '地址可访问，未验证密钥', unsupported: '此厂商不支持测试',
@@ -140,20 +148,18 @@ async function listModels(
   model?: string,
 ): Promise<Diagnostic> {
   if (record.source !== 'byok') return failure('unsupported', '暂不支持测试云端连接')
-  const plugin = vendors?.get(record.vendor)
+  const plugin = vendors?.resolve(record)
   const offer = plugin?.vendor.offers[record.kind]
-  if ((record.pluginVendor || plugin) && (!plugin?.probe || !offer
+  if (record.kind !== 'llm' && (!plugin?.probe || !offer
     || (record.format !== offer.format && record.format !== offer.relayFormat))) {
     return failure('unsupported', probeMessages.unsupported)
   }
-  const api = plugin ? 'plugin' : record.kind !== 'llm' && LISTING_MEDIA_FORMATS.includes(record.format)
-    ? 'openai-completions' : protocol(record.format)
+  const api = plugin ? 'plugin' : protocol(record.format)
   if (!api) return failure('unsupported', '该协议不支持列出模型')
   if (process.env.HUA_MODEL_MODE !== 'real') return failure('skipped', '模拟模式下不会访问上游，请切换到真实模式后重试')
   let base: string
   try {
     base = endpoint(record.baseUrl, api)
-    if (!plugin && record.format === 'openai-images' && new URL(base).pathname === '/') base += '/v1'
   } catch {
     return failure('endpoint', '请检查连接地址，使用 HTTPS 或本机回环地址')
   }
@@ -169,9 +175,11 @@ async function listModels(
 
   signal.throwIfAborted()
   if (record.endpoints) {
-    const transport = byokTransport(record, key, signal, { request: fetch }, () => { signal.throwIfAborted() })
+    const transport = byokTransport(record, key, signal, { request: fetch }, () => { signal.throwIfAborted() }, vendors)
     const name = model && (record.modelAliases?.[model] ?? model.split('/').at(-1))
-    for (const operation of endpointOperations(record.format, record.kind)) {
+    const operations = endpointOperations(vendors?.offer(record)?.endpoints)
+    if (endpointIssue(operations, record.endpoints)) return failure('endpoint', probeMessages.endpoint)
+    for (const operation of operations) {
       const url = transport.customEndpoint(operation, name || 'probe', 'probe')
       if (!url) continue
       const path = diagnosticPath(url.pathname, key)
@@ -186,8 +194,8 @@ async function listModels(
     }
     return { ok: true, outcome: 'unverified', message: probeMessages.unverified }
   }
-  if (plugin?.probe && record.kind !== 'llm') {
-    const transport = byokTransport(record, key, signal, { request: fetch }, () => { signal.throwIfAborted() })
+  if (typeof plugin?.probe === 'function' && record.kind !== 'llm') {
+    const transport = byokTransport(record, key, signal, { request: fetch }, () => { signal.throwIfAborted() }, vendors)
     const { outcome, status } = await plugin.probe({ kind: record.kind, format: record.format, baseUrl: base, signal, transport })
     if (typeof outcome !== 'string' || !Object.hasOwn(probeMessages, outcome)
       || (status !== undefined && (!Number.isInteger(status) || status < 100 || status > 599))) {
@@ -196,7 +204,7 @@ async function listModels(
     return { ok: outcome === 'ok' || outcome === 'unverified', outcome, message: probeMessages[outcome],
       ...(status !== undefined && { status }) }
   }
-  const { google, headers, urls } = listingRequest(record, base, key)
+  const { modelsField, headers, urls } = plugin ? mediaListing(plugin, base, key) : listingRequest(record, base, key)
   let last: Diagnostic = failure('endpoint', '上游未返回有效的模型列表，请检查地址与协议')
   let notFound = 0
   for (const url of urls) {
@@ -206,7 +214,7 @@ async function listModels(
     if (!response) return { ...failure('unreachable', probeMessages.unreachable), ...(record.kind !== 'llm' && { path }) }
     const { status } = response
     const text = await readText(response) ?? ''
-    if (response.ok && isListing(text, google)) return { ok: true, outcome: 'ok', status, message: '连接成功，已获取模型列表' }
+    if (response.ok && isListing(text, modelsField)) return { ok: true, outcome: 'ok', status, message: '连接成功，已获取模型列表' }
     last = response.ok
       ? { ...failure('endpoint', '上游未返回有效的模型列表，请检查地址与协议'), status }
       : rejected(status, text)
@@ -280,16 +288,16 @@ function parseReply(text: string): Record<string, unknown> | undefined {
   return undefined
 }
 
-function advertisedModels(body: Record<string, unknown>, google: boolean, key: string): ChatProbeResult {
-  const entries = google ? body.models : body.data
+function advertisedModels(body: Record<string, unknown>, modelsField: boolean, key: string): ChatProbeResult {
+  const entries = modelsField ? body.models : body.data
   const ids = new Set<string>()
   if (!Array.isArray(entries)) return { outcome: 'unsupported' }
   for (const value of entries) {
     const item: unknown = value
     if (!item || typeof item !== 'object') continue
-    const id: unknown = google && 'name' in item ? item.name : 'id' in item ? item.id : undefined
+    const id: unknown = modelsField && 'name' in item ? item.name : 'id' in item ? item.id : undefined
     if (typeof id !== 'string' || id.includes(key)) continue
-    const model = google ? id.replace(/^models\//u, '') : id
+    const model = modelsField ? id.replace(/^models\//u, '') : id
     if (validChatId(model)) ids.add(model)
   }
   return ids.size ? { outcome: 'ok', models: [...ids] } : { outcome: 'empty' }
@@ -337,7 +345,7 @@ export async function probeChat(
     }
   }
   if (!key || !/^[!-~]+$/u.test(key)) return { outcome: 'auth' }
-  const { urls, headers, google } = listingRequest({ format: input.format, kind: 'llm' }, base, key, 1000)
+  const { urls, headers, modelsField } = listingRequest({ format: input.format, kind: 'llm' }, base, key, 1000)
   if (input.model !== undefined && !validChatId(input.model)) return { outcome: 'model' }
   const test = input.model === undefined ? undefined : chatRequest(api, base, input.model)
   if (test) headers.set('content-type', 'application/json')
@@ -360,7 +368,7 @@ export async function probeChat(
   }
   const body = parseReply(text)
   if (!body) return { outcome: 'endpoint' }
-  if (!test) return advertisedModels(body, google, key)
+  if (!test) return advertisedModels(body, modelsField, key)
   const output = body[test.field]
   return { outcome: Array.isArray(output) && output.length > 0 ? 'ok' : 'unavailable' }
 }

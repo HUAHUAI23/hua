@@ -1,12 +1,21 @@
 /** Google GenAI 图片和视频的 Host 注册与 BYOK 来源检查。 */
+import type {} from '@hua/connections'
 import type { Context } from '@deepseek-ai/cordis'
 import { GenerationError, type ModelCaller, type ProviderCallContext } from '@hua/generation'
-import { GOOGLE_GENAI_MODEL_SPECS } from '@hua/model-catalog'
+import { googleImageSpecs } from './google/images.ts'
+import { googleVideoSpecs } from './google/veo.ts'
+import { GOOGLE_GENAI_FORMAT } from './google/shared.ts'
 import { createGoogleGenaiImageCallers, GoogleVeoCaller } from '@hua/provider-callers'
 import { mockContext } from './mock.ts'
 
+export { GOOGLE_GENAI_FORMAT, type GoogleModelSpec } from './google/shared.ts'
+export const GOOGLE_GENAI_MODEL_SPECS = [...googleImageSpecs, ...googleVideoSpecs] as const
+const google = {
+  format: GOOGLE_GENAI_FORMAT, formatName: 'Google GenAI', baseUrl: 'https://generativelanguage.googleapis.com/v1beta',
+}
+
 export const name = 'hua-generation-google-genai'
-export const inject = ['generation']
+export const inject = ['generation', 'connections']
 
 /** 在当前插件生命周期内注册图片和 Veo caller。 */
 export function apply(ctx: Context): void {
@@ -23,9 +32,9 @@ export function apply(ctx: Context): void {
     ...createGoogleGenaiImageCallers(),
     ...GOOGLE_GENAI_MODEL_SPECS.filter(spec => spec.kind === 'video').map(spec => new GoogleVeoCaller(spec.key)),
   ]
-  for (const caller of callers) {
+  const adapters = callers.map((caller): ModelCaller => {
     const { format, key, poll, cancelRelay } = caller
-    const adapter: ModelCaller = {
+    return {
       format,
       key,
       async start(task, context) {
@@ -42,6 +51,20 @@ export function apply(ctx: Context): void {
         },
       }),
     }
-    ctx.effect(() => ctx.generation.registerCaller(format, key, adapter), `google-genai.${key}`)
-  }
+  })
+  ctx.effect(() => ctx.connections.registerGenerationVendor({
+    apiVersion: 1, id: 'google', name: 'Google AI Studio', qualifyModelNames: false,
+    keyUrl: 'https://aistudio.google.com/api-keys', keyHeader: 'x-goog-api-key',
+    offers: {
+      image: { ...google, families: 'Gemini Image · Imagen', endpoints: {
+        defaults: { imageGeneration: '/models/{model}:generateContent' }, imageByPrefix: { 'imagen-': '/models/{model}:predict' },
+      } },
+      video: { ...google, families: 'Veo', endpoints: {
+        suffix: '/v1beta', queryBefore: '/models/', cancelSuffix: ':cancel',
+        defaults: { videoCreate: '/models/{model}:predictLongRunning', videoQuery: '/{id}' },
+      } },
+    },
+    probe: { field: 'models', path: '/models', query: 'pageSize=1' },
+    models: GOOGLE_GENAI_MODEL_SPECS.map(spec => ({ spec, callers: adapters.filter(caller => caller.key === spec.key) })),
+  }), 'hua-generation-google-genai.vendor')
 }

@@ -13,7 +13,8 @@ import * as tasks from '@hua/gen-tasks'
 import { GenerationError, RetryableSubmissionRejection, type ModelSpec } from '@hua/generation'
 import { recordUsage } from '@hua/usage'
 import { openAIImageSpec } from '@hua/generation-openai-images'
-import { GOOGLE_GENAI_MODEL_SPECS, VOLCENGINE_SEEDREAM_SPECS, volcengineSeedance20Spec } from '@hua/model-catalog'
+import { GOOGLE_GENAI_MODEL_SPECS } from '@hua/generation-google-genai'
+import { VOLCENGINE_SEEDREAM_SPECS, volcengineSeedance20Spec } from '@hua/generation-volcengine-ark'
 import {
   createGoogleGenaiImageCallers, createVolcengineArkSeedreamCallers, GoogleVeoCaller, ProviderCallerError, VolcengineArkSeedanceCaller,
   type HttpTransport, type ModelCaller,

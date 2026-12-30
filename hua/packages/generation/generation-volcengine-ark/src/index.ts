@@ -1,10 +1,11 @@
 /** Cordis Host adapter registering Volcengine Ark Seedream and Seedance callers. */
 
+import type { GenerationVendor } from '@hua/connections'
 import type { Context } from '@deepseek-ai/cordis'
 import { GenerationError, type ModelCaller, type ProviderCallContext } from '@hua/generation'
-import { VOLCENGINE_SEEDANCE_SPECS } from '@hua/model-catalog'
+import { VOLCENGINE_ARK_FORMAT, VOLCENGINE_SEEDANCE_SPECS, VOLCENGINE_ARK_MODEL_SPECS } from './volcengine/index.ts'
+export * from './volcengine/index.ts'
 import {
-  VOLCENGINE_ARK_FORMAT,
   VolcengineArkSeedanceCaller,
   createVolcengineArkSeedreamCallers,
   type ProviderMediaResolver,
@@ -21,8 +22,8 @@ export {
 /** Cordis plugin name for the Volcengine Ark generation adapter. */
 export const name = 'hua-generation-volcengine-ark'
 
-/** Require only the generation registry; built-in Ark ModelSpecs are registered by @hua/model-catalog. */
-export const inject = ['generation']
+/** The vendor is available only while both Host services are mounted. */
+export const inject = ['generation', 'connections']
 
 /** Options for constructing the Volcengine Ark adapter callers. */
 export interface VolcengineArkAdapterOptions {
@@ -108,26 +109,38 @@ export function createVolcengineArkCallers(
   }
 }
 
-/**
- * Register all Volcengine Ark Seedream and Seedance callers on `ctx.generation` until plugin unload.
- * @param ctx - Host context owning the generation registry.
+const ark = {
+  format: VOLCENGINE_ARK_FORMAT, formatName: 'Volcengine Ark', baseUrl: 'https://ark.cn-beijing.volces.com/api/v3',
+}
+
+/** @param callers - Image and video callers for the current Host.
+ * @returns The complete vendor declaration shared by production and replay profiles.
  */
+export function arkVendor(callers: readonly ModelCaller[]): GenerationVendor {
+  return {
+    apiVersion: 1, id: 'volcengine', name: 'Volcengine · 火山方舟', qualifyModelNames: false,
+    keyUrl: 'https://console.volcengine.com/ark/apiKey',
+    offers: {
+      image: { ...ark, families: 'Seedream', endpoints: { root: '/api/v3', defaults: { imageGeneration: '/images/generations' } } },
+      video: { ...ark, families: 'Seedance', endpoints: { root: '/api/v3', defaults: {
+        videoCreate: '/contents/generations/tasks', videoQuery: '/contents/generations/tasks/{id}',
+      } } },
+    },
+    probe: { field: 'data', path: '/models', fallback: '/v1/models' },
+    models: VOLCENGINE_ARK_MODEL_SPECS.map(spec => ({ spec, callers: callers.filter(caller => caller.key === spec.key) })),
+  }
+}
+
+/** @param ctx - Host that owns this vendor and its mock fixture. */
 export function apply(ctx: Context): void {
   ctx.effect(() => {
-    const { callers, dispose: disposeFixture } = createVolcengineArkCallers()
-    const disposers: Array<() => void> = []
+    const { callers, dispose } = createVolcengineArkCallers()
     try {
-      for (const caller of callers) {
-        disposers.push(ctx.generation.registerCaller(VOLCENGINE_ARK_FORMAT, caller.key, caller))
-      }
+      const unregister = ctx.connections.registerGenerationVendor(arkVendor(callers))
+      return () => { unregister(); dispose() }
     } catch (error) {
-      for (const dispose of disposers.reverse()) dispose()
-      disposeFixture()
+      dispose()
       throw error
     }
-    return () => {
-      for (const dispose of disposers.reverse()) dispose()
-      disposeFixture()
-    }
-  }, 'hua-generation-volcengine-ark.callers')
+  }, 'hua-generation-volcengine-ark.vendor')
 }

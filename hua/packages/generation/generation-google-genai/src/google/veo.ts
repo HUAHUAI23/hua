@@ -2,7 +2,7 @@
 
 import type { MediaInput } from '@hua/generation'
 import { z } from 'zod'
-import { frameOptions } from '../frame.ts'
+import { frameOptions } from '@hua/model-catalog'
 import { googleSpec, prompt } from './shared.ts'
 
 const aspectRatios = ['16:9', '9:16'] as const

@@ -1,6 +1,7 @@
 import { HuaGenerationService } from '@hua/generation'
 import { expect, it } from 'vitest'
-import { GOOGLE_GENAI_MODEL_SPECS, VOLCENGINE_SEEDANCE_SPECS, VOLCENGINE_SEEDREAM_SPECS } from '../src/index.ts'
+import { GOOGLE_GENAI_MODEL_SPECS } from '@hua/generation-google-genai'
+import { VOLCENGINE_SEEDANCE_SPECS, VOLCENGINE_SEEDREAM_SPECS } from '@hua/generation-volcengine-ark'
 
 // 网关拒绝缺少规格参数的请求，每个内置模型都要从默认参数得到完整规格。
 it.each([...GOOGLE_GENAI_MODEL_SPECS, ...VOLCENGINE_SEEDANCE_SPECS, ...VOLCENGINE_SEEDREAM_SPECS])(

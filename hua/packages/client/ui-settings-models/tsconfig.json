@@ -16,6 +16,7 @@
     { "path": "../../../../packages/client/ui-slots" },
     { "path": "../../../../packages/typert/protocol" },
     { "path": "../../../../packages/client/ui-primitives" },
+    { "path": "../../../../packages/client/ui-plugin-manager/tsconfig.client.json" },
     { "path": "../../../../packages/api/remotes/tsconfig.client.json" },
     { "path": "../../../../packages/client/ui-conversation/tsconfig.client.json" },
     { "path": "../../../../packages/client/ui-model-selection" },

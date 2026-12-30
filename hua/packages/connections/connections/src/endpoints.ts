@@ -2,35 +2,39 @@
 export type EndpointOperation = 'imageGeneration' | 'imageEdit' | 'videoCreate' | 'videoQuery'
 export type ProviderEndpoints = Partial<Record<EndpointOperation, string>>
 
-/** @param format 连接格式。
- * @param kind 连接用途。
- * @returns 当前格式可配置的操作，按表单顺序排列。
- */
-export function endpointOperations(format: string, kind: string): readonly EndpointOperation[] {
-  if (format === 'openai-images' && kind === 'image') return ['imageGeneration', 'imageEdit']
-  if (format !== 'volcengine-ark' && format !== 'google-genai') return []
-  if (kind === 'image') return ['imageGeneration']
-  return kind === 'video' ? ['videoCreate', 'videoQuery'] : []
+/** 路径以连接地址为基准。root 仅补空前缀，suffix 仅在前缀末尾缺少时补齐。 */
+export interface EndpointRules {
+  readonly defaults: ProviderEndpoints
+  readonly root?: string
+  readonly suffix?: string
+  readonly queryBefore?: string
+  readonly cancelSuffix?: string
+  readonly imageByPrefix?: Readonly<Record<string, string>>
 }
 
-/** @param format 连接格式。
+/** @param rules 厂商为这项用途声明的路径。
+ * @returns 允许配置的操作，按表单顺序排列。
+ */
+export function endpointOperations(rules: EndpointRules | undefined): readonly EndpointOperation[] {
+  return (['imageGeneration', 'imageEdit', 'videoCreate', 'videoQuery'] as const).filter(key => rules?.defaults[key])
+}
+
+/** @param rules 厂商的查询路径规则。
  * @param path 提交路径。
  * @returns 同一接口下的查询路径，无法推断时留空。
  */
-export function suggestedQueryEndpoint(format: string, path: string): string {
+export function suggestedQueryEndpoint(rules: EndpointRules | undefined, path: string): string {
   const create = path.trim().replace(/\/+$/, '')
-  if (format !== 'google-genai') return create ? `${create}/{id}` : ''
-  const index = create.indexOf('/models/')
+  if (!rules?.queryBefore) return create ? `${create}/{id}` : ''
+  const index = create.indexOf(rules.queryBefore)
   return index > 0 ? `${create.slice(0, index)}/{id}` : ''
 }
 
-/** @param format 连接格式。
- * @param kind 连接用途。
+/** @param allowed 当前厂商允许的操作。恢复时只校验路径语法，待插件就绪后再核对操作。
  * @param paths 去除空白后的路径。
  * @returns 首个错误对应的提示键。
  */
-export function endpointIssue(format: string, kind: string, paths: ProviderEndpoints) {
-  const allowed = endpointOperations(format, kind)
+export function endpointIssue(allowed: readonly EndpointOperation[], paths: ProviderEndpoints) {
   for (const [operation, path] of Object.entries(paths)) {
     if (!allowed.some(key => key === operation)) return 'errorEndpointOperation'
     if (path.length > 2000 || !/^\/(?!\/)[^?#\s\\\p{Cc}]*$/u.test(path)
@@ -46,7 +50,7 @@ export function endpointIssue(format: string, kind: string, paths: ProviderEndpo
 
 /** @param template 已校验的中转路径。
  * @param model 上游模型名。
- * @param id 上游任务标识，Google 操作名中的斜线保留。
+ * @param id 上游任务标识，操作名中的斜线保留。
  * @returns 展开占位符并按路径段编码的请求路径。
  */
 export function expandEndpointTemplate(template: string, model: string, id?: string): string {

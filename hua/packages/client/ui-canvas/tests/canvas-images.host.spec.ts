@@ -17,14 +17,8 @@ type GenTaskCreateInput = Parameters<GenTasks['create']>[0]
 import { newCanvasId, newConnectionId, newEdgeId, newGenTaskId, newMediaObjectId, newNodeId, newSlotItemId } from '@hua/ids'
 import { ModelKeySchema, ScriptIdSchema, type ModelKey } from '@hua/contracts'
 import { z } from 'zod'
-import {
-  GOOGLE_GENAI_MODEL_SPECS,
-  volcengineSeedance20MiniSpec,
-  volcengineSeedance20Spec,
-  volcengineSeedance25FlashSpec,
-  volcengineSeedance25Spec,
-  volcengineSeedream55Spec,
-} from '@hua/model-catalog'
+import { GOOGLE_GENAI_MODEL_SPECS } from '@hua/generation-google-genai'
+import { volcengineSeedance20MiniSpec, volcengineSeedance20Spec, volcengineSeedance25FlashSpec, volcengineSeedance25Spec, volcengineSeedream55Spec } from '@hua/generation-volcengine-ark'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { paramsForMedia, videoMediaRules } from '../src/model-media.ts'
 import { CanvasImages } from '../src/index.ts'
