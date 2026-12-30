@@ -61,7 +61,7 @@ export class Scheduler {
             return
           }
           const name = 'hua-' + item.id
-          const found = item.state === 'submitting' ? await adapter.find(context, name) : undefined
+          const found = item.attempts > 0 ? await adapter.find(context, name) : undefined
           signal.throwIfAborted()
           let remote = found
           if (found === undefined) {
@@ -123,7 +123,7 @@ export class Scheduler {
       this.#cooldown.set(item.adapter, next)
       this.records.save(item, { failure, next_at: next, attempts: item.attempts - Number(submitted) })
     } else if (failure === 'rejected') {
-      this.records.save(item, { state: 'rejected', failure })
+      this.records.save(item, { state: 'rejected', failure, attempts: item.attempts - Number(submitted) })
     } else if (failure === 'transient' || failure === 'source_unreachable') {
       const delayMs = item.remote_id ? this.config.pollMs * 2 : Math.min(600_000, this.config.retryMs * 2 ** Math.max(0, item.attempts - 1))
       this.records.save(item, { failure, next_at: now + delayMs })

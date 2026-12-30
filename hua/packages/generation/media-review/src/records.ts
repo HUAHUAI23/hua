@@ -5,6 +5,7 @@ import type { HuaDb, SqliteSession } from '@hua/db'
 import { uuidv7, type GenTaskId, type MediaObjectId } from '@hua/ids'
 import { ReviewError } from './adapter.ts'
 import type { Binding } from './bindings.ts'
+import { LIVE_RECORD } from './schema.ts'
 
 const record = z.object({
   id: z.string(), media_id: MediaObjectIdSchema, adapter: z.string(), space: z.string(),
@@ -36,8 +37,8 @@ export class Records {
       const now = Date.now()
       for (const id of media) {
         const item = db.get(`INSERT INTO media_review_records(id,adapter,space,media_id,state,next_at,created_at,updated_at)
-          VALUES(?,?,?,?,'pending',?,?,?) ON CONFLICT(adapter,space,media_id)
-          DO UPDATE SET release_at=NULL,updated_at=excluded.updated_at WHERE state!='deleting' RETURNING id`,
+          VALUES(?,?,?,?,'pending',?,?,?) ON CONFLICT(adapter,space,media_id) WHERE ${LIVE_RECORD}
+          DO UPDATE SET release_at=NULL,updated_at=excluded.updated_at RETURNING id`,
         [uuidv7(), binding.adapter, binding.space, id, now, now, now])
         if (!item) throw new ReviewError('space_unavailable')
         db.run('INSERT INTO media_review_uses VALUES(?,?,?,?) ON CONFLICT DO NOTHING', [taskId, String(item.id), now, now])

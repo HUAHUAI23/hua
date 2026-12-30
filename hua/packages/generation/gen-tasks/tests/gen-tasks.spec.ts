@@ -229,7 +229,7 @@ describe('@hua/gen-tasks', () => {
   }
 
   describe.each(['confirmed', 'direct'] as const)('review before %s video generation', mode => {
-    async function reviewHost(scenario: 'normal' | 'timeout' | 'retry' = 'normal') {
+    async function reviewHost(scenario: 'normal' | 'timeout' | 'retry' | 'async' = 'normal') {
       const { service, env, deps, store, media } = await fixture()
       service.dispose()
       env.database.registerMigrations('media_review', MEDIA_REVIEW_MIGRATIONS)
@@ -267,7 +267,11 @@ describe('@hua/gen-tasks', () => {
         for (const item of task.media) urls.push(String(await route.resolveMedia?.(item)))
         payloads.push(urls)
         if (scenario === 'retry' && payloads.length === 1) throw new RetryableSubmissionRejection('rejected')
+        if (scenario === 'async') return { status: 'running', providerTaskId: 'accepted' }
         return { status: 'succeeded', outputs: [{ mediaObjectId: media.id }] }
+      })
+      const poll = vi.fn<NonNullable<ModelCaller['poll']>>().mockResolvedValue({
+        status: 'succeeded', providerTaskId: 'accepted', outputs: [{ mediaObjectId: media.id }],
       })
       const select = vi.fn<GenTaskDependencies['selectConnection']>(request => {
         const choice = connections.find(item => request.allowedConnectionIds?.includes(item.id)
@@ -276,8 +280,9 @@ describe('@hua/gen-tasks', () => {
         return choice
       })
       const open = () => new GenTasksService({
-        ...deps, mediaReview: review,
-        config: { defaultDeadlineMs: scenario === 'timeout' ? 150 : 60_000 },
+        ...deps, mediaReview: review, now: () => Date.now(),
+        config: { defaultDeadlineMs: 60_000, ...(scenario === 'timeout' && { preparationDeadlineMs: 150 }) },
+        resolveCaller: (...args) => ({ ...deps.resolveCaller(...args), poll }),
         validate: draft => ({ ...validate(draft), kind: 'video', media: draft.media ?? [] }),
         listConnections: () => connections, selectConnection: select, submit, createToken: () => uuidv7(),
         canvas: () => ({
@@ -297,7 +302,7 @@ describe('@hua/gen-tasks', () => {
       const holds = () => env.database.read(db => genTasksPlugin.readTaskReservations(db, original.origin.initiator.sessionId))
       const close = cleanup
       cleanup = async () => { tasks.dispose(); review.dispose(); await close?.() }
-      return { tasks, open, input, inspect, gate, upload, review, submit, payloads, select, holds, foreign, disable, adapter }
+      return { tasks, open, input, inspect, gate, upload, review, submit, poll, payloads, select, holds, foreign, disable, adapter }
     }
 
     it('shares all frame uses, dispatches only reviewed references and limits retries to the same space', async () => {
@@ -333,6 +338,75 @@ describe('@hua/gen-tasks', () => {
       expect(submit).not.toHaveBeenCalled()
     })
 
+    it('gives a late preparation the full generation deadline and resumes the paid poll after restart', async () => {
+      const { tasks, input, inspect, gate, submit, poll, open, holds } = await reviewHost('async')
+      vi.useFakeTimers({ now: 1_000, toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+      const { id, deadlineAt } = tasks.create(input)
+      expect(deadlineAt).toBe(1_000 + 30 * 60_000)
+      await vi.waitFor(() => { expect(inspect).toHaveBeenCalledOnce() })
+      await vi.advanceTimersByTimeAsync(deadlineAt - Date.now() - 100)
+      gate.resolve({ state: 'ready', ref: 'asset://verified' })
+      await vi.advanceTimersByTimeAsync(0)
+      const generationDeadline = deadlineAt - 100 + 60_000
+      expect(tasks.get(id)).toMatchObject({ status: 'running', providerTaskId: 'accepted', deadlineAt: generationDeadline })
+      tasks.dispose()
+      await vi.advanceTimersByTimeAsync(500)
+      const restarted = open()
+      try {
+        expect(restarted.get(id)?.deadlineAt).toBe(generationDeadline)
+        await vi.advanceTimersByTimeAsync(2_000)
+        expect(restarted.get(id)?.status).toBe('succeeded')
+        expect(submit).toHaveBeenCalledOnce()
+        expect(poll).toHaveBeenCalledOnce()
+        expect(poll.mock.calls[0]?.[1].providerTaskId).toBe('accepted')
+        expect(holds()).toEqual([])
+      } finally {
+        restarted.dispose()
+      }
+    })
+
+    it('rejects a preparation expiring during connection selection before claiming a paid attempt', async () => {
+      const { tasks, input, gate, select, submit, holds } = await reviewHost()
+      vi.useFakeTimers({ now: 1_000, toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+      const release = vi.spyOn(tasks.dependencies, 'releaseConnection')
+      const choose = select.getMockImplementation()!
+      const { id, deadlineAt } = tasks.create(input)
+      select.mockImplementationOnce(request => {
+        vi.setSystemTime(deadlineAt)
+        return choose(request)
+      })
+      gate.resolve({ state: 'ready', ref: 'asset://verified' })
+      await vi.waitFor(() => { expect(holds()).toEqual([]) })
+      expect(tasks.get(id)).toMatchObject({ status: 'failed', attempt: 0, errorCode: 'HUA_TASK_DEADLINE_EXCEEDED' })
+      expect(release).toHaveBeenCalledOnce()
+      expect(submit).not.toHaveBeenCalled()
+    })
+
+    it('expires while disabled across restart and gives an explicit retry a fresh preparation deadline', async () => {
+      const { tasks, input, inspect, disable, open, review, adapter, gate, holds, submit, upload } = await reviewHost()
+      vi.useFakeTimers({ now: 1_000, toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+      const { id, deadlineAt } = tasks.create(input)
+      await vi.waitFor(() => { expect(inspect).toHaveBeenCalledOnce() })
+      disable()
+      tasks.dispose()
+      vi.setSystemTime(deadlineAt)
+      const restarted = open()
+      try {
+        await vi.waitFor(() => { expect(restarted.get(id)?.errorCode).toBe('HUA_TASK_DEADLINE_EXCEEDED') })
+        expect(submit).not.toHaveBeenCalled()
+        expect(holds()).toEqual([])
+        const now = Date.now()
+        expect(restarted.retry(id).deadlineAt).toBe(now + 30 * 60_000)
+        review.register(adapter)
+        gate.resolve({ state: 'ready', ref: 'asset://verified' })
+        await vi.waitFor(() => { expect(restarted.get(id)?.status).toBe('succeeded') })
+        expect(upload).toHaveBeenCalledOnce()
+        expect(submit).toHaveBeenCalledOnce()
+      } finally {
+        restarted.dispose()
+      }
+    })
+
     it('pauses on plugin removal after preparation but before dispatch', async () => {
       const { tasks, input, inspect, gate, review, disable, submit, upload, adapter } = await reviewHost()
       const resolve = tasks.dependencies.resolveRoute
@@ -340,11 +414,11 @@ describe('@hua/gen-tasks', () => {
         disable()
         return resolve(...args)
       })
-      const { id } = tasks.create(input)
+      const { id, deadlineAt } = tasks.create(input)
       await vi.waitFor(() => { expect(inspect).toHaveBeenCalledOnce() })
       gate.resolve({ state: 'ready', ref: 'asset://ok' })
       await vi.waitFor(() => { expect(route).toHaveBeenCalledOnce() })
-      expect(tasks.get(id)?.status).toBe('queued')
+      expect(tasks.get(id)).toMatchObject({ status: 'queued', deadlineAt })
       expect(submit).not.toHaveBeenCalled()
       review.register(adapter)
       await vi.waitFor(() => { expect(tasks.get(id)?.status).toBe('succeeded') })
