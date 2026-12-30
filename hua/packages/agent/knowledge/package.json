@@ -30,14 +30,17 @@
     "@deepseek-ai/cordis": "workspace:~"
   },
   "dependencies": {
-    "@deepseek-ai/dsh-api-workspace-controller": "workspace:^",
+    "@deepseek-ai/dsh-agent": "workspace:^",
     "@deepseek-ai/dsh-brand": "workspace:*",
-    "@deepseek-ai/dsh-error": "workspace:^",
     "@deepseek-ai/dsh-fs": "workspace:^",
+    "@deepseek-ai/dsh-session": "workspace:~",
     "@deepseek-ai/dsh-typert-protocol": "workspace:^",
+    "@deepseek-ai/dsh-working-directory": "workspace:^",
     "@deepseek-ai/schemastery": "workspace:~",
     "@hua/canvas": "workspace:~",
+    "@hua/contracts": "workspace:~",
     "@hua/db": "workspace:^",
+    "@hua/documents": "workspace:~",
     "@hua/ids": "workspace:~",
     "chokidar": "5.0.0"
   },

@@ -120,7 +120,7 @@ M1 的 `canvases.session_id` 是可空的单个主会话引用，首次发送消
 | 对话模型自定义价格 | hua.db `hua_llm_model_prices` | — 仅本机计价配置 |
 | 用量记录 | hua.db `usage_records` | — |
 | 故事资产（角色、场景、道具、变体、图片引用）与资产库 | hua.db | ✅ |
-| 工作区知识库 | 当前工作区的 `知识库/` 目录及子目录中的 `.md`、`.txt` 文件。页面删除的资料移到其中的 `.trash/`。旧集合和条目[导出到默认工作区](../packages/agent/knowledge/README.md)后清除 | — 随工作区文件自行备份，停止集合与条目的云备份 |
+| 本地知识库 | hua.db 中的 `knowledge_libraries`、`knowledge_references`、`knowledge_pins` 保存库信息、引用和每次都参考的资料路径。正文与回收站位于 [各库独立的应用数据目录](modules/KBL-1.md) | — 仅本机 |
 | 文档与版本（剧本、分镜、文本） | hua.db | ✅ 全部版本（文本体积小） |
 | 参考片绑定与原片摘要 | hua.db `reference_videos` | ✅ 与 MED 的原片引用一起备份，已采纳分镜随文档版本备份 |
 | 参考片分析运行、候选与请求防重记录 | hua.db `reference_runs` | — 仅本机，解除绑定时清除候选 |

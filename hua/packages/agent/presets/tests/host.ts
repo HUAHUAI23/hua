@@ -24,6 +24,8 @@ import * as wake from '@hua/agent-wake'
 import * as canvas from '@hua/canvas-yjs'
 import * as db from '@hua/db'
 import * as documents from '@hua/documents'
+import * as knowledge from '@hua/knowledge'
+import { LocalFileSystem } from '@deepseek-ai/dsh-fs-local'
 import * as facts from '@hua/facts'
 import * as flows from '@hua/flows'
 import * as generation from '@hua/generation'
@@ -162,6 +164,8 @@ export async function host({ missing, sessionBudget, filmServices, autoThreshold
     })
   }
   await ctx.plugin(documents)
+  await ctx.plugin(LocalFileSystem, { cwd: home })
+  await ctx.plugin(knowledge)
   await ctx.plugin(canvas)
   await ctx.plugin(media)
   if (missing !== 'storyAssets') await ctx.plugin(assets)
