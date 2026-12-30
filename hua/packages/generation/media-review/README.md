@@ -7,3 +7,5 @@ Host 按[模块规格](../../../docs/modules/MRV.md)管理视频任务的素材�
 `prepare` 接受已授权的任务媒体和候选连接，返回素材引用及同空间连接判定。新任务只复用 pending、submitting、processing 和 ready 记录，已经失败、被拒或正在删除的记录独立清理。上传被明确拒绝或限流不计尝试次数，审核被拒的已上传副本仍需回收。任务在终态事务中调用 release。list 和 progress 提供本地状态。URL 来源优先使用 register(adapter, relay) 绑定的中转。仅该中转可以访问同一连接的适配器设置，按记录 ID 上传并在处理结束时删除，即使中途重启仍能定位原件。registerRelay 提供不含设置的通用临时地址，文件来源直接获得可读流。退出时 dispose 停止所有调度，重启由任务服务按原任务 ID 继续。
 
 运行 `node hua/scripts/verify-media-review.ts` 检查通用服务新增的厂商依赖。包测试也执行该检查。
+
+同时注册中转并声明 `limits.video` 的适配器可为支持的模型提供参考视频地址。`videoRelay` 按当前连接、模型和配置选择，配置变化或插件停用后拒绝继续提交。预检事件 `hua/generation/can-relay-video` 只检查自带密钥的候选连接，不读取凭据。

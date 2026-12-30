@@ -2442,6 +2442,17 @@ it('checks only the requested runDownstream plan before starting the first node'
   expect(run).toHaveBeenCalledExactlyOnceWith(canvasId, { nodeId }, origin)
 })
 
+it('allows a downstream reference video when the target model has a relay', async () => {
+  const { ctx, canvasId, nodeId, until, origin } = await seedanceReferenceCanvas()
+  const scheduler = createFakeFlows()
+  ctx.provide('flows', scheduler)
+  ctx.on('hua/generation/can-relay-video', model => model === volcengineSeedance20Spec.key ? true : undefined)
+  const run = vi.spyOn(scheduler, 'run')
+  const host = new CanvasImages(ctx)
+  host.runDownstream({ canvasId, nodeId, until })
+  expect(run).toHaveBeenCalledExactlyOnceWith(canvasId, { nodeId }, origin)
+})
+
 it('preserves the Seedance HTTPS error across the gateway for node and downstream runs', async () => {
   const { ctx, canvasId, nodeId, until } = await seedanceReferenceCanvas()
   const create = vi.fn()

@@ -59,12 +59,14 @@ export function canReadInput(
  * @param validated - Provider inputs collected by the model.
  * @param signal - Submission cancellation.
  * @param references 本次备案已就绪的引用。真人任务不得内联原图。
+ * @param videos 仅为本次选择的自带密钥连接中转参考视频。
  * @returns A lookup limited to the checked inputs of this attempt.
  */
 export async function prepareMedia(
   store: MediaStoreHost | undefined, canvas: Pick<CanvasService, 'get' | 'read'> | undefined,
   task: Pick<GenTask, 'origin' | 'draft'>, validated: ValidatedGeneration, signal: AbortSignal,
   references?: ReadonlyMap<MediaObjectId, string>,
+  videos?: { put(id: MediaObjectId, signal: AbortSignal): Promise<string> },
 ): Promise<ProviderMediaResolver> {
   if (!store || !canvas) throw new InputMediaError('媒体库或画布服务不可用，请重新启动应用。')
   const resolved = new Map<string, { kind: string; url: string }>()
@@ -82,6 +84,17 @@ export async function prepareMedia(
       }
       const object = store.get(id)
       if (!object || object.status !== 'ready') throw new InputMediaError('参考素材不可用，请重新导入。')
+      if (kind === 'video') {
+        if (validated.kind !== 'video' || input.role !== 'reference' || !videos || !object.mime.startsWith('video/') || !object.bytes) {
+          throw new InputMediaError('参考视频需要可用的 HTTPS 中转，请检查连接与素材。', 'HUA_GEN_REFERENCE_VIDEO_REQUIRES_HTTPS')
+        }
+        if (resolved.has(id)) continue
+        const url = await videos.put(id, signal).catch(() => {
+          throw new InputMediaError('参考视频中转失败，请检查存储权限、格式和文件大小。')
+        })
+        resolved.set(id, { kind, url })
+        continue
+      }
       const reviewed = references?.get(id)
       if (reviewed) {
         resolved.set(id, { kind, url: reviewed })
@@ -93,7 +106,7 @@ export async function prepareMedia(
       const { mime, bytes } = object
       if (kind === 'audio') {
         if (mime !== 'audio/mpeg' && mime !== 'audio/wav') throw new InputMediaError('请将参考音频转为 MP3 或 WAV。')
-      } else if (kind !== 'image' || (mime !== 'image/png' && mime !== 'image/jpeg' && (veo || mime !== 'image/webp'))) {
+      } else if (mime !== 'image/png' && mime !== 'image/jpeg' && (veo || mime !== 'image/webp')) {
         throw new InputMediaError('请将参考图片转为 PNG 或 JPEG。')
       }
       const limit = validated.model.includes('/openai/') ? 32_000_000 : 10_000_000

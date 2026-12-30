@@ -89,6 +89,7 @@ export const adapter: ReviewAdapter = {
   supports: VOLCENGINE_SEEDANCE_KEYS.filter(key => key !== VOLCENGINE_SEEDANCE_1_5_PRO_KEY),
   reviews: ['image'],
   limits: {
+    video: { formats: ['video/mp4', 'video/quicktime'], maxBytes: 200 * 1024 * 1024 },
     image: {
       formats: ['image/jpeg', 'image/jpg', 'image/png', 'image/webp', 'image/tiff', 'image/gif', 'image/heic', 'image/heif'],
       maxBytes: 30 * 1024 * 1024 - 1, width: [300, 6000], height: [300, 6000],

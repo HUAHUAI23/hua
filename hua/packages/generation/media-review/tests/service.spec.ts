@@ -2,6 +2,7 @@ import { ReadableStream } from 'node:stream/web'
 import { Context } from '@deepseek-ai/cordis'
 import * as plugin from '../src/index.ts'
 import { afterEach, expect, it, vi } from 'vitest'
+import { ModelKeySchema } from '@hua/contracts'
 import { openTestDatabase } from '@hua/db'
 import { newConnectionId, newGenTaskId, newMediaObjectId } from '@hua/ids'
 import { MEDIA_REVIEW_MIGRATIONS, MediaReviewService, ReviewError, type Inspection, type MediaRelay, type ReviewAdapter, type ReviewHost, type ReviewRequest } from '../src/index.ts'
@@ -410,4 +411,43 @@ it('retains the scoped relay source until async inspection completes and reuses 
   expect(remove.mock.calls[0]![0].settings.token).toBe('private-value-12')
   expect(remove.mock.calls[0]![1]).toBe(submit.mock.calls[0]![1].name)
   expect(JSON.stringify(resumed.list())).not.toContain('signature')
+})
+
+it('preflights only configured eligible video routes and invalidates prior settings without reading credentials', async () => {
+  const { host, id, connection } = fixture()
+  const db = openTestDatabase()
+  cleanup.push(db.cleanup)
+  const ctx = new Context()
+  const key = ModelKeySchema.parse(model)
+  let source = 'byok'
+  ctx.provide('huaDb', db.database)
+  ctx.provide('connections', {
+    ...host.connections, sourceFor: () => source, selector: { candidates: () => [connection] },
+  })
+  ctx.provide('credentials', host.credentials)
+  ctx.provide('mediaStore', host.mediaStore)
+  try {
+    await ctx.plugin(plugin)
+    const service = ctx.mediaReview
+    const disable = service.register({ ...own, limits: { ...limits, video: { formats: ['video/mp4'], maxBytes: 30 } } },
+      { setup: async () => {}, put: vi.fn(), remove: vi.fn() })
+    const canRelay = () => ctx.bail('hua/generation/can-relay-video', key)
+    expect(canRelay()).toBeUndefined()
+    await service.configure(id, own.id, { token: 'private-value-12' })
+    const read = vi.spyOn(host.credentials, 'resolve')
+    expect(canRelay()).toBe(true)
+    expect(read).not.toHaveBeenCalled()
+    const relay = service.videoRelay(connection, key)!
+    expect(relay.current()).toBe(true)
+    expect(service.videoRelay(connection, 'video/test/unsupported')).toBeUndefined()
+    source = 'cloud'
+    expect(canRelay()).toBeUndefined()
+    source = 'byok'
+    await service.configure(id, own.id, { token: 'private-value-34' })
+    expect(relay.current()).toBe(false)
+    disable()
+    expect(canRelay()).toBeUndefined()
+  } finally {
+    await ctx.fiber.dispose()
+  }
 })

@@ -13,7 +13,8 @@ export const Config = z.strictObject({
 }).prefault({})
 export type Config = z.input<typeof Config>
 
-function publicUrl(value: string) {
+/** @param value 中转返回的临时地址。@returns 可提交给厂商的 HTTPS 地址。 */
+export function publicUrl(value: string) {
   const parsed = URL.parse(value)
   if (!parsed || parsed.protocol !== 'https:' || parsed.username || parsed.password) throw new ReviewError('source_unreachable')
   return value

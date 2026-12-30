@@ -499,6 +499,23 @@ A provider start, poll, or cancellation call completed.
 
 Source: [`hua/packages/generation/gen-tasks/src/index.ts`](../../hua/packages/generation/gen-tasks/src/index.ts)
 
+<a id="huagenerationcan-relay-video--bail"></a>
+
+#### `hua/generation/can-relay-video` — bail
+
+是否有配置完成的参考视频中转，预检不会预留连接或上传文件。
+
+```ts cordis-catalog
+/**
+ * 是否有配置完成的参考视频中转，预检不会预留连接或上传文件。
+ * @mode bail
+ * @param model 当前视频模型。
+ */
+'hua/generation/can-relay-video'(model: GenerationTaskDraft['model']): true | undefined
+```
+
+Source: [`hua/packages/generation/generation/src/index.ts`](../../hua/packages/generation/generation/src/index.ts)
+
 <a id="huagenerationconnection-health--emit"></a>
 
 #### `hua/generation/connection-health` — emit

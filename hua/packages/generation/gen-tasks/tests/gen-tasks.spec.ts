@@ -14,7 +14,7 @@ import { FakeConnectionsService } from '@hua/connections'
 import { isUuidV7, uuidv7, newConnectionId, newEdgeId, newGenTaskId, newMediaObjectId, newNodeId, newProjectId, newSlotItemId } from '@hua/ids'
 import { CanvasError, type CanvasSnapshot } from '@hua/canvas'
 import { ConnectionIdSchema, ModelKeySchema, TaskOriginSchema } from '@hua/contracts'
-import { MEDIA_REVIEW_MIGRATIONS, MediaReviewService, type Inspection, type ReviewAdapter } from '@hua/media-review'
+import { MEDIA_REVIEW_MIGRATIONS, MediaReviewService, type Inspection, type MediaRelay, type ReviewAdapter } from '@hua/media-review'
 import { MEDIA_MIGRATIONS, Config as MediaConfig } from '@hua/media-store'
 import { binding, connectionId, model, origin, reopen, validate } from './fixture.ts'
 import { resolveNodeMediaInputs } from '../../../canvas/flows/src/media.ts'
@@ -229,7 +229,7 @@ describe('@hua/gen-tasks', () => {
   }
 
   describe.each(['confirmed', 'direct'] as const)('review before %s video generation', mode => {
-    async function reviewHost(scenario: 'normal' | 'timeout' | 'retry' | 'async' = 'normal') {
+    async function reviewHost(scenario: 'normal' | 'timeout' | 'retry' | 'async' = 'normal', relay?: MediaRelay) {
       const { service, env, deps, store, media } = await fixture()
       service.dispose()
       env.database.registerMigrations('media_review', MEDIA_REVIEW_MIGRATIONS)
@@ -256,8 +256,11 @@ describe('@hua/gen-tasks', () => {
         appliesTo: () => true, setup: async ({ connection }) => connection.id === foreign.id ? 'other' : 'same',
         submit: upload, inspect, find: async () => undefined,
       }
-      const disable = review.register(adapter)
-      for (const item of connections) await review.configure(item.id, adapter.id, {})
+      const disable = review.register(relay ? {
+        ...adapter, source: 'url',
+        limits: { ...adapter.limits, video: { formats: ['video/mp4'], maxBytes: 50 } },
+      } : adapter, relay)
+      for (const item of connections) if (!relay || item !== foreign) await review.configure(item.id, adapter.id, {})
       vi.spyOn(store, 'projectAccess').mockReturnValue(true)
       const projectId = newProjectId()
       const payloads: string[][] = []
@@ -302,8 +305,83 @@ describe('@hua/gen-tasks', () => {
       const holds = () => env.database.read(db => genTasksPlugin.readTaskReservations(db, original.origin.initiator.sessionId))
       const close = cleanup
       cleanup = async () => { tasks.dispose(); review.dispose(); await close?.() }
-      return { tasks, open, input, inspect, gate, upload, review, submit, poll, payloads, select, holds, foreign, disable, adapter }
+      return { tasks, open, input, inspect, gate, upload, review, submit, poll, payloads, select, holds, foreign, disable, adapter, store }
     }
+
+    async function withVideo(scenario: 'retry' | 'async' | 'normal') {
+      vi.stubEnv('HUA_MODEL_MODE', 'real')
+      onTestFinished(() => { vi.unstubAllEnvs() })
+      const put = vi.fn<MediaRelay['put']>(async (_context, key) => 'https://private.invalid/' + key + '?signature=private')
+      const remove = vi.fn<MediaRelay['remove']>(async () => {})
+      const host = await reviewHost(scenario, { put, remove, setup: async () => {} })
+      host.store.ffmpeg = {
+        async probe() {
+          return { format: { format_name: 'mp4', duration: '4' },
+            streams: [{ codec_type: 'video', duration: '4', width: 640, height: 480 }] }
+        },
+        async run() { return '' },
+      }
+      const video = await host.store.importStream(new ReadableStream({
+        start(controller) { controller.enqueue(Buffer.from('0000ftypmp42')); controller.close() },
+      }), { purpose: 'generation_output' })
+      const item = { kind: 'video', role: 'reference', mediaObjectId: video.id } as const
+      const input = { ...host.input, draft: { model: host.input.draft.model, media: [item, item] } }
+      return { ...host, put, remove, input }
+    }
+
+    it('relays one video per authorized attempt and uses a new URL after explicit rejection', async () => {
+      const { tasks, input, put, remove, submit, select, payloads, foreign } = await withVideo('retry')
+      const { id } = tasks.create(input)
+      await vi.waitFor(() => { expect(tasks.get(id)?.status).toBe('succeeded') })
+      expect(put).toHaveBeenCalledTimes(2)
+      expect(submit).toHaveBeenCalledTimes(2)
+      await vi.waitFor(() => { expect(remove).toHaveBeenCalledTimes(2) })
+      expect(remove.mock.calls.map(([, key]) => key)).toEqual(put.mock.calls.map(([, key]) => key))
+      expect(payloads[0]?.[0]).not.toEqual(payloads[1]?.[0])
+      for (const pair of payloads) {
+        expect(pair[0]).toMatch(/^https:.*signature=private$/)
+        expect(pair[0]).toBe(pair[1])
+      }
+      expect(JSON.stringify(tasks.get(id))).not.toContain('signature')
+      for (const [request] of select.mock.calls) expect(request.allowedConnectionIds).not.toContain(foreign.id)
+    })
+
+    it('resumes polling with the same cleanup key, without uploading or paying twice', async () => {
+      const { tasks, input, put, remove, submit, open } = await withVideo('async')
+      const { id } = tasks.create(input)
+      await vi.waitFor(() => { expect(tasks.get(id)?.status).toBe('running') })
+      tasks.dispose()
+      expect(remove).not.toHaveBeenCalled()
+      const resumed = open()
+      try {
+        await vi.waitFor(() => { expect(resumed.get(id)?.status).toBe('succeeded') }, { timeout: 5000 })
+        expect(submit).toHaveBeenCalledOnce()
+        expect(put).toHaveBeenCalledOnce()
+        await vi.waitFor(() => { expect(remove).toHaveBeenCalledOnce() })
+        expect(remove.mock.calls[0]![1]).toBe(put.mock.calls[0]![1])
+      } finally {
+        resumed.dispose()
+      }
+    })
+
+    it('does not upload or dispatch after losing access to the original', async () => {
+      const { tasks, input, put, remove, submit, store } = await withVideo('normal')
+      vi.spyOn(store, 'projectAccess').mockReturnValue(false)
+      const { id } = tasks.create(input)
+      await vi.waitFor(() => { expect(tasks.get(id)?.status).toBe('failed') })
+      expect(put).not.toHaveBeenCalled()
+      expect(remove).not.toHaveBeenCalled()
+      expect(submit).not.toHaveBeenCalled()
+    })
+
+    it('blocks paid dispatch after a relay error without exposing the signed URL', async () => {
+      const { tasks, input, put, submit } = await withVideo('normal')
+      put.mockRejectedValueOnce(new Error('https://private.invalid/?signature=private'))
+      const { id } = tasks.create(input)
+      await vi.waitFor(() => { expect(tasks.get(id)?.status).toBe('failed') })
+      expect(JSON.stringify(tasks.get(id))).not.toContain('signature')
+      expect(submit).not.toHaveBeenCalled()
+    })
 
     it('shares all frame uses, dispatches only reviewed references and limits retries to the same space', async () => {
       const host = await reviewHost('retry')

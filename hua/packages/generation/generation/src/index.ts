@@ -96,9 +96,11 @@ declare module '@deepseek-ai/dsh-typert-protocol' {
 /**
  * Reject unsupported local reference videos even when an upstream node has no result yet.
  * @param model - Target model of a video reference slot.
+ * @param ctx - Host for checking whether a configured route can relay the original.
  */
-export function validateLocalReferenceVideo(model: ModelKey): void {
+export function validateLocalReferenceVideo(model: ModelKey, ctx?: Context): void {
   if (process.env.HUA_MODEL_MODE === 'real' && model.startsWith('video/volcengine/doubao-seedance-')) {
+    if (ctx && ctx.bail('hua/generation/can-relay-video', model)) return
     throw new InputMediaError('Seedance 参考视频只接受公网 HTTPS 地址，无法内联本机视频。请移除参考视频或改用图片。', 'HUA_GEN_REFERENCE_VIDEO_REQUIRES_HTTPS')
   }
 }
@@ -524,11 +526,13 @@ export class HuaGenerationService implements GenerationService {
    * @param models - Optional registry, useful for composition and tests.
    * @param callers - Optional caller registry, useful for composition and tests.
    * @param canvas - Current canvas reader, optional for standalone model providers.
+   * @param ctx - Host with a dynamically available video relay.
    */
   constructor(
     models = new ModelRegistry(),
     callers = new CallerRegistry(),
     private readonly canvas?: () => Pick<CanvasService, 'read'> | undefined,
+    private readonly ctx?: Context,
   ) {
     this.models = models
     this.callers = callers
@@ -577,7 +581,7 @@ export class HuaGenerationService implements GenerationService {
     try {
       // Parse defaults before checking media capabilities so the same resolved config is used by estimate and submit.
       params = spec.paramsSchema.parse(parsedDraft.params)
-      if (parsedDraft.media.some(item => item.kind === 'video')) validateLocalReferenceVideo(parsedDraft.model)
+      if (parsedDraft.media.some(item => item.kind === 'video')) validateLocalReferenceVideo(parsedDraft.model, this.ctx)
       validateMedia(spec.capabilities, parsedDraft.media)
       const config = spec.prepareConfig({ params, media: parsedDraft.media })
       const parsedConfig = spec.parseConfig(config)
@@ -651,7 +655,7 @@ export class HuaGenerationService implements GenerationService {
     if (!gateway && spec.apiFormats !== undefined && !spec.apiFormats.includes(route.format)) {
       throw new GenerationError(`Model ${String(task.model)} does not support ${route.format}`, 'HUA_GEN_UNSUPPORTED')
     }
-    if (task.media.some(item => item.kind === 'video')) validateLocalReferenceVideo(task.model)
+    if (task.media.some(item => item.kind === 'video')) validateLocalReferenceVideo(task.model, route.source === 'byok' && route.resolveMedia ? this.ctx : undefined)
     if (process.env.HUA_MODEL_MODE === 'real' && route.source === 'byok' && task.media.length && !route.resolveMedia) {
       throw new InputMediaError('媒体解析服务不可用，请检查媒体库是否已启用。')
     }
@@ -706,11 +710,19 @@ export const inject: readonly [] = []
 
 declare module '@deepseek-ai/cordis' {
   interface Context { generation: GenerationService }
+  interface Events {
+    /**
+     * 是否有配置完成的参考视频中转，预检不会预留连接或上传文件。
+     * @mode bail
+     * @param model 当前视频模型。
+     */
+    'hua/generation/can-relay-video'(model: GenerationTaskDraft['model']): true | undefined
+  }
 }
 
 /** Install the empty registries and expose the Generation Service. */
 export function apply(ctx: Context): void {
-  const service = new HuaGenerationService(undefined, undefined, () => ctx.get('canvas'))
+  const service = new HuaGenerationService(undefined, undefined, () => ctx.get('canvas'), ctx)
   ctx.effect(() => {
     ctx.provide('generation', service)
     return () => { service.dispose() }
