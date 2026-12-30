@@ -1,10 +1,28 @@
 /** Bilingual copy dictionaries for `@hua/ui-playbooks`. */
+import { writingReasons } from '@hua/chains/types'
 import { kitEn, kitZh } from '@hua/ui-kit/client'
 import type { StepStatus } from './progress.ts'
-import type { StoppedRun } from './useWriting.ts'
 
 export const en = {
   ...kitEn,
+  dismissWriting: 'Dismiss writing status',
+  incomplete: 'Unfinished',
+  restartWriting: 'Start over',
+  writeEmpty: 'The model returned no text. Retry or switch models.',
+  writeInvalid: 'The draft failed validation. Adjust your instructions and retry.',
+  writeRefused: 'The model declined. Adjust your instructions.',
+  writeQuota: 'Model quota exhausted. Add credit or switch models.',
+  writeLimit: 'Too many requests. Try again later.',
+  writeAuth: 'Authentication failed. Check the model key and permissions.',
+  writeOffline: 'Connection lost. Check your network and usage before retrying.',
+  writeTimeout: 'No response from the model. Check usage before retrying.',
+  writeBudget: 'Budget or context exceeded. Check your budget or shorten the input.',
+  writeInput: 'Input unavailable. Check materials and model settings.',
+  writeService: 'Model unavailable. Check settings or switch models.',
+  writeInterrupted: 'Writing interrupted. Check usage before retrying.',
+  writeUnknown: 'Result unconfirmed. Check the task and usage first.',
+  writeStorage: 'Could not save writing records. Check local storage.',
+  writeFailed: 'No usable draft. Check your model and retry.',
   composePreview: 'Latest video',
   composeSave: 'Save as…',
   composeExportMaterials: 'Export editing materials…',
@@ -503,9 +521,6 @@ export const en = {
   manuscriptLocked: 'Read-only while writing',
   manuscriptEmpty: 'Nothing written for this step yet.',
   writingResult: 'Writing result',
-  resultFailed: 'Writing failed',
-  resultInterrupted: 'Writing interrupted',
-  resultUnknown: 'Writing status unknown',
   openManuscript: 'Open draft',
   tabText: 'Text',
   tabVersions: 'Versions',
@@ -554,9 +569,6 @@ export const en = {
   liveEmpty: 'The draft appears here as it is written.',
   liveLatest: 'Jump to latest',
   unfinishedDraft: 'Unfinished',
-  unfinishedHint: 'Writing stopped partway. This text is not used as the draft.',
-  unfinishedKept: '{reason} What was written is kept.',
-  unfinishedExists: 'The last attempt stopped partway. Its text is kept.',
   unfinishedView: 'View unfinished text',
   unfinishedLeave: 'Back to the draft',
   continueWritten: 'Keep writing',
@@ -569,8 +581,6 @@ export const en = {
   cardWaiting: 'Finish the earlier steps first.',
   cardUnknown: 'The last attempt ended without a clear result. Check it before writing again.',
   cardOutdated: 'Something this draft was based on has changed. Rewrite it with the latest content.',
-  stoppedFailed: 'The draft was not finished. You can try again.',
-  stoppedInterrupted: 'Writing was interrupted. You can try again.',
   stoppedCancelled: 'Writing stopped.',
   writingContextError: 'The assistant could not load this step. Reload the work to try again.',
   writingModel: 'Step model · {model}',
@@ -582,11 +592,8 @@ export const en = {
   barLabel: 'Next action',
   barWrite: 'Start writing: {step}',
   barWriteHint: 'Ready to write.',
-  barRestart: 'Start over: {step}',
-  barRestartHint: 'Starting over writes from the beginning. Choose “Keep writing” to keep the unfinished text.',
   barRewrite: 'Rewrite: {step}',
   barRewriteHint: 'Earlier content changed.',
-  barWritingHint: 'You can leave this page, or ask for changes in the conversation. Writing continues.',
   barCheckHint: 'The last result is unclear.',
   barCandidateHint: 'You can confirm once the draft has loaded.',
   barConfirm: 'Confirm',
@@ -685,6 +692,10 @@ export type PlaybooksLocaleKey = keyof typeof en
 
 export const zh: Record<PlaybooksLocaleKey, string> = {
   ...kitZh,
+  ...writingReasons,
+  dismissWriting: '关闭写作状态',
+  incomplete: '没写完',
+  restartWriting: '从头写',
   composePreview: '最近成片',
   composeSave: '另存为…',
   composeExportMaterials: '导出剪辑素材',
@@ -1183,9 +1194,6 @@ export const zh: Record<PlaybooksLocaleKey, string> = {
   manuscriptLocked: '写作期间只读',
   manuscriptEmpty: '这一步还没有稿件。',
   writingResult: '写作结果',
-  resultFailed: '写作失败',
-  resultInterrupted: '写作中断',
-  resultUnknown: '写作结果待核对',
   openManuscript: '打开稿件',
   tabText: '正文',
   tabVersions: '版本',
@@ -1234,9 +1242,6 @@ export const zh: Record<PlaybooksLocaleKey, string> = {
   liveEmpty: '写出的正文会显示在这里。',
   liveLatest: '回到最新',
   unfinishedDraft: '未完成',
-  unfinishedHint: '写到一半停下了，这些内容不会当作正式稿。',
-  unfinishedKept: '{reason}已写出的内容保留在稿件里。',
-  unfinishedExists: '上次没有写完，写出的内容还在。',
   unfinishedView: '查看未完成的内容',
   unfinishedLeave: '返回稿件',
   continueWritten: '接着写',
@@ -1249,8 +1254,6 @@ export const zh: Record<PlaybooksLocaleKey, string> = {
   cardWaiting: '先完成前面的步骤，才能写这一步。',
   cardUnknown: '上次写作没有收到明确结果，请先核对，避免重复写。',
   cardOutdated: '写作期间前面的内容改过了，这份候选稿需要重写。',
-  stoppedFailed: '这次没有写成，可以再试一次。',
-  stoppedInterrupted: '写作中断了，可以再试一次。',
   stoppedCancelled: '已停止写作。',
   writingContextError: '助手未接入当前步骤，请重新打开作品',
   writingModel: '步骤模型 · {model}',
@@ -1262,11 +1265,8 @@ export const zh: Record<PlaybooksLocaleKey, string> = {
   barLabel: '下一步操作',
   barWrite: '开始写作：{step}',
   barWriteHint: '准备好了就开始。',
-  barRestart: '从头写：{step}',
-  barRestartHint: '从头写不会保留未完成的内容。想保留，请点「接着写」。',
   barRewrite: '重写：{step}',
   barRewriteHint: '前面的内容有变化。',
-  barWritingHint: '可以离开这个页面，也可以在对话里提新要求，写作会继续。',
   barCheckHint: '上次的结果不明确。',
   barCandidateHint: '读到候选稿后才能确认。',
   barConfirm: '确认',
@@ -1366,11 +1366,6 @@ export const STEP_LABELS = {
   done: 'stepDone', edited: 'stepEdited', redo: 'stepRedo', ready: 'stepReady', waiting: 'stepWaiting',
   writing: 'stepWriting', review: 'stepReview', unknown: 'stepUnknown',
 } as const satisfies Record<StepStatus, PlaybooksLocaleKey>
-
-/** 写作没有写完的原因。 */
-export const STOPPED = {
-  failed: 'stoppedFailed', interrupted: 'stoppedInterrupted', cancelled: 'stoppedCancelled',
-} as const satisfies Record<StoppedRun['state'], PlaybooksLocaleKey>
 
 /** Translator function bound to the `huaPlaybooks` locale namespace. */
 export type TranslateFn = (key: PlaybooksLocaleKey) => string

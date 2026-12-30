@@ -83,7 +83,7 @@ interface ActiveJob {
 
 function jobOutcome({ id, status, application }: ChainRun, result?: ChainCompletion | 'cancelled' | 'interrupted'): JobOutcome {
   if (application === 'playbook' && typeof result === 'object' && 'errorCode' in result && status === result.status) {
-    const reason = writingReason(result.errorCode, result.diagnostics.at(-1)?.code)
+    const reason = writingReason(result.errorCode, result.diagnostics)
     return { status: 'failed', detail: reason + ' ' + writingReasons[reason] }
   }
   return {

@@ -88,11 +88,11 @@ function CandidateHistory({ view, writing, onTab, t }: Pick<Parameters<typeof Ma
  * @returns 稿件面板。正在写时显示逐段出现的正文，停在半途时显示未完成的内容。手改候选随本轮修改意见提交。
  */
 export function ManuscriptPanel({
-  place, view, step, conversation, actions, manuscript, writing, source, card, tab, expanded, locked, documentCopy, navigate, onTab, onOpenDocument, onToggleExpanded, onClose, t,
+  place, view, step, conversation, actions, manuscript, writing, source, status, tab, expanded, locked, documentCopy, navigate, onTab, onOpenDocument, onToggleExpanded, onClose, t,
 }: {
   readonly source: LiveWritingSource
   /** 会话被遮住时，进度卡显示在稿件上方。 */
-  readonly card: ReactNode
+  readonly status: ReactNode
   readonly place: PlaceStore
   readonly conversation: SelectionConversation | undefined
   readonly view: ScriptView
@@ -156,7 +156,7 @@ export function ManuscriptPanel({
   const [choice, choose] = useState<{ readonly runId: RunId, readonly open: boolean }>()
   const settled = candidate !== undefined || saved !== undefined
   const showUnfinished = unfinished !== undefined && !liveRun
-    && (choice?.runId === unfinished.runId ? choice.open : !settled || live !== undefined)
+    && (!settled || (!!status && (choice?.runId === unfinished.runId ? choice.open : live !== undefined)))
   const openUnfinished = useHandler(() => { if (unfinished) choose({ runId: unfinished.runId, open: true }) })
   const leaveUnfinished = useHandler(() => { if (unfinished) choose({ runId: unfinished.runId, open: false }) })
   const version = data?.current.version
@@ -176,8 +176,7 @@ export function ManuscriptPanel({
     },
     retry: false,
   })
-  const chip = liveRun ? undefined
-    : showUnfinished ? t('unfinishedDraft')
+  const chip = liveRun || showUnfinished ? undefined
     : candidate !== undefined ? t('writingCandidate')
     : dirty ? t('draftUnsaved')
     : version === undefined || !saved ? undefined
@@ -232,14 +231,14 @@ export function ManuscriptPanel({
         </button>
       </header>
 
-      {card}
-      {hint && tab === 'text' && <p className={styles.unfinishedStrip} role="status">{t('selectionHint')}</p>}
-      {tab === 'text' && unfinished && !liveRun && !showUnfinished ? (
+      {status && (
         <div className={styles.unfinishedStrip}>
-          <span>{t('unfinishedExists')}</span>
-          <Button onClick={openUnfinished} variant="ghost">{t('unfinishedView')}</Button>
+          {status}
+          {tab === 'text' && unfinished && !liveRun && !showUnfinished
+            ? <Button onClick={openUnfinished} variant="ghost">{t('unfinishedView')}</Button> : null}
         </div>
-      ) : null}
+      )}
+      {hint && tab === 'text' && <p className={styles.unfinishedStrip} role="status">{t('selectionHint')}</p>}
       {tab === 'text' && liveRun ? <LiveManuscript fontSize={fontSize} key={liveRun} runId={liveRun} source={source} t={t}
         title={passageTitle} place={place} conversation={conversation} />
         : tab === 'text' && unfinished && showUnfinished ? (

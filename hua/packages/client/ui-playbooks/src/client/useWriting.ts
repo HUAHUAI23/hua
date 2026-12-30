@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
-import type { ChainOutcome, ChainSnapshot } from '@hua/chains/types'
+import { writingReason, type ChainOutcome, type ChainSnapshot, type WritingReason } from '@hua/chains/types'
 import { uuidv7 } from '@hua/ids'
 import type { FollowingStep, Position, Quote, RequestId, RunId, RunView, ScriptView } from '@hua/playbooks/types'
 import { extractUnpricedModel, mapPlaybookErrorKey } from './domain.ts'
@@ -22,7 +22,8 @@ export interface WritingFailure {
 /** 焦点位置最近一次没有产出稿件的运行。 */
 export interface StoppedRun {
   readonly state: 'failed' | 'interrupted' | 'cancelled'
-  readonly code?: string | undefined
+  readonly runId: RunId
+  readonly reason?: WritingReason | undefined
 }
 
 /** 写作状态与操作。 */
@@ -164,7 +165,9 @@ export function useWriting({ actions, place, sessionId, view, reload, navigate }
 
   // 链失败可能早于作品状态送达，以先到的终态为准。
   const state = isStopped(outcome?.status) ? outcome.status : run ? undefined : recent?.state
-  const code = outcome && 'errorCode' in outcome ? outcome.errorCode : recent?.chainErrorCode
+  const reason = outcome && 'errorCode' in outcome ? writingReason(outcome.errorCode, outcome.diagnostics)
+    : recent?.reason
+  const stopped = view?.stoppedRun ?? view?.unfinished
   const elsewhere = here || run || !recent ? undefined : isStopped(latest?.outcome?.status) ? latest.outcome.status : recent.state
 
   /** 失败记在当前位置。操作转到另一步后，用 moveTo 把之后的失败记到那一步。 */
@@ -202,7 +205,9 @@ export function useWriting({ actions, place, sessionId, view, reload, navigate }
   return {
     busy,
     failure: failure && samePosition(failure.position, view?.focus) ? failure : undefined,
-    stopped: here && isStopped(state) ? { state, code } : undefined,
+    stopped: stopped && isStopped(stopped.state)
+      ? { runId: stopped.runId, state: stopped.state, reason: view?.stoppedRun?.reason }
+      : here && isStopped(state) ? { runId: tracked.id, state, reason } : undefined,
     ended: recent && (elsewhere === 'failed' || elsewhere === 'interrupted') ? { position: recent.position } : undefined,
     candidate, candidateEdited, editCandidate,
     keepEditedCandidate: () => {

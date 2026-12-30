@@ -116,7 +116,7 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
     try {
       const outcome = options.chains.outcome(chainId)
       if (outcome && 'errorCode' in outcome) {
-        const meta = { ...cached, chainErrorCode: outcome.errorCode, reason: writingReason(outcome.errorCode, outcome.diagnostics.at(-1)?.code) }
+        const meta = { ...cached, chainErrorCode: outcome.errorCode, reason: writingReason(outcome.errorCode, outcome.diagnostics) }
         rememberMeta(id, meta)
         return meta
       }
@@ -444,7 +444,7 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
     const step = runMeta.get(run.id)?.step
     const meta = {
       ...(step && { step }), jobId: chain.jobId, usage: outcome.usage,
-      ...('errorCode' in outcome ? { chainErrorCode: outcome.errorCode, reason: writingReason(outcome.errorCode, outcome.diagnostics.at(-1)?.code) } : {}),
+      ...('errorCode' in outcome ? { chainErrorCode: outcome.errorCode, reason: writingReason(outcome.errorCode, outcome.diagnostics) } : {}),
     }
     rememberMeta(run.id, meta)
     // CHN 只列出已应用的回执。生成终态和空回执都不能排除正在进行的 DOC 写入。

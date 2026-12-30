@@ -1,7 +1,7 @@
 /** 打开的作品：顶栏阶段导航、步骤条、会话与稿件分栏、底部主操作。结构移植自 mina ScriptWorkbenchPage。 */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { IconChevronLeftOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { IconChevronLeftOutlineRegular, IconCloseOutlineRegular, IconWarningOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { DocumentScope } from '@hua/documents/types'
 import type { TranslateFn as DocumentCopy } from '@hua/ui-documents/client'
@@ -118,6 +118,7 @@ export function ScriptDetailShell({
   const syncErrorRef = useRef<unknown>(undefined)
   const lastFocus = useRef(focus)
   const [panel, setPanel] = useState(() => place.read().panel)
+  const [dismissed, setDismissed] = useState<string>()
   const [expanded, setExpanded] = useState(false)
   const [historyOpen, setHistoryOpen] = useState(false)
   const [tab, setTab] = useState<ManuscriptTab>('text')
@@ -410,6 +411,17 @@ export function ScriptDetailShell({
       case 'gate': case 'writing': case 'candidate': case 'none': break
     }
   })
+  const working = isWriting(activeRun)
+  const stopped = working ? undefined : focused?.stoppedRun ?? focused?.unfinished ?? writing.stopped
+  const stoppedId = stopped?.runId
+  const dismissStatus = useHandler(() => { setDismissed(stoppedId) })
+  const selectStep = useHandler((position: Position) => {
+    if (stoppedId && samePosition(position, activeFocus)) {
+      setDismissed(undefined)
+      if (hasManuscript) openPanel()
+    }
+    navigate(position)
+  })
   if (view && !isSamePlaybookScope(view.scope, scope)) {
     return <p className={styles.empty} role="alert">{t('canvasUnavailable')}</p>
   }
@@ -427,14 +439,39 @@ export function ScriptDetailShell({
       </section>
     </div>
   )
-  // 放大或窄窗时稿件遮住会话，进度卡移到稿件上方，停止按钮始终只有一个。
+  // 关闭状态只影响本次运行。候选稿和手改稿仍可按原流程采用。
   const covered = split && !panel.closed && (expanded || narrow)
-  const progress = focused && (
+  const visible = stopped && dismissed !== stoppedId && focused?.autoWrite?.state !== 'paused'
+  const inPanel = split && !panel.closed
+  const canResume = focused?.unfinished?.continuable && !working && !autoRunning && !manuscript.dirty && !manuscript.busy
+    && !writing.candidateEdited && (!activeRun || (activeRun.state === 'awaiting_checkpoint' && samePosition(activeRun.position, focused.focus)))
+  const resumePrimary = canResume && (visible || (!activeRun && step?.status !== 'done')) ? continueWritten : undefined
+  const stoppedText = stopped && (focused?.stoppedRun?.reason ?? writing.stopped?.reason
+    ?? (stopped.state === 'unknown' ? 'writeUnknown' : stopped.state === 'failed' ? 'writeFailed'
+      : stopped.state === 'interrupted' ? 'writeInterrupted' : focused?.unfinished ? 'incomplete' : 'stoppedCancelled'))
+  const status = visible && stoppedText && (
+    <>
+      <IconWarningOutlineRegular aria-hidden="true" size={16} />
+      {!inPanel && step ? <span className={styles.progressTitle} title={step.title}>{step.title}</span> : null}
+      <span className={styles.statusText} role="status" title={t(stoppedText)}>{t(stoppedText)}</span>
+      {canResume ? (
+        <>
+          <Button disabled={failed || !connected || writing.busy} onClick={rewrite} variant="ghost">{t('restartWriting')}</Button>
+          <Button disabled={failed || !connected || writing.busy} onClick={continueWritten} variant="ghost">{t('continueWritten')}</Button>
+        </>
+      ) : null}
+      <button aria-label={t('dismissWriting')} className={styles.iconButton} onClick={dismissStatus} title={t('dismissWriting')} type="button">
+        <IconCloseOutlineRegular aria-hidden="true" size={16} />
+      </button>
+    </>
+  )
+  const progress = visible ? (inPanel ? null : (
+    <section className={styles.progress} data-testid="writing-card"><div className={styles.progressRow}>{status}</div></section>
+  )) : focused && (
     <WritingCard
       key={positionKey}
       disabled={failed || !connected}
       manuscriptOpen={!panel.closed}
-      onContinue={continueWritten}
       onOpen={openManuscript}
       onOpenManuscript={openPanel}
       onRewrite={rewrite}
@@ -448,7 +485,7 @@ export function ScriptDetailShell({
   )
   const card = focused && (
     <>
-      {covered ? null : progress}
+      {covered || autoRunning ? null : progress}
       {availableModel && <span className={styles.stepModel} title={availableModel.model}>
         {formatMessage(t('writingModel'), { model: availableModel.model })}
       </span>}
@@ -489,7 +526,7 @@ export function ScriptDetailShell({
       </header>
 
       <div className={steps.length ? styles.rail : undefined}>
-        {steps.length > 0 && <StepRail onSelect={navigate} steps={steps} t={t} />}
+        {steps.length > 0 && <StepRail onSelect={selectStep} steps={steps} t={t} unfinished={!!stoppedId} />}
         {hasManuscript && panel.closed
           ? <Button onClick={openPanel} variant="ghost">{t('openManuscript')}</Button> : null}
         {step && <span className={styles.stepCount}>{formatMessage(t('stepOf'), { current: step.no, total: steps.length })}</span>}
@@ -500,7 +537,7 @@ export function ScriptDetailShell({
           <ManuscriptPanel
             place={place}
             actions={actions}
-            card={covered ? progress : null}
+            status={status}
             documentCopy={documentCopy}
             expanded={expanded}
             key={positionKey}
@@ -550,7 +587,6 @@ export function ScriptDetailShell({
         <StageRunNotices
           actions={actions}
           connected={connected}
-          explained={focused.unfinished !== undefined}
           locked={locked}
           manuscript={manuscript}
           onAutoWriteStarted={followAutoWrite}
@@ -565,12 +601,14 @@ export function ScriptDetailShell({
       {focused && action ? (
         <StageActionBar
           action={action}
+          progress={covered && working && !autoRunning ? progress : null}
+          resume={resumePrimary}
           gate={action.kind === 'gate' && <EpisodeGate actions={actions} count={action.count} disabled={locked}
             key={focused.id + ':' + String(action.count)} onUpdated={enterEpisodes} script={focused} t={t} />}
           busy={writing.busy || (manuscript.busy && action.kind === 'amend')}
           canHandoff={focused.actions.includes('handoff') && !activeRun}
           canRewrite={connected && step?.status === 'done' && focused.actions.includes('estimate') && !manuscript.dirty}
-          disabled={failed || (writing.candidateEdited && action.kind === 'confirm') || (!connected && (action.kind === 'write' || action.kind === 'confirm'))}
+          disabled={failed || (writing.candidateEdited && action.kind === 'confirm') || (!connected && (resumePrimary !== undefined || action.kind === 'write' || action.kind === 'confirm'))}
           exportButton={<WorkExportButton actions={actions} key={focused.id} script={focused} t={t} />}
           notice={connected ? writing.candidateEdited ? t('candidateEdited') : undefined : sessionNotice}
           onHistory={manuscript.saved ? showHistory : undefined}

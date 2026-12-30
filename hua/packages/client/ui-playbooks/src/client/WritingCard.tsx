@@ -1,13 +1,13 @@
-/** 会话输入框上方的进度卡：一次只有一张，显示当前阶段写到哪一步，并可点开各步稿件。 */
-import { useState } from 'react'
+/** 会话输入框上方的单行写作状态。过程与各步稿件按需展开。 */
+import { useState, type ReactNode } from 'react'
 import {
-  extractMarkdownPlainText, IconCheckOutlineRegular, IconChevronDownOutlineRegular, IconLoadingOutlineRegular,
+  extractMarkdownPlainText, IconCheckOutlineRegular, IconChevronDownOutlineRegular, IconLoadingOutlineRegular, IconWarningOutlineRegular,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { Button } from '@hua/ui-kit/client'
 import type { Position, RunView, ScriptView, WritingPhase } from '@hua/playbooks/types'
 import { locationLabel } from './BasisPath.tsx'
 import { isWriting, useLiveWriting, useNow, type LiveWritingSource } from './liveWriting.ts'
-import { formatMessage, STEP_LABELS, STOPPED, type PlaybooksLocaleKey, type TranslateFn } from './locales.ts'
+import { formatMessage, STEP_LABELS, type PlaybooksLocaleKey, type TranslateFn } from './locales.ts'
 import { samePosition, type StepItem, type StepStatus } from './progress.ts'
 import { useFollowScroll } from './useFollowScroll.ts'
 import { useHandler } from './useHandler.ts'
@@ -38,10 +38,11 @@ function elapsedLabel(milliseconds: number, t: TranslateFn): string {
     : formatMessage(t('elapsedMinutes'), { minutes: Math.floor(seconds / 60), seconds: String(seconds % 60).padStart(2, '0') })
 }
 
-function WritingProgress({ view, run, source, showCharacters, disabled, onOpen, onStop, t }: {
+function WritingProgress({ view, run, source, drafts, showCharacters, disabled, onOpen, onStop, t }: {
   readonly view: ScriptView
   readonly run: RunView
   readonly source: LiveWritingSource
+  readonly drafts: ReactNode
   readonly showCharacters: boolean
   readonly disabled: boolean
   readonly onOpen: (position: Position) => void
@@ -59,29 +60,26 @@ function WritingProgress({ view, run, source, showCharacters, disabled, onOpen, 
       : locationLabel(view, position, t))
   return (
     <>
-      <div className={styles.cardRow}>
+      <div className={styles.progressRow}>
         <IconLoadingOutlineRegular aria-hidden="true" className={styles.spin} size={16} />
         <button className={styles.cardOpen} onClick={open} title={t('openManuscript')} type="button">{placeLabel(view, run.position, t)}</button>
-        <Button disabled={disabled} onClick={onStop} variant="ghost">{t('writingCancel')}</Button>
-      </div>
-      <div className={styles.cardRow}>
-        <span className={styles.muted} role="status">{t(PHASES[live?.phase ?? 'reading'])}</span>
+        <span className={styles.phase} role="status">{t(PHASES[live?.phase ?? 'reading'])}</span>
         {live ? <span className={styles.metrics}>{elapsedLabel(now - live.startedAt, t)}</span> : null}
         {live?.text && showCharacters
           ? <span className={styles.metrics}>{formatMessage(t('characters'), { count: live.text.length })}</span> : null}
-        {live ? (
-          <button aria-expanded={expanded} className={styles.cardToggle} onClick={toggle} type="button">
-            {t('writingProcess')}<IconChevronDownOutlineRegular aria-hidden="true" size={14} />
-          </button>
-        ) : null}
+        <button aria-expanded={expanded} aria-label={t('writingProcess')} className={styles.cardToggle} onClick={toggle} title={t('writingProcess')} type="button">
+          <IconChevronDownOutlineRegular aria-hidden="true" size={14} />
+        </button>
+        <Button disabled={disabled} onClick={onStop} variant="ghost">{t('writingCancel')}</Button>
       </div>
-      {live && now - live.activeAt >= QUIET_MS ? <p className={styles.muted} role="status">{t('writingQuiet')}</p> : null}
-      {live && expanded ? (
+      {expanded ? (
         <div className={styles.process} data-testid="writing-process">
+          {drafts}
+          {live && now - live.activeAt >= QUIET_MS ? <p className={styles.muted} role="status">{t('writingQuiet')}</p> : null}
           <p>{formatMessage(t('processMaterials'), { materials: materials?.join(t('listSeparator')) || t('processNoMaterials') })}</p>
-          {live.phase === 'repairing' ? <p>{t('processRepairing')}</p> : null}
-          <p>{t(live.thinking ? 'processThinking' : 'processNoThinking')}</p>
-          {live.thinking ? <Thinking text={live.thinking} /> : null}
+          {live?.phase === 'repairing' ? <p>{t('processRepairing')}</p> : null}
+          <p>{t(live?.thinking ? 'processThinking' : 'processNoThinking')}</p>
+          {live?.thinking ? <Thinking text={live.thinking} /> : null}
         </div>
       ) : null}
     </>
@@ -97,7 +95,7 @@ function Thinking({ text }: { readonly text: string }) {
  * @param props - 当前步骤、写作过程和稿件操作。
  * @returns 本阶段的进度卡，尚未写过任何一步时收起。
  */
-export function WritingCard({ view, step, steps, writing, source, disabled, manuscriptOpen, onOpen, onOpenManuscript, onRewrite, onContinue, t }: {
+export function WritingCard({ view, step, steps, writing, source, disabled, manuscriptOpen, onOpen, onOpenManuscript, onRewrite, t }: {
   readonly view: ScriptView
   readonly step: StepItem | undefined
   /** 当前阶段、所选分集的步骤。 */
@@ -109,9 +107,10 @@ export function WritingCard({ view, step, steps, writing, source, disabled, manu
   readonly onOpen: (position: Position) => void
   readonly onOpenManuscript: () => void
   readonly onRewrite: () => void
-  readonly onContinue: () => void
   readonly t: TranslateFn
 }) {
+  const [expanded, setExpanded] = useState(false)
+  const toggle = useHandler(() => { setExpanded(value => !value) })
   if (!step) return null
   const { candidate, ended } = writing
   const run = view.activeRun
@@ -119,71 +118,55 @@ export function WritingCard({ view, step, steps, writing, source, disabled, manu
   const locked = disabled || writing.busy
   const working = isWriting(run)
   const reviewing = step.status === 'review'
-  const unfinished = working ? undefined : view.unfinished
-  // 已有正式稿的步骤，未写完的改写只附带说明。
-  const drafted = step.status === 'done' || step.status === 'edited' || step.status === 'redo'
-  const plain = !working && (step.status === 'done' || (step.status === 'ready' && !unfinished))
-  const drafts = steps.length > 1 ? steps.filter(item => STARTED.has(item.status)) : []
-  // 标题已写明正在处理的步骤，只有这一步时不再列一遍。
-  const started = plain || drafts.some(item => !item.current) ? drafts : []
-  if (plain && !started.length && !ended && !unfinished) return null
-  const stageStep = !stage || stage.title === step.title ? step.title : formatMessage(t('cardStep'), { stage: stage.title, step: step.title })
-
+  const started = steps.length > 1 ? steps.filter(item => STARTED.has(item.status)) : []
+  const list = started.length ? (
+    <ul aria-label={t('cardSteps')} className={styles.cardSteps}>
+      {started.map(item => <li key={item.position.stepId}><StepLink item={item} onOpen={onOpen} t={t} /></li>)}
+    </ul>
+  ) : null
+  const plain = step.status === 'done' || step.status === 'ready'
+  if (!working && plain && !list && !ended) return null
+  const label = reviewing ? formatMessage(t('cardReview'), { step: step.title })
+    : plain && stage ? formatMessage(t('cardStage'), {
+      stage: stage.title, done: steps.filter(item => item.status === 'done').length, total: steps.length,
+    }) : step.title
+  const hint = step.status === 'redo' ? t('cardRedo') : step.status === 'edited' ? t('cardEdited')
+    : step.status === 'waiting' ? t('cardWaiting') : step.status === 'unknown' ? t('cardUnknown')
+    : reviewing && view.changes.length ? t('cardOutdated')
+    : reviewing && candidate === undefined && !writing.disconnected ? t('writingUnavailable') : undefined
+  const excerpt = candidate !== undefined && !manuscriptOpen
   return (
-    <section aria-label={t('cardLabel')} className={styles.card} data-status={working ? 'writing' : step.status} data-testid="writing-card">
+    <section aria-label={t('cardLabel')} className={styles.progress} data-status={working ? 'writing' : step.status} data-testid="writing-card">
       {working ? (
-        <WritingProgress disabled={locked || run.state !== 'running'} onOpen={onOpen} onStop={writing.stop} run={run}
+        <WritingProgress disabled={locked || run.state !== 'running'} drafts={list} key={run.id} onOpen={onOpen} onStop={writing.stop} run={run}
           showCharacters={!manuscriptOpen || !samePosition(run.position, view.focus)} source={source} t={t} view={view} />
-      ) : plain && !started.length ? null : (
-        <div className={styles.cardRow}>
-          <strong className={styles.cardTitle}>{reviewing ? formatMessage(t('cardReview'), { step: step.title })
-            : unfinished && !drafted ? formatMessage(t('cardUnfinished'), { step: step.title })
-            : plain && stage ? formatMessage(t('cardStage'), {
-              stage: stage.title, done: steps.filter(item => item.status === 'done').length, total: steps.length,
-            }) : stageStep}</strong>
-        </div>
-      )}
-
-      {started.length ? (
-        <ul aria-label={t('cardSteps')} className={styles.cardSteps}>
-          {started.map(item => <li key={item.position.stepId}><StepLink item={item} onOpen={onOpen} t={t} /></li>)}
-        </ul>
-      ) : null}
-
-      {ended && !working ? <EndedElsewhere ended={ended} onOpen={onOpen} t={t} view={view} /> : null}
-
-      {unfinished ? (
-        <p className={styles.muted}>{drafted || reviewing ? t('unfinishedExists') : formatMessage(t('unfinishedKept'), {
-          reason: t(unfinished.state === 'unknown' ? 'cardUnknown' : STOPPED[unfinished.state]),
-        })}</p>
-      ) : null}
-      {working ? null : (
+      ) : ended ? <EndedElsewhere ended={ended} onOpen={onOpen} t={t} view={view} /> : (
         <>
-          {step.status === 'redo' ? <p className={styles.muted}>{t('cardRedo')}</p> : null}
-          {step.status === 'edited' ? <p className={styles.muted}>{t('cardEdited')}</p> : null}
-          {step.status === 'waiting' ? <p className={styles.muted}>{t('cardWaiting')}</p> : null}
-          {step.status === 'unknown' && !unfinished ? <p className={styles.muted}>{t('cardUnknown')}</p> : null}
+          <div className={styles.progressRow}>
+            {hint ? <IconWarningOutlineRegular aria-hidden="true" size={16} /> : <IconCheckOutlineRegular aria-hidden="true" size={16} />}
+            <span className={styles.progressTitle} title={label}>{label}</span>
+            {hint ? <span className={styles.phase} role="status" title={hint}>{hint}</span> : null}
+            {list || excerpt ? (
+              <button aria-expanded={expanded} aria-label={t('cardSteps')} className={styles.cardToggle} onClick={toggle} title={t('cardSteps')} type="button">
+                <IconChevronDownOutlineRegular aria-hidden="true" size={14} />
+              </button>
+            ) : null}
+            {excerpt ? <Button onClick={onOpenManuscript} variant="ghost">{t('openManuscript')}</Button> : null}
+            {reviewing ? (
+              <>
+                <Button disabled={locked || writing.candidateEdited || !view.actions.includes('reject')} onClick={writing.reject} variant="ghost">{t('discardCandidate')}</Button>
+                <Button disabled={locked || writing.candidateEdited || !view.actions.includes('reject')} onClick={onRewrite} variant="ghost">{t('rewrite')}</Button>
+              </>
+            ) : null}
+          </div>
+          {expanded ? (
+            <div className={styles.process}>
+              {list}
+              {excerpt ? <pre className={styles.excerpt} data-testid="candidate-excerpt">{extractMarkdownPlainText(candidate)}</pre> : null}
+            </div>
+          ) : null}
         </>
       )}
-
-      {candidate !== undefined && !manuscriptOpen ? <pre className={styles.excerpt} data-testid="candidate-excerpt">{extractMarkdownPlainText(candidate)}</pre> : null}
-      {reviewing && view.changes.length > 0 ? <p className={styles.muted} role="status">{t('cardOutdated')}</p> : null}
-      {reviewing && candidate === undefined && !writing.disconnected ? <p className={styles.muted} role="status">{t('writingUnavailable')}</p> : null}
-
-      {reviewing || unfinished ? (
-        <div className={styles.cardActions}>
-          {(candidate !== undefined || unfinished) && !manuscriptOpen
-            ? <Button onClick={onOpenManuscript} variant="ghost">{t('openManuscript')}</Button> : null}
-          {reviewing ? (
-            <>
-              <Button disabled={locked || writing.candidateEdited || !view.actions.includes('reject')} onClick={writing.reject} variant="ghost">{t('discardCandidate')}</Button>
-              <Button disabled={locked || writing.candidateEdited || !view.actions.includes('reject')} onClick={onRewrite}>{t('rewrite')}</Button>
-            </>
-          ) : null}
-          {unfinished?.continuable
-            ? <Button disabled={locked || writing.candidateEdited} onClick={onContinue}>{t('continueWritten')}</Button> : null}
-        </div>
-      ) : null}
     </section>
   )
 }

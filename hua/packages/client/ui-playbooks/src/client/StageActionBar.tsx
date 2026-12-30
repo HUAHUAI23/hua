@@ -18,12 +18,10 @@ function actionCopy(action: PrimaryAction, view: ScriptView, t: TranslateFn): { 
   const stageAt = (id: Position['stageId']) => view.method.stages.find(stage => stage.id === id)?.title ?? id
   switch (action.kind) {
     case 'gate': return { label: t('gateSubmit'), hint: t('gateHint') }
-    case 'write': return view.unfinished?.continuable && !action.again
-      ? { label: formatMessage(t('barRestart'), { step: stepAt(view.focus) }), hint: t('barRestartHint') }
-      : action.again
+    case 'write': return action.again
       ? { label: formatMessage(t('barRewrite'), { step: stepAt(view.focus) }), hint: t('barRewriteHint') }
       : { label: formatMessage(t('barWrite'), { step: stepAt(view.focus) }), hint: t('barWriteHint') }
-    case 'writing': return { label: '', hint: t('barWritingHint') }
+    case 'writing': return { label: '', hint: '' }
     case 'check': return { label: t('writingReconcile'), hint: t('barCheckHint') }
     case 'candidate': return { label: t('barConfirm'), hint: t('barCandidateHint') }
     case 'confirm': return action.following?.missing
@@ -46,7 +44,9 @@ function actionCopy(action: PrimaryAction, view: ScriptView, t: TranslateFn): { 
  * @param props - 当前主操作、是否可执行，以及不与主操作竞争的次要操作。
  * @returns 固定在底部的工具条。
  */
-export function StageActionBar({ action, view, gate, exportButton, notice, busy, disabled, canRewrite, canHandoff, onPrimary, onRewrite, onHandoff, onHistory, t }: {
+export function StageActionBar({ action, view, gate, progress, resume, exportButton, notice, busy, disabled, canRewrite, canHandoff, onPrimary, onRewrite, onHandoff, onHistory, t }: {
+  readonly progress: ReactNode
+  readonly resume: (() => void) | undefined
   readonly gate: ReactNode
   readonly exportButton: ReactNode
   readonly action: PrimaryAction
@@ -70,14 +70,14 @@ export function StageActionBar({ action, view, gate, exportButton, notice, busy,
       {onHistory ? <Button onClick={onHistory} variant="ghost">
         <IconClockOutlineRegular aria-hidden="true" size={16} />{t('stepHistory')}
       </Button> : null}
-      <p className={styles.actionHint}>
-        {notice ?? hint}
-      </p>
+      {progress ?? <p className={styles.actionHint}>{notice ?? (resume ? '' : hint)}</p>}
       {exportButton}
-      {canRewrite ? <Button disabled={disabled || busy} onClick={onRewrite} variant="ghost">{t('rewrite')}</Button> : null}
+      {canRewrite && !resume ? <Button disabled={disabled || busy} onClick={onRewrite} variant="ghost">{t('rewrite')}</Button> : null}
       {canHandoff && action.kind !== 'handoff'
         ? <Button disabled={disabled || busy} onClick={onHandoff} variant="ghost">{t('barHandoff')}</Button> : null}
-      {action.kind === 'gate' ? gate : action.kind === 'none' || action.kind === 'writing' ? null : (
+      {resume ? (
+        <Button busy={busy} data-testid="writing-primary" disabled={disabled} onClick={resume} variant="primary">{t('continueWritten')}</Button>
+      ) : action.kind === 'gate' ? gate : action.kind === 'none' || action.kind === 'writing' ? null : (
         <Button
           busy={busy}
           data-testid="writing-primary"

@@ -674,7 +674,8 @@
   font-size: 13px;
 }
 
-.card p {
+.card p,
+.progress p {
   margin: 0;
 }
 
@@ -699,17 +700,70 @@
   gap: 8px;
 }
 
+.progress {
+  box-sizing: border-box;
+  width: calc(100% - 16px);
+  max-width: 912px;
+  max-height: 36vh;
+  margin: 0 auto 6px;
+  overflow: auto;
+  padding: 0 10px;
+  border-radius: var(--dsw-radius-md);
+  background: var(--dsw-alias-bg-layer-1);
+  color: var(--dsw-alias-label-primary);
+  font-size: 13px;
+}
+
+.progressRow {
+  display: flex;
+  align-items: center;
+  min-height: 40px;
+  gap: 8px;
+  white-space: nowrap;
+}
+
+.progressRow > svg,
+.unfinishedStrip > svg {
+  flex: none;
+}
+
+.progressTitle,
+.cardOpen,
+.phase,
+.statusText {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.progressTitle,
 .cardOpen {
-  flex: 1;
+  flex: 1 1 auto;
   min-width: 0;
+}
+
+.phase {
+  color: var(--dsw-alias-label-secondary);
+}
+
+.statusText {
+  flex: 1 0 auto;
+  max-width: 100%;
+}
+
+.actionBar > .progress {
+  flex: 1 1 300px;
+  margin: 0 auto 0 0;
+}
+
+.cardOpen {
   padding: 0;
   border: 0;
   background: transparent;
   color: inherit;
   font: inherit;
-  font-weight: 600;
+  font-weight: 500;
   text-align: left;
-  overflow-wrap: anywhere;
   cursor: pointer;
 }
 
@@ -779,6 +833,7 @@
 
 .process {
   display: grid;
+  padding-bottom: 8px;
   gap: 6px;
   padding-top: 8px;
   border-top: 0.5px solid var(--dsw-alias-border-l3);
@@ -915,12 +970,6 @@
   overflow: auto;
 }
 
-/* 会话被遮住时进度卡显示在稿件上方。 */
-.manuscript > .card {
-  flex: none;
-  margin: 8px auto;
-}
-
 .live {
   position: relative;
   display: flex;
@@ -989,16 +1038,16 @@
   transform: translateX(-50%);
 }
 
-.unfinishedHint,
 .unfinishedStrip {
   display: flex;
   flex: none;
-  flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
+  gap: 6px;
+  min-height: 40px;
   margin: 0;
-  padding: 8px 14px;
+  padding: 0 10px;
+  overflow-x: auto;
+  white-space: nowrap;
   border-bottom: 0.5px solid var(--dsw-alias-border-l3);
   background: var(--dsw-alias-bg-layer-1);
   color: var(--dsw-alias-label-secondary);

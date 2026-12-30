@@ -65,8 +65,8 @@
 | `hua/canvas/membership-busy` | `bail` | [`hua/packages/canvas/canvas/src/index.ts:410`](../hua/packages/canvas/canvas/src/index.ts) | `canvas-yjs` (`bail`) | `flows` |
 | `hua/canvas/run-state` | `emit` | [`hua/packages/canvas/flows/src/contract.ts:194`](../hua/packages/canvas/flows/src/contract.ts) | `flows` (`emit`) | `flows`, `policy`, `tool-flows`, `ui-canvas`, `ui-cards` |
 | `hua/chains/applied` | `emit` | [`hua/packages/content/chains/src/applications.ts:188`](../hua/packages/content/chains/src/applications.ts) | `chains` (`emit`) | `chains`, `playbooks` |
-| `hua/chains/progress` | `emit` | [`hua/packages/content/chains/src/jobs.ts:68`](../hua/packages/content/chains/src/jobs.ts) | `chains` (`emit`) | `chains` |
-| `hua/chains/settled` | `emit` | [`hua/packages/content/chains/src/jobs.ts:74`](../hua/packages/content/chains/src/jobs.ts) | `chains` (`emit`) | `chains`, `playbooks`, `tool-chains` |
+| `hua/chains/progress` | `emit` | [`hua/packages/content/chains/src/jobs.ts:69`](../hua/packages/content/chains/src/jobs.ts) | `chains` (`emit`) | `chains` |
+| `hua/chains/settled` | `emit` | [`hua/packages/content/chains/src/jobs.ts:75`](../hua/packages/content/chains/src/jobs.ts) | `chains` (`emit`) | `chains`, `playbooks`, `tool-chains` |
 | `hua/cloud/billing-changed` | `emit` | [`hua/packages/account/entitlement/src/index.ts:135`](../hua/packages/account/entitlement/src/index.ts) | `entitlement` (`emit`), `generation-cloud` (`emit`), `llm-cloud` (`emit`) | `entitlement` |
 | `hua/connections/source-changed` | `emit` | [`hua/packages/connections/connections/src/index.ts:634`](../hua/packages/connections/connections/src/index.ts) | `connections` (`emit`) | `connections`, `llm-cloud` |
 | `hua/connections/vendor-changed` | `emit` | [`hua/packages/connections/connections/src/index.ts:622`](../hua/packages/connections/connections/src/index.ts) | `connections` (`emit`) | `connections`, `gen-tasks` |

@@ -8,7 +8,7 @@ import type { AutoWriteView, Position, RequestId, ScriptView } from '@hua/playbo
 import { Button } from '@hua/ui-kit/client'
 import { extractUnpricedModel, mapPlaybookErrorKey } from './domain.ts'
 import { deriveStageEpisodeScope, formatAutoWriteCost } from './episodeScope.ts'
-import { formatMessage, STOPPED, type PlaybooksLocaleKey, type TranslateFn } from './locales.ts'
+import { formatMessage, type PlaybooksLocaleKey, type TranslateFn } from './locales.ts'
 import { samePosition } from './progress.ts'
 import { useAutoWriteQuote, type PlaybooksActions } from './queries.ts'
 import { useHandler } from './useHandler.ts'
@@ -28,7 +28,7 @@ function autoWriteReasonKey(autoWrite: AutoWriteView, view: ScriptView): Playboo
         ? 'autoWriteReasonBudgetUnavailable'
         : 'autoWriteReasonBudget'
     case 'failed':
-      return 'autoWriteReasonFailed'
+      return samePosition(autoWrite.position, view.focus) && view.stoppedRun?.reason ? view.stoppedRun.reason : 'autoWriteReasonFailed'
     case 'interrupted':
       return 'autoWriteReasonInterrupted'
     case 'outcome_unknown':
@@ -205,13 +205,12 @@ function AutoWriteNotice({
 }
 
 /**
- * @param props - 焦点步骤的写作与稿件状态。locked 时不能处理稿件冲突，explained 表示进度卡或连写提示已说明停下的原因。
+ * @param props - 焦点步骤的写作与稿件状态。locked 时不能处理稿件冲突。
  * @returns 需要作者知道或处理的情况，没有时不占位置。
  */
 export function StageRunNotices({
   actions,
   connected = true,
-  explained,
   locked,
   manuscript,
   onAutoWriteStarted,
@@ -224,7 +223,6 @@ export function StageRunNotices({
 }: {
   readonly actions?: Pick<PlaybooksActions, 'estimateAutoWrite' | 'startAutoWrite' | 'stopAutoWrite'> | undefined
   readonly connected?: boolean | undefined
-  readonly explained: boolean
   readonly locked: boolean
   readonly manuscript: ManuscriptState
   readonly onAutoWriteStarted?: (() => void) | undefined
@@ -235,13 +233,11 @@ export function StageRunNotices({
   readonly view?: ScriptView | undefined
   readonly writing: Writing
 }) {
-  const { failure, stopped } = writing
+  const { failure } = writing
   const unpriced = failure?.unpriced
   const openPrice = useHandler(() => { onOpenPrice(unpriced ?? '') })
   const keepMine = useHandler(() => { void manuscript.save(true) })
   const autoWrite = view?.autoWrite
-  const autoExplainsStopped = autoWrite?.state === 'paused'
-    && (autoWrite.pauseReason === 'failed' || autoWrite.pauseReason === 'interrupted')
 
   return (
     <>
@@ -257,9 +253,6 @@ export function StageRunNotices({
           t={t}
           view={view}
         />
-      ) : null}
-      {stopped && !explained && !autoExplainsStopped ? (
-        <p className={styles.notice} role="status" title={stopped.code}>{t(STOPPED[stopped.state])}</p>
       ) : null}
       {writing.disconnected ? (
         <div className={styles.notice} role="alert">

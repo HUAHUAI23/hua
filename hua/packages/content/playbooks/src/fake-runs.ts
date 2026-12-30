@@ -275,7 +275,7 @@ export function createRuns(
     }
     if (status !== 'succeeded') {
       const errorCode = status === 'unknown' ? 'HUA_PLY_OUTCOME_UNKNOWN' : 'HUA_PLY_CHAIN_FAILED'
-      const ended = transition(entry, status, { ...ids, usage, errorCode, chainErrorCode: outcome.errorCode, reason: writingReason(outcome.errorCode, outcome.diagnostics.at(-1)?.code) })
+      const ended = transition(entry, status, { ...ids, usage, errorCode, chainErrorCode: outcome.errorCode, reason: writingReason(outcome.errorCode, outcome.diagnostics) })
       afterStepSettled(entry, cancel)
       return ended
     }

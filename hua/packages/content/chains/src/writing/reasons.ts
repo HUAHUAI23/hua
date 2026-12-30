@@ -25,13 +25,13 @@ export type WritingReason = keyof typeof writingReasons
 
 /**
  * @param code - 创作链终态错误码。
- * @param diagnostic - 来自模型的诊断码，未知值不回显。
+ * @param diagnostics - 按发生顺序排列的诊断，修复次数耗尽时取最后一次实际失败。
  * @returns 可向用户说明的原因及下一步。
  */
-export function writingReason(code: ChainErrorCode | undefined, diagnostic?: string): WritingReason {
-  switch (diagnostic) {
+export function writingReason(code: ChainErrorCode | undefined, diagnostics?: readonly { readonly code: string }[]): WritingReason {
+  switch (diagnostics?.findLast(item => item.code !== 'REPAIR_EXHAUSTED')?.code) {
     case undefined: break
-    case 'EMPTY_RESPONSE': return 'writeEmpty'
+    case 'EMPTY_RESPONSE': case 'EMPTY_SCREENPLAY': return 'writeEmpty'
     case 'CONTENT_REFUSED': return 'writeRefused'
     case 'QUOTA': case 'ACCOUNT_QUOTA': case 'HTTP_402': return 'writeQuota'
     case 'RATE_LIMIT': case 'HTTP_429': return 'writeLimit'

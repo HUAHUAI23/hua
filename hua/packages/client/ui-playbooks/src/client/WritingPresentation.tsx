@@ -1,6 +1,7 @@
 /** 写作工作区按链运行关联通知与稿件。原始会话仍供模型和其他视图读取。 */
 import { createContext, useCallback, useContext, useSyncExternalStore, type ReactNode } from 'react'
 import type { ChatNode, ChatNodeKind, ChatNodeStore } from '@deepseek-ai/dsh-client-ui-chat/client'
+import { writingReasons, type WritingReason } from '@hua/chains/types'
 import type { Position, RunView, ScriptView } from '@hua/playbooks/types'
 import { Button } from '@hua/ui-kit/client'
 import { formatMessage, type TranslateFn } from './locales.ts'
@@ -32,18 +33,22 @@ export function rememberWriting(place: PlaceStore, run: Pick<RunView, 'scriptId'
   if (episode !== undefined) place.write({ writingSteps: { ...steps, [chainRunId]: { ...position, episode, scriptId } } })
 }
 
+function isWritingReason(key: string): key is WritingReason {
+  return Object.hasOwn(writingReasons, key)
+}
+
 function notice(source: unknown) {
   if (!source || typeof source !== 'object' || !('kind' in source) || source.kind !== 'tool-jobs'
     || !('form' in source) || source.form !== 'notice' || !('summary' in source) || typeof source.summary !== 'string') return
-  // tool-jobs 将摘要限在 120 字符。两个 UUID 会让详情末尾和右括号被省略。
   const match = /^hua-chain screenplay (\S+) \[status: (completed|failed|killed)(?:, ([^\]]+))?(?:\]|…)$/.exec(source.summary)
   if (!match) return
   const [, id, status, detail] = match
   if (!id) return
-  // 写好和作者停止的写作由进度卡显示，会话只保留没有写成的记录。
-  const key = status === 'completed' || status === 'killed' ? undefined
-    : detail === `${id} interrupted` || detail === `${id} interru` ? 'resultInterrupted'
-    : detail === `${id} unknown` || detail === 'HUA_CHAIN_OUTCOME_UNKNOWN' ? 'resultUnknown' : 'resultFailed'
+  const reason = detail?.split(' ', 1)[0]
+  const key = status !== 'failed' ? undefined
+    : reason && isWritingReason(reason) ? reason
+    : detail?.includes('interru') ? 'writeInterrupted'
+    : detail?.includes('unknown') || detail === 'HUA_CHAIN_OUTCOME_UNKNOWN' ? 'writeUnknown' : 'writeFailed'
   return { id, key } as const
 }
 
@@ -87,14 +92,16 @@ function Reply({ nodes, turn, children, suggestion }: {
   const steering = useRows(nodes, turn, 'steering')
   const context = useRows(nodes, turn, 'context')
   const tools = useRows(nodes, turn, 'tool-call')
-  if (steering.length || tools.length) return children
-  if (suggestion && users.length === 1 && users[0]?.content.length === 1) {
+  if (steering.length || tools.some(tool => tool.root.name !== 'check_task')) return children
+  if (!tools.length && suggestion && users.length === 1 && users[0]?.content.length === 1) {
     const block = users[0].content[0]
     if (block?.type === 'text' && selectionRule.match(block.text, 0)?.data.ask === false) {
       return <><div className={styles.muted}>{suggestion}</div>{children}</>
     }
   }
   if (users.length || !triggers.length) return children
+  // 独立的失败通知已经给出原因。核对任务后生成的说明不再重复展示。
+  if (tools.length && !triggers.every(item => notice(item.source)?.key)) return children
   return triggers.every(item => notice(item.source))
     && !context.some(item => item.form === 'notice' && !notice(item.source)) ? null : children
 }
