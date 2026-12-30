@@ -560,8 +560,8 @@ export type WorkspaceBrowserProps =
 export type WorkspacePickerInjected = DirectoryPickingInjected & {
   /** Adopt a picked host directory as a real Workspace before targeting a Session. */
   createWorkspace: (input: WorkspaceCreateRequest) => Promise<WorkspaceView>
-  /** Check local directory availability when the chooser opens. */
-  missingDirectories?: (() => Promise<readonly WorkspaceId[]>) | undefined
+  /** Check all missing directories or recheck access to one Workspace. */
+  missingDirectories?: ((workspaceId?: WorkspaceId) => Promise<readonly WorkspaceId[]>) | undefined
 }
 
 /**

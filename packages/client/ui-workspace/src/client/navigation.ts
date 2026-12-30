@@ -6,6 +6,7 @@ import type { ClientRemote, DirectoryListing, RemoteFailure } from '@deepseek-ai
 import type {
   ISessions,
   SessionCreateError,
+  SessionForkError,
   SessionBinding,
   SessionReference,
   SessionTarget,
@@ -441,6 +442,11 @@ class UiWorkspaceService extends Service implements UiWorkspace {
       },
       ...options?.allowMigration === undefined ? {} : { allowMigration: options.allowMigration },
       ...options?.atSeq === undefined ? {} : { atSeq: options.atSeq },
+    }).catch((error: unknown) => {
+      if (!this.lifetime.signal.aborted && error instanceof Error && error.name === 'SessionForkError') {
+        this.reportDirectoryFailure((error as SessionForkError).rpcError)
+      }
+      throw error
     })
   }
 

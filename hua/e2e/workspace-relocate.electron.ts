@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test, type Page } from 'playwright/test'
 import { withApp } from './fixtures.ts'
-import { openFirstSession, sendOrdinaryMessage } from './helpers/creation.ts'
+import { captureThemes, openFirstSession, sendOrdinaryMessage } from './helpers/creation.ts'
 
 async function openSessionRow(page: Page, key: string) {
   const row = page.locator(`[data-row-key="${key}"]`)
@@ -219,6 +219,7 @@ test('工作区被拒绝访问或移走时，区分授权提示和会话、画�
     const { page, home } = app
     await useChinese(page)
     const dialog = page.getByRole('dialog')
+    await app.resizeWindow(1440, 900)
     const original = join(home, '灯塔')
     const moved = join(home, '灯塔终稿')
     await mkdir(original)
@@ -244,11 +245,18 @@ test('工作区被拒绝访问或移走时，区分授权提示和会话、画�
       await start.click()
       await expect(dialog).toContainText('系统设置')
       await expect(dialog).not.toContainText('找不到文件夹')
-      await page.screenshot({ path: test.info().outputPath('permission.png') })
+      await captureThemes(page, 'permission')
+      await dialog.getByRole('button', { name: '重试' }).click()
+      await expect(dialog.getByRole('alert')).toContainText('仍然没有访问权限')
       await dialog.getByRole('button', { name: '取消' }).click()
+      await session.click({ button: 'right' })
+      await page.getByRole('menuitem', { name: '创建分支' }).click()
+      await expect(dialog).toContainText('系统设置')
     } finally {
       await chmod(original, 0o700)
     }
+    await dialog.getByRole('button', { name: '重试' }).click()
+    await expect(dialog).toHaveCount(0)
     await rename(original, moved)
     const locate = dialog.getByRole('button', { name: '重新指定文件夹' })
     const checkRecovery = async () => {
@@ -257,6 +265,10 @@ test('工作区被拒绝访问或移走时，区分授权提示和会话、画�
       await expect(dialog).toContainText('文件夹可能被移动或改名')
       await expect(page.locator('body')).not.toContainText(/gateway\/|workspace\//u)
     }
+    await page.locator('[data-ordinary=true]').getByText('Hua mock reply', { exact: true }).hover()
+    await page.locator('[data-turn-tail]').getByRole('button', { name: '创建分支' }).click()
+    await checkRecovery()
+    await dialog.getByRole('button', { name: '取消' }).click()
     await start.click()
     await checkRecovery()
     await dialog.getByRole('button', { name: '取消' }).click()

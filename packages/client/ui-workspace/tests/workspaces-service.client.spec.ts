@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi, type MockInstance } from 'vitest'
 import type {
   ISessions, SessionListState, SessionReference, SessionSummary,
 } from '@deepseek-ai/dsh-api-session-controller/client'
-import { SessionCreateError } from '@deepseek-ai/dsh-api-session-controller/client'
+import { SessionCreateError, SessionForkError } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { SubagentAddress } from '@deepseek-ai/dsh-subagent/client'
 import type {
   IWorkspaces, WorkspaceId, WorkspaceSnapshot, WorkspaceView,
@@ -1039,6 +1039,11 @@ describe('UiWorkspaceService', () => {
     b.sessions.create.mockRejectedValueOnce(new SessionCreateError(failure, undefined))
     await expect(b.uiWorkspace.openWorkspace(wid('a'))).rejects.toBeInstanceOf(SessionCreateError)
     expect(b.notify).toHaveBeenCalledWith(expected)
+    b.notify.mockClear()
+    const refused = new SessionForkError(failure, member)
+    b.sessions.fork.mockRejectedValueOnce(refused)
+    await expect(b.uiWorkspace.forkSession(member)).rejects.toBe(refused)
+    expect(b.notify).toHaveBeenCalledExactlyOnceWith(expected)
     b.notify.mockClear()
     if (reason === 'missing-dir') b.workspaces.missingDirectories.mockResolvedValueOnce([wid('a')])
     else b.workspaces.missingDirectories.mockRejectedValueOnce(failure)
