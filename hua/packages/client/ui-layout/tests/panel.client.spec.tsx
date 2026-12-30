@@ -436,11 +436,16 @@ it('expands conversation, pages older history to locate agent calls, and reports
   const canvasId = newCanvasId()
   const saveView = vi.fn(async () => {})
   let locate: Parameters<NonNullable<CanvasPanelInjected['onLocateConversation']>>[0] | undefined
+  let viewing: Parameters<NonNullable<CanvasPanelInjected['onViewing']>>[0] | undefined
   const actions: CanvasPanelInjected = {
     onNavigate: () => vi.fn(),
     onLocateConversation: listener => {
       locate = listener
       return () => { locate = undefined }
+    },
+    onViewing: listener => {
+      viewing = listener
+      return () => { if (viewing === listener) viewing = undefined }
     },
     onReset: () => vi.fn(),
     saveView,
@@ -488,11 +493,27 @@ it('expands conversation, pages older history to locate agent calls, and reports
       </div>
     )
   })
-  runtime.slots.register({ name: 'hua.canvas.surface' }, () => <span>surface</span>)
+  const nodeId = newNodeId()
+  runtime.slots.register({ name: 'hua.canvas.surface' }, () => <span className="react-flow__node" data-id={nodeId}>surface</span>)
+  // jsdom has no layout: every element is 10 px wide and the element under test answers the hit test.
+  vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 10, 10))
+  let hit: Element | null = null
+  document.elementFromPoint = () => hit
+  onTestFinished(() => {
+    vi.restoreAllMocks()
+    Reflect.deleteProperty(document, 'elementFromPoint')
+  })
 
   const view = runtime.renderRoot()
   fireEvent.click(await view.findByText('Storyboard'))
   expect(view.queryByText('Latest agent tool card')).toBeNull()
+
+  const other = newNodeId()
+  expect(viewing!({ canvasId, nodeId })).toBe(false)
+  hit = view.getByText('surface')
+  expect(viewing!({ canvasId, nodeId })).toBe(true)
+  expect(viewing!({ canvasId: newCanvasId(), nodeId })).toBe(false)
+  expect(viewing!({ canvasId, nodeId: other, sessionId: sourceSession })).toBe(false)
   expect(locate).toBeDefined()
 
   // 1. Agent locate expands collapsed conversation, retains sessionId, and scrolls to latest card
@@ -508,6 +529,11 @@ it('expands conversation, pages older history to locate agent calls, and reports
   expect(view.getByText('Latest agent tool card').getAttribute('data-conversation-located')).toBe('true')
   expect(loadOlder).not.toHaveBeenCalled()
   expect(scrollIntoView).toHaveBeenCalledTimes(1)
+  hit = view.getByText('Latest agent tool card')
+  expect(viewing!({ canvasId, nodeId: other, sessionId: sourceSession })).toBe(true)
+  expect(viewing!({ canvasId, nodeId: other, sessionId: SessionId('elsewhere') })).toBe(false)
+  hit = document.body
+  expect(viewing!({ canvasId, nodeId: other, sessionId: sourceSession })).toBe(false)
 
   // 2. Agent call in an older history page triggers loadOlder and consumeOlder until mounted and scrolled
   expect(view.queryByText('Oldest history card')).toBeNull()

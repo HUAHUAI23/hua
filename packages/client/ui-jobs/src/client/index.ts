@@ -19,6 +19,18 @@ import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-session/client'
 import { en, ja, es, fr, de, ru, pt, NS, zh, type JobKey } from './locales.ts'
 
+declare module '@deepseek-ai/cordis' {
+  interface Events {
+    /**
+     * Return true when another view owns the presentation and controls of this job kind.
+     * The background-jobs section and its activity count then leave those jobs out; the registry keeps them.
+     * @param kind - producer kind of a job in a Session's roster.
+     * @mode bail
+     */
+    'jobs/kind-hidden'(kind: string): true | undefined
+  }
+}
+
 declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap {
     /** Background-job list copy. */
@@ -60,6 +72,16 @@ export function apply(ctx: ClientContext): void {
   ctx.effect(() => ctx.locale.register(NS, { zh, en, ja, es, fr, de, ru, pt }), 'ui-jobs: dictionaries')
   const t = ctx.locale.bind(NS)
   const jobs = ctx.jobs
+  // Snapshots must keep one identity per roster, so each roster is filtered once.
+  const shownRows = new WeakMap<readonly JobView[], readonly JobView[]>()
+  const visibleJobs = (rows: readonly JobView[]): readonly JobView[] => {
+    let shown = shownRows.get(rows)
+    if (shown === undefined) {
+      shown = rows.filter(job => ctx.bail('jobs/kind-hidden', job.kind) !== true)
+      shownRows.set(rows, shown)
+    }
+    return shown
+  }
   // The Session panel provides the service; the section below does not wait for it.
   ctx.inject(['sessionActivities'], (scope) => {
     scope.effect(() => scope.sessionActivities.registerSource({
@@ -76,7 +98,7 @@ export function apply(ctx: ClientContext): void {
             const rows = jobs.state.getSnapshot().rows[key] ?? NO_ROWS
             if (rows !== cachedRows) {
               cachedRows = rows
-              cached = rows.map(job => ({ id: String(job.id), status: ACTIVITY_STATUS[job.status] }))
+              cached = visibleJobs(rows).map(job => ({ id: String(job.id), status: ACTIVITY_STATUS[job.status] }))
             }
             return cached
           },
@@ -109,6 +131,7 @@ export function apply(ctx: ClientContext): void {
       store: createJobsSectionStore(),
       inject: (): JobsSectionInjected => ({
         hooks: { jobs: ctx.jobs.state },
+        visibleJobs,
         watchRows: sessionId => ctx.jobs.watchRows(sessionId),
         observe: (sessionId, id) => ctx.jobs.observe(sessionId, id),
         // The brand is nominal typing only; the row key is the registry id the

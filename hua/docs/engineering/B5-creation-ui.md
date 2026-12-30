@@ -47,7 +47,7 @@ harness Client（React + slots + ctx.remote + session 事件流）
  ├─ root slot ── @hua/ui-layout
  │     ├─ main：@hua/ui-canvas │ ui-home │ ui-assets │ ui-documents │ ui-playbooks（通过 ctx.layout.selectPanel 切换）
  │     ├─ 对话侧栏：harness ui-conversation（与当前画布绑定的 Session）
- │     └─ shell.bottom：任务条（运行中的任务数、进度）
+ │     └─ sidebar.footer.status：任务入口（进行中的任务数、进度）
  ├─ tool.call.toolview（keyed slot）── @hua/ui-cards：每个 Hua 工具一个卡片
  └─ 设置页 ── ui-settings-models、ui-account
 
@@ -96,7 +96,7 @@ interface NodeUiDefinition {
 | 画布 → 对话 | 节点右键「交给 Agent」→ 在输入框中插入节点引用（复用 harness `ui-reference` / `ui-input-trigger`） |
 | 撤销 Agent 的修改 | 卡片上的「撤销」按钮 → `canvas.undo(scope = 该次工具调用)` |
 | 花钱前的审批 | 审批卡片显示：做什么、用哪个模型、预计多少钱；可以选择「这次同意」或「本会话内同意」 |
-| 任务进度 | 节点上显示进度；底部任务条汇总；完成时系统通知（窗口不在前台时） |
+| 任务进度 | 节点上显示进度；侧栏任务入口汇总；完成时右下角短提示，窗口不在前台时发系统通知 |
 
 ### 5.5 性能
 

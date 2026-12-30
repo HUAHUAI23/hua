@@ -88,6 +88,19 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
      */
     'sidebar.footer.action': { kind: 'list'; scope: 'root'; owner: SidebarFooterActionOwnerProps }
     /**
+     * Ongoing-work entries above Settings at the sidebar foot. An occupant with nothing to report returns null.
+     * The collapsed Windows column moves these entries into the caption row after New Session, where each occupies
+     * one 36 by 28 pixel control and marks its root element with `data-sidebar-status`.
+     * Declared by this package's 'sidebar' entry; each entry receives only the column state.
+     */
+    'sidebar.footer.status': { kind: 'list'; scope: 'root'; owner: SidebarFooterActionOwnerProps }
+    /**
+     * The same ongoing-work entries beside the reopen controls while the sidebar is hidden, except under Windows
+     * captions. One 36 by 28 pixel control fits; its root element carries `data-sidebar-status` so the frame widens
+     * `--dsh-frame-leading-clearance`. Declared by this package's 'shell.leading' entry.
+     */
+    'sidebar.leading.status': { kind: 'list'; scope: 'root'; owner: SidebarLeadingStatusOwnerProps }
+    /**
      * HOC layer around the inner content of the New-session row — the Tooltip
      * and button the shell passes as `children`, rendered only while the Peer
      * may create Sessions. Each occupant can render `children` with its own
@@ -109,6 +122,12 @@ export interface SidebarBrandMarkOwnerProps {
 /** Empty owner share for the sidebar brand-name occupant. */
 export interface SidebarBrandNameOwnerProps {
   /** Marker field: the occupant owns its own content and width. */
+  children?: never
+}
+
+/** Empty owner share for status entries beside the reopen controls. */
+export interface SidebarLeadingStatusOwnerProps {
+  /** Marker field: the occupant owns its own content. */
   children?: never
 }
 
@@ -276,6 +295,7 @@ export type SidebarRootComponentProps =
     | 'sidebar.workspaces'
     | 'sidebar.settings'
     | 'sidebar.footer.action'
+    | 'sidebar.footer.status'
     | 'sidebar.session.action'
   >
   & PropsRenderFactories & InjectFace<SidebarRootInjected> & PropsLocale<'sidebar'>

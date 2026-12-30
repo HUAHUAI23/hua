@@ -1,0 +1,479 @@
+// @vitest-environment jsdom
+import { Context } from '@deepseek-ai/cordis'
+import { LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client'
+import { SessionId } from '@deepseek-ai/dsh-session/types'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
+import { newCanvasId, newGenTaskId, newMediaObjectId, newNodeId } from '@hua/ids'
+import type { TaskQueueEvent, TaskQueueItem, TaskQueuePage } from '../src/types.ts'
+import { apply } from '../src/client/index.ts'
+import { en, zh } from '../src/client/locales.ts'
+import {
+  formatTaskCost, mapTaskErrorLocaleKey, mergeTaskUpdate, outcomeKey, resolveTaskProgress, summarizeTasks,
+} from '../src/client/task-queue-model.ts'
+import { TaskStore, type TaskActions } from '../src/client/task-store.ts'
+import { TaskEntry, type TaskEntryProps } from '../src/client/TaskEntry.tsx'
+import { TaskNotices } from '../src/client/TaskNotices.tsx'
+
+beforeEach(() => { localStorage.clear() })
+afterEach(() => {
+  cleanup()
+  vi.useRealTimers()
+  vi.restoreAllMocks()
+})
+
+let clock = 0
+function makeItem(overrides: Partial<TaskQueueItem> = {}): TaskQueueItem {
+  clock += 1000
+  return {
+    taskId: newGenTaskId(),
+    modelName: 'GPT Image 1',
+    kind: 'image',
+    title: '灯塔远景',
+    canvasTitle: '第 1 集',
+    status: 'running',
+    statusVersion: 1,
+    attempt: 1,
+    source: 'byok',
+    canvasId: newCanvasId(),
+    nodeId: newNodeId(),
+    initiatorAuthor: 'person',
+    createdAt: clock,
+    updatedAt: clock,
+    media: [],
+    ...overrides,
+  }
+}
+
+function settle(task: TaskQueueItem, status: TaskQueueItem['status'], overrides: Partial<TaskQueueItem> = {}): TaskQueueItem {
+  return { ...task, status, statusVersion: task.statusVersion + 1, ...overrides }
+}
+
+function translator(language: 'en' | 'zh' = 'zh') {
+  const ctx = new Context()
+  onTestFinished(async () => { await ctx.fiber.dispose() })
+  const locale = new LocaleRuntime(ctx)
+  ctx.effect(() => locale.register('huaTasks', { en, zh }), 'test: ui-tasks locales')
+  locale.setLocale(language)
+  return locale.bind('huaTasks')
+}
+
+function setup(initial: readonly TaskQueueItem[] = [], next?: TaskQueueItem['taskId']) {
+  let emit: ((event: TaskQueueEvent) => void) | undefined
+  let reset: (() => void) | undefined
+  const page: TaskQueuePage = { items: initial, ...(next && { next }) }
+  const actions = {
+    listTasks: vi.fn<TaskActions['listTasks']>(async () => page),
+    cancelTask: vi.fn<TaskActions['cancelTask']>(async taskId => {
+      const found = initial.find(item => item.taskId === taskId)
+      return found ? settle(found, 'cancelled') : null
+    }),
+    retryTask: vi.fn<TaskActions['retryTask']>(async taskId => settle(initial.find(item => item.taskId === taskId)!, 'queued')),
+    watchTasks: vi.fn<TaskActions['watchTasks']>(listener => {
+      emit = listener
+      return () => { if (emit === listener) emit = undefined }
+    }),
+    onReset: vi.fn<TaskActions['onReset']>(listener => {
+      reset = listener
+      return () => { reset = undefined }
+    }),
+    locateNode: vi.fn<TaskActions['locateNode']>(),
+    isViewing: vi.fn<TaskActions['isViewing']>(() => false),
+    notifySystem: vi.fn<TaskActions['notifySystem']>(),
+  }
+  const store = new TaskStore(actions, localStorage)
+  const start = async () => {
+    onTestFinished(store.start())
+    await vi.waitFor(() => { expect(store.getSnapshot().phase).not.toBe('loading') })
+  }
+  return {
+    actions, store, start,
+    emit: (task: TaskQueueItem) => {
+      act(() => { emit?.({ kind: ['queued', 'submitting', 'running', 'downloading'].includes(task.status) ? 'updated' : 'settled', task }) })
+    },
+    reset: () => { act(() => { reset?.() }) },
+  }
+}
+
+/** Render the views the way the plugin mounts them. Slot runtime props are not read by either view. */
+async function mount(bench: ReturnType<typeof setup>, options: { at?: TaskEntryProps['at']; wide?: boolean; language?: 'en' | 'zh' } = {}) {
+  const t = translator(options.language)
+  await act(bench.start)
+  return render(<>
+    <TaskEntry store={bench.store} at={options.at ?? 'sidebar'} wide={options.wide ?? true} t={t} />
+    <TaskNotices store={bench.store} t={t} />
+  </>)
+}
+
+const entry = () => document.querySelector<HTMLButtonElement>('[data-hua-tasks-entry] > button')
+const notices = () => [...document.querySelectorAll<HTMLElement>('[data-hua-tasks-toast]')]
+const row = (task: TaskQueueItem) => document.querySelector<HTMLElement>(`[data-task-id="${task.taskId}"]`)!
+const action = (root: ParentNode, name: string) => root.querySelector<HTMLButtonElement>(`[data-action="${name}"]`)
+
+describe('task model', () => {
+  it('counts progressing, paused and unresolved tasks separately', () => {
+    const failed = makeItem({ status: 'failed' })
+    const lost = makeItem({ status: 'failed', source: 'cloud', cloudDisplay: { revision: 1, phase: 'download_failed' } })
+    const tasks = [
+      makeItem({ status: 'queued' }), makeItem({ status: 'running', progress: 92 }),
+      makeItem({ modelDisplay: { revision: 1, unavailable: true } }),
+      makeItem({ source: 'cloud', cloudDisplay: { revision: 1, phase: 'running', pause: 'offline' } }),
+      failed, lost, makeItem({ status: 'unknown' }), makeItem({ status: 'succeeded' }), makeItem({ status: 'cancelled' }),
+    ]
+    expect(summarizeTasks(tasks, new Set())).toEqual({ generating: 2, paused: 2, attention: 3, progress: 50 })
+    // Viewing clears an ordinary failure. Paid results and unconfirmed tasks still need a decision.
+    expect(summarizeTasks(tasks, new Set([outcomeKey(failed), outcomeKey(lost)])).attention).toBe(2)
+  })
+
+  it('ignores stale versions and late pauses, and keeps unfinished tasks first', () => {
+    const paused = makeItem({ statusVersion: 3, modelDisplay: { revision: 5, unavailable: true } })
+    const resumed = { ...paused, modelDisplay: { revision: 6, unavailable: false } }
+    expect(mergeTaskUpdate([paused], { ...paused, status: 'queued', statusVersion: 2 })).toEqual([paused])
+    expect(mergeTaskUpdate([paused], resumed)[0]).toBe(resumed)
+    expect(mergeTaskUpdate([resumed], paused)[0]).toBe(resumed)
+    const newer = makeItem({ status: 'succeeded' })
+    expect(mergeTaskUpdate([resumed], newer)).toEqual([resumed, newer])
+  })
+
+  it('formats charges, estimates, credits and missing prices', () => {
+    expect(formatTaskCost({ currency: 'USD', amount: 0.1, actual: false })).toEqual({ key: 'costEstimate', amount: 'USD 0.10' })
+    expect(formatTaskCost({ currency: 'CNY', amount: 1.2345, actual: true })).toEqual({ key: 'costActual', amount: 'CNY 1.2345' })
+    expect(formatTaskCost({ currency: 'HUA_CREDIT', amount: 12, actual: false })).toEqual({ key: 'creditsEstimate', amount: '12' })
+    expect(formatTaskCost({ currency: 'HUA_CREDIT', amount: 0, actual: true })).toEqual({ key: 'creditsActual', amount: '0' })
+    expect(formatTaskCost({ currency: 'HUA_CREDIT', amount: 0, actual: false })).toBeUndefined()
+    expect(formatTaskCost({ currency: 'UNPRICED', amount: 0, actual: false })).toBeUndefined()
+  })
+
+  it('distinguishes reported from estimated progress and maps error codes', () => {
+    expect(resolveTaskProgress(makeItem({ progress: 72 }))).toEqual({ value: 72, indeterminate: false })
+    expect(resolveTaskProgress(makeItem({ status: 'downloading' }))).toEqual({ value: 88, indeterminate: true })
+    expect(resolveTaskProgress(makeItem({ status: 'succeeded' }))).toBeUndefined()
+    expect(mapTaskErrorLocaleKey('HUA_TASK_RESULT_EXPIRED')).toBe('errorResultExpired')
+    expect(mapTaskErrorLocaleKey('HUA_GEN_MODEL_NOT_FOUND')).toBe('errorModelUnavailable')
+    expect(mapTaskErrorLocaleKey('UNKNOWN_CODE')).toBe('errorGeneric')
+  })
+})
+
+describe('sidebar entry', () => {
+  it('appears with unfinished tasks and leaves with the last one', async () => {
+    const bench = setup([makeItem({ status: 'succeeded' })])
+    await mount(bench)
+    expect(entry()).toBeNull()
+    const first = makeItem()
+    const second = makeItem({ status: 'queued' })
+    bench.emit(first)
+    bench.emit(second)
+    expect(entry()?.getAttribute('aria-label')).toBe('生成中 2')
+    bench.emit(settle(first, 'cancelled'))
+    bench.emit(settle(second, 'succeeded'))
+    expect(entry()).toBeNull()
+  })
+
+  it('shows only the count on the collapsed badge and names it for assistive technology', async () => {
+    await mount(setup([makeItem(), makeItem({ status: 'unknown' })]), { at: 'leading', wide: false })
+    expect(entry()?.textContent).toBe('1')
+    expect(entry()?.getAttribute('aria-label')).toBe('生成中 1 · 待处理 1')
+  })
+
+  it('offers a reload when the tasks cannot be read', async () => {
+    const task = makeItem()
+    const bench = setup([task])
+    bench.actions.listTasks.mockRejectedValueOnce(new Error('SQLite busy'))
+    await mount(bench)
+    expect(entry()?.getAttribute('aria-label')).toBe(zh.entryError)
+    fireEvent.click(entry()!)
+    expect(screen.queryByText('SQLite busy')).toBeNull()
+    fireEvent.click(action(document, 'retry-load')!)
+    await waitFor(() => { expect(row(task)).toBeTruthy() })
+  })
+
+  it('forgets viewed failures across restarts, but reports a failed retry again', async () => {
+    const failed = makeItem({ status: 'failed' })
+    const bench = setup([failed])
+    const view = await mount(bench)
+    expect(entry()?.getAttribute('aria-label')).toBe('待处理 1')
+    fireEvent.click(entry()!)
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(entry()).toBeNull()
+    view.unmount()
+    const again = setup([failed])
+    await mount(again)
+    expect(entry()).toBeNull()
+    again.emit(settle(settle(failed, 'queued'), 'failed'))
+    expect(entry()?.getAttribute('aria-label')).toBe('待处理 1')
+  })
+})
+
+describe('task list', () => {
+  it('lists unfinished tasks before recent ones with place, cost and thumbnail', async () => {
+    const running = makeItem({ title: '海边日落', progress: 64, cost: { currency: 'USD', amount: 0.5, actual: false }, initiatorAuthor: 'agent' })
+    const mediaId = newMediaObjectId()
+    const done = makeItem({ status: 'succeeded', media: [{ id: mediaId, thumbUrl: `/hua/media/${mediaId}?v=thumb`, fullUrl: `/hua/media/${mediaId}` }] })
+    await mount(setup([done, running]))
+    fireEvent.click(entry()!)
+    const list = screen.getByRole('dialog', { name: zh.listTitle })
+    expect(within(list).getAllByRole('listitem').map(item => item.dataset.taskId)).toEqual([running.taskId, done.taskId])
+    expect(row(running).textContent).toMatch(/海边日落.*第 1 集.*GPT Image 1 · 助手 · 预估 USD 0\.50/u)
+    expect(within(row(running)).getByRole('progressbar').getAttribute('aria-valuenow')).toBe('64')
+    expect(row(done).querySelector('img')?.getAttribute('src')).toBe(`/hua/media/${mediaId}?v=thumb`)
+    fireEvent.error(row(done).querySelector('img')!)
+    expect(row(done).querySelector('img')).toBeNull()
+    expect(action(list, 'toggle-history')).toBeNull()
+  })
+
+  it.each(['en', 'zh'] as const)('shows a media upload timeout in %s', async language => {
+    const failed = makeItem({ status: 'failed', errorCode: 'HUA_MEDIA_REVIEW_UPLOAD_TIMEOUT' })
+    await mount(setup([failed]), { language })
+    fireEvent.click(entry()!)
+    expect(row(failed).textContent).toContain(language === 'en' ? en.mediaUploadTimeout : zh.mediaUploadTimeout)
+  })
+
+  it('locates, cancels and retries, and reports a failed action', async () => {
+    const running = makeItem()
+    const failed = makeItem({ status: 'failed', errorCode: 'HUA_TASK_DEADLINE_EXCEEDED' })
+    const lost = makeItem({ status: 'failed', source: 'cloud', cloudDisplay: { revision: 1, phase: 'download_failed' } })
+    const bench = setup([running, failed, lost])
+    await mount(bench)
+    fireEvent.click(entry()!)
+    expect(row(failed).textContent).toContain(zh.errorDeadlineExceeded)
+    fireEvent.click(action(row(failed), 'retry')!)
+    await waitFor(() => { expect(row(failed).dataset.taskStatus).toBe('queued') })
+    expect(bench.actions.retryTask).toHaveBeenLastCalledWith(failed.taskId, undefined)
+    expect(action(row(lost), 'retry')?.textContent).toBe(zh.retrieveAgain)
+    fireEvent.click(action(row(lost), 'retry')!)
+    await waitFor(() => { expect(bench.actions.retryTask).toHaveBeenLastCalledWith(lost.taskId, { downloadOnly: true }) })
+
+    bench.actions.cancelTask.mockRejectedValueOnce(new Error('offline'))
+    fireEvent.click(action(row(running), 'cancel')!)
+    expect(await screen.findByText(zh.actionFailed)).toBeTruthy()
+    fireEvent.click(action(row(running), 'cancel')!)
+    await waitFor(() => { expect(row(running).dataset.taskStatus).toBe('cancelled') })
+    expect(screen.queryByText(zh.actionFailed)).toBeNull()
+
+    fireEvent.click(action(row(running), 'locate')!)
+    expect(bench.actions.locateNode).toHaveBeenCalledWith({ canvasId: running.canvasId, nodeId: running.nodeId })
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('sends one request for repeated presses', async () => {
+    const failed = makeItem({ status: 'failed' })
+    const bench = setup([failed])
+    await bench.start()
+    await Promise.all([bench.store.retry(failed), bench.store.retry(failed)])
+    expect(bench.actions.retryTask).toHaveBeenCalledOnce()
+  })
+
+  it('confirms before retrying an unconfirmed task and returns to the list', async () => {
+    const unknown = makeItem({ status: 'unknown' })
+    const bench = setup([unknown])
+    await mount(bench)
+    fireEvent.click(entry()!)
+    expect(row(unknown).textContent).toContain(zh.unknownNotice)
+    fireEvent.click(action(row(unknown), 'retry')!)
+    expect(screen.getByRole('dialog', { name: zh.unknownConfirmTitle })).toBeTruthy()
+    fireEvent.click(action(document, 'unknown-cancel')!)
+    expect(bench.actions.retryTask).not.toHaveBeenCalled()
+    fireEvent.click(action(row(unknown), 'retry')!)
+    fireEvent.click(action(document, 'unknown-confirm')!)
+    await waitFor(() => { expect(bench.actions.retryTask).toHaveBeenCalledExactlyOnceWith(unknown.taskId, { confirmUnknown: true }) })
+    expect(row(unknown)).toBeTruthy()
+  })
+
+  it('explains pauses and offers only the safe action', async () => {
+    const modelDisplay = { revision: 1, unavailable: true }
+    const queued = makeItem({ status: 'queued', modelDisplay })
+    const submitting = makeItem({ status: 'submitting', modelDisplay })
+    const accepted = makeItem({ modelDisplay })
+    const stopped = makeItem({ status: 'cancelled', errorCode: 'HUA_TASK_CANCELLED', errorDetail: 'private' })
+    const offline = makeItem({ source: 'cloud', cloudDisplay: { revision: 1, phase: 'running', pause: 'offline' } })
+    await mount(setup([queued, submitting, accepted, stopped, offline]), { language: 'en' })
+    expect(entry()?.getAttribute('aria-label')).toBe('Paused 4')
+    fireEvent.click(entry()!)
+    expect(row(queued).textContent).toContain(en.modelPaused)
+    expect(action(row(queued), 'cancel')?.textContent).toBe(en.actionCancel)
+    expect(row(submitting).textContent).toContain(en.modelPendingReceipt)
+    expect(action(row(submitting), 'cancel')).toBeNull()
+    expect(row(accepted).textContent).toContain(en.modelAccepted)
+    expect(action(row(accepted), 'cancel')?.textContent).toBe(en.stopTracking)
+    expect(row(stopped).textContent).toContain(en.pollingStopped)
+    expect(row(stopped).textContent).not.toContain('private')
+    expect(row(offline).textContent).toContain(en.cloudHint_offline)
+    expect(action(row(offline), 'cancel')).toBeNull()
+    expect(screen.queryByRole('progressbar')).toBeNull()
+  })
+
+  it('names deleted places without offering to locate them', async () => {
+    const orphan = makeItem({ title: null, canvasTitle: null, modelName: null })
+    await mount(setup([orphan]))
+    fireEvent.click(entry()!)
+    expect(row(orphan).textContent).toContain(zh.unnamedModel)
+    expect(row(orphan).textContent).toContain(zh.sourceDeleted)
+    expect(action(row(orphan), 'locate')).toBeNull()
+  })
+
+  it('shows recent tasks first and pages through the whole history', async () => {
+    const settled = Array.from({ length: 8 }, () => makeItem({ status: 'succeeded' })).toReversed()
+    const running = makeItem()
+    const older = makeItem({ status: 'cancelled', updatedAt: 1 })
+    const bench = setup([running, ...settled], settled.at(-1)!.taskId)
+    await mount(bench)
+    fireEvent.click(entry()!)
+    expect(screen.getAllByRole('listitem')).toHaveLength(7)
+    fireEvent.click(action(document, 'toggle-history')!)
+    expect(screen.getAllByRole('listitem')).toHaveLength(9)
+    bench.actions.listTasks.mockResolvedValueOnce({ items: [older] })
+    fireEvent.click(action(document, 'load-older')!)
+    await waitFor(() => { expect(row(older)).toBeTruthy() })
+    expect(bench.actions.listTasks).toHaveBeenLastCalledWith(settled.at(-1)!.taskId)
+    expect(action(document, 'load-older')).toBeNull()
+    fireEvent.click(document.querySelector('[data-filter-tab="active"]')!)
+    expect(screen.getAllByRole('listitem')).toHaveLength(1)
+    expect(notices()).toEqual([])
+  })
+})
+
+describe('completion notices', () => {
+  it('merges successes, closes them after a few seconds, and waits while hovered', async () => {
+    const [first, second] = [makeItem({ title: '海边日落' }), makeItem()]
+    const bench = setup([first, second])
+    await mount(bench)
+    vi.useFakeTimers()
+    bench.emit(settle(first, 'succeeded'))
+    expect(notices().map(item => item.textContent)).toEqual(['海边日落已生成定位'])
+    act(() => { vi.advanceTimersByTime(5000) })
+    bench.emit(settle(second, 'succeeded'))
+    expect(notices().map(item => item.textContent)).toEqual(['2 个任务已完成查看'])
+    fireEvent.pointerEnter(notices()[0]!)
+    act(() => { vi.advanceTimersByTime(60_000) })
+    expect(notices()).toHaveLength(1)
+    fireEvent.pointerLeave(notices()[0]!)
+    act(() => { vi.advanceTimersByTime(6000) })
+    expect(notices()).toEqual([])
+  })
+
+  it('locates the node of a single notice and opens the list for several', async () => {
+    const tasks = [makeItem(), makeItem(), makeItem()]
+    const bench = setup(tasks)
+    await mount(bench)
+    bench.emit(settle(tasks[0]!, 'succeeded'))
+    fireEvent.click(action(document, 'toast-locate')!)
+    expect(bench.actions.locateNode).toHaveBeenCalledExactlyOnceWith({ canvasId: tasks[0]!.canvasId, nodeId: tasks[0]!.nodeId })
+    expect(notices()).toEqual([])
+    bench.emit(settle(tasks[1]!, 'succeeded'))
+    bench.emit(settle(tasks[2]!, 'succeeded'))
+    expect(entry()).toBeNull()
+    fireEvent.click(action(document, 'toast-locate')!)
+    expect(screen.getByRole('dialog', { name: zh.listTitle })).toBeTruthy()
+    expect(notices()).toEqual([])
+  })
+
+  it('keeps failures until they are viewed', async () => {
+    const [failed, unknown] = [makeItem(), makeItem()]
+    const bench = setup([failed, unknown])
+    await mount(bench)
+    vi.useFakeTimers()
+    bench.emit(settle(failed, 'failed'))
+    expect(notices()[0]?.textContent).toContain('灯塔远景生成失败')
+    bench.emit(settle(unknown, 'unknown'))
+    act(() => { vi.advanceTimersByTime(600_000) })
+    expect(notices()[0]?.textContent).toContain('2 个任务需要处理')
+    fireEvent.click(action(document, 'toast-dismiss')!)
+    expect(notices()).toEqual([])
+    expect(entry()?.getAttribute('aria-label')).toBe('待处理 1')
+  })
+
+  it('withdraws a failure once the task runs again', async () => {
+    const task = makeItem()
+    const bench = setup([task])
+    await mount(bench)
+    const failed = settle(task, 'failed')
+    bench.emit(failed)
+    bench.emit(settle(failed, 'queued'))
+    expect(notices()).toEqual([])
+  })
+
+  it('stays silent while the user sees the node, its conversation or the list', async () => {
+    const sessionId = SessionId('session-1')
+    const [viewed, listed] = [makeItem({ sessionId }), makeItem()]
+    const bench = setup([viewed, listed])
+    await mount(bench)
+    bench.actions.isViewing.mockReturnValueOnce(true)
+    bench.emit(settle(viewed, 'failed'))
+    expect(bench.actions.isViewing).toHaveBeenCalledWith(expect.objectContaining({ nodeId: viewed.nodeId, sessionId }))
+    expect(notices()).toEqual([])
+    expect(entry()?.getAttribute('aria-label')).toBe('生成中 1')
+    fireEvent.click(entry()!)
+    bench.emit(settle(listed, 'succeeded'))
+    expect(notices()).toEqual([])
+  })
+
+  it('notifies the system while hidden and keeps the notice for the return', async () => {
+    const task = makeItem()
+    const bench = setup([task])
+    await mount(bench)
+    vi.useFakeTimers()
+    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
+    fireEvent(document, new Event('visibilitychange'))
+    const done = settle(task, 'succeeded')
+    bench.emit(done)
+    bench.emit(done)
+    expect(bench.actions.notifySystem).toHaveBeenCalledExactlyOnceWith(done)
+    act(() => { vi.advanceTimersByTime(60_000) })
+    expect(notices()).toHaveLength(1)
+    hidden.mockReturnValue(false)
+    fireEvent(document, new Event('visibilitychange'))
+    act(() => { vi.advanceTimersByTime(6000) })
+    expect(notices()).toEqual([])
+  })
+
+  it('opens a new watch after a reconnect and reports what settled meanwhile', async () => {
+    const task = makeItem()
+    const old = makeItem({ status: 'succeeded' })
+    const bench = setup([task])
+    await mount(bench)
+    bench.actions.listTasks.mockResolvedValueOnce({ items: [settle(task, 'succeeded'), old] })
+    bench.reset()
+    await waitFor(() => { expect(notices()[0]?.textContent).toContain('灯塔远景已生成') })
+    expect(bench.actions.watchTasks).toHaveBeenCalledTimes(2)
+  })
+})
+
+it('registers the entries and notices, hides generation jobs, and releases the watch', async () => {
+  const ctx = new Context()
+  onTestFinished(async () => { await ctx.fiber.dispose() })
+  ctx.provide('locale', new LocaleRuntime(ctx))
+  const registered: { name: string; inject: () => { store: TaskStore } }[] = []
+  ctx.provide('slots', {
+    inject: (_name: string, factory: () => unknown) => { factory(); return () => {} },
+    register: (meta: typeof registered[number]) => { registered.push(meta); return () => {} },
+  })
+  const list = vi.fn(async () => ({ ok: true as const, value: { items: [] } }))
+  let signal: AbortSignal | undefined
+  const watch = vi.fn(async function* (opened: AbortSignal) { signal = opened })
+  const disposeMount = vi.fn(async () => {})
+  const taskQueue = { list, cancel: vi.fn(), retry: vi.fn(), watch }
+  ctx.provide('remote', {
+    taskQueue,
+    $mount: vi.fn(async () => {
+      ctx.provide('remote.taskQueue', taskQueue)
+      return disposeMount
+    }),
+  })
+  const navigated = vi.fn()
+  ctx.on('hua/canvas/navigate', navigated)
+  ctx.on('hua/workspace/is-viewing', target => target.sessionId === undefined)
+
+  const plugin = ctx.plugin({ inject: ['slots', 'locale', 'remote'], apply: (scope: Context) => { void apply(scope) } })
+  await vi.waitFor(() => { expect(registered.map(item => item.name)).toEqual(['sidebar.footer.status', 'sidebar.leading.status', 'shell.overlay']) })
+  const { store } = registered[0]!.inject()
+  expect(registered[2]!.inject().store).toBe(store)
+  const task = makeItem()
+  store.locate(task)
+  expect(navigated).toHaveBeenCalledWith({ canvasId: task.canvasId, nodeId: task.nodeId })
+  expect(store.actions.isViewing(task)).toBe(true)
+  expect(ctx.bail('jobs/kind-hidden', 'hua-generation')).toBe(true)
+  expect(ctx.bail('jobs/kind-hidden', 'bash')).toBeUndefined()
+  await vi.waitFor(() => { expect(signal?.aborted).toBe(false) })
+  await plugin.dispose()
+  expect(signal?.aborted).toBe(true)
+})

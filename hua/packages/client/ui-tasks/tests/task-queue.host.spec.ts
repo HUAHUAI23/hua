@@ -1,8 +1,10 @@
 import { Context } from '@deepseek-ai/cordis'
+import { SessionId } from '@deepseek-ai/dsh-session'
+import { CanvasError } from '@hua/canvas'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
-import { ModelKeySchema } from '@hua/contracts'
+import { ModelKeySchema, TaskOriginSchema } from '@hua/contracts'
 import { GenTaskError, type GenTask } from '@hua/gen-tasks'
-import { newCanvasId, newGenTaskId, newMediaObjectId, newNodeId } from '@hua/ids'
+import { newCanvasId, newGenTaskId, newMediaObjectId, newNodeId, type CanvasId, type NodeId } from '@hua/ids'
 import { apply, TaskQueueRemote } from '../src/index.ts'
 
 function createTask(overrides: Partial<GenTask> = {}): GenTask {
@@ -36,8 +38,10 @@ function setup(initial: readonly GenTask[] = []) {
   onTestFinished(async () => { await ctx.fiber.dispose() })
   const store = new Map<string, GenTask>(initial.map(task => [task.id, task]))
 
-  const list = vi.fn((filter?: { statuses?: readonly GenTask['status'][]; limit?: number }) => {
-    let items = [...store.values()]
+  const list = vi.fn((filter?: { statuses?: readonly GenTask['status'][]; before?: { id: string; createdAt: number }; limit?: number }) => {
+    let items = [...store.values()].toSorted((left, right) => right.createdAt - left.createdAt)
+    const { before } = filter ?? {}
+    if (before) items = items.filter(item => item.createdAt < before.createdAt)
     if (filter?.statuses && filter.statuses.length > 0) {
       const allowed = new Set(filter.statuses)
       items = items.filter(item => allowed.has(item.status))
@@ -83,15 +87,23 @@ function setup(initial: readonly GenTask[] = []) {
     ['openai/gpt-image-1', 'GPT Image 1'],
     ['image/plugin/raw', 'raw'],
   ])
-  ctx.provide('generation', { models: { has: (key: string) => names.has(key), get: (key: string) => ({ displayName: names.get(key) }) } })
+  ctx.provide('generation', { models: { has: (key: string) => names.has(key), get: (key: string) => ({ displayName: names.get(key), kind: key.includes('video/') ? 'video' : 'image' }) } })
   ctx.provide('genTasks', { list, get, cancel, retry })
+  const canvases = new Map<CanvasId, { title: string; nodes: { id: NodeId; data: { title?: string } }[] }>()
+  const canvas = (id: CanvasId) => {
+    const found = canvases.get(id)
+    if (!found) throw new CanvasError('Canvas was not found', 'HUA_CANVAS_NOT_FOUND')
+    return found
+  }
+  const read = vi.fn(canvas)
+  ctx.provide('canvas', { get: canvas, read })
   ctx.provide('mediaStore', { urlFor })
   ctx.provide('remoteAccess', {})
   ctx.provide('typert', {})
   ctx.provide('typertGateway', { register: vi.fn(() => () => {}) })
 
   const remote = new TaskQueueRemote(ctx)
-  return { ctx, remote, store, list, get, cancel, retry, urlFor }
+  return { ctx, remote, store, canvases, read, list, get, cancel, retry, urlFor }
 }
 
 describe('TaskQueueRemote (Host)', () => {
@@ -101,7 +113,7 @@ describe('TaskQueueRemote (Host)', () => {
     ['image/plugin/raw', null], ['removed/model-123', null], ['', null],
   ])('projects the registered name without exposing the key %s', (model, expected) => {
     const { remote } = setup([createTask({ model })])
-    const [item] = remote.list()
+    const [item] = remote.list().items
     expect(item?.modelName).toBe(expected)
     expect(item).not.toHaveProperty('model')
   })
@@ -132,7 +144,7 @@ describe('TaskQueueRemote (Host)', () => {
     })
     const { remote } = setup([older, newer])
 
-    const result = remote.list({ limit: 500 })
+    const result = remote.list({ limit: 500 }).items
     expect(result.map(item => item.taskId)).toEqual([newer.id, older.id])
     expect(result[0]?.cloudDisplay).toEqual(newer.cloudDisplay)
     expect(result[0]).not.toHaveProperty('errorDetail')
@@ -143,6 +155,52 @@ describe('TaskQueueRemote (Host)', () => {
     expect(JSON.stringify(result)).not.toContain('private prompt text')
     expect(JSON.stringify(result)).not.toContain('must-not-leak')
     expect(JSON.stringify(result)).not.toContain('conn-secret-id')
+  })
+
+  it('names tasks by their current node and canvas, reads each canvas once, and marks deleted places', () => {
+    const canvasId = newCanvasId()
+    const nodeId = newNodeId()
+    const sessionId = SessionId('session-1')
+    const agent = TaskOriginSchema.parse({ kind: 'canvas_node', canvasId, nodeId, initiator: { author: 'agent', sessionId, callId: 'call' } })
+    const placed = createTask({ origin: agent, createdAt: 4_000, updatedAt: 4_000 })
+    const removedNode = createTask({ origin: { ...agent, nodeId: newNodeId() }, createdAt: 3_000, updatedAt: 3_000 })
+    const removedCanvas = createTask({ createdAt: 2_000, updatedAt: 2_000 })
+    const { remote, canvases, read } = setup([placed, removedNode, removedCanvas])
+    canvases.set(canvasId, { title: '第 1 集', nodes: [{ id: nodeId, data: { title: ' 灯塔远景 ' } }] })
+
+    expect(remote.list().items).toMatchObject([
+      { taskId: placed.id, title: '灯塔远景', canvasTitle: '第 1 集', kind: 'image', sessionId },
+      { taskId: removedNode.id, title: null, canvasTitle: null },
+      { taskId: removedCanvas.id, title: null, canvasTitle: null },
+    ])
+    expect(read.mock.calls.filter(([id]) => id === canvasId)).toHaveLength(1)
+  })
+
+  it('separates charged amounts from estimates and drops estimates of failed tasks', () => {
+    const { remote } = setup([
+      createTask({ status: 'succeeded', actualAmount: 0.08, createdAt: 3_000, updatedAt: 3_000 }),
+      createTask({ status: 'running', createdAt: 2_000, updatedAt: 2_000 }),
+      createTask({ status: 'failed', createdAt: 1_000, updatedAt: 1_000 }),
+    ])
+    expect(remote.list().items.map(item => item.cost)).toEqual([
+      { currency: 'USD', amount: 0.08, actual: true }, { currency: 'USD', amount: 0.1, actual: false }, undefined,
+    ])
+  })
+
+  it('pages through history and keeps older unfinished tasks on the first page', () => {
+    const tasks = Array.from({ length: 5 }, (_, index) => createTask({
+      status: index === 0 ? 'unknown' : 'succeeded', createdAt: index + 1, updatedAt: index + 1,
+    }))
+    const { remote } = setup(tasks)
+    const first = remote.list({ limit: 2 })
+    expect(first.items.map(item => item.taskId)).toEqual([tasks[4]!.id, tasks[3]!.id, tasks[0]!.id])
+    expect(first.next).toBe(tasks[3]!.id)
+    const second = remote.list({ limit: 2, before: first.next! })
+    expect(second.items.map(item => item.taskId)).toEqual([tasks[2]!.id, tasks[1]!.id])
+    const last = remote.list({ limit: 2, before: second.next! })
+    expect(last.items.map(item => item.taskId)).toEqual([tasks[0]!.id])
+    expect(last).not.toHaveProperty('next')
+    expect(() => remote.list({ before: newGenTaskId() })).toThrow(GenTaskError)
   })
 
   it('cancels active tasks and rejects unknown task IDs', async () => {

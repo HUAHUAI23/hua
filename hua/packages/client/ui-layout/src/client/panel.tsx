@@ -1,4 +1,4 @@
-import type { CanvasAssetLinks } from './index.ts'
+import type { CanvasAssetLinks, ViewingTarget } from './index.ts'
 import { createContext, useContext, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { KeyboardEvent, ReactNode } from 'react'
@@ -150,6 +150,8 @@ export interface CanvasPanelInjected {
   readonly onNavigate: (listener: (focus: CanvasFocus) => void) => () => void
   readonly onLocateConversation?: (listener: (target: ConversationLocateTarget) => Promise<ConversationLocateResult>) => () => void
   readonly onReferenceNodes?: (listener: (request: CanvasNodeReferenceRequest) => Promise<CanvasNodeReferenceResult>) => () => void
+  /** Answer whether the user currently sees a node or the conversation that generated it. */
+  readonly onViewing?: (listener: (target: ViewingTarget) => boolean) => () => void
   readonly insertReferences?: (sessionId: SessionId, references: readonly ReferenceInsert[], annotation?: CanvasNodeReferenceRequest['annotation']) => boolean
   /** Startup has not yet determined whether the main view has a Workspace. */
   readonly restoring?: () => boolean
@@ -722,6 +724,16 @@ function Workspace(props: (Props | (SharedProps & { standalone: Standalone })) &
     })
   }, [actions, canvas, session, reveal])
 
+  const canvasId = canvas?.id
+  useEffect(() => actions.onViewing?.(target => {
+    const node = closed || canvasId !== target.canvasId ? undefined
+      : split.workspace.current?.querySelector(`.react-flow__node[data-id="${escapeCssAttr(target.nodeId)}"]`)
+    if (node && isOnScreen(node)) return true
+    const visibleSession = collapsed ? undefined : session ?? activeSession?.sessionId
+    return target.sessionId !== undefined && target.sessionId === visibleSession
+      && !!conversationRef.current && isOnScreen(conversationRef.current)
+  }), [actions, activeSession, canvasId, closed, collapsed, conversationRef, session, split.workspace])
+
   const onKeyDown = useCallback((event: KeyboardEvent<HTMLElement>) => {
     if (event.defaultPrevented || event.nativeEvent.isComposing) return
     if (event.target instanceof Element && event.target.closest('[role="dialog"]')) return
@@ -760,6 +772,13 @@ function Workspace(props: (Props | (SharedProps & { standalone: Standalone })) &
     {activeSession && 'renderSlot' in props && props.renderSlot('hua.canvas.inspector', { sessionId: activeSession.sessionId })}
     {split.saveFailed && <Failure t={t} message="saveError" retry={retrySave} />}
   </Container>
+}
+
+/** The point at the centre must hit the element: settings pages, dialogs and clipping all hide it. */
+function isOnScreen(element: Element): boolean {
+  const { left, top, width, height } = element.getBoundingClientRect()
+  const hit = width > 0 && height > 0 && document.elementFromPoint(left + width / 2, top + height / 2)
+  return !!hit && element.contains(hit)
 }
 
 export interface PaneInput {

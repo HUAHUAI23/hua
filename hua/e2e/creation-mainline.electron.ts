@@ -741,7 +741,6 @@ test('按新工作区模型走通助手协作创作主线，中途重启后任�
       const shot2Video = await app.waitForNode('第二镜视频')
       await expect(shot1Video.locator('[data-run-status="succeeded"]').first()).toBeVisible()
       await expect(shot2Video.locator('[data-run-status="running"]').first()).toBeVisible()
-      await expect(app.page.locator('[data-hua-tasks-toast]')).toContainText('Seedance 2.0')
       await captureWalkthroughStep(app.page, '10-ep2-video-running-before-restart')
 
       await app.restart()
@@ -762,7 +761,6 @@ test('按新工作区模型走通助手协作创作主线，中途重启后任�
         expect.arrayContaining([expect.objectContaining({ type: 'image_url', role: 'first_frame' })]),
       )
       await app.page.getByRole('button', { name: '适应视图', exact: true }).click()
-      await expect(app.page.locator('[data-hua-tasks-toast]')).toContainText('Seedance 2.0')
       await captureWalkthroughStep(app.page, '11-ep2-restarted-videos-connected', { dark: true })
 
       // 成片（配乐、字幕）
@@ -1037,7 +1035,6 @@ test('同一创作主线全部由人手动操作画布与成片，不经助手�
       expect(app.providerReplay?.videoRequests[1]?.body.content).toContainEqual(
         expect.objectContaining({ type: 'image_url', role: 'first_frame' }),
       )
-      await expect(app.page.locator('[data-hua-tasks-toast]')).toContainText('Seedance 2.0')
       await captureWalkthroughStep(app.page, 'manual-07-ep2-restarted-videos-ready', { dark: true })
 
       // 6) 手动打开「成片」弹窗：选片、配乐、字幕、合成并「另存为…」导出成片 MP4

@@ -49,6 +49,13 @@ export interface CanvasAssetUse {
   readonly title: string
 }
 
+/** A generated node and the conversation that requested it. */
+export interface ViewingTarget {
+  readonly canvasId: CanvasId
+  readonly nodeId: NodeId
+  readonly sessionId?: SessionId
+}
+
 /** Shared only by the surface and asset panel of one canvas pane. */
 export interface CanvasAssetLinks {
   readonly canvasId: CanvasId
@@ -67,6 +74,13 @@ declare module '@deepseek-ai/cordis' {
      * @param target - Host-checked canvas and optional node. mainConversation opens the canvas with its own conversation.
      */
     'hua/canvas/navigate'(target: CanvasFocus & { mainConversation?: boolean }): void
+    /**
+     * Whether the user currently sees a canvas node, or the conversation that generated it.
+     * @mode bail
+     * @param target - node and, for assistant tasks, the originating conversation.
+     * @returns True only while one of them is on screen and not covered.
+     */
+    'hua/workspace/is-viewing'(target: ViewingTarget): boolean | undefined
     /**
      * Refresh undo availability after a confirmed canvas update.
      * @mode emit
@@ -271,6 +285,7 @@ function registerCanvas(ctx: Context): void {
   const currentSession = () => ctx.uiWorkspace.mainSession.getSnapshot() ?? undefined
   let queued: CanvasFocus | undefined
   let navigate: ((target: CanvasFocus) => void) | undefined
+  let viewing: ((target: ViewingTarget) => boolean) | undefined
   let locateConversation: ((target: ConversationLocateTarget) => Promise<ConversationLocateResult>) | undefined
   let referenceNodes: ((request: CanvasNodeReferenceRequest) => Promise<CanvasNodeReferenceResult>) | undefined
   ctx.on('hua/canvas/navigate', target => {
@@ -294,6 +309,7 @@ function registerCanvas(ctx: Context): void {
     if (!locateConversation) return undefined
     return locateConversation(target)
   })
+  ctx.on('hua/workspace/is-viewing', target => viewing?.(target))
   ctx.on('hua/canvas/reference-nodes', request => {
     if (!referenceNodes) return undefined
     return referenceNodes(request)
@@ -309,6 +325,10 @@ function registerCanvas(ctx: Context): void {
     onLocateConversation: listener => {
       locateConversation = listener
       return () => { if (locateConversation === listener) locateConversation = undefined }
+    },
+    onViewing: listener => {
+      viewing = listener
+      return () => { if (viewing === listener) viewing = undefined }
     },
     onReferenceNodes: listener => {
       referenceNodes = listener

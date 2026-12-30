@@ -444,7 +444,8 @@ test('个人浏览器版支持文字创作、原件下载、画布编辑、生�
     const node = await generateImage(page, '画一只猫')
     await expect(page.locator('[data-node-toolbar] a[download]')).toBeVisible()
     await expect.poll(() => node.getByRole('img').evaluate(image => (image as HTMLImageElement).naturalWidth)).toBeGreaterThan(0)
-    await expect(page.locator('[data-hua-tasks-toast][data-notice-status="succeeded"]')).toBeVisible()
+    // 节点就在眼前，完成后不再提示，任务入口也随之消失。
+    await expect(page.locator('[data-hua-tasks-entry], [data-hua-tasks-toast]')).toHaveCount(0)
     expect(requests).toHaveLength(1)
     await captureThemes(page, 'generation')
     await page.keyboard.press('Escape')

@@ -49,6 +49,7 @@ function makeHeaderProps(): HeaderLeadingControlsProps {
     useEntryPins: selector => selector([]), useEntryActions: selector => selector(false),
     selectPanel: vi.fn(), setPinned: vi.fn(), toggleSidebar: vi.fn(),
     startSession: vi.fn(), trackEntryClick: vi.fn(), t,
+    renderSlot: (() => null) as HeaderLeadingControlsProps['renderSlot'],
   }
 }
 
@@ -101,6 +102,7 @@ function mountShell({ collapsed = false, width = 300, drawer = false, shortcuts 
           footerActionOwner = owner
           return <div data-testid="footer-action-seat" data-wide={owner.wide} />
         }
+        if (key === 'sidebar.footer.status') return <div data-testid="footer-status-seat" data-wide={owner.wide} />
         if (key === 'sidebar.session.action') {
           sessionActionOwner = owner
           sessionActionChildren = opts?.children
@@ -198,7 +200,7 @@ describe('SidebarRoot shell', () => {
     expect(Array.from(expanded.querySelectorAll('kbd'), key => key.textContent)).toEqual(['Ctrl', 'N'])
     cleanup()
     document.documentElement.dataset.platform = 'darwin'
-    render(<HeaderLeadingControls toggleSidebar={vi.fn()} startSession={vi.fn()} selectPanel={vi.fn()} trackEntryClick={vi.fn()} t={t}
+    render(<HeaderLeadingControls renderSlot={(() => null) as HeaderLeadingControlsProps['renderSlot']} toggleSidebar={vi.fn()} startSession={vi.fn()} selectPanel={vi.fn()} trackEntryClick={vi.fn()} t={t}
       usePanelInfo={neverHook} useSessions={neverHook} useSessionStatus={neverHook}
       useSessionRetainInfo={neverHook} useContextMenu={contextMenuHook()} useResource={useResource} useWorkspaces={neverHook}
       {...responsiveHooks()} {...themeHooks()}
@@ -502,6 +504,17 @@ it('offers New Session next to the compact browser sidebar opener', () => {
   render(<HeaderLeadingControls {...makeHeaderProps()} compactSidebar />)
   expect(screen.getByRole('button', { name: en['session.new.label'] })).toBeTruthy()
   expect(screen.getByRole('button', { name: en['toggle.open'] })).toBeTruthy()
+})
+
+it('places status entries above Settings and after the reopen controls', () => {
+  mountShell()
+  const status = screen.getByTestId('footer-status-seat')
+  expect(status.dataset.wide).toBe('true')
+  expect(status.compareDocumentPosition(screen.getByTestId('settings-seat')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  cleanup()
+  const renderSlot = ((key: string) => <button type="button">{key}</button>) as HeaderLeadingControlsProps['renderSlot']
+  render(<HeaderLeadingControls {...makeHeaderProps()} compactSidebar renderSlot={renderSlot} />)
+  expect(screen.getAllByRole('button').at(-1)?.textContent).toBe('sidebar.leading.status')
 })
 
 it('wires the shell.leading controls to the shared sidebar actions', () => {

@@ -1,41 +1,29 @@
-/** Pure state, summary, progress, error mapping, and notification helpers for `@hua/ui-tasks`. */
+/** Pure state, summary, progress, cost, and error mapping helpers for `@hua/ui-tasks`. */
 
-import type { GenTaskStatus } from '@hua/contracts'
-import type { CanvasId, GenTaskId, NodeId } from '@hua/ids'
-import type { TaskQueueItem } from '../types.ts'
+import { CLOUD_CREDIT_CURRENCY, type GenTaskStatus } from '@hua/contracts'
+import { generationPause } from '@hua/ui-kit/client'
+import type { TaskQueueCost, TaskQueueItem } from '../types.ts'
 import type { TasksLocaleKey } from './locales.ts'
 
-/** Drawer tab filter modes. */
+/** History filter modes. */
 export type TaskQueueFilterTab = 'all' | 'active' | 'attention' | 'settled'
 
-/** Aggregated counts shown on the bottom task bar and drawer header. */
-export interface TaskQueueSummary {
-  readonly total: number
-  readonly running: number
-  readonly queued: number
-  readonly active: number
-  readonly succeeded: number
-  readonly failed: number
-  readonly cancelled: number
-  readonly unknown: number
+/** Counts and overall progress shown on the sidebar entry. */
+export interface TaskSummary {
+  /** Unfinished tasks that are progressing. */
+  readonly generating: number
+  /** Unfinished tasks waiting for a plugin, sign-in or connection. */
+  readonly paused: number
+  /** Tasks the user still has to look at or decide on. */
   readonly attention: number
+  /** Mean progress of the generating tasks, 0–100. */
+  readonly progress: number
 }
 
 /** Progress bar presentation derived from explicit or stage-based task progress. */
 export interface TaskProgressView {
   readonly value: number
   readonly indeterminate: boolean
-}
-
-/** In-app and optional system completion notification payload. */
-export interface TaskCompletionNotice {
-  readonly key: string
-  readonly taskId: GenTaskId
-  readonly modelName: string | null
-  readonly status: 'succeeded' | 'failed' | 'unknown'
-  readonly canvasId: CanvasId
-  readonly nodeId: NodeId
-  readonly errorCode?: string
 }
 
 const DEFAULT_STAGE_PROGRESS: Readonly<Partial<Record<GenTaskStatus, number>>> = {
@@ -45,8 +33,6 @@ const DEFAULT_STAGE_PROGRESS: Readonly<Partial<Record<GenTaskStatus, number>>> =
   downloading: 88,
   succeeded: 100,
 }
-
-const MAX_RETAINED_TASKS = 200
 
 /**
  * Return whether a task is currently active (queued, submitting, running, or downloading).
@@ -79,51 +65,53 @@ export function isTaskRetryable(status: GenTaskStatus): boolean {
 }
 
 /**
- * Compute running, queued, attention, and settled counts across a task list.
- * @param tasks - task queue items.
- * @returns Summary counts for the bottom bar and filter badges.
+ * @param task - task item.
+ * @returns True while an unfinished task cannot progress without the user.
  */
-export function summarizeTasks(tasks: readonly TaskQueueItem[]): TaskQueueSummary {
-  let running = 0
-  let queued = 0
-  let succeeded = 0
-  let failed = 0
-  let cancelled = 0
-  let unknown = 0
+export function isTaskPaused(task: TaskQueueItem): boolean {
+  return isTaskActive(task.status) && Boolean(task.cloudDisplay?.pause ?? generationPause(task))
+}
+
+/**
+ * Identify one failure, so that a failed retry is reported again.
+ * @param task - settled task.
+ * @returns Stable key for the task's current outcome.
+ */
+export function outcomeKey(task: TaskQueueItem): string {
+  return `${task.taskId}:${task.statusVersion}`
+}
+
+/**
+ * Unconfirmed tasks and paid results that were not retrieved wait for a decision. Other failures only until viewed.
+ * @param task - task item.
+ * @param seen - outcome keys of the failures already viewed.
+ * @returns Whether the task still needs the user.
+ */
+export function needsAttention(task: TaskQueueItem, seen: ReadonlySet<string>): boolean {
+  if (task.status === 'unknown') return true
+  if (task.status !== 'failed') return false
+  return task.cloudDisplay?.phase === 'download_failed' || !seen.has(outcomeKey(task))
+}
+
+/**
+ * Compute the sidebar entry's counts and overall progress.
+ * @param tasks - task queue items.
+ * @param seen - outcome keys of the failures already viewed.
+ * @returns Summary of the tasks that are unfinished or need the user.
+ */
+export function summarizeTasks(tasks: readonly TaskQueueItem[], seen: ReadonlySet<string>): TaskSummary {
+  let paused = 0
+  let attention = 0
+  const progress: number[] = []
   for (const task of tasks) {
-    switch (task.status) {
-      case 'queued':
-        queued += 1
-        break
-      case 'submitting':
-      case 'running':
-      case 'downloading':
-        running += 1
-        break
-      case 'succeeded':
-        succeeded += 1
-        break
-      case 'failed':
-        failed += 1
-        break
-      case 'cancelled':
-        cancelled += 1
-        break
-      case 'unknown':
-        unknown += 1
-        break
-    }
+    if (isTaskPaused(task)) paused += 1
+    else if (isTaskActive(task.status)) progress.push(resolveTaskProgress(task)?.value ?? 0)
+    else if (needsAttention(task, seen)) attention += 1
   }
+  const generating = progress.length
   return {
-    total: tasks.length,
-    running,
-    queued,
-    active: running + queued,
-    succeeded,
-    failed,
-    cancelled,
-    unknown,
-    attention: failed + unknown,
+    generating, paused, attention,
+    progress: generating ? Math.round(progress.reduce((sum, value) => sum + value, 0) / generating) : 0,
   }
 }
 
@@ -150,7 +138,7 @@ function displayRevision({ cloudDisplay, modelDisplay }: TaskQueueItem): number 
  * Merge a streamed or mutated task update into the current list without regressing `statusVersion`.
  * @param current - existing task items.
  * @param incoming - newly received task snapshot.
- * @returns Updated sorted task list capped to `MAX_RETAINED_TASKS`.
+ * @returns Updated sorted task list.
  */
 export function mergeTaskUpdate(
   current: readonly TaskQueueItem[],
@@ -164,11 +152,11 @@ export function mergeTaskUpdate(
   const next = existing
     ? current.map(item => (item.taskId === incoming.taskId ? incoming : item))
     : [incoming, ...current]
-  return sortTasks(next).slice(0, MAX_RETAINED_TASKS)
+  return sortTasks(next)
 }
 
 /**
- * Filter task items for the selected drawer tab.
+ * Filter task items for the selected history tab.
  * @param tasks - task items.
  * @param tab - selected filter tab.
  * @returns Matching task items in existing order.
@@ -273,35 +261,41 @@ export function mapTaskErrorLocaleKey(errorCode?: string): TasksLocaleKey {
 }
 
 /**
- * Build a completion notification payload when a task settles into succeeded, failed, or unknown.
- * @param task - settled task snapshot.
- * @returns Notification payload, or undefined for cancelled/active tasks.
+ * Name a task by its node, then its model.
+ * @param task - task item.
+ * @returns Display name, or null when neither is known.
  */
-export function buildSettlementNotice(task: TaskQueueItem): TaskCompletionNotice | undefined {
-  if (task.status !== 'succeeded' && task.status !== 'failed' && task.status !== 'unknown') {
-    return undefined
-  }
-  return {
-    key: `${task.taskId}:${task.statusVersion}`,
-    taskId: task.taskId,
-    modelName: task.modelName,
-    status: task.status,
-    canvasId: task.canvasId,
-    nodeId: task.nodeId,
-    ...(task.errorCode ? { errorCode: task.errorCode } : {}),
-  }
+export function taskName(task: TaskQueueItem): string | null {
+  return task.title ?? task.modelName
 }
 
 /**
- * Format a UTC millisecond timestamp as a compact local HH:MM:SS string.
+ * Format an amount without its estimate or charge wording.
+ * @param cost - amount and currency recorded with the task.
+ * @returns Locale key and amount text. Unpriced tasks and missing quotes have none.
+ */
+export function formatTaskCost(cost: TaskQueueCost): { key: TasksLocaleKey; amount: string } | undefined {
+  const { amount, currency, actual } = cost
+  if (currency === 'UNPRICED') return undefined
+  if (currency === CLOUD_CREDIT_CURRENCY) {
+    // A missing cloud quote is recorded as zero and must not read as free.
+    if (!actual && amount === 0) return undefined
+    return { key: actual ? 'creditsActual' : 'creditsEstimate', amount: String(amount) }
+  }
+  const text = amount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 6, useGrouping: false })
+  return { key: actual ? 'costActual' : 'costEstimate', amount: `${currency} ${text}` }
+}
+
+/**
+ * Format a UTC millisecond timestamp as a compact local time, with the date unless it is today.
  * @param timestampMs - UTC Unix millisecond timestamp.
+ * @param now - current time in the same unit.
  * @returns Formatted local time string.
  */
-export function formatTaskTime(timestampMs: number): string {
+export function formatTaskTime(timestampMs: number, now = Date.now()): string {
   const date = new Date(timestampMs)
   if (Number.isNaN(date.getTime())) return '--:--'
-  const hours = String(date.getHours()).padStart(2, '0')
-  const minutes = String(date.getMinutes()).padStart(2, '0')
-  const seconds = String(date.getSeconds()).padStart(2, '0')
-  return `${hours}:${minutes}:${seconds}`
+  const pad = (value: number) => String(value).padStart(2, '0')
+  const time = `${pad(date.getHours())}:${pad(date.getMinutes())}`
+  return date.toDateString() === new Date(now).toDateString() ? time : `${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${time}`
 }

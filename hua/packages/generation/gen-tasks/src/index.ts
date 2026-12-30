@@ -142,6 +142,8 @@ export interface GenTaskFilter {
   /** 匹配首次提交或任一次已入队的助手重试，包括未选到连接的重试。 */
   readonly acceptedCall?: AgentInitiator
   readonly statuses?: readonly GenTaskStatus[]
+  /** 只返回排在该任务之后的更早任务，用于逐页读取历史。 */
+  readonly before?: Pick<GenTask, 'id' | 'createdAt'>
   readonly limit?: number
 }
 
@@ -666,9 +668,13 @@ export class GenTasksService implements GenTasks {
       clauses.push(acceptedCallClause)
       params.push(...callParameters(filter.acceptedCall))
     }
+    if (filter.before) {
+      clauses.push('(created_at, id) < (?, ?)')
+      params.push(filter.before.createdAt, GenTaskIdSchema.parse(filter.before.id))
+    }
     params.push(limit)
     return this.dependencies.database.read(db => db.all(
-      `SELECT id FROM gen_tasks ${clauses.length ? `WHERE ${clauses.join(' AND ')}` : ''} ORDER BY created_at DESC LIMIT ?`, params,
+      `SELECT id FROM gen_tasks ${clauses.length ? `WHERE ${clauses.join(' AND ')}` : ''} ORDER BY created_at DESC, id DESC LIMIT ?`, params,
     ).flatMap(row => typeof row.id === 'string' ? [readTask(db, row.id, this.#active, this.dependencies, this.#displayRevision, this.#offline, this.#modelDisplay)].filter((task): task is GenTask => task !== undefined) : []))
   }
 

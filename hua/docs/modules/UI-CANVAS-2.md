@@ -41,7 +41,7 @@ Host Remote Controller 根据认证连接为 apply 和 runNode 设置 person ori
 | 事件 | 时机 | 载荷 | 消费者 |
 |---|---|---|---|
 | `hua/task/updated` | GenTask 状态变化 | taskId、origin、状态摘要 | 节点运行指示 |
-| `hua/canvas/run-state` | 节点运行态投影变化 | canvasId、nodeId、状态与错误摘要 | 节点与任务条 |
+| `hua/canvas/run-state` | 节点运行态投影变化 | canvasId、nodeId、状态与错误摘要 | 节点与任务入口 |
 | `hua/canvas/changed` | 版本写回或用户选中版本 | canvasId、nodeId、origin、kind | 版本画廊与高亮 |
 
 ## 6. 给模型的工具

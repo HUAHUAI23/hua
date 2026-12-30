@@ -306,12 +306,12 @@ test('停用生成厂商插件后保留成片、连接和密钥，暂停任务�
     await expect(composer.getByTestId('node-run-button')).toBeDisabled()
     await captureWindow(app, 'canvas')
     await page.locator('.react-flow__pane').click({ position: { x: 24, y: 24 } })
-    await page.getByRole('button', { name: '展开任务队列' }).click()
+    await page.getByRole('button', { name: '已暂停 1' }).click()
     await expect(page.locator('[data-task-status=running]')).toContainText(pausedText)
     await expect(page.locator('[data-task-status=running]')).toContainText('厂商仍可能计费')
     await expect(page.locator('[data-task-status=running]').getByRole('button', { name: '停止跟踪' })).toBeVisible()
     await captureWindow(app, 'tasks')
-    await page.getByRole('button', { name: '关闭任务队列' }).click()
+    await page.getByRole('button', { name: '关闭任务列表' }).click()
 
     // 重启后插件仍停用，任务继续暂停，成片和连接仍在。
     const reopened = await app.restart()

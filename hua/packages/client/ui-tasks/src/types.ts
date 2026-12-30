@@ -1,6 +1,7 @@
-/** Shared Host/Client types for `@hua/ui-tasks` bottom task bar and queue drawer. */
+/** Shared Host/Client types for the `@hua/ui-tasks` task list. */
 
 import type { GenTaskStatus } from '@hua/contracts'
+import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { CanvasId, GenTaskId, MediaObjectId, NodeId } from '@hua/ids'
 
 /** Connection billing source displayed on a task row without offering silent switching. */
@@ -13,10 +14,25 @@ export interface TaskQueueMedia {
   readonly fullUrl: string
 }
 
+/** Amount shown for one task. Estimates are never presented as charged amounts. */
+export interface TaskQueueCost {
+  readonly currency: string
+  readonly amount: number
+  /** True when the provider reported the amount on a successful receipt. */
+  readonly actual: boolean
+}
+
 /** Safe persistent generation task projection delivered to the Client task queue. */
 export interface TaskQueueItem {
   readonly taskId: GenTaskId
   readonly modelName: string | null
+  /** Unknown when the model was removed and its key names no media kind. */
+  readonly kind?: 'image' | 'video' | 'audio'
+  /** Current node title, or null when the node no longer exists or has no title. */
+  readonly title: string | null
+  /** Current canvas title, or null when the canvas or node was deleted and cannot be located. */
+  readonly canvasTitle: string | null
+  readonly cost?: TaskQueueCost
   readonly status: GenTaskStatus
   readonly statusVersion: number
   readonly attempt: number
@@ -29,6 +45,8 @@ export interface TaskQueueItem {
   readonly canvasId: CanvasId
   readonly nodeId: NodeId
   readonly initiatorAuthor: 'person' | 'agent'
+  /** Conversation whose assistant started the task. */
+  readonly sessionId?: SessionId
   readonly createdAt: number
   readonly updatedAt: number
   readonly settledAt?: number
@@ -38,7 +56,16 @@ export interface TaskQueueItem {
 /** Optional list query parameters accepted by `taskQueue.list`. */
 export interface TaskQueueListRequest {
   readonly limit?: number
+  /** Continue with tasks created before this one. */
+  readonly before?: GenTaskId
   readonly statuses?: readonly GenTaskStatus[]
+}
+
+/** One page of tasks. The first page also carries every unsettled or unconfirmed older task. */
+export interface TaskQueuePage {
+  readonly items: readonly TaskQueueItem[]
+  /** Pass as `before` to read older tasks; absent on the last page. */
+  readonly next?: GenTaskId
 }
 
 /** Task identifier payload accepted by `taskQueue.cancel`. */

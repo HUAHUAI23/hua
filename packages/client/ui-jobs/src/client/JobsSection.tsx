@@ -21,6 +21,11 @@ export interface JobsSectionInjected {
     }
   }
   /**
+   * Leave out the job kinds another view presents (`jobs/kind-hidden`).
+   * The result keeps one identity per roster.
+   */
+  visibleJobs: (rows: readonly JobView[]) => readonly JobView[]
+  /**
    * Keep one session's roster current while the list is mounted; returns the
    * stop function. Reference-counted by the client service.
    */
@@ -326,11 +331,11 @@ function JobItem({ job, view, expanded, now, onToggleJob, kill, renderFactorySlo
  * @returns the job list, or null when there is nothing to show.
  */
 export function JobsSection({
-  sessionId, useJobs, watchRows, observe, killJob, useStore, actions, renderFactorySlot, t, useAccess,
+  sessionId, useJobs, visibleJobs, watchRows, observe, killJob, useStore, actions, renderFactorySlot, t, useAccess,
 }: JobsSectionProps) {
   // The stop control follows job/kill; a reader that may list a job but not stop it sees the row only.
   const mayKill = useAccess('job/kill')
-  const jobs = useJobs(state => state.rows[sessionId]) ?? NO_JOBS
+  const jobs = visibleJobs(useJobs(state => state.rows[sessionId]) ?? NO_JOBS)
   const observedViews = useJobs(state => state.observed)
   const [expandedKey, setExpandedKey] = useState<string | undefined>(undefined)
   const [now, setNow] = useState(() => Date.now())
