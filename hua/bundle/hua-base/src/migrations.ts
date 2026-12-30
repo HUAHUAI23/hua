@@ -6,7 +6,6 @@ import { ATTACHMENT_IMAGE_MIGRATIONS } from '@hua/attachments-media/migrations'
 import { STORY_ASSET_MIGRATIONS } from '@hua/story-assets/migrations'
 import { ENTITLEMENT_MIGRATIONS } from '@hua/entitlement/migrations'
 import { CANVAS_MIGRATIONS } from '@hua/canvas-yjs/migrations'
-import { PROMPT_PRESET_MIGRATIONS } from '@hua/prompt-presets/migrations'
 import { PROMPT_PACK_MIGRATIONS } from '@hua/prompt-packs/migrations'
 import { DOCUMENT_MIGRATIONS } from '@hua/documents/migrations'
 import { REFERENCE_VIDEO_MIGRATIONS } from '@hua/reference-video-local/migrations'
@@ -30,7 +29,6 @@ export const HUA_MIGRATIONS: readonly ModuleMigrations[] = [
   { module: 'story_assets', migrations: STORY_ASSET_MIGRATIONS },
   { module: 'entitlement', migrations: ENTITLEMENT_MIGRATIONS },
   { module: 'canvas', migrations: CANVAS_MIGRATIONS },
-  { module: 'prompt_presets', migrations: PROMPT_PRESET_MIGRATIONS },
   { module: 'prompt_packs', migrations: PROMPT_PACK_MIGRATIONS },
   { module: 'documents', migrations: DOCUMENT_MIGRATIONS },
   { module: 'reference_video', migrations: REFERENCE_VIDEO_MIGRATIONS },

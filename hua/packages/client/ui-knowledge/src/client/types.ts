@@ -1,5 +1,4 @@
 /** 页面组件与插件入口之间的接口。 */
-import type { PromptPreset, PromptPresetId, PromptPresetInput } from '@hua/prompt-presets/types'
 import type { CanvasListValue } from '@hua/canvas-yjs/types'
 import type {
   KnowledgeDeleted, KnowledgeDraft, KnowledgeMatches, KnowledgeSaved, KnowledgeScope, KnowledgeText, KnowledgeTree, KnowledgeVersion,
@@ -11,12 +10,6 @@ export type KnowledgeTranslate = (key: KnowledgeLocaleKey, params?: Record<strin
 
 /** Host 操作。失败时抛出带 code 的错误。 */
 export interface KnowledgeActions {
-  readonly templates: {
-    list(): Promise<readonly PromptPreset[]>
-    create(input: PromptPresetInput): Promise<PromptPreset>
-    update(id: PromptPresetId, input: PromptPresetInput, expected: PromptPresetInput): Promise<PromptPreset>
-    delete(id: PromptPresetId, expected: PromptPresetInput): Promise<void>
-  }
   readonly onWorkspaceChange?: (changed: () => void) => () => void
   readonly workspaces: () => Promise<Pick<CanvasListValue, 'currentProjectId' | 'workspaces'>>
   readonly list: (scope: KnowledgeScope) => Promise<KnowledgeTree>

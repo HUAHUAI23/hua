@@ -232,17 +232,11 @@
     - id: hua-ui-playbooks
       name: '@hua/ui-playbooks'
 
-    - id: hua-ui-free-chat
-      name: '@hua/ui-free-chat'
-
     - id: hua-ui-tasks
       name: '@hua/ui-tasks'
 
     - id: hua-ui-brand
       name: '@hua/ui-brand'
-
-    - id: hua-prompt-presets
-      name: '@hua/prompt-presets'
 
     - id: hua-prompt-packs
       name: '@hua/prompt-packs'

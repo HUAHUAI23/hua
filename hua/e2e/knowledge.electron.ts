@@ -98,6 +98,22 @@ async function shots(page: Page, resize: Resize, name: string) {
   await page.emulateMedia({ colorScheme: 'light' })
 }
 
+test('画布对话的斜杠菜单提供命令和技能', async () => {
+  await withApp(async ({ openCanvas, page, resizeWindow }) => {
+    await openCanvas()
+    const composer = page.locator('main[data-mode] aside [data-composer-input][contenteditable=true]')
+    await composer.click()
+    await page.keyboard.type('/')
+    const menu = page.locator('[data-composer-overlay]').getByRole('listbox')
+    await expect(menu.getByRole('option', { name: /模型 model/ })).toBeVisible()
+    await expect(menu.getByText('技能', { exact: true })).toBeVisible()
+    await shots(page, resizeWindow, 'slash-menu')
+    await page.keyboard.press('Escape')
+    await expect(menu).toBeHidden()
+    await expect(composer).toHaveText('/')
+  }, { patch: '- id: locale\n  config:\n    preference: zh\n' })
+})
+
 test('知识库页面直接编辑工作区文件，外部改动自动更新，冲突由用户选择', async () => {
   test.setTimeout(180_000)
   await withApp(async app => {
@@ -213,5 +229,5 @@ test('知识库页面直接编辑工作区文件，外部改动自动更新，�
     await button(/^雾笛$/).click()
     await expect(body()).toHaveValue('离开前的修改')
     await expect(button(/^世界观$/)).toHaveCount(0)
-  })
+  }, { patch: '- id: locale\n  config:\n    preference: zh\n' })
 })
