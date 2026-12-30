@@ -255,8 +255,9 @@ function parseAddNodeItem(
     if (choice && key === choice.model && generation && !spec) {
       throw new CanvasToolError('HUA_GEN_MODEL_NOT_FOUND', `${prefix}默认模型 ${key} 不可用，请用户重新选择。`)
     }
+    const ui = spec && modelParamsUi(spec)
     if (choice) {
-      const resolved = resolveCanvasGeneration(choice, key, node.params ?? {}, spec?.ui)
+      const resolved = resolveCanvasGeneration(choice, key, node.params ?? {}, ui)
       if (resolved.differences.length) {
         if (!userOverride) throw invalid('与画布默认值不同，仅当用户明确要求时可传 userOverride。')
         notes.push('按用户要求调整 ' + resolved.differences.join('，'))
@@ -265,7 +266,7 @@ function parseAddNodeItem(
       node.params = resolved.params
     }
     if (kind === 'video') {
-      const seconds = supportedDurations(spec && modelParamsUi(spec))
+      const seconds = supportedDurations(ui)
       if (seconds.length) {
         const hint = '可选时长（秒）' + seconds.join('、')
         const duration = node.params?.durationSeconds

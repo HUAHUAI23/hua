@@ -33,9 +33,10 @@ import * as toolCanvas from '../src/index.ts'
 import { deriveMergedObjectSpecFromZod, extractContractFields } from '../src/index.ts'
 
 /**
- * Operations in `CanvasOp` that are intentionally not exposed as Agent tools, with explicit rationale.
+ * Operations outside this package’s canvas tools and the owner of any separate coverage.
  */
 export const EXCLUDED_CANVAS_OPS = {
+  set_generation_default: '默认值由 @hua/tool-generate 的 canvas_set_default 写入，该包测试校验模型、参数和按类型清除。',
   ensure_section: '仅为旧画布兼容保留，不再为分集创建分区。',
   insert_section_nodes: '旧分区按普通分组操作。',
   replace_text_range: '预留的基于 baseSeq 的 UTF-16 文本区间操作（当前 Host stageOperations 未开放执行）；界面与 Agent 均通过 update_node 修改文本与提示词，由 Host 在 Y.Text 中原位写入并归入各自来源的撤销栈。',
@@ -513,7 +514,7 @@ describe('registered model validation, media slot roles (#795) and concurrent pe
     const models = VOLCENGINE_ARK_MODEL_SPECS.filter(item => item.kind === 'video')
     const model = models[0]!.key
     const alternate = models[1]!.key
-    const params = { durationSeconds: 8, ratio: '16:9', resolution: '720p' }
+    const params = { durationSeconds: 8, ratio: '9:16', resolution: '480p' }
     const origin = { author: 'person', clientId: 'one' } as const
     const op = { op: 'set_generation_default', kind: 'video', choice: { model, params } } as const
     ctx.canvas.apply(canvasId, [op], origin)
@@ -522,12 +523,15 @@ describe('registered model validation, media slot roles (#795) and concurrent pe
     expect(JSON.stringify(result.value)).toContain('可选时长')
     const nodes = ctx.canvas.read(canvasId).nodes.map(node => node.data)
     for (const extra of [{}, { durationSeconds: 5 }]) {
-      expect(nodes).toContainEqual(expect.objectContaining({ model, params: { resolution: '720p', ratio: '16:9', ...extra } }))
+      expect(nodes).toContainEqual(expect.objectContaining({ model, params: { resolution: '480p', ratio: '9:16', ...extra } }))
     }
     const nodesWithOverride = [{ ...add, model: alternate }]
     expect((await call('canvas_add_nodes', { nodes: nodesWithOverride })).isError).toBe(true)
     const changed = await call('canvas_add_nodes', { nodes: nodesWithOverride, userOverride: true })
     expect(JSON.stringify(changed.value)).toContain(alternate)
+    expect(ctx.canvas.read(canvasId).nodes.map(node => node.data)).toContainEqual(expect.objectContaining({
+      model: alternate, params: { resolution: '480p', ratio: '9:16' },
+    }))
     expect((await call('canvas_read', {})).value).toMatchObject({ generationDefaults: { video: { model, params } } })
     const invalid = await call('canvas_add_nodes', { nodes: [{ ...add, params: { durationSeconds: 300 } }] })
     expect(invalid.error?.message).toContain('可选时长')

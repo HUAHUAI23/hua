@@ -50,7 +50,7 @@ it('quotes each output without submitting, and requires a choice even in direct 
   const ask = vi.spyOn(ctx.approval, 'request')
   const result = await invoke({ groupId }, 'estimate_generation')
   expect(result.isError).toBe(false)
-  assert.isString(result.value)
+  assert(typeof result.value === 'string')
   expect(JSON.parse(result.value)).toMatchObject({
     count: 2, items: [1, 2].map(() => ({ model: openAIImageSpec.displayName, resolution: '1024x1024', ratio: '1:1' })),
     estimate: { currency: 'USD' },

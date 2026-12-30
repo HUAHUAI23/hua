@@ -131,8 +131,29 @@ export function resolveCanvasGeneration(
   const selected = model ?? (choice && ModelKeySchema.parse(choice.model))
   const differences: string[] = []
   const resolved = { ...params }
-  if (choice && choice.model !== selected) differences.push(`model: ${choice.model} → ${selected}`)
-  else if (choice) {
+  if (choice && choice.model !== selected) {
+    differences.push(`model: ${choice.model} → ${selected}`)
+    const before = frameDetails(undefined, choice.params)
+    const frame = ui?.frame
+    // Different providers may spell the same axes differently or encode both in one size.
+    for (const axis of ['resolution', 'ratio'] as const) {
+      const aliases = axis === 'resolution' ? ['resolution', 'imageSize', 'size'] : ['ratio', 'aspectRatio']
+      const field = ui?.fields.find(item => aliases.includes(item.key))
+      const key = (axis === 'resolution' ? frame?.resolutionKey : frame?.ratioKey) ?? field?.key
+      if (!key || Object.hasOwn(params, key)) continue
+      const options = (axis === 'resolution' ? frame?.resolutions : frame?.ratios) ?? field?.options
+      const value = before[axis]
+      if (axis === 'resolution' && frame?.sizes) {
+        const size = value && before.ratio && frame.sizes[value]?.[before.ratio]
+        if (size) resolved[key] = size
+        else if (value && Object.values(frame.sizes).some(row => Object.values(row).includes(value))) resolved[key] = value
+      } else if (value && options?.some(item => item.value === value)) resolved[key] = value
+    }
+    const after = frameDetails(ui, resolved)
+    for (const axis of ['resolution', 'ratio'] as const) {
+      if (before[axis] && before[axis] !== after[axis]) differences.push(`${axis}: ${before[axis]} → ${after[axis] ?? 'auto'}`)
+    }
+  } else if (choice) {
     const defaults = choice.params
     for (const key of frameKeys(ui)) {
       const value = defaults[key]
@@ -154,7 +175,7 @@ export function withCanvasDefaults(snapshot: CanvasSnapshot, models: ModelRegist
     const choice = defaults[data.nodeType === 'image_generation' ? 'image' : 'video']
     if (!choice) return node
     const key = data.model ?? ModelKeySchema.parse(choice.model)
-    const { params } = resolveCanvasGeneration(choice, key, data.params, models.has(key) ? models.get(key).ui : undefined)
+    const { params } = resolveCanvasGeneration(choice, key, data.params, models.has(key) ? modelParamsUi(models.get(key)) : undefined)
     return { ...node, data: { ...data, model: key, params } }
   }) }
 }
