@@ -82,6 +82,7 @@
     "@hua/tool-compose": "workspace:~",
     "@hua/flows": "workspace:~",
     "@hua/media-review": "workspace:~",
+    "@hua/media-review-volcengine": "workspace:~",
     "@hua/gen-tasks": "workspace:~",
     "@hua/agent-wake": "workspace:~",
     "@hua/llm-cloud": "workspace:~",

@@ -15,6 +15,7 @@
     { "path": "../../packages/agent/knowledge" },
     { "path": "../../packages/connections/connections" },
     { "path": "../../packages/generation/media-review" },
+    { "path": "../../packages/generation/media-review-volcengine" },
     { "path": "../../packages/generation/gen-tasks" },
     { "path": "../../packages/generation/usage" },
     { "path": "../../packages/canvas/flows" },

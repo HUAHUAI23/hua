@@ -293,6 +293,8 @@
 
     - id: hua-media-review
       name: '@hua/media-review'
+    - id: hua-media-review-volcengine
+      name: '@hua/media-review-volcengine'
 
     - id: hua-gen-tasks
       name: '@hua/gen-tasks'

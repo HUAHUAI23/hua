@@ -2082,6 +2082,16 @@
       "reason": "hua/packages/generation/media-review is a Hua workspace package"
     },
     {
+      "name": "@hua/media-review-volcengine",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "hua/packages/generation/media-review-volcengine is a Hua workspace package"
+    },
+    {
       "name": "@hua/media-store",
       "sections": [
         "dependencies",
@@ -2492,8 +2502,8 @@
       "reason": "hua/packages/generation/usage is a Hua workspace package"
     }
   ],
-  "workspacePackageCount": 525,
-  "reachablePackageCount": 516,
+  "workspacePackageCount": 526,
+  "reachablePackageCount": 517,
   "removablePackageCount": 0,
   "retainedSuspiciousPackageCount": 81,
   "reachablePackages": [
@@ -2796,6 +2806,10 @@
     {
       "name": "@hua/media-review",
       "path": "hua/packages/generation/media-review"
+    },
+    {
+      "name": "@hua/media-review-volcengine",
+      "path": "hua/packages/generation/media-review-volcengine"
     },
     {
       "name": "@hua/usage",
