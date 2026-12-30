@@ -44,7 +44,7 @@ it('builds the still before its video and binds each generated output only throu
   const [first, second] = result.graph.items
   expect(first).toMatchObject({
     identity: { kind: 'shot', documentId: input.documentId, shotId },
-    group: { containerType: 'flow_group', title: '雨巷' },
+    group: { title: '雨巷' },
     nodes: [
       {
         key: 'sh_start-keyframe', nodeType: 'image_generation', model: 'still', params: { seed: 42 },

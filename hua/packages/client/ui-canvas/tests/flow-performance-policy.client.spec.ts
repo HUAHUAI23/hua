@@ -7,7 +7,7 @@ function createM2Fixture(nodeCount: number) {
   for (let i = 0; i < nodeCount; i++) {
     const mod = i % 10
     const nodeType = mod === 0
-      ? 'flow_group'
+      ? 'node_group'
       : mod === 1
         ? 'node_group'
         : mod < 5

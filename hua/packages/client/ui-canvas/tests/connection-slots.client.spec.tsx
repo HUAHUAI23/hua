@@ -143,7 +143,7 @@ function makeTextNode(title = 'Script note'): CanvasNode {
   }
 }
 
-function makeGroupNode(nodeType: 'flow_group' | 'node_group'): CanvasNode {
+function makeGroupNode(nodeType: 'node_group' | 'node_group'): CanvasNode {
   return {
     id: newNodeId(),
     createdBy: 'person',
@@ -169,7 +169,7 @@ describe('node handles', () => {
     expect(shapes(makeImageNode())).toEqual(both)
     expect(shapes(makeTextNode())).toEqual(both)
     expect(shapes(makeUploadNode('image'))).toEqual(['source:output:right'])
-    expect(shapes(makeGroupNode('flow_group'))).toEqual([])
+    expect(shapes(makeGroupNode('node_group'))).toEqual([])
     expect(shapes(makeGroupNode('node_group'))).toEqual([])
   })
 
@@ -299,7 +299,7 @@ describe('connection use', () => {
   it('refuses connections that cannot mean anything', () => {
     const target = video()
     expect(connect(target, target)).toBe('self_loop')
-    expect(connect(makeGroupNode('flow_group'), target)).toBe('group_not_connectable')
+    expect(connect(makeGroupNode('node_group'), target)).toBe('group_not_connectable')
     expect(connect(makeUploadNode(), target)).toBe('source_not_ready')
     expect(connect(target, image)).toBe('type_mismatch')
     expect(connect(image, makeUploadNode('image'))).toBe('type_mismatch')

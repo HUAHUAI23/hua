@@ -35,7 +35,7 @@ async function backupInterruptedRuns(database: HuaDatabase, submit: GenTaskDepen
   const groupId = newNodeId()
   const frame = { position: { x: 0, y: 0 } }
   const nodes: CanvasNode[] = [
-    { id: groupId, createdBy: 'person', frame, data: { nodeType: 'flow_group', title: 'Group' } },
+    { id: groupId, createdBy: 'person', frame, data: { nodeType: 'node_group', title: 'Group' } },
     ...Array.from({ length: 5 }, (_, index): CanvasNode => ({
       id: newNodeId(), createdBy: 'person', frame: { ...frame, parentId: groupId },
       data: {

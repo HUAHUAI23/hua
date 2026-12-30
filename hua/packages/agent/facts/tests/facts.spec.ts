@@ -307,20 +307,19 @@ describe('@hua/facts', () => {
       { nodeType: 'local_upload', title: 'Reference' },
       { nodeType: 'video_generation', ...generation },
       { nodeType: 'video_generation', ...generation },
-      { nodeType: 'flow_group', title: 'Flow' },
       { nodeType: 'node_group', title: 'Group' },
       { nodeType: 'document_ref', title: 'Script', documentId: brandString<Branded<'HuaDocumentId'>>(uuidv7()) },
     ]
     canvas.state.nodes = data.map(item => ({ ...textNode(''), data: item }))
     const typeCounts = {
-      image_generation: 1, text: 1, local_upload: 1, video_generation: 2, flow_group: 1, node_group: 1, document_ref: 1,
+      image_generation: 1, text: 1, local_upload: 1, video_generation: 2, node_group: 1, document_ref: 1,
     }
     const snapshot = await ctx.huaFacts.snapshot(SESSION_ID)
-    expect(snapshot?.overview).toEqual({ title: 'Storyboard', totalNodes: 8, typeCounts })
+    expect(snapshot?.overview).toEqual({ title: 'Storyboard', totalNodes: 7, typeCounts })
 
     const decision = await step(ctx, agent, [user('first')])
     const body = text(factsMessage(messagesOf(decision))!)
-    expect(body).toContain('has 8 nodes')
+    expect(body).toContain('has 7 nodes')
     for (const [kind, count] of Object.entries(typeCounts)) expect(body).toContain(`${kind} ${count}`)
   })
 

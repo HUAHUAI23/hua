@@ -27,7 +27,7 @@ const frame = { position: { x: 0, y: 0 } }
 const a = newNodeId()
 const b = newNodeId()
 const nodes: CanvasNode[] = [
-  { id: groupId, createdBy: 'person', frame, data: { nodeType: 'flow_group', title: 'Group' } },
+  { id: groupId, createdBy: 'person', frame, data: { nodeType: 'node_group', title: 'Group' } },
   ...[a, b].map((id): CanvasNode => ({
     id, createdBy: 'person', frame: { ...frame, parentId: groupId },
     data: {

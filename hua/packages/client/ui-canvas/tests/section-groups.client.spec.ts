@@ -29,7 +29,7 @@ function makeNode(
   parentId?: NodeId,
 ): CanvasNode {
   const frame = parentId ? { position: { x: 140, y: 200 }, parentId } : { position: { x: 140, y: 200 } }
-  if (nodeType === 'flow_group' || nodeType === 'node_group') {
+  if (nodeType === 'node_group' || nodeType === 'node_group') {
     return { id, createdBy: 'person', frame, data: { nodeType, title } }
   }
   if (nodeType === 'image_generation' || nodeType === 'video_generation') {
@@ -54,30 +54,30 @@ describe('legacy canvas groups', () => {
   it('keeps subgroup mode conversion within nesting limits', () => {
     const section = makeSectionNode(newNodeId(), '本集分镜视频', SHOTS_SECTION)
     const ordinaryOuter = makeNode(newNodeId(), 'node_group', '普通外层组')
-    const flowInSection = makeNode(newNodeId(), 'flow_group', '分区流程组', section.id)
+    const flowInSection = makeNode(newNodeId(), 'node_group', '分区流程组', section.id)
     const manualInSection = makeNode(newNodeId(), 'node_group', '分区普通组', section.id)
-    const flowInOrdinary = makeNode(newNodeId(), 'flow_group', '嵌套流程组', ordinaryOuter.id)
+    const flowInOrdinary = makeNode(newNodeId(), 'node_group', '嵌套流程组', ordinaryOuter.id)
     const shot1 = makeNode(newNodeId(), 'video_generation', '镜 1', flowInSection.id)
     const shot2 = makeNode(newNodeId(), 'video_generation', '镜 2', manualInSection.id)
     const shot3 = makeNode(newNodeId(), 'video_generation', '镜 3', flowInOrdinary.id)
     const all = [section, ordinaryOuter, flowInSection, manualInSection, flowInOrdinary, shot1, shot2, shot3]
 
-    expect(canParentCanvasGroup('flow_group', 'node_group', true)).toBe(true)
     expect(canParentCanvasGroup('node_group', 'node_group', true)).toBe(true)
-    expect(canParentCanvasGroup('flow_group', 'node_group', false)).toBe(true)
+    expect(canParentCanvasGroup('node_group', 'node_group', true)).toBe(true)
+    expect(canParentCanvasGroup('node_group', 'node_group', false)).toBe(true)
     expect(canParentCanvasGroup('node_group', 'node_group', false)).toBe(false)
 
     // Sub-groups inside a managed section can convert freely in both directions.
     expect(canConvertCanvasGroupMode(all, flowInSection.id, 'node_group')).toBe(true)
-    expect(canConvertCanvasGroupMode(all, manualInSection.id, 'flow_group')).toBe(true)
+    expect(canConvertCanvasGroupMode(all, manualInSection.id, 'node_group')).toBe(true)
     // A group containing other groups cannot become a flow.
-    expect(canConvertCanvasGroupMode(all, section.id, 'flow_group')).toBe(false)
+    expect(canConvertCanvasGroupMode(all, section.id, 'node_group')).toBe(false)
     expect(canConvertCanvasGroupMode(all, flowInOrdinary.id, 'node_group')).toBe(true)
   })
 
   it('compiles a selected section into one target covering every nested generator', () => {
     const section = makeSectionNode(newNodeId(), '本集资产', ASSETS_SECTION)
-    const flow = makeNode(newNodeId(), 'flow_group', '场景组', section.id)
+    const flow = makeNode(newNodeId(), 'node_group', '场景组', section.id)
     const scene = makeNode(newNodeId(), 'image_generation', '场景图', flow.id)
     const lead = makeNode(newNodeId(), 'image_generation', '主角图', section.id)
     const clip = makeNode(newNodeId(), 'video_generation', '视频', section.id)

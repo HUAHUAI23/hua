@@ -35,8 +35,8 @@ async function setup(budget: number | null = 1, video = false) {
   assert.isDefined(a)
   assert.isDefined(b)
   assert.isDefined(note)
-  ctx.canvas.apply(id, [{ op: 'group', kind: 'flow_group', nodeIds: [a, b, note] }], person)
-  const groupId = ctx.canvas.read(id).nodes.find(node => node.data.nodeType === 'flow_group')?.id
+  ctx.canvas.apply(id, [{ op: 'group', nodeIds: [a, b, note] }], person)
+  const groupId = ctx.canvas.read(id).nodes.find(node => node.data.nodeType === 'node_group')?.id
   assert.isDefined(groupId)
   const run = vi.spyOn(ctx.flows, 'run')
   const invoke = (args: unknown, name = 'flow_run', caller = agent) => executeModelToolFixture(ctx, {
@@ -550,13 +550,13 @@ it.each(['spec', 'price version', 'unchanged'] as const)(
   },
 )
 
-it('offers ordinary groups directly to the model and submits their nested generators once', async () => {
+it('offers groups directly to the model and submits their nested generators once', async () => {
   const { ctx, agent, id, projectId, groupId, a, b, invoke, run, create, jobs } = await setup()
   const tool = ctx.tools.get('flow_run', agent)
-  expect(tool?.description).toMatch(/普通组.*嵌套/)
-  expect(tool?.parameters).toHaveProperty('properties.groupId.description', expect.stringContaining('node_group'))
+  expect(tool?.description).toContain('含子组')
+  expect(tool?.parameters).toHaveProperty('properties.groupId')
   const { created: { outer } } = ctx.canvas.apply(id, [
-    { op: 'group', kind: 'node_group', tempId: 'outer', nodeIds: [groupId] },
+    { op: 'group', tempId: 'outer', nodeIds: [groupId] },
   ], person)
   assert.isDefined(outer)
   const approve = vi.spyOn(ctx.approval, 'request').mockResolvedValue('allowed-once')

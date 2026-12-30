@@ -12,8 +12,7 @@ const nodeTypeLabelKey = {
   video_generation: 'card.video',
   local_upload: 'card.upload',
   document_ref: 'card.documentRef',
-  flow_group: 'card.flowGroup',
-  node_group: 'card.nodeGroup',
+  node_group: 'card.group',
 } as const satisfies Record<NodeType, Parameters<Props['t']>[0]>
 
 /** Render the recorded result metadata without querying the current canvas. */

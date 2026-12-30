@@ -21,7 +21,7 @@ export function groupDisplayPositions(nodes: readonly CanvasNode[]): ReadonlyMap
   }
   const positions = new Map<NodeId, NodeFrame['position']>()
   function locate(node: CanvasNode): NodeFrame['position'] {
-    if (node.data.nodeType !== 'flow_group' && node.data.nodeType !== 'node_group') return node.frame.position
+    if (node.data.nodeType !== 'node_group') return node.frame.position
     const known = positions.get(node.id)
     if (known) return known
     const members = (children.get(node.id) ?? []).map(locate)

@@ -1,5 +1,5 @@
 import { ScriptIdSchema, type CanvasNode } from '@hua/contracts'
-import { newCanvasId, newEdgeId, newGenTaskId, newMediaObjectId, newNodeId, newSlotItemId, uuidv7 } from '@hua/ids'
+import { newCanvasId, newEdgeId, newGenTaskId, newMediaObjectId, newNodeId, newSlotItemId, uuidv7, type NodeId } from '@hua/ids'
 import { expect, it } from 'vitest'
 import { dependencyLookup } from '../src/dependencies.ts'
 import { planGroup } from '../src/graph.ts'
@@ -7,7 +7,7 @@ import { planGroup } from '../src/graph.ts'
 const groupId = newNodeId()
 const group: CanvasNode = {
   id: groupId, createdBy: 'person', frame: { position: { x: 0, y: 0 } },
-  data: { nodeType: 'flow_group', title: 'Group' },
+  data: { nodeType: 'node_group', title: 'Group' },
 }
 function member(): CanvasNode {
   return {
@@ -19,6 +19,9 @@ const a = member()
 const b = member()
 const c = member()
 const outside = { ...member(), frame: group.frame }
+const generated: CanvasNode = {
+  ...outside, data: { ...outside.data, mediaView: { versions: [{ taskId: newGenTaskId(), mediaIds: [newMediaObjectId()] }] } },
+}
 const upload: CanvasNode = { ...member(), data: { nodeType: 'local_upload', title: 'Input' } }
 const snapshot = { id: newCanvasId(), seq: 1, nodes: [group, c, b, a, upload, outside], edges: [] }
 const ab = { kind: 'continuation' as const, id: newEdgeId(), source: a.id, target: b.id }
@@ -31,7 +34,8 @@ it('orders generators by execution dependencies and counts repeated media source
     { ...ab, id: newEdgeId(), source: outside.id, target: a.id },
     { ...ab, id: newEdgeId(), kind: 'reference' as const, source: c.id, target: a.id },
   ]
-  expect(planGroup({ ...snapshot, edges }, groupId)).toEqual([
+  const nodes = snapshot.nodes.map(node => node.id === outside.id ? generated : node)
+  expect(planGroup({ ...snapshot, nodes, edges }, groupId)).toEqual([
     { nodeId: a.id, predecessors: [] }, { nodeId: b.id, predecessors: [a.id] }, { nodeId: c.id, predecessors: [b.id] },
   ])
 })
@@ -50,11 +54,22 @@ it('rejects a cycle even when another component is ready', () => {
 it('rejects non-group targets and groups without generators', () => {
   expect(() => planGroup(snapshot, a.id))
     .toThrow(expect.objectContaining({ code: 'HUA_FLOW_TARGET_INVALID' }))
-  for (const nodeType of ['flow_group', 'node_group'] as const) {
-    const empty: CanvasNode = { ...group, data: { nodeType, title: 'No generators' } }
-    expect(() => planGroup({ ...snapshot, nodes: [empty, upload, outside] }, groupId))
-      .toThrow(expect.objectContaining({ code: 'HUA_FLOW_TARGET_INVALID' }))
-  }
+  expect(() => planGroup({ ...snapshot, nodes: [group, upload, outside] }, groupId))
+    .toThrow(expect.objectContaining({ code: 'HUA_FLOW_TARGET_INVALID' }))
+})
+
+it('rejects a run before submission while an upstream outside it has no output', () => {
+  const missing = expect.objectContaining({ code: 'HUA_FLOW_NO_OUTPUT' })
+  const plan = (source: CanvasNode, memberIds?: NodeId[]) => planGroup({
+    ...snapshot, nodes: [group, a, b, source], edges: [ab, { ...ab, id: newEdgeId(), source: source.id, target: a.id }],
+  }, groupId, memberIds)
+  expect(() => plan(outside)).toThrow(missing)
+  expect(plan(generated)).toHaveLength(2)
+  // A member left out of a partial run counts as outside it.
+  expect(() => plan(generated, [b.id])).toThrow(missing)
+  expect(() => plan({ ...upload, frame: group.frame })).toThrow(missing)
+  const reference = { ...ab, id: newEdgeId(), kind: 'reference' as const, source: outside.id, target: a.id }
+  expect(planGroup({ ...snapshot, edges: [ab, reference] }, groupId)).toHaveLength(3)
 })
 
 it.each(['ordinary', 'episode_assets', 'episode_shots'] as const)('plans nested images and videos once in dependency order for %s groups', kind => {

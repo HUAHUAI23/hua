@@ -1,5 +1,5 @@
 /** Execution dependencies are fixed when the group is accepted. */
-import { collectGroupRunIds, type CanvasSnapshot } from '@hua/canvas'
+import { collectGroupRunIds, missingRunInputs, type CanvasSnapshot } from '@hua/canvas'
 import type { NodeId } from '@hua/ids'
 import { FlowError } from './contract.ts'
 
@@ -28,18 +28,15 @@ export function selectGroupMembers(available: readonly NodeId[], requested?: rea
 
 /**
  * @param snapshot - Canvas at the time of invocation.
- * @param groupId - Flow group containing generators, or a visual group whose nested groups share one plan.
+ * @param groupId - Group containing generators. Its nested groups share one plan.
  * @param memberIds - Explicit subset, or all generators when omitted.
  * @returns Members in topological order, with canvas order breaking ties among roots.
- * @throws FlowError before submission if the target is invalid or any component contains a cycle.
+ * @throws FlowError before submission if the target is invalid, any component contains a cycle,
+ * or a member reads an upstream outside this plan that has no output yet.
  */
 export function planGroup(snapshot: CanvasSnapshot, groupId: NodeId, memberIds?: readonly NodeId[]): FlowMember[] {
-  const isFlow = snapshot.nodes.some(node => node.id === groupId && node.data.nodeType === 'flow_group')
-  const available = isFlow
-    ? snapshot.nodes.filter(node => node.frame.parentId === groupId && 'mediaView' in node.data).map(node => node.id)
-    : collectGroupRunIds(snapshot.nodes, groupId)
   const members = new Map<NodeId, Vertex>()
-  for (const id of selectGroupMembers(available, memberIds)) {
+  for (const id of selectGroupMembers(collectGroupRunIds(snapshot.nodes, groupId), memberIds)) {
     members.set(id, { nodeId: id, predecessors: new Set(), successors: [], pending: 0 })
   }
 
@@ -63,5 +60,6 @@ export function planGroup(snapshot: CanvasSnapshot, groupId: NodeId, memberIds?:
     }
   }
   if (plan.length !== members.size) throw new FlowError('HUA_FLOW_CYCLE_DETECTED')
+  if (missingRunInputs(snapshot.nodes, snapshot.edges, [...members.keys()]).length) throw new FlowError('HUA_FLOW_NO_OUTPUT')
   return plan
 }

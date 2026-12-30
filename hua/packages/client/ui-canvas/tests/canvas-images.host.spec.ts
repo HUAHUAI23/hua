@@ -1973,7 +1973,7 @@ describe('Host CanvasImages dynamic params and flow orchestration', () => {
         id: groupId,
         createdBy: 'person' as const,
         frame: { position: { x: 0, y: 0 } },
-        data: { nodeType: 'flow_group' as const, title: '流程组' },
+        data: { nodeType: 'node_group' as const, title: '流程组' },
       },
       {
         id: memberA,
@@ -2035,8 +2035,8 @@ describe('Host CanvasImages dynamic params and flow orchestration', () => {
 
     const host = new CanvasImages(ctx)
 
-    expect(host.groupNodes({ canvasId, nodeIds: [memberA, memberB], kind: 'flow_group' })).toBe(11)
-    expect(appliedOps[0]?.ops).toEqual([{ op: 'group', nodeIds: [memberA, memberB], kind: 'flow_group' }])
+    expect(host.groupNodes({ canvasId, nodeIds: [memberA, memberB] })).toBe(11)
+    expect(appliedOps[0]?.ops).toEqual([{ op: 'group', nodeIds: [memberA, memberB] }])
     expect(appliedOps[0]?.origin.author).toBe('person')
 
     expect(host.ungroupNode({ canvasId, groupId })).toBe(12)
@@ -2498,17 +2498,17 @@ it('regroups members atomically and refuses nested conversions', async () => {
   const origin = { author: 'person', clientId: 'local' } as const
   const { created } = ctx.canvas.apply(canvasId, [
     { op: 'add_node', tempId: 'member', node: { nodeType: 'text', title: 'A' } },
-    { op: 'group', tempId: 'group', kind: 'node_group', title: 'B', nodeIds: [], memberTempIds: ['member'] },
+    { op: 'group', tempId: 'group', title: 'B', nodeIds: [], memberTempIds: ['member'] },
   ], origin)
-  const { nodeId: groupId } = host.changeGroupMode({ canvasId, groupId: created.group!, kind: 'flow_group' })
+  const { nodeId: groupId } = host.changeGroupMode({ canvasId, groupId: created.group! })
   expect(groupId).not.toBe(created.group)
   const { nodes } = ctx.canvas.read(canvasId)
-  expect(nodes.find(node => node.id === groupId)?.data).toEqual({ nodeType: 'flow_group', title: 'B' })
+  expect(nodes.find(node => node.id === groupId)?.data).toEqual({ nodeType: 'node_group', title: 'B' })
   expect(nodes.find(node => node.id === created.member)?.frame.parentId).toBe(groupId)
-  const outer = ctx.canvas.apply(canvasId, [{ op: 'group', tempId: 'outer', kind: 'node_group', nodeIds: [groupId] }], origin)
-  const nested = host.changeGroupMode({ canvasId, groupId, kind: 'node_group' })
+  const outer = ctx.canvas.apply(canvasId, [{ op: 'group', tempId: 'outer', nodeIds: [groupId] }], origin)
+  const nested = host.changeGroupMode({ canvasId, groupId })
   expect(ctx.canvas.read(canvasId).nodes.find(node => node.id === nested.nodeId)?.frame.parentId).toBe(outer.created.outer)
-  expect(() => host.changeGroupMode({ canvasId, groupId: outer.created.outer!, kind: 'flow_group' })).toThrow('Cannot change group mode')
+  expect(() => host.changeGroupMode({ canvasId, groupId: outer.created.outer! })).toThrow('Cannot change group mode')
 })
 
 it('allows switching sub-group run modes inside a legacy group while keeping section parentId and undo/redo', async () => {
@@ -2533,7 +2533,7 @@ it('allows switching sub-group run modes inside a legacy group while keeping sec
       },
       { op: 'add_node', tempId: 'shotA', node: { nodeType: 'image_generation', title: 'Shot A' } },
       { op: 'add_node', tempId: 'shotB', node: { nodeType: 'video_generation', title: 'Shot B' } },
-      { op: 'group', tempId: 'subGroup', kind: 'flow_group', title: '镜头组', nodeIds: [], memberTempIds: ['shotA', 'shotB'] },
+      { op: 'group', tempId: 'subGroup', title: '镜头组', nodeIds: [], memberTempIds: ['shotA', 'shotB'] },
       { op: 'insert_section_nodes', sectionTempId: 'section', nodeIds: [], memberTempIds: ['subGroup'] },
     ], origin)
 
@@ -2541,10 +2541,10 @@ it('allows switching sub-group run modes inside a legacy group while keeping sec
     const flowGroupId = created.subGroup!
 
     // A group with subgroups cannot become a flow group.
-    expect(() => host.changeGroupMode({ canvasId, groupId: sectionId, kind: 'flow_group' })).toThrow('Cannot change group mode')
+    expect(() => host.changeGroupMode({ canvasId, groupId: sectionId })).toThrow('Cannot change group mode')
 
     // Sub-group inside section can convert flow_group -> node_group while staying inside the section.
-    const toManual = host.changeGroupMode({ canvasId, groupId: flowGroupId, kind: 'node_group' })
+    const toManual = host.changeGroupMode({ canvasId, groupId: flowGroupId })
     const manualNodes = ctx.canvas.read(canvasId).nodes
     const manualGroup = manualNodes.find(node => node.id === toManual.nodeId)
     expect(manualGroup?.data).toEqual({ nodeType: 'node_group', title: '镜头组' })
@@ -2553,17 +2553,17 @@ it('allows switching sub-group run modes inside a legacy group while keeping sec
     expect(manualNodes.find(node => node.id === created.shotB)?.frame.parentId).toBe(toManual.nodeId)
 
     // Sub-group inside section can convert back node_group -> flow_group.
-    const toFlow = host.changeGroupMode({ canvasId, groupId: toManual.nodeId, kind: 'flow_group' })
+    const toFlow = host.changeGroupMode({ canvasId, groupId: toManual.nodeId })
     const flowNodes = ctx.canvas.read(canvasId).nodes
     const flowGroup = flowNodes.find(node => node.id === toFlow.nodeId)
-    expect(flowGroup?.data).toEqual({ nodeType: 'flow_group', title: '镜头组' })
+    expect(flowGroup?.data).toEqual({ nodeType: 'node_group', title: '镜头组' })
     expect(flowGroup?.frame.parentId).toBe(sectionId)
 
     // Single undo reverts back to node_group; redo restores flow_group.
     ctx.canvas.undo(canvasId, origin)
     expect(ctx.canvas.read(canvasId).nodes.find(node => node.id === toManual.nodeId)?.data.nodeType).toBe('node_group')
     ctx.canvas.redo(canvasId, origin)
-    expect(ctx.canvas.read(canvasId).nodes.find(node => node.id === toFlow.nodeId)?.data.nodeType).toBe('flow_group')
+    expect(ctx.canvas.read(canvasId).nodes.find(node => node.id === toFlow.nodeId)?.data.nodeType).toBe('node_group')
   }
 })
 
@@ -2593,7 +2593,7 @@ it('restores section progress and nested member states from the single run accep
     { op: 'ensure_section', tempId: 'section', title: '本集资产',
       section: { kind: 'episode_assets', episodeId: { scriptId: ScriptIdSchema.parse('01950000-0000-7000-8000-000000000001'), episode: 1 } } },
     image('scene'), image('lead'),
-    { op: 'group', tempId: 'flow', kind: 'flow_group', title: '场景组', nodeIds: [], memberTempIds: ['scene'] },
+    { op: 'group', tempId: 'flow', title: '场景组', nodeIds: [], memberTempIds: ['scene'] },
     { op: 'insert_section_nodes', sectionTempId: 'section', nodeIds: [], memberTempIds: ['flow', 'lead'] },
   ], origin)
   const section = created.section!

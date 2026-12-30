@@ -111,7 +111,7 @@ function minLimit(a: number | undefined, b: number | undefined): number | undefi
 }
 
 function isGroupType(nodeType: NodeType): boolean {
-  return nodeType === 'flow_group' || nodeType === 'node_group'
+  return nodeType === 'node_group'
 }
 
 function slotCapabilityLimit(
@@ -207,7 +207,6 @@ export function resolveNodeHandles(node: CanvasNode): HandleSpec[] {
     case 'local_upload':
     case 'document_ref':
       return [OUTPUT_HANDLE]
-    case 'flow_group':
     case 'node_group':
       return []
   }

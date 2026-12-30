@@ -26,7 +26,7 @@ export function captureNodes(nodes: readonly CanvasNode[], ids: readonly string[
 }
 
 function inputs(data: CanvasNode['data']): NodeInit {
-  if (data.nodeType === 'flow_group' || data.nodeType === 'node_group') throw invalidOperation('Expected a leaf')
+  if (data.nodeType === 'node_group') throw invalidOperation('Expected a leaf')
   if (data.nodeType === 'local_upload') {
     const { uploadHistory, ...active } = data
     const annotation = uploadHistory?.annotations?.find(item => item.index === uploadHistory.selected)
@@ -75,18 +75,18 @@ export function pasteNodes(copied: readonly CanvasNode[], current: readonly Canv
     } else {
       first ??= id
     }
-    if (data.nodeType === 'node_group' || data.nodeType === 'flow_group') continue
+    if (data.nodeType === 'node_group') continue
     const position = { x: frame.position.x + dx, y: frame.position.y + dy }
     ops.push({ op: 'add_node', tempId: id, node: inputs(data), frame: { position, ...(frame.size && { size: frame.size }) } })
   }
-  // Rebuild children first, including visual groups nested in old canvases.
+  // Rebuild children first so nested groups exist before their parent.
   function addGroup(id: NodeId) {
     const group = byId.get(id)
-    if (!group || (group.data.nodeType !== 'node_group' && group.data.nodeType !== 'flow_group')) return
+    if (!group || group.data.nodeType !== 'node_group') return
     const members = children.get(id) ?? []
     for (const member of members) addGroup(member)
     const { x, y } = group.frame.position
-    ops.push({ op: 'group', tempId: id, title: group.data.title, kind: group.data.nodeType, nodeIds: [], memberTempIds: members,
+    ops.push({ op: 'group', tempId: id, title: group.data.title, nodeIds: [], memberTempIds: members,
       ...(!members.length && { emptyPosition: { x: x + dx, y: y + dy }, emptySize: group.frame.size }) })
   }
   const byId = new Map(copied.map(node => [node.id, node]))

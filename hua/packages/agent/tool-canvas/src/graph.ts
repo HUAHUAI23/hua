@@ -127,7 +127,7 @@ export function graphTools(canvas: CanvasService, logger: CanvasToolLogger): Hua
         },
         detach: {
           type: 'boolean',
-          description: '设为 true 时将所列分组内节点移出当前普通组或流程组。',
+          description: '设为 true 时将所列分组内节点移出当前组。',
         },
       },
       output: {
@@ -240,10 +240,10 @@ export function graphTools(canvas: CanvasService, logger: CanvasToolLogger): Hua
           const byId = new Map(snapshot.nodes.map(node => [node.id, node]))
           for (const nodeId of nodeIds) {
             const target = byId.get(nodeId)
-            if (target && (target.data.nodeType === 'flow_group' || target.data.nodeType === 'node_group')) {
+            if (target?.data.nodeType === 'node_group') {
               throw new CanvasToolError(
                 'HUA_CANVAS_OP_INVALID',
-                `节点 ${nodeId} 是分组（${target.data.nodeType}），请使用 canvas_ungroup 解组；若还需删除成员节点，解组后再调用 canvas_remove_nodes。`,
+                `节点 ${nodeId} 是分组，请使用 canvas_ungroup 解组；若还需删除成员节点，解组后再调用 canvas_remove_nodes。`,
               )
             }
           }
@@ -385,13 +385,12 @@ export function graphTools(canvas: CanvasService, logger: CanvasToolLogger): Hua
 
     defineHuaTool({
       name: 'canvas_group',
-      description: '将同级节点编组，传 groupId 加入已有组，或传空列表和 position 创建空组，返回组 ID，不运行、不收费。流程组（默认 flow_group）和普通组（node_group）均可将 groupId 直接传给 flow_run。普通组也会运行嵌套的图片和视频生成节点，无需解组。',
+      description: '将同级节点或组编为一组，可以嵌套；传 groupId 加入已有组，或传空列表和 position 创建空组。返回组 ID，不运行、不收费；要按连线运行整组，把 groupId 传给 flow_run。',
       hua: canvasToolMetadata.canvas_group,
       parameters: {
-        nodeIds: { ...nodeIdsParam, description: '同级节点 ID，创建空组时传 []。' },
-        groupId: { type: 'string', description: '加入已有组并保留其 ID，不能同时传 kind、title 或 position。' },
+        nodeIds: { ...nodeIdsParam, description: '同级节点或组的 ID，创建空组时传 []。' },
+        groupId: { type: 'string', description: '加入已有组并保留其 ID，不能同时传 title 或 position。' },
         position: { ...deriveValueSpecFromZod(NodeFrameSchema.shape.position), description: '新建空组的左上角坐标。' },
-        kind: { type: 'string', enum: ['flow_group', 'node_group'], description: '默认 flow_group。' },
         title: { type: 'string', description: '可选组标题（1–200 字符）。' },
       },
       output: {
@@ -399,12 +398,12 @@ export function graphTools(canvas: CanvasService, logger: CanvasToolLogger): Hua
         render: (_, value) => huaToolText(`已编组，groupId 为 ${value.groupId}（seq: ${value.seq}）。`),
       },
       execute(args, exec) {
-        if (Object.keys(args).some(key => !['nodeIds', 'kind', 'title', 'groupId', 'position'].includes(key))) {
-          throw new CanvasToolError('HUA_CANVAS_INVALID_ARGS', '仅可提供 nodeIds、kind、title、groupId 或 position。')
+        if (Object.keys(args).some(key => !['nodeIds', 'title', 'groupId', 'position'].includes(key))) {
+          throw new CanvasToolError('HUA_CANVAS_INVALID_ARGS', '仅可提供 nodeIds、title、groupId 或 position。')
         }
         if (args.groupId !== undefined) {
           const parsed = NodeIdSchema.safeParse(args.groupId)
-          if (!parsed.success || args.kind !== undefined || args.title !== undefined || args.position !== undefined) {
+          if (!parsed.success || args.title !== undefined || args.position !== undefined) {
             throw new CanvasToolError('HUA_CANVAS_INVALID_ARGS', '加入已有组时只传 groupId 和 nodeIds。')
           }
           const groupId = parsed.data
@@ -427,7 +426,6 @@ export function graphTools(canvas: CanvasService, logger: CanvasToolLogger): Hua
         const result = write(exec, [{
           op: 'group',
           nodeIds,
-          kind: args.kind ?? 'flow_group',
           tempId: 'group',
           ...(position.data && { emptyPosition: position.data }),
           ...(title !== undefined ? { title } : {}),
@@ -447,7 +445,7 @@ export function graphTools(canvas: CanvasService, logger: CanvasToolLogger): Hua
 
     defineHuaTool({
       name: 'canvas_ungroup',
-      description: '批量解散当前画布上的流程组或普通节点组，保留组内全部成员节点与连线。用户要求拆开分组或切换组模式时调用。返回已解组的 groupIds，不收费。',
+      description: '批量解散当前画布上的组，保留组内全部成员节点与连线。用户要求拆开分组时调用。返回已解组的 groupIds，不收费。',
       hua: canvasToolMetadata.canvas_ungroup,
       parameters: {
         groupIds: {

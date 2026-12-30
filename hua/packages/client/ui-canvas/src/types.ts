@@ -140,14 +140,10 @@ export interface SelectCanvasOutputRequest {
   readonly selected: SelectedOutput | null
 }
 
-/** Group kind supported by canvas container nodes. */
-export type CanvasGroupKind = 'flow_group' | 'node_group'
-
 /** Request payload for grouping selected canvas nodes through the Host canvas service. */
 export interface GroupCanvasNodesRequest {
   readonly canvasId: CanvasId
   readonly nodeIds: readonly NodeId[]
-  readonly kind: CanvasGroupKind
 }
 
 /** Request payload for ungrouping a canvas group node through the Host canvas service. */
@@ -331,11 +327,6 @@ export type ReplaceUploadRequest = RunCanvasNodeRequest & (
   | { readonly selectedUpload: number }
 )
 
-/** Regroup the members under a different execution mode. */
-export interface ChangeGroupModeRequest extends UngroupCanvasNodeRequest {
-  readonly kind: CanvasGroupKind
-}
-
 /** Display metadata for a node task. Output references come from the canvas mirror. */
 export interface NodeHistoryItem {
   readonly taskId: GenTaskId
@@ -343,12 +334,6 @@ export interface NodeHistoryItem {
   readonly createdAt: number
   readonly prompt?: string
   readonly error?: string
-}
-
-/** Select the new group only after the mirror reaches this sequence. */
-export interface GroupModeResult {
-  readonly nodeId: NodeId
-  readonly seq: number
 }
 
 export type {

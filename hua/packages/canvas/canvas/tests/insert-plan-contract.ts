@@ -29,7 +29,7 @@ const video = {
 }
 const first = {
   identity: { kind: 'shot', documentId, shotId: 's01' }, inputFingerprint: 'a'.repeat(64), report,
-  group: { containerType: 'flow_group', title: '站台' }, nodes: [image, video],
+  group: { title: '站台' }, nodes: [image, video],
   edges: [{ kind: 'media', source: 'still', target: 'video', targetSlot: 'firstFrame', order: 0 }],
 }
 const second = {
@@ -244,7 +244,7 @@ export function insertPlanContract(setup: (projectId?: ProjectId) => Fixture | P
       target: { ...target, episodeId: { ...episodeId, episode: 3 } }, title: '第 3 集',
     })
     expect(other.sectionNodeId).not.toBe(sectionNodeId)
-    expect(canvas.read(id).nodes.filter(node => node.data.nodeType === 'node_group')).toHaveLength(2)
+    expect(canvas.read(id).nodes.filter(node => node.data.nodeType === 'node_group' && node.data.config)).toHaveLength(2)
   })
 
   it('leaves nodes projected before the plan had an episode where the author put them', async () => {

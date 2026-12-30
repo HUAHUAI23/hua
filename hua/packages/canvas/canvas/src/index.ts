@@ -29,7 +29,7 @@ import type { CanvasCollageInput, CanvasCollageResult } from './collage.ts'
 export * from './collage.ts'
 export * from './error.ts'
 export { canvasGroupPadding, groupDisplayPositions } from './group-layout.ts'
-export { collectGroupMemberIds, collectGroupRunIds, ensureSection, findSection } from './sections.ts'
+export { collectGroupMemberIds, collectGroupRunIds, ensureSection, findSection, missingRunInputs } from './sections.ts'
 export { createFakePlanCanvas, type FakePlanCanvas } from './fake.ts'
 export { canvasProject, scopeProject } from './project.ts'
 
@@ -100,13 +100,12 @@ export type CanvasOp =
   | {
     readonly op: 'group'
     readonly nodeIds: readonly NodeId[]
-    readonly kind: 'flow_group' | 'node_group'
     /** Members created earlier in the same batch by `add_node` or `group` with these `tempId` values. */
     readonly memberTempIds?: readonly string[]
     /** Required anchor when creating a group without members. */
     readonly emptyPosition?: NodeFrame['position']
     readonly emptySize?: NodeFrame['size']
-    /** Allows a new flow group to be included in a visual group in this batch. */
+    /** Allows a new group to be nested in another group in this batch. */
     readonly tempId?: string
     readonly title?: string
   }

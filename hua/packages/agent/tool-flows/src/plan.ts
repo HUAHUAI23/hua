@@ -47,10 +47,7 @@ export function planRun(snapshot: CanvasSnapshot, args: RunArgs, downstream: boo
   if (args.groupId !== undefined) {
     if (downstream || args.nodeId !== undefined || args.until !== undefined) invalid()
     const groupId = parse(args.groupId)
-    const group = snapshot.nodes.find(node => node.id === groupId)
-    const available = group?.data.nodeType === 'flow_group'
-      ? [...nodes.values()].filter(node => node.frame.parentId === groupId).map(node => node.id)
-      : collectGroupRunIds(snapshot.nodes, groupId)
+    const available = collectGroupRunIds(snapshot.nodes, groupId)
     const requested = args.memberIds?.map(parse)
     const selected = new Set(requested ?? available)
     members = new Set(available.filter(id => selected.has(id)))

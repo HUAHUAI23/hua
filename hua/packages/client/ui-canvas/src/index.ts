@@ -28,14 +28,11 @@ import { MediaError } from '@hua/media-store'
 import { z } from 'zod'
 import { collectDownstreamRunnablePlan, limitDownstreamPlan, type DownstreamRunnablePlan } from './continuation.ts'
 import { reconcileModelParams, validateModelParams } from './model-params.ts'
-import { canConvertCanvasGroupMode } from './sections.ts'
 import { videoInputOperations } from './video-input.ts'
 import type {
   CollageHistory,
   ReplaceUploadRequest,
   ChangeVideoInputRequest,
-  ChangeGroupModeRequest,
-  GroupModeResult,
   NodeHistoryItem,
   CancelCanvasRunRequest,
   CanvasFlowRunHandle,
@@ -245,8 +242,6 @@ const VideoInputChangeSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('continue'), source: NodeIdSchema }),
   z.object({ kind: z.literal('uncontinue') }),
 ])
-
-const GroupKindSchema = z.enum(['flow_group', 'node_group'])
 
 function activePersonRun(flows: Flows, canvasId: CanvasId, target: { nodeId: NodeId } | { groupId: NodeId; members: ReadonlySet<NodeId> }) {
   const run = flows.activeRuns(canvasId).find(run => {
@@ -462,34 +457,6 @@ export class CanvasImages extends TypertRemoteService {
     return { ...edited, visionModels }
   }
 
-  /** Regroup atomically because the canvas treats a node's type as immutable. */
-  @Remote('changeGroupMode')
-  changeGroupMode(request: ChangeGroupModeRequest): GroupModeResult {
-    const canvasId = CanvasIdSchema.parse(request.canvasId)
-    const groupId = NodeIdSchema.parse(request.groupId)
-    const nodeType = GroupKindSchema.parse(request.kind)
-    const { nodes } = this.ctx.canvas.read(canvasId)
-    const group = nodes.find(node => node.id === groupId)
-    const flows = this.ctx.get('flows')
-    const members = nodes.filter(node => node.frame.parentId === groupId)
-    const isActive = (targetId: NodeId): boolean => {
-      const state = flows?.nodeState(canvasId, targetId)
-      return Boolean(state && state.status !== 'skipped' && isActiveTaskStage(state.status))
-    }
-    if (!group || !canConvertCanvasGroupMode(nodes, groupId, nodeType)
-      || isActive(groupId) || members.some(member => isActive(member.id))) {
-      throw new CanvasError('Cannot change group mode', 'HUA_CANVAS_OP_INVALID')
-    }
-    const origin: CanvasOrigin = { author: 'person', clientId: this.ctx.invocation?.peer.id ?? 'local' }
-    const result = this.ctx.canvas.apply(canvasId, [
-      { op: 'ungroup', groupId },
-      { op: 'group', kind: nodeType, title: group.data.title, tempId: 'group', nodeIds: members.map(member => member.id) },
-    ], origin)
-    const nodeId = result.created.group
-    if (!nodeId) throw new CanvasError('Missing regrouped node', 'HUA_CANVAS_OP_INVALID')
-    return { nodeId, seq: result.seq }
-  }
-
   /** Include recent manual attempts and committed outputs from any initiator on this node. */
   @Remote('nodeHistory')
   nodeHistory(request: RunCanvasNodeRequest): NodeHistoryItem[] {
@@ -512,17 +479,16 @@ export class CanvasImages extends TypertRemoteService {
     }))
   }
 
-  /** Group selected canvas nodes into a flow_group or node_group under the person origin. */
+  /** Group selected sibling nodes, including other groups, under the person origin. */
   @Remote('groupNodes')
   groupNodes(request: GroupCanvasNodesRequest): number {
     const canvasId = CanvasIdSchema.parse(request.canvasId)
     const nodeIds = z.array(NodeIdSchema).min(1).parse(request.nodeIds)
-    const kind = GroupKindSchema.parse(request.kind)
     const origin: CanvasOrigin = { author: 'person', clientId: this.ctx.invocation?.peer.id ?? 'local' }
-    return this.ctx.canvas.apply(canvasId, [{ op: 'group', nodeIds, kind }], origin).seq
+    return this.ctx.canvas.apply(canvasId, [{ op: 'group', nodeIds }], origin).seq
   }
 
-  /** Ungroup a flow_group or node_group and restore its members to the group's parent under the person origin. */
+  /** Ungroup a group and restore its members to the group's parent under the person origin. */
   @Remote('ungroupNode')
   ungroupNode(request: UngroupCanvasNodeRequest): number {
     const canvasId = CanvasIdSchema.parse(request.canvasId)
@@ -815,6 +781,11 @@ export class CanvasImages extends TypertRemoteService {
     }
     const active = activePersonRun(flows, canvasId, { groupId, members })
     if (active) return active
+    // An enclosing or nested group can already own a run that includes these members.
+    if (flows.activeRuns(canvasId).some(run => run.nodes.some(({ nodeId, status }) =>
+      members.has(nodeId) && (status === 'queued' || status === 'running')))) {
+      throw new CanvasError('Group members are already running', 'HUA_CANVAS_OP_INVALID')
+    }
     const run = flows.run(canvasId, memberIds ? { groupId, memberIds } : { groupId }, origin)
     return { id: run.id, createdAt: run.createdAt }
   }
@@ -1046,7 +1017,7 @@ export class CanvasImages extends TypertRemoteService {
     if (!flows) return []
     const updates: CanvasNodeRunStateUpdate[] = []
     const nodes = this.ctx.canvas.read(canvasId).nodes
-    const runGroupIds = new Set(nodes.filter(node => node.data.nodeType === 'flow_group' || node.data.nodeType === 'node_group').map(node => node.id))
+    const runGroupIds = new Set(nodes.filter(node => node.data.nodeType === 'node_group').map(node => node.id))
     const parentOf = new Map(nodes.map(node => [node.id, node.frame.parentId]))
     const latestGroupRuns = new Map<string, FlowRunView>()
     for (const node of nodes) {

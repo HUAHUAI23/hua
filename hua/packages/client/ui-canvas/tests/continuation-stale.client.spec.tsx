@@ -188,7 +188,7 @@ function makeFlowGroup(id: NodeId, title: string): CanvasNode {
     id,
     createdBy: 'person',
     frame: { position: { x: 0, y: 0 }, size: { width: 500, height: 320 } },
-    data: { nodeType: 'flow_group', title },
+    data: { nodeType: 'node_group', title },
   }
 }
 

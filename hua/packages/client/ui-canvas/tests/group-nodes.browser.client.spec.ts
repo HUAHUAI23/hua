@@ -138,7 +138,7 @@ const nodeGroupId = newNodeId()
 const note1 = newNodeId()
 const note2 = newNodeId()
 
-addGroupNode(flowGroupId, 'flow_group', '雨夜追逐 · 三镜头流程', 40, 20)
+addGroupNode(flowGroupId, 'node_group', '雨夜追逐 · 三镜头流程', 40, 20)
 addVideoNode(shot1, '镜头 1 · 霓虹全景', '雨夜霓虹街道全景，镜头缓慢推进，潮湿地面倒影。', 64, 96, flowGroupId)
 addVideoNode(shot2, '镜头 2 · 撑伞特写', '主角在雨中回头，镜头推近特写，发丝沾水反光。', 400, 96, flowGroupId)
 

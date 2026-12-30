@@ -76,7 +76,7 @@ it('reports only the visible group frame when folding hides a distant nested gro
   const inner = newNodeId()
   const nodes = [
     makeCard(outer, 'node_group', 0, 0),
-    makeCard(inner, 'flow_group', 1200, 0, outer),
+    makeCard(inner, 'node_group', 1200, 0, outer),
     makeCard(newNodeId(), 'text', 1200, 0, inner),
   ]
   const metrics = new Map([[outer, { collapsedHeight: 77 }]])
@@ -93,7 +93,7 @@ function makeCanvasNode(
   parentId?: NodeId,
 ): CanvasNode {
   const frame = parentId ? { position: { x: 0, y: 0 }, parentId } : { position: { x: 0, y: 0 } }
-  if (nodeType === 'flow_group' || nodeType === 'node_group') {
+  if (nodeType === 'node_group' || nodeType === 'node_group') {
     return { id, createdBy: 'person', frame, data: { nodeType, title } }
   }
   if (nodeType === 'video_generation') {
@@ -149,7 +149,7 @@ function encodeBase64(bytes: Uint8Array): string {
 describe('group-layout pure helpers', () => {
   it('chooses the smallest expanded sibling under the center and keeps existing members out of the join request', () => {
     const large = makeCard(newNodeId(), 'node_group', 0, 0, undefined, 800, 400)
-    const small = makeCard(newNodeId(), 'flow_group', 100, 0)
+    const small = makeCard(newNodeId(), 'node_group', 100, 0)
     const child = makeCard(newNodeId(), 'text', 100, 0, small.data.nodeId)
     const leaf = makeCard(newNodeId(), 'text', -10, 10)
     const cards = [large, small, child, leaf]
@@ -172,32 +172,32 @@ describe('group-layout pure helpers', () => {
 
     const nodeMap = new Map<string, CanvasNode>([
       [outerId, makeCanvasNode(outerId, 'node_group', 'Outer')],
-      [flowId, makeCanvasNode(flowId, 'flow_group', 'Flow', outerId)],
+      [flowId, makeCanvasNode(flowId, 'node_group', 'Flow', outerId)],
       [leafA, makeCanvasNode(leafA, 'text', 'A')],
       [leafB, makeCanvasNode(leafB, 'text', 'B')],
     ])
     const getNode = (id: string) => nodeMap.get(id)
 
     const cardOuter = makeCard(outerId, 'node_group', 0, 0)
-    const cardFlowTop = makeCard(flowId, 'flow_group', 20, 20)
+    const cardFlowTop = makeCard(flowId, 'node_group', 20, 20)
     const cardA = makeCard(leafA, 'text', 0, 0)
     const cardB = makeCard(leafB, 'text', 320, 0)
     const cardAInOuter = makeCard(leafA, 'text', 20, 80, outerId)
     const cardBInOuter = makeCard(leafB, 'text', 320, 80, outerId)
 
-    expect(canGroupSelection([], 'flow_group', getNode)).toBe(false)
-    expect(canGroupSelection([cardA, cardB], 'flow_group', getNode)).toBe(true)
+    expect(canGroupSelection([], 'node_group', getNode)).toBe(false)
+    expect(canGroupSelection([cardA, cardB], 'node_group', getNode)).toBe(true)
     expect(canGroupSelection([cardA, cardB], 'node_group', getNode)).toBe(true)
 
     // Mixed parents are rejected.
-    expect(canGroupSelection([cardA, cardBInOuter], 'flow_group', getNode)).toBe(false)
+    expect(canGroupSelection([cardA, cardBInOuter], 'node_group', getNode)).toBe(false)
 
-    expect(canGroupSelection([cardAInOuter, cardBInOuter], 'flow_group', getNode)).toBe(true)
+    expect(canGroupSelection([cardAInOuter, cardBInOuter], 'node_group', getNode)).toBe(true)
     expect(canGroupSelection([cardAInOuter, cardBInOuter], 'node_group', getNode)).toBe(true)
 
     // node_group may wrap a top-level flow_group, but flow_group may not wrap another flow_group or node_group.
     expect(canGroupSelection([cardFlowTop, cardA], 'node_group', getNode)).toBe(true)
-    expect(canGroupSelection([cardFlowTop, cardA], 'flow_group', getNode)).toBe(false)
+    expect(canGroupSelection([cardFlowTop, cardA], 'node_group', getNode)).toBe(false)
     expect(canGroupSelection([cardOuter, cardA], 'node_group', getNode)).toBe(false)
   })
 
@@ -210,7 +210,7 @@ describe('group-layout pure helpers', () => {
     const cards: Card[] = [
       makeCard(childA, 'video_generation', 100, 120, flowId, 300, 260),
       makeCard(childB, 'video_generation', 460, 140, flowId, 300, 260),
-      makeCard(flowId, 'flow_group', 100, 120, outerId, 360, 220),
+      makeCard(flowId, 'node_group', 100, 120, outerId, 360, 220),
       makeCard(outerId, 'node_group', 100, 120, undefined, 360, 220),
     ]
     const edges: Edge[] = [
@@ -279,7 +279,7 @@ describe('group-layout pure helpers', () => {
     const childA = newNodeId()
     const childB = newNodeId()
 
-    const prevGroup = makeCard(groupId, 'flow_group', 76, 56)
+    const prevGroup = makeCard(groupId, 'node_group', 76, 56)
     const prevChildA = makeCard(childA, 'text', 100, 120, groupId)
     const prevChildB = makeCard(childB, 'text', 420, 120, groupId)
     const prev: Card[] = [prevGroup, prevChildA, prevChildB]
@@ -385,7 +385,7 @@ describe('GroupContainerCard and summarizeGroupRun', () => {
     const groupId = newNodeId()
     const memberA = newNodeId()
     const memberB = newNodeId()
-    const flowGroup = makeCanvasNode(groupId, 'flow_group', '待确认流程组')
+    const flowGroup = makeCanvasNode(groupId, 'node_group', '待确认流程组')
     const shotA = makeCanvasNode(memberA, 'video_generation', '镜头 A', groupId)
     const shotB = makeCanvasNode(memberB, 'video_generation', '镜头 B', groupId)
 
@@ -452,7 +452,7 @@ describe('GroupContainerCard and summarizeGroupRun', () => {
     const nodeGroupId = newNodeId()
     const videoId = newNodeId()
     const textId = newNodeId()
-    const flowGroup = makeCanvasNode(groupId, 'flow_group', '分镜流程组')
+    const flowGroup = makeCanvasNode(groupId, 'node_group', '分镜流程组')
     const nodeGroup = makeCanvasNode(nodeGroupId, 'node_group', '视觉参考组')
     const videoMember = makeCanvasNode(videoId, 'video_generation', '镜头 1', groupId)
     const textMember = makeCanvasNode(textId, 'text', '说明', nodeGroupId)
@@ -580,7 +580,7 @@ describe('Surface group / ungroup / collapse / group run integration', () => {
       onReset: () => () => {},
     }
 
-    const groupNodesSpy = vi.fn(async (_cid, ids: readonly NodeId[], kind: 'flow_group' | 'node_group') => {
+    const groupNodesSpy = vi.fn(async (_cid, ids: readonly NodeId[] | 'node_group') => {
       const sv = Y.encodeStateVector(doc)
       doc.transact(() => {
         writeYjsNode(doc, makeCanvasNode(createdGroupId, kind, '流程组'), { x: 40, y: 100 })
@@ -669,7 +669,7 @@ describe('Surface group / ungroup / collapse / group run integration', () => {
     fireEvent.click(groupFlowBtn as HTMLButtonElement)
 
     await waitFor(() => {
-      expect(groupNodesSpy).toHaveBeenCalledWith(canvasId, [nodeA, nodeB], 'flow_group')
+      expect(groupNodesSpy).toHaveBeenCalledWith(canvasId, [nodeA, nodeB], 'node_group')
       expect(container.querySelector(`[data-group-id="${createdGroupId}"]`)).toBeTruthy()
     })
 
@@ -741,7 +741,7 @@ describe('Surface group / ungroup / collapse / group run integration', () => {
     const nodeB = newNodeId()
 
     const doc = new Y.Doc()
-    writeYjsNode(doc, makeCanvasNode(groupId, 'flow_group', '待保存流程组'), { x: 20, y: 40 })
+    writeYjsNode(doc, makeCanvasNode(groupId, 'node_group', '待保存流程组'), { x: 20, y: 40 })
     writeYjsNode(doc, makeCanvasNode(nodeA, 'video_generation', '镜头 A', groupId), { x: 40, y: 110 })
     const consumer = makeCanvasNode(nodeB, 'video_generation', '镜头 B', groupId)
     const slotId = newSlotItemId()
@@ -862,7 +862,7 @@ describe('Surface group / ungroup / collapse / group run integration', () => {
     const nodeA = newNodeId()
 
     const doc = new Y.Doc()
-    writeYjsNode(doc, makeCanvasNode(groupId, 'flow_group', '保存失败流程组'), { x: 20, y: 40 })
+    writeYjsNode(doc, makeCanvasNode(groupId, 'node_group', '保存失败流程组'), { x: 20, y: 40 })
     writeYjsNode(doc, makeCanvasNode(nodeA, 'video_generation', '镜头 A', groupId), { x: 40, y: 110 })
 
     const actions: Actions = {
@@ -939,7 +939,7 @@ describe('Surface group / ungroup / collapse / group run integration', () => {
     const nodeB = newNodeId()
 
     const doc = new Y.Doc()
-    writeYjsNode(doc, makeCanvasNode(groupId, 'flow_group', '待确认与隔离组'), { x: 20, y: 40 })
+    writeYjsNode(doc, makeCanvasNode(groupId, 'node_group', '待确认与隔离组'), { x: 20, y: 40 })
     writeYjsNode(doc, makeCanvasNode(nodeA, 'video_generation', '镜头 A', groupId), { x: 40, y: 110 })
     writeYjsNode(doc, makeCanvasNode(nodeB, 'video_generation', '镜头 B', groupId), { x: 380, y: 110 })
 
@@ -1041,7 +1041,7 @@ describe('Surface group / ungroup / collapse / group run integration', () => {
     const memberB = newNodeId()
 
     const rawNodes: Card[] = [
-      makeCard(groupId, 'flow_group', 0, 0),
+      makeCard(groupId, 'node_group', 0, 0),
       makeCard(memberA, 'video_generation', 20, 80, groupId),
       makeCard(memberB, 'video_generation', 340, 80, groupId),
     ]
@@ -1105,7 +1105,7 @@ describe('Surface group / ungroup / collapse / group run integration', () => {
 
 it('expands selected visual groups without submitting a selected flow member twice', () => {
   const outer = makeCanvasNode(newNodeId(), 'node_group', 'Sequence')
-  const flow = makeCanvasNode(newNodeId(), 'flow_group', 'Shots', outer.id)
+  const flow = makeCanvasNode(newNodeId(), 'node_group', 'Shots', outer.id)
   const shot = makeCanvasNode(newNodeId(), 'video_generation', 'Shot', flow.id)
   const extra = makeCanvasNode(newNodeId(), 'video_generation', 'Preview', outer.id)
   const note = makeCanvasNode(newNodeId(), 'text', 'Note')
@@ -1116,7 +1116,7 @@ it('expands selected visual groups without submitting a selected flow member twi
 })
 
 it('keeps intermediate dependencies between selected members without running a sibling branch', () => {
-  const group = makeCanvasNode(newNodeId(), 'flow_group', 'Shots')
+  const group = makeCanvasNode(newNodeId(), 'node_group', 'Shots')
   const a = makeCanvasNode(newNodeId(), 'video_generation', 'A', group.id)
   const b = makeCanvasNode(newNodeId(), 'video_generation', 'B', group.id)
   const c = makeCanvasNode(newNodeId(), 'video_generation', 'C', group.id)

@@ -38,7 +38,7 @@
 .selectionBounds { position: absolute; box-sizing: border-box; pointer-events: none; z-index: 4; }
 .surface [class~="react-flow__nodesselection-rect"] { opacity: 0; }
 .entry, .notice, .controls, .selectionBar, .nodeToolbar, .outputStrip, .canvasDock,
-.contextMenu, .runMenu, .useMenu, .guide, .zoomMenu, .groupModes, .badgePopover, .unknownDialog,
+.contextMenu, .runMenu, .useMenu, .guide, .zoomMenu, .badgePopover, .unknownDialog,
 .referenceAlert, .connectionHint, .runStatusBar, .staleStatusBar {
   border: 0;
   border-radius: var(--dsw-radius-lg);
@@ -912,13 +912,10 @@ button.nodeRefChip { cursor: pointer; }
   border-color: var(--ink);
   background: var(--node-fill);
 }
-.flowGroupContainer, .groupContainer:focus-within { border-color: var(--node-hover); }
+.groupContainer { border-color: var(--node-hover); }
+.groupContainer:focus-within { border-color: var(--node-caption); }
 @media (hover: hover) {
-  .groupContainer:hover { border-color: var(--node-hover); }
-}
-.flowGroupContainer:focus-within { border-color: var(--node-caption); }
-@media (hover: hover) {
-  .flowGroupContainer:hover { border-color: var(--node-caption); }
+  .groupContainer:hover { border-color: var(--node-caption); }
 }
 .groupNodeShell .groupContainer[data-selected=true], .groupContainer[data-selected=true] .groupHeader { border-color: var(--ink); }
 .groupContainer[data-selected=true] .groupHeader { background: var(--dsw-alias-bg-base); }
@@ -980,13 +977,6 @@ button.nodeRefChip { cursor: pointer; }
   font-weight: 600;
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.groupKindBadge {
-  padding-inline-start: 8px;
-  border-inline-start: 1px solid var(--node-border);
-  color: var(--muted-ink);
-  font-size: 13px;
   white-space: nowrap;
 }
 .groupMemberCount {
@@ -1692,30 +1682,6 @@ button.nodeRefChip { cursor: pointer; }
 
 .surface .nodeToolbar button[data-labeled=true] { width: auto; max-width: 176px; padding-inline: 12px; font-size: 13px; font-weight: 600; }
 .nodeToolbar button[data-labeled=true] span { overflow: hidden; text-overflow: ellipsis; }
-.surface .nodeToolbar button[data-mode] { anchor-name: --group-mode; width: auto; padding-inline: 8px; font-size: 13px; font-weight: 600; }
-.groupModes {
-  --menu-width: min(320px, 100vw - 24px);
-  position: fixed;
-  position-anchor: --group-mode;
-  inset: auto;
-  position-area: top span-all;
-  position-try-fallbacks: flip-block;
-  position-try-order: most-height;
-  left: clamp(12px, anchor(center) - var(--menu-width) / 2, 100vw - var(--menu-width) - 12px);
-  width: var(--menu-width);
-  margin: 12px 0;
-  max-height: calc(100% - 24px);
-  overflow: auto;
-  overscroll-behavior: contain;
-  padding: 4px;
-  box-sizing: border-box;
-  color: var(--ink);
-}
-.groupModes strong, .groupModes > small { display: block; padding: 6px 8px; font-size: 13px; line-height: 20px; font-weight: 600; }
-.surface .groupModes button { border: 0; border-radius: var(--dsw-radius-md); display: grid; grid-template-columns: 16px 1fr 16px; align-items: start; gap: 8px; padding: 6px 8px; width: 100%; white-space: normal; text-align: start; font-size: 13px; line-height: 20px; }
-.surface .groupModes button[aria-checked=true] { background: var(--dsw-alias-interactive-bg-hover); }
-.groupModes small { display: block; margin-top: 4px; color: var(--muted-ink); font-size: 13px; line-height: 20px; }
-.groupModes > small { border-top: 1px solid var(--node-border); }
 .audioViewer { position: fixed; inset: 0; max-width: none; max-height: none; width: 100vw; height: 100dvh; box-sizing: border-box; border: 0; color: var(--dsw-alias-label-on-color); background: var(--dsw-alias-bg-mask-photo); }
 .audioViewer[open] { display: grid; place-items: center; }
 .audioViewer > button { position: absolute; top: 12px; right: 20px; background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-primary); }
@@ -2099,4 +2065,10 @@ textarea.editorText {
   font-size: 13px;
   color: var(--ink);
   margin-inline-end: 6px;
+}
+.missingInputs {
+  max-width: 280px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }

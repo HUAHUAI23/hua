@@ -72,7 +72,7 @@ function build1000NodeM2Update() {
     groupNode.set('id', groupId)
     groupNode.set('createdBy', 'person')
     const groupData = new Y.Map()
-    groupData.set('nodeType', isFlow ? 'flow_group' : 'node_group')
+    groupData.set('nodeType', isFlow ? 'node_group' : 'node_group')
     groupData.set('title', (isFlow ? '流程组 ' : '节点组 ') + (g + 1))
     groupNode.set('data', groupData)
     nodesMap.set(groupId, groupNode)

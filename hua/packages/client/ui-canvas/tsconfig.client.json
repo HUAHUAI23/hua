@@ -12,7 +12,6 @@
     "src/css-modules.d.ts",
     "src/model-media.ts",
     "src/model-params.ts",
-    "src/sections.ts",
     "src/types.ts",
     "src/video-input.ts"
   ],

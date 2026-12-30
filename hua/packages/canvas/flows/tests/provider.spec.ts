@@ -316,7 +316,7 @@ async function setupGroup(
   }
   const frame = { position: { x: 0, y: 0 } }
   const group: CanvasNode = {
-    id: groupId, createdBy: 'person', frame, data: { nodeType: 'flow_group', title: 'Group' },
+    id: groupId, createdBy: 'person', frame, data: { nodeType: 'node_group', title: 'Group' },
   }
   const generators = [...nodes].map(([prompt, nodeId]): CanvasNode => ({
     id: nodeId, createdBy: 'person', frame: { ...frame, parentId: groupId },
@@ -385,7 +385,7 @@ it.each([origin, assistant])('rejects structural edits by $author during a run w
   const before = ctx.canvas.read(canvasId)
   expect(() => ctx.canvas.apply(canvasId, [{ op: 'ungroup', groupId }], editor)).toThrow(/current run/)
   expect(() => ctx.canvas.apply(canvasId, [{ op: 'remove_node', nodeId: id('A') }], editor)).toThrow(/current run/)
-  expect(() => ctx.canvas.apply(canvasId, [{ op: 'group', nodeIds: [groupId], kind: 'node_group' }], editor)).toThrow(/current run/)
+  expect(() => ctx.canvas.apply(canvasId, [{ op: 'group', nodeIds: [groupId] }], editor)).toThrow(/current run/)
   expect(ctx.canvas.read(canvasId)).toEqual(before)
   expect(ctx.flows.status(run.id).status).toBe('running')
   expect(create).toHaveBeenCalledTimes(1)
@@ -455,7 +455,7 @@ it.each(['succeeded', 'failed'])('runs only selected members and gates both cons
   expect(ctx.flows.nodeState(canvasId, id('D'))).toBeUndefined()
 })
 
-type SceneScope = 'standalone' | 'single-member flow' | 'two-member flow' | 'manual group'
+type SceneScope = 'standalone' | 'single-member group' | 'two-member group'
 
 /** Lead -> Scene spans the scene's own scope, Prop is unrelated, and Clip is a video dropped into the section. */
 async function setupSection(scope: SceneScope) {
@@ -465,13 +465,13 @@ async function setupSection(scope: SceneScope) {
     op: 'add_node' as const, tempId: title, node: { nodeType, title, prompt: title, model: nodeType === 'video_generation' ? ModelKeySchema.parse('mock-video') : model },
   })
   const grouped = scope !== 'standalone'
-  const pair = scope === 'two-member flow'
+  const pair = scope === 'two-member group'
   // Scene precedes Lead so canvas order alone cannot produce the expected schedule.
   const { created } = ctx.canvas.apply(canvasId, [
     { op: 'ensure_section', tempId: 'section', title: 'Assets', section: { kind: 'episode_assets', episodeId: { scriptId: ScriptIdSchema.parse(uuidv7()), episode: 1 } } },
     add('Scene'), ...(pair ? [add('Detail')] : []), add('Lead'), add('Prop'), add('Clip', 'video_generation'),
     ...(grouped ? [{
-      op: 'group' as const, tempId: 'scope', kind: scope === 'manual group' ? 'node_group' as const : 'flow_group' as const,
+      op: 'group' as const, tempId: 'scope',
       title: 'Scene group', nodeIds: [], memberTempIds: ['Scene', ...(pair ? ['Detail'] : [])],
     }] : []),
     { op: 'insert_section_nodes', sectionTempId: 'section', nodeIds: [], memberTempIds: [grouped ? 'scope' : 'Scene', 'Lead', 'Prop', 'Clip'] },
@@ -497,10 +497,10 @@ async function setupSection(scope: SceneScope) {
   return { ctx, canvasId, id, finish, submitted, inputs, runSection }
 }
 
-it.each(['standalone', 'single-member flow', 'two-member flow', 'manual group'] as const)(
+it.each(['standalone', 'single-member group', 'two-member group'] as const)(
   'runs a legacy group including its videos as one plan and waits for fresh upstream images on first run and rerun (%s)', async scope => {
     const { ctx, finish, submitted, inputs, runSection } = await setupSection(scope)
-    const roots = [...(scope === 'two-member flow' ? ['Detail'] : []), 'Lead', 'Prop', 'Clip'].toSorted()
+    const roots = [...(scope === 'two-member group' ? ['Detail'] : []), 'Lead', 'Prop', 'Clip'].toSorted()
     let count = 0
     // The second pass starts with an existing Lead image that the scene must not consume.
     for (let pass = 0; pass < 2; pass++) {
@@ -520,7 +520,7 @@ it.each(['standalone', 'single-member flow', 'two-member flow', 'manual group'] 
 )
 
 it('skips a scene in another group when its upstream asset fails, without stopping unrelated assets', async () => {
-  const { ctx, canvasId, id, finish, submitted, runSection } = await setupSection('two-member flow')
+  const { ctx, canvasId, id, finish, submitted, runSection } = await setupSection('two-member group')
   const run = runSection()
   finish('Lead', 'failed')
   expect(ctx.flows.nodeState(canvasId, id('Scene'))).toMatchObject({ runId: run.id, status: 'skipped', errorCode: 'HUA_FLOW_UPSTREAM_FAILED' })

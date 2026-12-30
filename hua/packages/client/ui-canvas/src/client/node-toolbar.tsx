@@ -3,13 +3,11 @@ import { createContext, useCallback, useContext, useEffect, useLayoutEffect, use
 import { createPortal } from 'react-dom'
 import { NodeToolbar, Position, useViewport } from '@xyflow/react'
 import {
-  Tooltip, IconCheckOutlineRegular, IconChevronDownOutlineRegular, IconCursorOutlineRegular,
-  IconFullscreenOutlineRegular, IconPlayOutlineRegular, IconRefreshOutlineRegular,
+  Tooltip, IconFullscreenOutlineRegular, IconPlayOutlineRegular, IconRefreshOutlineRegular,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { CanvasNode } from '@hua/contracts'
 import { extensions, mediaFileName } from '@hua/media-store/library-types'
 import type { NodeId } from '@hua/ids'
-import type { CanvasGroupKind } from '../types.ts'
 import type { CanvasNodeUiProps, CanvasTranslate } from './node-registry.ts'
 import { RunEstimate, type useRunPrice } from './run-price.tsx'
 import { AssetIcon, nodeMedia } from './node-asset.tsx'
@@ -18,7 +16,6 @@ import css from './surface.module.css'
 /** Group cards own their live run validation. The surface owns positioning and edits. */
 export const RunSlot = createContext<{
   id: NodeId; element: HTMLSpanElement; disabled: boolean
-  changeMode: (kind: CanvasGroupKind) => void
   fit: () => void
 } | null>(null)
 
@@ -64,57 +61,15 @@ function Download({ url, title, t }: { url: string; title: string; t: CanvasTran
   </Tooltip>
 }
 
-function GroupModeMenu({ flow, reason, t, change }: {
-  flow: boolean; reason: string | undefined; t: CanvasTranslate; change: (kind: CanvasGroupKind) => void
-}) {
-  const menu = useRef<HTMLDivElement>(null)
-  const label = t(flow ? 'flowMode' : 'manualMode')
-  const icon = (automatic: boolean) => automatic
-    ? <Glyph path="M3 3h7v7H3zM14 14h7v7h-7zM6 10v5q0 3 3 3h5" />
-    : <IconCursorOutlineRegular size={15} />
-  return <>
-    <button type="button" aria-label={t('runMode') + ' · ' + label} aria-haspopup="menu" data-mode="true"
-      onPointerDown={event => { event.stopPropagation() }} onClick={event => {
-        event.stopPropagation()
-        const panel = menu.current
-        if (!panel) return
-        panel.showPopover()
-        panel.querySelector<HTMLButtonElement>('button[aria-checked=true]')?.focus()
-      }}>
-      {icon(flow)}{label}<IconChevronDownOutlineRegular size={13} />
-    </button>
-    <div popover="auto" ref={menu} className={css.groupModes} role="menu" aria-label={t('runMode')}
-      onPointerDown={event => { event.stopPropagation() }} onClick={event => { event.stopPropagation() }}
-      onKeyDown={event => {
-        if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-          event.preventDefault()
-          const options = event.currentTarget.querySelectorAll<HTMLButtonElement>('button:enabled')
-          Array.from(options).find(button => button !== document.activeElement)?.focus()
-        }
-      }}>
-      <strong>{t('runMode')}</strong>
-      {[true, false].map(automatic =>
-        <button key={String(automatic)} type="button" role="menuitemradio" aria-checked={automatic === flow}
-          disabled={automatic !== flow && Boolean(reason)} onClick={() => {
-            menu.current?.hidePopover()
-            if (automatic !== flow && !reason) change(automatic ? 'flow_group' : 'node_group')
-          }}>
-          {icon(automatic)}
-          <span>{t(automatic ? 'flowMode' : 'manualMode')}<small>{t(automatic ? 'flowHint' : 'manualHint')}</small></span>
-          {automatic === flow && <IconCheckOutlineRegular size={15} />}
-        </button>)}
-      {reason && <small>{reason}</small>}
-    </div>
-  </>
-}
-
-export function GroupActions({ id, flow, price, canRun, busy, modeDisabledReason, run, ungroup, t }: {
+export function GroupActions({ id, price, missing, runnable, canRun, busy, run, ungroup, t }: {
   id: NodeId
-  flow: boolean
   price: ReturnType<typeof useRunPrice>
+  /** Explains which upstream nodes must be ready first. */
+  missing: string | undefined
+  /** False for a group without generators, which has nothing to run. */
+  runnable: boolean
   canRun: boolean
   busy: boolean
-  modeDisabledReason?: string | undefined
   run: () => Promise<void>
   ungroup: CanvasNodeUiProps['onUngroup']
   t: CanvasTranslate
@@ -123,14 +78,14 @@ export function GroupActions({ id, flow, price, canRun, busy, modeDisabledReason
   const startRun = useCallback(() => { void run() }, [run])
   const dissolve = useCallback(() => ungroup?.(id), [id, ungroup])
   if (!slot || slot.id !== id) return null
-  const reason = busy || slot.disabled ? t('busyMode') : modeDisabledReason
   return createPortal(<>
-    <RunEstimate price={price} t={t} />
-    <Action label={t('runGroup')} showLabel disabled={!canRun || slot.disabled || !price.ready()} click={startRun}>
-      <IconPlayOutlineRegular size={15} />
-    </Action>
+    {runnable && <>
+      <RunEstimate price={price} missing={missing} t={t} />
+      <Action label={t('runGroup')} showLabel disabled={!canRun || slot.disabled || !price.ready()} click={startRun}>
+        <IconPlayOutlineRegular size={15} />
+      </Action>
+    </>}
     <Action label={t('fitContents')} click={slot.fit}><IconFullscreenOutlineRegular size={15} /></Action>
-    <GroupModeMenu flow={flow} t={t} reason={reason} change={slot.changeMode} />
     <Action label={t('ungroup')} disabled={!ungroup || slot.disabled || busy} click={dissolve}>
       <Glyph path="M3 3h7v7H3zM14 14h7v7h-7zM14 4h2m4 0v2m0 4v1M4 14v2m0 4h2m4 0h1" />
     </Action>
@@ -206,7 +161,7 @@ export function CanvasNodeToolbar({ node, t, urlFor, disabled, runSlot, detach, 
   const { toolbar, zoom } = useToolbarPosition(node.id, historyOpen)
   const { data } = node
   const media = nodeMedia(node)
-  const group = data.nodeType === 'flow_group' || data.nodeType === 'node_group'
+  const group = data.nodeType === 'node_group'
   const upload = data.nodeType === 'local_upload'
   const canCrop = Boolean(crop && media?.kind === 'image' && media.mediaId)
   if (!media && !group && !node.frame.parentId) return null
@@ -233,7 +188,7 @@ export function CanvasNodeToolbar({ node, t, urlFor, disabled, runSlot, detach, 
         {media.mediaId && <Download key={media.mediaId} url={urlFor(media.mediaId, 'original')} title={data.title} t={t} />}
         {upload && <Action label={t('replaceMedia')} disabled={disabled} click={replace}><IconRefreshOutlineRegular size={15} /></Action>}
       </>}
-      {!group && node.frame.parentId && <Action label={t('detachNode')} disabled={disabled} click={detach}>
+      {node.frame.parentId && <Action label={t('detachNode')} disabled={disabled} click={detach}>
         <Glyph path="M10 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h5M9 12h12m-5-5 5 5-5 5" />
       </Action>}
     </div>

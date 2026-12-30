@@ -22,8 +22,6 @@ export interface SetRemoteRuntimeOptions {
 /** Optional group-membership and external-runtime hooks for wrapFlows submission guards. */
 export interface WrapFlowsOptions {
   readonly getGroupRunnableMemberIds?: (groupId: NodeId) => readonly NodeId[]
-  /** True for a visual group, whose unknown results are confirmed on its members rather than on the container. */
-  readonly confirmsThroughMembers?: (groupId: NodeId) => boolean
   readonly getExternalRuntime?: (nodeId: NodeId) => CanvasNodeRuntimeState | undefined
 }
 
@@ -365,7 +363,7 @@ export function createNodeRuntimeStore(): NodeRuntimeStore {
         if (isBusyRuntimeState(current) && current?.runId) {
           return { id: current.runId }
         }
-        if (current?.status === 'unknown' && !current.unknownConfirmed && !options?.confirmsThroughMembers?.(targetId)) {
+        if (current?.status === 'unknown' && !current.unknownConfirmed) {
           throw new Error('HUA_FLOW_UNKNOWN_CONFIRMATION_REQUIRED')
         }
         if (memberIds) {

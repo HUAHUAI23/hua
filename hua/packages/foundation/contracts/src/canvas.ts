@@ -12,7 +12,7 @@ export type ModelKey = Branded<'HuaModelKey'>
 export const ModelKeySchema = z.string().min(1).max(200).transform(value => brandString<ModelKey>(value))
 
 /** 画布节点类型。 */
-export const NodeTypeSchema = z.enum(['image_generation', 'text', 'local_upload', 'video_generation', 'flow_group', 'node_group', 'document_ref'])
+export const NodeTypeSchema = z.enum(['image_generation', 'text', 'local_upload', 'video_generation', 'node_group', 'document_ref'])
 
 /** 节点的创建者；创建后不可修改。 */
 export const NodeCreatorSchema = z.enum(['person', 'agent', 'plan'])
@@ -139,7 +139,6 @@ const storedUpload = uploadNode.extend({
     && JSON.stringify(selected) === JSON.stringify(media)
 }, 'Upload history must match the selected media and kind.')
 
-const flowGroup = z.strictObject({ nodeType: z.literal('flow_group'), title: NodeTitleSchema })
 /** PLY 以作品和从 1 开始的集号定位分集。全剧稿没有分集归属。 */
 export const EpisodeIdSchema = z.strictObject({ scriptId: ScriptIdSchema, episode: z.int().positive() })
 
@@ -167,7 +166,7 @@ const documentRef = z.strictObject({
 export const NodeDataSchema = z.discriminatedUnion('nodeType', [
   z.strictObject({ nodeType: z.literal('image_generation'), assetVariantId, ...generation, mediaSlots: imageSlots }),
   z.strictObject({ nodeType: z.literal('video_generation'), ...generation, mediaSlots: videoSlots }),
-  textNode, storedUpload, flowGroup, storedGroup, documentRef,
+  textNode, storedUpload, storedGroup, documentRef,
 ])
 
 /** 节点在画布上的位置与尺寸（单位：画布坐标）。 */
@@ -221,7 +220,7 @@ export const NodePatchSchema = z.discriminatedUnion('nodeType', [
     media: LocalUploadMediaSchema.nullable().optional(),
     selectedUpload: z.number().int().nonnegative().optional(),
   }).refine(patch => patch.media === undefined || patch.selectedUpload === undefined, 'Cannot append and select an upload together.'),
-  flowGroup.partial({ title: true }), nodeGroup.partial({ title: true }),
+  nodeGroup.partial({ title: true }),
   documentRef.partial({ title: true, documentId: true }),
 ]).refine(patch => Object.entries(patch).some(([key, value]) => key !== 'nodeType' && value !== undefined), {
   message: 'A node patch must include at least one editable field.',
