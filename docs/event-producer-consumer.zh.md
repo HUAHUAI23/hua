@@ -80,9 +80,9 @@
 | `hua/media/purged` | `emit` | [`hua/packages/media/media-store/src/index.ts:57`](../hua/packages/media/media-store/src/index.ts) | `media-store` (`emit`) | - |
 | `hua/media/restored` | `emit` | [`hua/packages/media/media-store/src/index.ts:63`](../hua/packages/media/media-store/src/index.ts) | `media-store` (`emit`) | - |
 | `hua/media/trashed` | `emit` | [`hua/packages/media/media-store/src/index.ts:50`](../hua/packages/media/media-store/src/index.ts) | `media-store` (`emit`) | - |
-| `hua/playbooks/changed` | `emit` | [`hua/packages/content/playbooks/src/contract.ts:202`](../hua/packages/content/playbooks/src/contract.ts) | `playbooks` (`emit`) | `playbooks` |
-| `hua/playbooks/checkpoint` | `emit` | [`hua/packages/content/playbooks/src/contract.ts:212`](../hua/packages/content/playbooks/src/contract.ts) | `playbooks` (`emit`) | `playbooks` |
-| `hua/playbooks/run` | `emit` | [`hua/packages/content/playbooks/src/contract.ts:207`](../hua/packages/content/playbooks/src/contract.ts) | `playbooks` (`emit`) | `playbooks` |
+| `hua/playbooks/changed` | `emit` | [`hua/packages/content/playbooks/src/contract.ts:208`](../hua/packages/content/playbooks/src/contract.ts) | `playbooks` (`emit`) | `playbooks` |
+| `hua/playbooks/checkpoint` | `emit` | [`hua/packages/content/playbooks/src/contract.ts:218`](../hua/packages/content/playbooks/src/contract.ts) | `playbooks` (`emit`) | `playbooks` |
+| `hua/playbooks/run` | `emit` | [`hua/packages/content/playbooks/src/contract.ts:213`](../hua/packages/content/playbooks/src/contract.ts) | `playbooks` (`emit`) | `playbooks` |
 | `hua/reference/changed` | `emit` | [`hua/packages/content/reference-video/src/contract.ts:231`](../hua/packages/content/reference-video/src/contract.ts) | `reference-video-local` (`emit`) | `reference-video-local` |
 | `hua/reference/progress` | `emit` | [`hua/packages/content/reference-video/src/contract.ts:236`](../hua/packages/content/reference-video/src/contract.ts) | `reference-video-local` (`emit`) | `reference-video-local` |
 | `hua/story-assets/changed` | `emit` | [`hua/packages/content/story-assets/src/contract.ts:326`](../hua/packages/content/story-assets/src/contract.ts) | `story-assets` (`emit`) | `story-assets` |
@@ -158,7 +158,7 @@
 | `workspace/session-activity` | `waterfall` | [`packages/workspace/workspace/src/index.ts:162`](../packages/workspace/workspace/src/index.ts) | [`workspace`](../packages/workspace/workspace) (`waterfall`) | [`agent`](../packages/core/agent), [`jobs`](../packages/jobs/jobs), [`schedule`](../packages/schedule/schedule), [`subagent`](../packages/subagent/subagent) |
 | `workspace/session-archived` | `parallel` | [`packages/workspace/workspace/src/index.ts:189`](../packages/workspace/workspace/src/index.ts) | [`workspace`](../packages/workspace/workspace) (`parallel`) | `worktree` |
 | `workspace/session-stop` | `parallel` | [`packages/workspace/workspace/src/index.ts:180`](../packages/workspace/workspace/src/index.ts) | [`workspace`](../packages/workspace/workspace) (`parallel`) | [`agent`](../packages/core/agent), [`jobs`](../packages/jobs/jobs), [`schedule`](../packages/schedule/schedule), [`subagent`](../packages/subagent/subagent) |
-| `workspace/session-unarchiving` | `parallel` | [`packages/workspace/workspace/src/index.ts:196`](../packages/workspace/workspace/src/index.ts) | [`workspace`](../packages/workspace/workspace) (`parallel`) | `worktree` |
+| `workspace/session-unarchiving` | `parallel` | [`packages/workspace/workspace/src/index.ts:196`](../packages/workspace/workspace/src/index.ts) | [`workspace`](../packages/workspace/workspace) (`parallel`) | `playbooks`, `worktree` |
 | `worktree/cleanup` | `emit` | [`packages/experimental/worktree/src/archive.ts:25`](../packages/experimental/worktree/src/archive.ts) | `worktree` (`emit`) | - |
 <!-- END GENERATED event-producer-consumer:events -->
 
