@@ -978,6 +978,28 @@ it('directs chat credentials to assistant models and rejects insecure generation
   expect(await remote.list('image')).toEqual([saved])
 })
 
+it('keeps encoded credentials out of connection edits, listings and failed probes', async () => {
+  const { invokeTool, remote } = await settingsHost()
+  vi.stubEnv('HUA_MODEL_MODE', 'real')
+  vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 403 })))
+  onTestFinished(() => {
+    vi.unstubAllGlobals()
+    vi.unstubAllEnvs()
+  })
+  const baseUrl = 'https://relay.invalid/prefix/private%2dkey'
+  const { id } = await remote.upsert({ ...config, models: [], baseUrl, source: 'byok', secret: 'private-key' })
+  const refused = await invokeTool('update_connection', { id, endpoints: { imageGeneration: '/private%2dkey' } })
+  expect(refused.isError).toBe(true)
+  const probe = await invokeTool('test_connection', { id })
+  expect(probe.value).toMatchObject({ status: 403, path: '/••••' })
+  const endpoints = { imageGeneration: '/proxy/%2f/{model}' }
+  const updated = await invokeTool('update_connection', { id, endpoints })
+  expect(updated.value).toMatchObject({ baseUrl: 'https://••••', endpoints })
+  const list = await invokeTool('list_connections', {})
+  expect(list.value).toMatchObject([{ id, endpoints }])
+  expect(decodeURIComponent(JSON.stringify([refused, probe, updated, list]))).not.toContain('private-key')
+})
+
 it('keeps keys in settings, rejects origin changes and removes the saved credential with the connection', async () => {
   const { invokeTool, remote, unset, ctx } = await settingsHost()
   const { id } = await remote.upsert({ ...config, models: [], source: 'byok', secret: 'private-key' })

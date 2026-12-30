@@ -229,6 +229,26 @@ it('distinguishes denied, unsupported, offline and unknown model without forward
   expect(network).toHaveBeenCalledTimes(4)
 })
 
+it.each([
+  ['volcengine-ark', 'image'], ['volcengine-ark', 'video'],
+  ['google-genai', 'image'], ['google-genai', 'video'], ['openai-images', 'image'],
+] as const)('redacts encoded keys in default and custom %s %s diagnostics', async (format, kind) => {
+  const { service, record, network, resolve } = await host()
+  const key = 'demo/key+1'
+  resolve.mockResolvedValue({ source: 'keychain', value: key })
+  for (const custom of [false, true]) {
+    const path = custom ? '/draw/demo%2Fkey+1' : '/prefix/demo%2fkey%2b1'
+    service.selector.replace({
+      ...record, kind, format, baseUrl: custom ? record.baseUrl : `https://gateway.example.test${path}`,
+      ...(custom && { endpoints: kind === 'image' ? { imageGeneration: path } : { videoCreate: path, videoQuery: '/poll/{id}' } }),
+    })
+    network.mockResolvedValueOnce(new Response(null, { status: 403 }))
+    const result = await service.test(record.id)
+    expect(result).toMatchObject({ status: 403, outcome: 'auth', path: '/••••' })
+    expect(decodeURIComponent(JSON.stringify(result))).not.toContain(key)
+  }
+})
+
 it('keeps the redacted request path on a media timeout, without inventing an HTTP status', async () => {
   const { service, record, network } = await host()
   service.selector.replace({ ...record, kind: 'image', format: 'openai-images', endpoints: { imageEdit: `/edit/${secret}` } })

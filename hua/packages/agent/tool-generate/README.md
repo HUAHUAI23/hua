@@ -8,7 +8,7 @@ Host 插件通过 `@hua/agent-kit` 注册 `generate_image` 和 `generate_video`�
 
 `read_model_source` 与 `select_model_source` 按用途读取和切换全局来源（`byok` 或 `cloud`），不更改生成权限。
 
-`list_vendors` 列厂商和协议，`list_connections` 查脱敏连接，`test_connection` 返回诊断码和耗时，传入 `listModels: true` 可免费读取自备密钥的对话连接所提供的模型名。单个模型的收费测试由用户在设置中发起。`create_connection`、`update_connection` 和 `remove_connection` 共用设置页的连接控制器。图片和视频中转的 `endpoints` 按操作设置路径，修改时省略可保留路径，传空对象可恢复默认路径。设置页和助手共用的保存校验会拒绝包含连接密钥的路径，普通路径可以列出和编辑。免费测试失败时返回请求路径和可用的 HTTP 状态码。云端连接只读。填写密钥和跨源换址的重新授权由用户完成。对话连接在「设置 → 助手模型 → 我的连接」，图片和视频连接在「设置 → 生成模型 → 我的连接」。
+`list_vendors` 列厂商和协议，`list_connections` 查脱敏连接，`test_connection` 返回诊断码和耗时，传入 `listModels: true` 可免费读取自备密钥的对话连接所提供的模型名。单个模型的收费测试由用户在设置中发起。`create_connection`、`update_connection` 和 `remove_connection` 共用设置页的连接控制器。图片和视频中转的 `endpoints` 按操作设置路径，修改时省略可保留路径，传空对象可恢复默认路径。设置页和助手共用的保存校验会拒绝包含连接密钥的路径，部分编码和小写百分号编码同样拒绝，普通路径可以列出和编辑。免费测试失败时返回脱敏路径和可用的 HTTP 状态码。云端连接只读。填写密钥和跨源换址的重新授权由用户完成。对话连接在「设置 → 助手模型 → 我的连接」，图片和视频连接在「设置 → 生成模型 → 我的连接」。
 
 `list_model_prices` 和 `read_model_price` 查询对话模型每百万 token 的单价与币种。`save_model_price` 和 `remove_model_price` 只改本地单价，不改变云端计费。来源 `user`、`builtin`、`missing` 分别表示用户设置、内置价和缺价，缺价不能视为免费。
 

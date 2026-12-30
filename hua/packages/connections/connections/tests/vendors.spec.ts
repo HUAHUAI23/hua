@@ -312,6 +312,39 @@ it.each([['volcengine', 'volcengine-ark'], ['google', 'google-genai']])('rejects
   expect(await controller.list()).toEqual([])
 })
 
+it.each([
+  ['volcengine', 'volcengine-ark', 'image', 'imageGeneration'],
+  ['volcengine', 'volcengine-ark', 'video', 'videoCreate'],
+  ['volcengine', 'volcengine-ark', 'video', 'videoQuery'],
+  ['google', 'google-genai', 'image', 'imageGeneration'],
+  ['google', 'google-genai', 'video', 'videoCreate'],
+  ['google', 'google-genai', 'video', 'videoQuery'],
+  ['openai', 'openai-images', 'image', 'imageGeneration'],
+  ['openai', 'openai-images', 'image', 'imageEdit'],
+] as const)('checks encoded keys before saving %s %s %s %s', async (vendor, format, kind, operation) => {
+  const { controller, set, resolve } = await host()
+  const input = { kind, source: 'byok' as const, upstream: 'Relay', vendor, format, baseUrl: 'https://relay.test', models: [] }
+  const secret = 'demo/key+1'
+  const paths = (part: string) => ({
+    ...(kind === 'video' && { videoCreate: '/submit', videoQuery: '/poll/{id}' }),
+    [operation]: `/proxy/${part}/${operation === 'videoQuery' ? '{id}' : '{model}'}`,
+  })
+  const endpoints = paths('demo%2fkey%2b1')
+  await expect(controller.upsert({ ...input, secret, endpoints })).rejects.toThrow('中转路径不能包含连接密钥')
+  expect(set).not.toHaveBeenCalled()
+  const { id } = await controller.upsert({ ...input, secret: 'other', endpoints })
+  await expect(controller.upsert({ ...input, id, secret })).rejects.toThrow('中转路径不能包含连接密钥')
+  const safe = paths('Demo%2Fkey+1')
+  await controller.upsert({ ...input, id, secret, endpoints: safe })
+  resolve.mockResolvedValue({ source: 'keychain', value: secret })
+  for (const part of ['demo%2Fkey+1', 'demo/key%2b1', '%64emo%2fkey+1', '%zz/%64emo%2Fkey+1']) {
+    await expect(controller.upsert({ ...input, id, endpoints: paths(part) })).rejects.toThrow('中转路径不能包含连接密钥')
+  }
+  await expect(controller.upsert({ ...input, id, endpoints, secret: 'next' })).rejects.toThrow('中转路径不能包含连接密钥')
+  expect(set).toHaveBeenCalledTimes(2)
+  expect(await controller.list()).toMatchObject([{ id, endpoints: safe }])
+})
+
 it('checks retained paths when replacing the key and changed paths against the saved key', async () => {
   const { controller, set } = await host()
   const { secret: _secret, ...input } = { ...official, baseUrl: 'https://relay.test' }

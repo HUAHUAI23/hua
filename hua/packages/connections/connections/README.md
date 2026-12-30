@@ -45,7 +45,7 @@ Remote `vendors()` 返回每个厂商各用途的官方地址、API 格式、获
 - `modelAliases` 按模型 key 记录中转站使用的模型名，只用于图片、视频和音频。提交时由 caller 换成该名称，任务和计价仍用模型 key。
 - 早先保存、没有 `vendor` 的连接按官方域名识别，其次按 API 格式识别。视图中的 `channel` 说明地址是官方还是中转站。
 - 更新时省略 `baseUrl` 会沿用已保存的地址。换到另一个来源地址必须同时提交新密钥。
-- 图片、视频中转的设置视图返回可编辑的地址。助手继续隐藏域名。火山方舟、Google 支持 `endpoints.imageGeneration` 或成对的 `videoCreate`、`videoQuery`，OpenAI Images 支持 `imageGeneration`、`imageEdit`。路径从域名根开始，支持 `{model}`，仅查询路径必须包含 `{id}`，占位符不能嵌套。保存前检查路径，拒绝包含当前或新密钥及其 URL 编码的路径。省略 endpoints 保留原配置，传空对象恢复默认路径。
+- 图片、视频中转的设置视图返回可编辑的地址。助手继续隐藏域名。火山方舟、Google 支持 `endpoints.imageGeneration` 或成对的 `videoCreate`、`videoQuery`，OpenAI Images 支持 `imageGeneration`、`imageEdit`。路径从域名根开始，支持 `{model}`，仅查询路径必须包含 `{id}`，占位符不能嵌套。保存前检查自定义路径原文和百分号解码一次后的内容，任一包含当前或新密钥均拒绝保存。省略 endpoints 保留原配置，传空对象恢复默认路径。
 
 ## 只读云端连接
 
@@ -80,7 +80,7 @@ Host 提供 `piAiProviders` 和 `credentials` 且 LLM 来源选定为 BYOK 时�
 
 ## 手动测试
 
-指定中转路径时，对配置的路径发送 HEAD，不创建任务。查询用临时标识，遇到查询 404 或不支持 HEAD 时仅报告可访问、未验证密钥。失败诊断包含请求路径和可用的 HTTP 状态码。
+指定中转路径时，对配置的路径发送 HEAD，不创建任务。查询用临时标识，遇到查询 404 或不支持 HEAD 时仅报告可访问、未验证密钥。失败诊断包含请求路径和可用的 HTTP 状态码。自定义路径和默认地址前缀中的密钥原文会被遮盖，解码后仍含密钥时隐藏整条路径。
 
 `connections.probeChat` 可在保存前读取对话模型列表，省略密钥时只允许复用同源已保存连接的密钥。指定模型名代表用户主动测试，一次请求可能收费，无自动重试。只返回模型名或诊断码，不写入连接状态。
 

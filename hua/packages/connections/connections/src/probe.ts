@@ -1,7 +1,7 @@
 /** Free model listing or HEAD requests to configured relay paths with one deadline. */
 
 import { credentialRef, type CredentialProvider } from '@deepseek-ai/dsh-credentials'
-import { byokTransport, savedKey } from './byok.ts'
+import { byokTransport, pathContainsKey, savedKey } from './byok.ts'
 import type { GenerationVendors } from './generation-vendors.ts'
 import type { ConnectionRecord } from './index.ts'
 import { endpointOperations, validChatId } from './types.ts'
@@ -125,6 +125,12 @@ const probeMessages: Record<ConnectionTestOutcome, string> = {
   cancelled: '测试已取消', skipped: '已跳过测试',
 }
 
+function diagnosticPath(path: string, key: string): string {
+  const masked = path.replaceAll(key, '••••')
+  // 混合编码时不回显解码后的路径，避免引入控制字符或改变路径段。
+  return pathContainsKey(masked, key) ? '/••••' : masked
+}
+
 async function listModels(
   record: ConnectionRecord,
   credentials: Pick<CredentialProvider, 'resolve'> | undefined,
@@ -168,7 +174,7 @@ async function listModels(
     for (const operation of endpointOperations(record.format, record.kind)) {
       const url = transport.customEndpoint(operation, name || 'probe', 'probe')
       if (!url) continue
-      const path = url.pathname.replaceAll(key, '••••').replaceAll(encodeURIComponent(key), '••••')
+      const path = diagnosticPath(url.pathname, key)
       reportPath(path)
       // HEAD 不创建收费任务。只支持 POST 的中转和不存在的探测任务都不能验证密钥。
       const response = await transport.request(url, { method: 'HEAD' }).catch(() => undefined)
@@ -194,7 +200,7 @@ async function listModels(
   let last: Diagnostic = failure('endpoint', '上游未返回有效的模型列表，请检查地址与协议')
   let notFound = 0
   for (const url of urls) {
-    const path = new URL(url).pathname.replaceAll(key, '••••').replaceAll(encodeURIComponent(key), '••••')
+    const path = diagnosticPath(new URL(url).pathname, key)
     if (record.kind !== 'llm') reportPath(path)
     const response = await fetch(url, { method: 'GET', headers, redirect: 'error', signal }).catch(() => undefined)
     if (!response) return { ...failure('unreachable', probeMessages.unreachable), ...(record.kind !== 'llm' && { path }) }

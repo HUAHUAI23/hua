@@ -26,6 +26,23 @@ export function savedKey(credential: { readonly source: string; readonly value: 
 }
 
 /**
+ * @param path 中转路径模板或请求路径。
+ * @param key 当前连接密钥。
+ * @returns 原文或解码一次的路径中是否含有密钥。路径中的加号始终按字面匹配。
+ */
+export function pathContainsKey(path: string, key: string): boolean {
+  if (path.includes(key)) return true
+  if (!path.includes('%')) return false
+  try {
+    return decodeURIComponent(path).includes(key)
+  } catch (error) {
+    if (!(error instanceof URIError)) throw error
+    // 无效转义不能遮住其他位置的密钥。请求头密钥只包含可打印 ASCII。
+    return path.replace(/%[2-7][0-9a-f]/giu, token => decodeURIComponent(token)).includes(key)
+  }
+}
+
+/**
  * @param record - 经过校验的连接快照。
  * @param key - 本次操作使用的密钥。
  * @param signal - 操作取消或连接失效的信号。

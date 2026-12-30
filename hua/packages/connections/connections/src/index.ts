@@ -44,7 +44,7 @@ import {
   type ResolvedChatModelRoute,
 } from './llm-pricing.ts'
 import { GenerationVendors, type GenerationVendor } from './generation-vendors.ts'
-import { allowedByokUrl, savedKey } from './byok.ts'
+import { allowedByokUrl, pathContainsKey, savedKey } from './byok.ts'
 export { byokTransport, savedKey } from './byok.ts'
 export type { GenerationVendor, GenerationProbe } from './generation-vendors.ts'
 import { endpointIssue, endpointOperations, type ProviderEndpoints } from './endpoints.ts'
@@ -615,7 +615,7 @@ function validateEndpoints(record: ConnectionRecord, vendors: GenerationVendors)
 }
 
 function rejectEndpointSecret(paths: ProviderEndpoints, key: string): void {
-  if (Object.values(paths).some(path => path.includes(key) || path.includes(encodeURIComponent(key)))) {
+  if (Object.values(paths).some(path => pathContainsKey(path, key))) {
     throw new GenerationError('中转路径不能包含连接密钥', 'HUA_GEN_INVALID_CONFIG')
   }
 }
