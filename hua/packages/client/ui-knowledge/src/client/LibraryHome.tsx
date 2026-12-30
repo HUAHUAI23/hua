@@ -36,16 +36,20 @@ interface Props extends KnowledgePageProps {
   readonly setQuery: (query: string) => void
 }
 
-function Count({ actions, library, t }: KnowledgePageProps & { library: KnowledgeLibrary }) {
+/** @param props - 首页和对话选库共用的目录读取与翻译入口。 */
+export function SourceCount({ list, library, t }: Pick<KnowledgePageProps, 't'> & {
+  list: KnowledgePageProps['actions']['list']
+  library: KnowledgeLibrary
+}) {
   const [value, setValue] = useState<string>()
   useEffect(() => {
     let active = true
-    void actions.list({ libraryId: library.id }).then(tree => {
+    void list({ libraryId: library.id }).then(tree => {
       const count = tree.entries.filter(item => item.kind === 'file').length
       if (active) setValue(t('count', { count: tree.truncated ? String(count) + '+' : count }))
     }, () => { if (active) setValue(t('loadFailed')) })
     return () => { active = false }
-  }, [actions, library, t])
+  }, [list, library.id, t])
   return <small>{value ?? t('loading')}</small>
 }
 
@@ -120,7 +124,7 @@ export function LibraryHome(props: Props) {
         return <button type="button" key={library.id} onClick={() => { open({ library }) }}>
           <KnowledgeCover cover={library.cover}/>
           <strong>{library.name}</strong>
-          <Count actions={actions} library={library} t={t}/>
+          <SourceCount list={actions.list} library={library} t={t}/>
           <small>{used.length ? t('usage', { names: used.join(t('separator')) }) : t('unused')}</small>
         </button>
       })}

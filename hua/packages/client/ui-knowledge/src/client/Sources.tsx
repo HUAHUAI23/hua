@@ -1,5 +1,5 @@
-/** 回答下的依据与原文预览。查阅时的段落来自会话，当前文件只用来核对版本。 */
-import { useEffect, useState } from 'react'
+/** 回答下的依据与原文预览。引文来自会话，前后段落来自核对过的同版资料。 */
+import { Fragment, useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-client-ui-chat/client'
@@ -8,7 +8,7 @@ import type { PropsRuntime, PropsLocale, InjectFace } from '@deepseek-ai/dsh-cli
 import type { KnowledgeLibrary, KnowledgePassage } from '@hua/knowledge/types'
 import { Button, CloseButton, KnowledgeCover } from '@hua/ui-kit/client'
 import type { Selection } from './LibraryHome.tsx'
-import { passageDefinition } from './passages.ts'
+import { passageDefinition, surroundingParagraphs } from './passages.ts'
 import { errorCode, type KnowledgeActions } from './types.ts'
 import { useHandler } from './useHandler.ts'
 import { ROOT, titleOf } from './text.ts'
@@ -35,14 +35,24 @@ type Copy = PropsLocale<'huaKnowledge'>
 
 function Preview({ source, actions, navigate, t, close }: Copy & Face & { source: Source; close?: () => void }) {
   const first = source.passages[0]
-  const [status, setStatus] = useState<'revisedSource' | 'missingSource' | 'unavailableSource' | 'current'>()
+  const [preview, setPreview] = useState<{
+    source: Source
+    status: 'revisedSource' | 'missingSource' | 'unavailableSource' | 'current'
+    paragraphs?: readonly ReturnType<typeof surroundingParagraphs>[]
+  }>()
+  const current = preview?.source === source ? preview : undefined
+  const status = current?.status
   useEffect(() => {
     let active = true
     const { libraryId, path } = first
     void actions.read({ libraryId }, path).then(file => {
-      if (active) setStatus(source.passages.every(item => item.version === file.version) ? 'current' : 'revisedSource')
+      if (active) setPreview({
+        source,
+        status: source.passages.every(item => item.version === file.version) ? 'current' : 'revisedSource',
+        paragraphs: source.passages.map(item => surroundingParagraphs(file, item)),
+      })
     }, (error: unknown) => {
-      if (active) setStatus(errorCode(error) === 'knowledge/missing' ? 'missingSource' : 'unavailableSource')
+      if (active) setPreview({ source, status: errorCode(error) === 'knowledge/missing' ? 'missingSource' : 'unavailableSource' })
     })
     return () => { active = false }
   }, [actions, first, source])
@@ -56,7 +66,14 @@ function Preview({ source, actions, navigate, t, close }: Copy & Face & { source
     <header><h2>{titleOf(first.path)}</h2>{close && <CloseButton label={t('kitClose')} onClick={close}/>}</header>
     <small>{library?.name ?? t('deletedBook')} · {first.path}</small>
     {status && status !== 'current' && <p role="status">{t(status)}</p>}
-    {source.passages.map(item => <blockquote key={JSON.stringify([item.version, item.start, item.end])}>{item.text}</blockquote>)}
+    {source.passages.map((item, index) => {
+      const adjacent = current?.paragraphs?.[index]
+      return <Fragment key={JSON.stringify([item.version, item.start, item.end])}>
+        {adjacent?.before && <p>{adjacent.before}</p>}
+        <blockquote>{item.text}</blockquote>
+        {adjacent?.after && <p>{adjacent.after}</p>}
+      </Fragment>
+    })}
     {library && status && status !== 'unavailableSource' && <Button onClick={open}>{t('openLibrary')}</Button>}
   </section>
 }

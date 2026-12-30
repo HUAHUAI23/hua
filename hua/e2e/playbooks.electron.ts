@@ -569,6 +569,7 @@ test('从空白新建不分集的文案方法，写出初稿并改写定稿', as
     const picker = detail.getByTestId('knowledge-picker')
     await picker.click()
     const library = page.getByRole('switch', { name: '春茶手册' })
+    await expect(page.getByRole('dialog').getByText(/^(1 份资料|Sources · 1)$/)).toBeVisible()
     await library.click()
     await expect(library).toBeChecked()
     await expect(picker).toContainText('1')

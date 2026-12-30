@@ -318,7 +318,7 @@ it('没有工作区时同名作品并发打开只各建一个会话，归档、�
 it('报价带入作品知识库目录与常用全文，关闭后不能拿旧报价发起写作', async () => {
   const { state, first, agent, ownerA, work, step } = await openWritingStep(1)
   vi.stubEnv('HUA_HOME', state.home)
-  onTestFinished(() => vi.unstubAllEnvs())
+  onTestFinished(() => { vi.unstubAllEnvs() })
   const { ctx } = first
   await ctx.plugin(LocalFileSystem, { cwd: state.home })
   await ctx.plugin(knowledge)

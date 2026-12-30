@@ -2,7 +2,7 @@
 import { isAppendSurfaceEvent } from '@deepseek-ai/dsh-session/types'
 import type { ConversationNodeDefinition } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import { isUuidV7 } from '@hua/ids'
-import type { KnowledgePassage } from '@hua/knowledge/types'
+import type { KnowledgePassage, KnowledgeText } from '@hua/knowledge/types'
 
 declare module '@deepseek-ai/dsh-client-ui-conversation/client' {
   interface ConversationTurnDataMap {
@@ -32,6 +32,22 @@ export function readPassages(meta: unknown): KnowledgePassage[] {
   if (!meta || typeof meta !== 'object' || !('schema' in meta) || meta.schema !== 'hua.knowledge.passages.v1'
     || !('version' in meta) || meta.version !== 1 || !('passages' in meta) || !Array.isArray(meta.passages)) return []
   return meta.passages.filter(passage)
+}
+
+/** @param file - 打开预览时读到的资料。 @param item - 回执中的原文区间。 @returns 同版引用前后最近的非空段落，版本或原文不符时不补。 */
+export function surroundingParagraphs(file: KnowledgeText, item: KnowledgePassage) {
+  const { text } = file
+  const { start, end } = item
+  if (file.version !== item.version || !item.text || end > text.length || text.slice(start, end) !== item.text) return
+  // 读取区间可能从行中开始或结束，跳过引用所在行剩下的部分。
+  const head = text.slice(0, start)
+  const before = head.slice(0, head.lastIndexOf('\n') + 1).trimEnd()
+  const next = text.indexOf('\n', end - 1)
+  const after = next < 0 ? '' : text.slice(next + 1).trimStart()
+  return {
+    before: before.slice(before.lastIndexOf('\n') + 1).trimStart(),
+    after: after.split('\n', 1)[0]?.trimEnd(),
+  }
 }
 
 export const passageDefinition: ConversationNodeDefinition<State> = {

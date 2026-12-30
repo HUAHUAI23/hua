@@ -5,6 +5,8 @@ import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-cli
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { Button, CloseButton, KnowledgeCover, PopoverPortal } from '@hua/ui-kit/client'
 import type { CollectionId, KnowledgeLibrary, KnowledgeOwner } from '@hua/knowledge/types'
+import { SourceCount } from './LibraryHome.tsx'
+import type { KnowledgeActions } from './types.ts'
 import { useHandler } from './useHandler.ts'
 import css from './conversation.module.css'
 
@@ -17,6 +19,7 @@ export interface Choices {
 }
 
 export interface PickerFace {
+  readonly list: KnowledgeActions['list']
   readonly load: (session: SessionId) => Promise<Choices>
   readonly change: (owner: KnowledgeOwner, library: CollectionId, enabled: boolean | null) => Promise<void>
   readonly subscribe: (listener: () => void) => () => void
@@ -34,7 +37,7 @@ export function Picker(props: Props) {
   return <SessionPicker key={props.sessionId} {...props}/>
 }
 
-function SessionPicker({ sessionId: id, useSession, t, load, change, subscribe, create }: Props) {
+function SessionPicker({ sessionId: id, useSession, t, load, list, change, subscribe, create }: Props) {
   const running = useSession(snapshot => snapshot.running)
   const [state, setState] = useState<Choices>()
   const [open, setOpen] = useState(false)
@@ -105,12 +108,15 @@ function SessionPicker({ sessionId: id, useSession, t, load, change, subscribe, 
         {state?.books.map(book => {
           const inherited = state.defaults.has(book.id)
           const used = enabled(state, book.id)
-          const source = inherited ? writing ? t('forWork') : t('fromWorkspace', {
+          const parent = writing ? t('forWork') : t('fromWorkspace', {
             name: state.title && state.title !== 'default-workspace' ? state.title : t('defaultWorkspace'),
-          }) : used ? t('onlyChat') : book.description
+          })
           return <div className={css.choice} key={book.id}>
             <KnowledgeCover cover={book.cover} width={32}/>
-            <div>{book.name}<small>{source}{inherited && !used && t('excluded')}</small></div>
+            <div>{book.name}
+              {!used && <SourceCount list={list} library={book} t={t}/>}
+              {(used || inherited) && <small>{inherited ? parent : t('onlyChat')}{!used && t('excluded')}</small>}
+            </div>
             <BookSwitch book={book} checked={editWork ? inherited : used} disabled={busy} toggle={toggle}/>
           </div>
         })}

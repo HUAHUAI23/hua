@@ -47,7 +47,7 @@ export function registerPicker(ctx: Context, actions: KnowledgeActions, create: 
     refresh()
   }
   const face: PickerFace = {
-    load, change, create,
+    load, change, create, list: actions.list,
     subscribe(listener) {
       listeners.add(listener)
       return () => { listeners.delete(listener) }

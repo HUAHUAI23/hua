@@ -317,6 +317,8 @@ test('首发选择知识库，回答依据随会话恢复，关闭后工具查�
   const prompt = '写第三场的开头，林岚夜里到渡口等船。'
   const again = '再查一次渡口的灯光。'
   const quote = '夜里只点一盏煤油灯，挂在桥头的木柱上，灯罩熏黑了半边。雾天看不到栈桥的尽头。'
+  const before = '渡口在镇子北边，沿石阶走到底便是栈桥。'
+  const after = '末班船开走以后，守渡人把木门锁上。'
   const answer = '雾压得很低。渡口只点着一盏煤油灯，灯罩熏黑了半边，照不到栈桥的尽头。'
   const empty = '这次没有查到渡口的资料。'
   const mention = '按点名的资料再核对。'
@@ -331,7 +333,7 @@ test('首发选择知识库，回答依据随会话恢复，关闭后工具查�
     const citations = () => app.page.getByTestId('knowledge-citations')
     const book = () => app.page.getByTestId('hua-knowledge')
     await openFirstSession(app.page)
-    await addBook(app.page, name, '渡口', quote)
+    await addBook(app.page, name, '渡口', [before, quote, after].join('\n\n'))
     for (const [index, other] of ['角色设定', '画风手册', '一九三〇年代小镇', '品牌要求', '镜头语言'].entries()) {
       await book().getByRole('button', { name: '返回知识库首页' }).click()
       await book().getByRole('button', { name: '新建知识库' }).click()
@@ -348,6 +350,8 @@ test('首发选择知识库，回答依据随会话恢复，关闭后工具查�
     }
     const { row } = await openFirstSession(app.page)
     await picker().click()
+    await expect(menu().getByText('1 份资料', { exact: true })).toBeVisible()
+    await expect(menu().getByText('0 份资料', { exact: true })).toHaveCount(4)
     await toggle().click()
     await expect(toggle()).toBeChecked()
     await expect(menu()).toContainText('只在这个对话使用')
@@ -359,10 +363,13 @@ test('首发选择知识库，回答依据随会话恢复，关闭后工具查�
     await expect(citations().getByRole('button')).toHaveText(name + ' · 渡口')
     await picker().click()
     await expect(toggle()).toBeChecked()
-    await captureThemes(app.page, 'pick')
+    await captureThemes(app.page, 'pick', async () => {
+      await expect(menu().getByText('0 份资料', { exact: true })).toHaveCount(4)
+    })
     await app.page.keyboard.press('Escape')
     await citations().getByRole('button').click()
-    await expect(source()).toContainText(quote)
+    await expect(source().locator('blockquote')).toHaveText(quote)
+    await expect(source().locator('p')).toHaveText([before, after])
     await expect(source().getByRole('button', { name: '在知识库中打开' })).toBeVisible()
     await captureThemes(app.page, 'cite')
     const key = await row.getAttribute('data-row-key')
@@ -373,6 +380,7 @@ test('首发选择知识库，回答依据随会话恢复，关闭后工具查�
     await picker().click()
     await toggle().click()
     await expect(toggle()).not.toBeChecked()
+    await expect(menu().getByText('1 份资料', { exact: true })).toBeVisible()
     await app.page.keyboard.press('Escape')
     await sendOrdinaryMessage(app.page, again)
     await expect(app.page.getByText(empty, { exact: true })).toBeVisible()
@@ -392,12 +400,15 @@ test('首发选择知识库，回答依据随会话恢复，关闭后工具查�
     const root = join(app.home, 'knowledge')
     const file = readdirSync(root).map(id => join(root, id, '知识库', '渡口.md')).find(path => existsSync(path))
     if (!file) throw new Error('未找到渡口资料')
-    await writeFile(file, '后来安装了电灯。')
+    const revised = ['新增的上文', quote, '后来安装了电灯。'].join('\n\n')
+    await writeFile(file, revised)
     await citations().first().getByRole('button').click()
     await expect(source()).toContainText('资料后来改过')
     await expect(source()).toContainText(quote)
+    await expect(source()).not.toContainText('新增的上文')
+    await expect(source()).not.toContainText('后来安装了电灯。')
     await source().getByRole('button', { name: '在知识库中打开' }).click()
-    await expect(book().getByRole('textbox', { name: /的正文$/ })).toHaveValue('后来安装了电灯。')
+    await expect(book().getByRole('textbox', { name: /的正文$/ })).toHaveValue(revised)
   }, {
     patch: '- id: locale\n  config:\n    preference: zh\n',
     llm: options => createScriptedLlmServer({ apiKey: options.apiKey }, blocks => {
