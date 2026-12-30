@@ -933,15 +933,20 @@ it('uses settings for vendor discovery, creation and partial edits without accep
   const created = await invokeTool('create_connection', config)
   const [view] = await remote.list('image')
   assert(view)
-  expect(created.value).toMatchObject(view)
+  const masked = { ...view, baseUrl: 'https://••••' }
+  expect(created.value).toMatchObject(masked)
   expect(created.value).toMatchObject({ next: '请用户在「设置 → 生成模型 → 我的连接」填写密钥，不要在对话中提供。' })
   expect(JSON.stringify(created)).not.toContain('private.invalid')
-  expect((await invokeTool('list_connections', { kind: 'image' })).value).toEqual([view])
+  expect((await invokeTool('list_connections', { kind: 'image' })).value).toEqual([masked])
   const changed = await invokeTool('update_connection', { id: view.id, enabled: false })
-  expect(changed.value).toMatchObject({ ...view, enabled: false })
+  expect(changed.value).toMatchObject({ ...masked, enabled: false })
   expect(changed.value).toMatchObject({ next: '请用户在「设置 → 生成模型 → 我的连接」填写密钥，不要在对话中提供。' })
   expect((await invokeTool('update_connection', { id: newConnectionId(), enabled: true })).isError).toBe(true)
   expect(await remote.list()).toEqual([{ ...view, enabled: false }])
+  const endpoints = { imageGeneration: '/relay/{model}' }
+  expect((await invokeTool('update_connection', { id: view.id, endpoints })).value).toMatchObject({ endpoints })
+  expect((await invokeTool('update_connection', { id: view.id, weight: 7 })).value).toMatchObject({ endpoints })
+  expect((await invokeTool('update_connection', { id: view.id, endpoints: {} })).value).not.toHaveProperty('endpoints')
 })
 
 it('directs chat credentials to assistant models and rejects insecure generation addresses', async () => {

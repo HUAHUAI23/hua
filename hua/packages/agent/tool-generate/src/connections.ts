@@ -14,6 +14,10 @@ const models = { type: 'array', items: text, description: '模型 ID 列表，�
 const fields = {
   kind, upstream: { ...text, description: '连接显示名' }, format: text, vendor: text,
   baseUrl: { ...text, description: '不含凭据的服务地址，修改时省略即保留原地址。' },
+  endpoints: {
+    type: 'object', additionalProperties: false, properties: { imageGeneration: text, imageEdit: text, videoCreate: text, videoQuery: text },
+    description: '替换图片或视频中转接口路径，{} 清空。以 / 开头，可含 {model}。仅 OpenAI Images 单设改图。视频提交与查询须成对，查询必含 {id}。',
+  },
   includeCatalog: { type: 'boolean', description: '对话模型列表之外是否同时启用厂商全部模型。向原来为空的列表追加模型时设为 true。' },
   chatModelNames: { type: 'object', additionalProperties: true, properties: {}, description: '自定义对话模型 ID 到显示名称的映射。' },
   models, visionModels: { type: 'array', items: text },
@@ -30,7 +34,7 @@ function settings(kind: unknown): string {
 }
 
 function connection({ maskedSecret: _mask, ...view }: ConnectionSettingsView) {
-  return view
+  return { ...view, baseUrl: view.baseUrl.replace(/\/\/.*/u, '//••••') }
 }
 
 function saved(view: ConnectionSettingsView) {
@@ -93,8 +97,8 @@ export function registerConnectionTools(ctx: Context): void {
         if (!saved) throw new HarnessError('找不到自带密钥的对话连接。', 'HUA_GEN_CONNECTION_MISSING')
         return remote.probeChat({ id, format: saved.format })
       }
-      const { ok, outcome, latencyMs, status } = await remote.test(id)
-      return { id, ok, outcome, latencyMs, status }
+      const { ok, outcome, latencyMs, status, path } = await remote.test(id)
+      return { id, ok, outcome, latencyMs, status, path }
     })
   instant('create_connection', '新建自带密钥连接，返回连接 ID 和填写密钥的位置。不要索取或传入密钥。', 'draft', {
     ...fields, kind: { ...kind, required: true }, upstream: required, format: required,

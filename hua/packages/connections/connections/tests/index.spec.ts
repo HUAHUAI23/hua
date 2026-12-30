@@ -146,7 +146,7 @@ it('stores a submitted BYOK secret in the keychain and omits it from the remote 
   })
   expect(set).toHaveBeenCalledWith(saved.list()[0]?.secretRef, 'top-secret-value')
   expect(result).toMatchObject({ credentialConfigured: true, maskedSecret: '••••cret' })
-  expect(result.baseUrl).toBe('https://••••')
+  expect(result.baseUrl).toBe('https://api.example.test/v1')
   expect(result).not.toHaveProperty('secretRef')
   expect(JSON.stringify(result)).not.toContain('top-secret-value')
   await ctx.fiber.dispose()

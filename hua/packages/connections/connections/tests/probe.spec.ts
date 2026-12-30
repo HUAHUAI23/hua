@@ -228,3 +228,22 @@ it('distinguishes denied, unsupported, offline and unknown model without forward
   expect(await remote.probeChat({ ...input, model: 'missing' })).toEqual({ outcome: 'model' })
   expect(network).toHaveBeenCalledTimes(4)
 })
+
+it('checks both custom Google operations without starting a task and reports only the failed path and status', async () => {
+  const { service, record, network } = await host('google-genai')
+  service.selector.replace({
+    ...record, kind: 'video', modelAliases: { example: 'my/video' },
+    endpoints: { videoCreate: '/submit/{model}', videoQuery: '/jobs/{id}' },
+  })
+  network.mockResolvedValueOnce(new Response(null, { status: 405 }))
+    .mockResolvedValueOnce(new Response(null, { status: 403, statusText: secret }))
+  const result = await service.test(record.id)
+  expect(result).toMatchObject({ ok: false, status: 403, outcome: 'auth', path: '/jobs/probe' })
+  expect(JSON.stringify(result)).not.toContain(secret)
+  expect(network.mock.calls.map(([input]) => {
+    expect.assert(input instanceof Request)
+    expect(input.headers.get('x-goog-api-key')).toBe(secret)
+    expect(input.method).toBe('HEAD')
+    return input.url
+  })).toEqual(['https://gateway.example.test/submit/my/video', 'https://gateway.example.test/jobs/probe'])
+})

@@ -269,3 +269,33 @@ it('limits the free probe to the saved origin and strips upstream text', async (
   stop()
   expect(await pending).toMatchObject({ outcome: 'cancelled' })
 })
+
+it('keeps a relay path on partial updates and a saved key on same-origin edits', async () => {
+  const { controller, set } = await host()
+  const baseUrl = 'https://relay.test/prefix'
+  const endpoints = { imageGeneration: '/proxy/{model}' }
+  await expect(controller.upsert({ ...official, endpoints })).rejects.toThrow()
+  const { id } = await controller.upsert({ ...official, baseUrl, endpoints })
+  const { secret: _secret, ...change } = official
+  expect(await controller.list()).toMatchObject([{ id, baseUrl, endpoints, channel: 'relay' }])
+  expect(await controller.upsert({ ...change, id, baseUrl: 'https://relay.test/new' })).toMatchObject({ endpoints })
+  await expect(controller.upsert({ ...change, id, baseUrl: 'https://other.test', endpoints })).rejects.toThrow()
+  expect(await controller.upsert({ ...change, id, baseUrl, endpoints: {} })).not.toHaveProperty('endpoints')
+  expect(set).toHaveBeenCalledOnce()
+})
+
+it.each([
+  { imageGeneration: '' }, { imageGeneration: 'images' }, { imageGeneration: '//other.test' },
+  { imageGeneration: '/path?q' }, { imageGeneration: '/x#y' }, { imageGeneration: '/a b' },
+  { imageGeneration: '/{id}' }, { imageGeneration: '/{bad}' }, { imageGeneration: '/{{model}' },
+  { imageGeneration: '/%2e./x' }, { imageGeneration: '/' + 'x'.repeat(2000) },
+  { imageEdit: '/edits' }, { videoCreate: '/submit' }, { videoQuery: '/poll/{id}' },
+  { videoCreate: '/submit', videoQuery: '/poll' },
+])('rejects invalid relay paths before writing the credential %j', async endpoints => {
+  const { controller, set } = await host()
+  await expect(controller.upsert({
+    ...official, kind: 'videoCreate' in endpoints || 'videoQuery' in endpoints ? 'video' : 'image',
+    baseUrl: 'https://relay.test', endpoints,
+  })).rejects.toThrow()
+  expect(set).not.toHaveBeenCalled()
+})
