@@ -295,6 +295,23 @@ Checks whether changing group membership would affect a running workflow.
 
 Source: [`hua/packages/canvas/canvas/src/index.ts`](../../hua/packages/canvas/canvas/src/index.ts)
 
+<a id="huacanvasrun-cancel-requested--emit"></a>
+
+#### `hua/canvas/run-cancel-requested` — emit
+
+运行或所属任务收到停止请求。下游调度立即停止，已提交节点仍可结算。
+
+```ts cordis-catalog
+/**
+ * 运行或所属任务收到停止请求。下游调度立即停止，已提交节点仍可结算。
+ * @mode emit
+ * @param view - 收到停止请求的运行快照，可为已完成的下游起点。
+ */
+'hua/canvas/run-cancel-requested'(view: FlowRunView): void
+```
+
+Source: [`hua/packages/canvas/flows/src/contract.ts`](../../hua/packages/canvas/flows/src/contract.ts)
+
 <a id="huacanvasrun-state--emit"></a>
 
 #### `hua/canvas/run-state` — emit
@@ -699,6 +716,23 @@ Image prompts changed after a committed style save.
 ```
 
 Source: [`hua/packages/content/style-profiles/src/index.ts`](../../hua/packages/content/style-profiles/src/index.ts)
+
+<a id="huataskcancel-requested--emit"></a>
+
+#### `hua/task/cancel-requested` — emit
+
+在请求厂商取消前停止派发后继。任务本身仍可能成功。
+
+```ts cordis-catalog
+/**
+ * 在请求厂商取消前停止派发后继。任务本身仍可能成功。
+ * @mode emit
+ * @param task - 收到取消请求时的任务。
+ */
+'hua/task/cancel-requested'(task: GenTask): void
+```
+
+Source: [`hua/packages/generation/gen-tasks/src/index.ts`](../../hua/packages/generation/gen-tasks/src/index.ts)
 
 <a id="huataskdescribe-result--bail"></a>
 

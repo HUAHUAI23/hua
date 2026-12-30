@@ -55,9 +55,14 @@ export function followDownstream(
     update(record.view)
   }
 
-  async function cancel() {
+  function stopDispatch() {
+    if (cancelled) return
     cancelled = true
     advance()
+  }
+
+  async function cancel() {
+    stopDispatch()
     await Promise.all([...states.values()].filter(node => node.status === 'running').map(node => ctx.flows.cancel(node.runId)))
   }
 
@@ -110,6 +115,9 @@ export function followDownstream(
     : quote.items.filter(item => states.get(item.id)?.status === 'queued').map(({ estimate }) => ({
       tool: 'run_downstream', amount: estimate.amount, currency: estimate.currency,
     })))
+  const stopCancellation = ctx.on('hua/canvas/run-cancel-requested', ({ id }) => {
+    if (own.has(id)) stopDispatch()
+  })
   const stop = ctx.on('hua/canvas/run-state', view => {
     if (!own.has(view.id) || (cancelled && view.status === 'running')) return
     const [node] = view.nodes
@@ -121,6 +129,7 @@ export function followDownstream(
     record, advance,
     stop: () => {
       stop()
+      stopCancellation()
       releaseBudget()
       delete record.cancel
     },

@@ -312,12 +312,13 @@ export class FlowStore {
     }))
   }
 
-  active(taskId?: GenTaskId): FlowRunView[] {
+  active(filter?: { taskId: GenTaskId } | { canvasId: CanvasId }): FlowRunView[] {
     return storage(() => this.database.read(db => {
-      const rows = taskId
+      const rows = filter && 'taskId' in filter
         ? db.all(`SELECT r.* FROM flow_runs r JOIN flow_node_states n ON r.id = n.run_id
-            WHERE n.gen_task_id = ? AND n.status = 'running' AND r.status = 'running'`, [taskId])
-        : db.all("SELECT * FROM flow_runs WHERE status = 'running'")
+            WHERE n.gen_task_id = ? AND n.status = 'running' AND r.status = 'running'`, [filter.taskId])
+        : db.all("SELECT * FROM flow_runs WHERE status = 'running' AND (? IS NULL OR canvas_id = ?)",
+          [filter?.canvasId ?? null, filter?.canvasId ?? null])
       return rows.map(row => decodeRun(db, row))
     }))
   }

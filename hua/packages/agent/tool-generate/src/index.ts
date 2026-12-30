@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import type { Context } from '@deepseek-ai/cordis'
 import { HarnessError } from '@deepseek-ai/dsh-error'
-import { ToolArgsError, type ToolExecution } from '@deepseek-ai/dsh-tools'
+import { ToolArgsError, type ToolExecution, type ToolRunContext } from '@deepseek-ai/dsh-tools'
 import { approvalTargets, defineHuaTool, generationQuote, huaToolText, refreshBudget } from '@hua/agent-kit'
 import type {} from '@hua/usage'
 import { CanvasError } from '@hua/canvas'
@@ -202,6 +202,37 @@ function videoCard(task: GenTask, modelName: string) {
   }
 }
 
+function acceptedTask(ctx: Context, exec: ToolExecution) {
+  if (!exec.agent) return
+  const acceptedCall = { author: 'agent', sessionId: exec.agent.session.id, callId: exec.callId } as const
+  return ctx.genTasks.list({ acceptedCall, limit: 1 })[0]
+}
+
+function originalCall(task: GenTask, exec: ToolExecution) {
+  const { initiator } = task.origin
+  return initiator.author === 'agent' && initiator.sessionId === exec.agent?.session.id && initiator.callId === exec.callId
+}
+
+function replayGeneration(ctx: Context, kind: 'image' | 'video', cards: WeakMap<object, ReturnType<typeof card>>) {
+  return (args: { nodeId: string }, exec: ToolExecution) => {
+    const task = acceptedTask(ctx, exec)
+    if (!task || !exec.agent) return
+    const sessionId = exec.agent.session.id
+    if (!originalCall(task, exec) || Object.keys(args).length !== 1 || task.origin.nodeId !== args.nodeId
+      || !task.model.startsWith(`${kind}/`) || task.origin.canvasId !== ctx.canvasSelection.current(ctx.canvas, exec.agent.session)) {
+      throw new NodeInputError('HUA_TASK_STATE_CONFLICT', '此调用已用于其他任务，请核实原任务，勿重复提交。')
+    }
+    return (input: object, run: ToolRunContext) => {
+      const jobId = ctx.genTasks.attachJob(task.id, sessionId)
+      const model = task.draft.model
+      const modelName = ctx.generation.models.has(model) ? ctx.generation.spec(model).displayName : task.model
+      cards.set(input, kind === 'image' ? card(task, modelName) : videoCard(task, modelName))
+      run.concludeTurn()
+      return Promise.resolve({ taskId: task.id, jobId, status: task.status, summary: kind === 'image' ? summary(task) : videoSummary(task) })
+    }
+  }
+}
+
 /**
  * 注册受 agent-kit 花费门控保护的生成与任务工具。
  * @param ctx - 提供画布、生成和任务服务的 Host 上下文。
@@ -216,6 +247,7 @@ export function apply(ctx: Context): void {
   const cards = new WeakMap<object, ReturnType<typeof card>>()
   ctx.huaTools.register(defineHuaTool({
     name: 'generate_image',
+    replay: replayGeneration(ctx, 'image', cards),
     description: '按当前生图节点的提示词和参数提交图片生成。需要用户明确要求生成，且节点已配置可用模型。执行前会展示费用估算并按当前自主度和预算请求审批；通过后后台运行并返回任务 ID。此操作可能产生费用。',
     parameters: {
       nodeId: { type: 'string', required: true, description: '当前画布中已配置好的生图节点 ID，可从 canvas_read 获取。' },
@@ -301,6 +333,7 @@ export function apply(ctx: Context): void {
   const videoCards = new WeakMap<object, ReturnType<typeof videoCard>>()
   ctx.huaTools.register(defineHuaTool({
     name: 'generate_video',
+    replay: replayGeneration(ctx, 'video', videoCards),
     description: '按当前视频生成节点的提示词和参数提交异步视频生成。需要用户明确要求生成，且节点已配置可用的异步视频模型。执行前会展示费用估算并按当前自主度和预算请求审批；通过后后台运行并返回任务 ID。此操作可能产生费用。',
     parameters: { nodeId: { type: 'string', required: true, description: '当前画布中已配置好的视频生成节点 ID，可从 canvas_read 获取。' } },
     hua: {
@@ -445,6 +478,17 @@ function registerRetry(ctx: Context) {
   const quotes = new WeakMap<ToolExecution, Quote>()
   ctx.huaTools.register(defineHuaTool({
     name: 'retry_task',
+    replay(args, exec) {
+      const task = acceptedTask(ctx, exec)
+      if (!task) return
+      if (task.id !== args.taskId || originalCall(task, exec) || !accessibleTask(ctx, task.id, exec)) {
+        throw new NodeInputError('HUA_TASK_STATE_CONFLICT', '此调用已用于其他任务，请核实原任务，勿重复提交。')
+      }
+      return (_, run) => {
+        run.concludeTurn()
+        return Promise.resolve({ taskId: task.id, status: task.status, statusVersion: task.statusVersion })
+      }
+    },
     description: '用户明确要求重试已确认失败的生成任务时，按原参数和来源重新估价、审批并入队，可能收费。未知结果勿重试。恢复产物请用 retry_download 或 retry_save。',
     parameters: { taskId: { type: 'string', required: true } },
     hua: {

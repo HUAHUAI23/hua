@@ -104,6 +104,10 @@ export function createFakeFlows(options: FakeFlowsOptions = {}): FakeFlows {
       return structuredClone(lookup(runId))
     },
 
+    activeRuns(canvasId) {
+      return structuredClone([...runs.values()].filter(run => run.canvasId === canvasId && run.status === 'running'))
+    },
+
     nodeState(canvasId, nodeId) {
       const id = latest.get(`${canvasId}:${nodeId}`)
       return id === undefined ? undefined : structuredClone(lookup(id).nodes.find(node => node.nodeId === nodeId))

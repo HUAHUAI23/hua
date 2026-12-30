@@ -50,6 +50,8 @@ export type HuaToolMetadata<Args = unknown> = {
 /** The metadata travels with the exact definition selected for dispatch. */
 export interface HuaToolDefinition extends ToolDefinition {
   readonly hua: HuaToolMetadata
+  /** 仅当此次执行已绑定原结果的读取方法时才跳过估价。 */
+  readonly prepareReplay?: (exec: ToolExecution) => boolean
 }
 
 /**
@@ -58,25 +60,35 @@ export interface HuaToolDefinition extends ToolDefinition {
  * @returns A scoped registration candidate with a validated estimate callback.
  */
 export function defineHuaTool<const S extends ParameterSchemaSpec, const O extends ValueSchemaSpec>(
-  options: DefineToolOptions<S, O> & { readonly hua: HuaToolMetadata<InferArgs<S>> },
+  options: DefineToolOptions<S, O> & {
+    readonly hua: HuaToolMetadata<InferArgs<S>>
+    /** 为已受理的调用返回只读取结果的处理函数。新调用返回 undefined，照常审批。 */
+    readonly replay?: (args: InferArgs<S>, exec: ToolExecution) => DefineToolOptions<S, O>['execute'] | undefined
+  },
 ): HuaToolDefinition {
-  const { hua } = options
+  const { hua, replay } = options
+  const replays = new WeakMap<ToolExecution, DefineToolOptions<S, O>['execute']>()
   const tool = defineTool<S, O>({
     ...options,
     execute(args, exec) {
       const selection = exec.agent?.ctx.get('canvasSelection')
-      const run = () => options.execute(args, exec)
+      const read = replays.get(exec)
+      const run = () => read ? read(args, exec) : options.execute(args, exec)
       return selection ? selection.run(exec, run) : run()
     },
   })
+  function validated(args: unknown): InferArgs<S> {
+    const violations = validateJsonSchemaValue(tool.parameters, args, '')
+    if (violations.length) throw new ToolArgsError(violations)
+    return args as InferArgs<S>
+  }
   if (hua.sideEffect === 'model') {
     return { ...tool, hua: {
       ...hua,
       async prepare(args, exec) {
-        const violations = validateJsonSchemaValue(tool.parameters, args, '')
-        if (violations.length) throw new ToolArgsError(violations)
+        const input = validated(args)
         const selection = exec.agent?.ctx.get('canvasSelection')
-        const prepare = () => hua.prepare(args as InferArgs<S>, exec)
+        const prepare = () => hua.prepare(input, exec)
         return selection ? selection.run(exec, prepare) : prepare()
       },
     } }
@@ -84,17 +96,21 @@ export function defineHuaTool<const S extends ParameterSchemaSpec, const O exten
   if (hua.sideEffect !== 'spend') return { ...tool, hua }
   return {
     ...tool,
+    ...(replay && {
+      prepareReplay(exec: ToolExecution) {
+        const read = replay(validated(exec.arguments), exec)
+        if (!read) return false
+        replays.set(exec, read)
+        return true
+      },
+    }),
     hua: {
       ...hua,
       async estimate(args, exec) {
-        const violations = validateJsonSchemaValue(tool.parameters, args, '')
-        if (violations.length) throw new ToolArgsError(violations)
-        return hua.estimate(args as InferArgs<S>, exec)
+        return hua.estimate(validated(args), exec)
       },
       async approvalDetails(args, exec) {
-        const violations = validateJsonSchemaValue(tool.parameters, args, '')
-        if (violations.length) throw new ToolArgsError(violations)
-        return hua.approvalDetails(args as InferArgs<S>, exec)
+        return hua.approvalDetails(validated(args), exec)
       },
     },
   }
@@ -285,6 +301,10 @@ export async function apply(ctx: Context): Promise<void> {
     }
     try {
       exec.signal.throwIfAborted()
+      if (tool.hua.sideEffect === 'spend' && tool.prepareReplay?.(exec)) {
+        approved.set(exec, policy)
+        return decision
+      }
       if (tool.hua.sideEffect === 'spend') modes.set(exec, policy.generationMode?.(exec) ?? 'confirm')
       const prepare = tool.hua.sideEffect === 'model' ? tool.hua.prepare : tool.hua.estimate
       const cost = await prepare(exec.arguments, exec)

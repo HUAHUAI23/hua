@@ -4,6 +4,8 @@
 
 重启检查按 `flow_runs` 中的 `running` 记录计数，每次流程运行只计一次。已请求取消的流程在运行结束后放行。
 
+`activeRuns(canvasId)` 返回画布上所有仍在执行的运行。停止运行或其活跃任务时，`hua/canvas/run-cancel-requested` 同步通知下游调度器。起点已完成时仍传递停止请求。提交中的任务收到远端运行 ID 后可继续请求取消，收到成功回执则保留下载和写回。
+
 Host 通过 `ctx.flows` 发起或取消画布流程，并查询运行、成员和有效输出。`hua/canvas/run-state` 在状态提交后发送完整的运行快照。运行态仅保存在本机。
 
 接口与存储约定见 [FLW 模块规格](../../../docs/modules/FLW.md)。

@@ -452,6 +452,8 @@ export function installFlows(ctx: Context, groupConcurrency: number, recoverOnSt
 
   async function cancelTask(id: GenTaskId): Promise<void> {
     const before = ctx.genTasks.get(id)
+    // A successful receipt already owns the download. A flow stop must not discard it.
+    if (before?.status === 'downloading') return
     try {
       await ctx.genTasks.cancel(id)
     } catch (error) {
@@ -462,7 +464,7 @@ export function installFlows(ctx: Context, groupConcurrency: number, recoverOnSt
         awaitingReceipt.add(id)
         return
       }
-      if (current.status === 'running' || current.status === 'downloading' || current.status === 'queued') {
+      if (current.status === 'running' || current.status === 'queued') {
         if (current.status === before?.status) throw error
         await ctx.genTasks.cancel(id)
       }
@@ -475,8 +477,14 @@ export function installFlows(ctx: Context, groupConcurrency: number, recoverOnSt
 
   ctx.on('hua/task/updated', task => {
     if (task.status === 'submitting' || !awaitingReceipt.delete(task.id)) return
-    if (task.status === 'running' || task.status === 'downloading') {
+    if (task.status === 'running') {
       void cancelTask(task.id).catch(() => { reportCancellationFailure(task.id) })
+    }
+  })
+
+  ctx.on('hua/task/cancel-requested', task => {
+    for (const run of store.active({ taskId: task.id })) {
+      if (!cancelling.has(run.id)) ctx.emit('hua/canvas/run-cancel-requested', run)
     }
   })
 
@@ -514,7 +522,9 @@ export function installFlows(ctx: Context, groupConcurrency: number, recoverOnSt
     },
 
     async cancel(id) {
-      if (store.status(id).status !== 'running') return
+      const current = store.status(id)
+      ctx.emit('hua/canvas/run-cancel-requested', current)
+      if (current.status !== 'running') return
       const pending = cancelling.get(id)
       if (pending) return pending
       const cancelled = store.requestCancellation(id, ctx.genTasks)
@@ -541,6 +551,7 @@ export function installFlows(ctx: Context, groupConcurrency: number, recoverOnSt
     },
 
     status,
+    activeRuns: canvasId => store.active({ canvasId }),
     nodeState,
     observe(canvasId) {
       observe(ctx.canvas.read(canvasId))
@@ -563,7 +574,7 @@ export function installFlows(ctx: Context, groupConcurrency: number, recoverOnSt
   }
   ctx.provide('flows', flows)
   ctx.on('hua/task/settled', task => {
-    for (const run of store.active(task.id)) {
+    for (const run of store.active({ taskId: task.id })) {
       const member = run.nodes.find(node => node.genTaskId === task.id)
       if (!member) continue
       settle(run, member, task)

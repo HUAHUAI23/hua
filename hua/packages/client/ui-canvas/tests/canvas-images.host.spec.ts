@@ -2278,7 +2278,11 @@ describe('Host CanvasImages dynamic params and flow orchestration', () => {
     ctx.provide('flows', {
       observe: observeSpy,
       run,
-      cancel: async () => {},
+      activeRuns: () => [],
+      cancel: (id: FlowRunView['id']) => {
+        ctx.emit('hua/canvas/run-cancel-requested', ctx.flows.status(id))
+        return Promise.resolve()
+      },
       status: (id: FlowRunView['id']) => {
         const state = [...states.values()].find(item => item.runId === id)!
         return {
@@ -2330,6 +2334,7 @@ describe('Host CanvasImages dynamic params and flow orchestration', () => {
     const firstHandle = host.runDownstream({ canvasId, nodeId: nodeA })
     expect(firstHandle.id).toBeTruthy()
     expect(host.runDownstream({ canvasId, nodeId: nodeA })).toEqual(firstHandle)
+    expect(() => host.runDownstream({ canvasId, nodeId: nodeA, until: nodeB })).toThrow(/HUA_FLOW_TARGET_INVALID/)
     expect(startedTargets).toEqual([nodeA])
 
     const settle = (targetId: ReturnType<typeof newNodeId>, status: 'succeeded' | 'failed') => {
@@ -2380,6 +2385,13 @@ describe('Host CanvasImages dynamic params and flow orchestration', () => {
     await host.cancelRun({ runId: states.get(nodeB)!.runId })
     settle(nodeB, 'succeeded')
     expect(startedTargets).toEqual([nodeA, nodeB])
+
+    const limited = host.runDownstream({ canvasId, nodeId: nodeA, until: nodeB })
+    expect(host.runDownstream({ canvasId, nodeId: nodeA, until: nodeB })).toEqual(limited)
+    expect(() => host.runDownstream({ canvasId, nodeId: nodeA, until: nodeC })).toThrow(/HUA_FLOW_TARGET_INVALID/)
+    settle(nodeA, 'succeeded')
+    settle(nodeB, 'succeeded')
+    expect(startedTargets).toEqual([nodeA, nodeB, nodeA, nodeB])
 
     // 5. Cycle in downstream subgraph rejects with HUA_FLOW_CYCLE_DETECTED.
     currentEdges = [

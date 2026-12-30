@@ -157,6 +157,11 @@ export interface Flows {
    */
   status(runId: FlowRunId): FlowRunView
   /**
+   * @param canvasId - 运行所属画布。
+   * @returns 仍在执行的所有运行，包括节点被后续运行覆盖的组。
+   */
+  activeRuns(canvasId: CanvasId): readonly FlowRunView[]
+  /**
    * @param canvasId - canvas containing the node.
    * @param nodeId - member to inspect.
    * @returns State in its most recently started run, or undefined before first use.
@@ -186,6 +191,12 @@ declare module '@deepseek-ai/cordis' {
   }
 
   interface Events {
+    /**
+     * 运行或所属任务收到停止请求。下游调度立即停止，已提交节点仍可结算。
+     * @mode emit
+     * @param view - 收到停止请求的运行快照，可为已完成的下游起点。
+     */
+    'hua/canvas/run-cancel-requested'(view: FlowRunView): void
     /**
      * A run was created, its execution changed, or a member’s output freshness changed.
      * @mode emit

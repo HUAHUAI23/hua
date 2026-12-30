@@ -137,6 +137,8 @@ export interface GenTask {
 /** Criteria for the local task list. */
 export interface GenTaskFilter {
   readonly origin?: TaskOrigin
+  /** 匹配首次提交、当前重试或已归档尝试的助手调用。 */
+  readonly acceptedCall?: AgentInitiator
   readonly statuses?: readonly GenTaskStatus[]
   readonly limit?: number
 }
@@ -168,7 +170,7 @@ export interface GenTaskDependencies {
   readonly startJob: (spec: JobSpec) => JobId
   readonly canvas?: () => Pick<CanvasService, 'get' | 'read'> | undefined
   readonly mediaStore: MediaStoreHost
-  readonly emit?: (event: 'hua/task/updated' | 'hua/task/settled', task: GenTask, previousStatus?: GenTaskStatus) => void
+  readonly emit?: (event: 'hua/task/updated' | 'hua/task/settled' | 'hua/task/cancel-requested', task: GenTask, previousStatus?: GenTaskStatus) => void
   readonly callFinished?: (event: GenerationCallFinishedEvent) => void
   readonly recovered?: (id: GenTaskId, status: GenTaskStatus) => void
   readonly now?: () => number
@@ -325,6 +327,18 @@ interface TransitionFields {
 }
 
 const TASK_OWNER_ROLE = 'result'
+
+// The current retry can still be queued. Earlier approvals live on the submitted attempts.
+const acceptedCallClause = `(
+  (json_extract(origin_json,'$.initiator.sessionId') = ? AND json_extract(origin_json,'$.initiator.callId') = ?)
+  OR (json_extract(retry_approval_json,'$.initiator.sessionId') = ? AND json_extract(retry_approval_json,'$.initiator.callId') = ?)
+  OR id IN (SELECT task_id FROM gen_task_attempts WHERE json_extract(retry_approval_json,'$.initiator.sessionId') = ?
+    AND json_extract(retry_approval_json,'$.initiator.callId') = ?)
+)`
+
+function callParameters({ sessionId, callId }: AgentInitiator) {
+  return [sessionId, callId, sessionId, callId, sessionId, callId]
+}
 
 /** Owns task persistence, submission, result import and transient jobs. */
 export class GenTasksService implements GenTasks {
@@ -596,6 +610,10 @@ export class GenTasksService implements GenTasks {
       clauses.push('origin_json=?')
       params.push(JSON.stringify(TaskOriginSchema.parse(filter.origin)))
     }
+    if (filter.acceptedCall) {
+      clauses.push(acceptedCallClause)
+      params.push(...callParameters(filter.acceptedCall))
+    }
     params.push(limit)
     return this.dependencies.database.read(db => db.all(
       `SELECT id FROM gen_tasks ${clauses.length ? `WHERE ${clauses.join(' AND ')}` : ''} ORDER BY created_at DESC LIMIT ?`, params,
@@ -610,6 +628,9 @@ export class GenTasksService implements GenTasks {
       const prior = db.get(`SELECT draft_json,status,status_version,attempt,provider_result_json,error_code,connection_source,
         provider_task_id,provider_failure_confirmed FROM gen_tasks WHERE id=?`, [taskId])
       if (!prior || typeof prior.status !== 'string') throw new GenTaskError('HUA_TASK_NOT_FOUND')
+      if (options.approval && db.get(`SELECT id FROM gen_tasks WHERE ${acceptedCallClause}`, callParameters(options.approval.initiator))) {
+        throw new GenTaskError('HUA_TASK_STATE_CONFLICT')
+      }
       if (prior.error_code === 'HUA_TASK_APPROVAL_REQUIRED') throw new GenTaskError('HUA_TASK_APPROVAL_REQUIRED')
       if (prior.connection_source === 'cloud' && !this.#matchingBinding(taskId)) throw new GenTaskError('HUA_TASK_OWNER_MISMATCH')
       const retryDownload = prior.status === 'failed' && typeof prior.provider_result_json === 'string'
@@ -662,6 +683,7 @@ export class GenTasksService implements GenTasks {
   async cancel(id: GenTaskId): Promise<void> {
     if (this.#disposed) throw new GenTaskError('HUA_TASK_STATE_CONFLICT')
     const task = this.requireTask(GenTaskIdSchema.parse(id))
+    this.dependencies.emit?.('hua/task/cancel-requested', task)
     const attempt = this.#active.get(id)
     if (task.status === 'downloading') {
       if (task.source === 'cloud') throw new GenTaskError('HUA_TASK_STATE_CONFLICT')
@@ -1832,6 +1854,12 @@ declare module '@deepseek-ai/cordis' {
      * @param status Persisted state before reconciliation.
      */
     'hua/task/recovered'(id: GenTaskId, status: GenTaskStatus): void
+    /**
+     * 在请求厂商取消前停止派发后继。任务本身仍可能成功。
+     * @mode emit
+     * @param task - 收到取消请求时的任务。
+     */
+    'hua/task/cancel-requested'(task: GenTask): void
     /**
      * A task state transaction committed.
      * @mode emit
