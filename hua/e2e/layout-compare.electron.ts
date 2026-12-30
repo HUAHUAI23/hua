@@ -92,6 +92,8 @@ test('没有模型连接时从画布设置直达生成模型', async () => {
     await openCanvas()
     await page.getByRole('button', { name: 'Canvas settings', exact: true }).click()
     const settings = page.getByRole('dialog', { name: 'Canvas settings' })
+    await expect(settings.getByRole('switch', { name: 'Real person mode' })).toBeDisabled()
+    await expect(settings.getByText('Set up media registration on your own video connection first.')).toBeVisible()
     await settings.getByRole('button', { name: 'Set up models' }).click()
     await expect(settings).toBeHidden()
     await expect(page.getByRole('dialog')).toHaveCount(1)
