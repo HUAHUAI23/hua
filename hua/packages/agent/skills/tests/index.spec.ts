@@ -288,9 +288,10 @@ describe('model plugin template', () => {
     [new Response('', { status: 503 }), 'unavailable'],
   ])('reports connection test %# as %s', async (response, outcome) => {
     const { probe } = await vendor()
+    if (typeof probe !== 'function') throw new Error('River must provide a connection test function')
     const { transport, urls } = upstream(response)
     const signal = new AbortController().signal
-    expect(await probe?.({ kind: 'image', format: 'river-v1', baseUrl: connection, transport, signal })).toMatchObject({ outcome })
+    expect(await probe({ kind: 'image', format: 'river-v1', baseUrl: connection, transport, signal })).toMatchObject({ outcome })
     expect(urls).toEqual([connection + '/models'])
   })
 

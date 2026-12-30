@@ -69,6 +69,8 @@ export function taskGuidance(task: GenTask) {
   if (!task.modelDisplay?.unavailable) return
   if (task.status === 'queued') return '模型不可用，任务尚未发送。可取消，或请用户重新启用插件后继续，勿重新提交。'
   if (task.status === 'submitting') return '模型不可用，尚未收到回执，可能已计费。暂时无法取消，请用户重新启用插件核对原请求，勿重新提交。'
+  if (task.source === 'cloud' && task.status === 'running') return '云端已受理任务。请用户重新启用模型插件后继续查询，勿重复提交。'
+  if (task.source === 'cloud' && task.status === 'downloading') return '云端已生成结果。请用户重新启用模型插件后继续下载，勿重复提交。'
   if (task.status === 'running') return '模型不可用，厂商已受理。请用户重新启用插件后继续查询。取消只能停止本地跟踪，厂商仍可能计费，勿重新提交。'
 }
 

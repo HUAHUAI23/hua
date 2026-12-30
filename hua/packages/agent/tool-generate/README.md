@@ -37,6 +37,8 @@ Session 的 `tool/result` 保存 `hua.generate-image.v1` 或 `hua.generate-video
 
 `list_tasks` 默认按当前画布列出近期生成和节点关联的流程，`scope: "project"` 扩展到当前项目并列出合成。发起人限本人手动操作和本会话。可按 status 筛选，用 limit（默认 20，上限 50）与上页 nextCursor 作为 cursor 翻页。查询范围受 Host 的近期窗口限制，生成队列最近 1000 条，合成按项目最近 20 条。流程以每个节点最近一次运行为入口，返回运行 ID、节点状态及关联任务 ID。
 
+厂商停用时，`check_task` 和 `list_tasks` 按云端任务阶段提示重新启用插件继续查询或下载，避免重复提交。
+
 `list_node_attempts` 接受当前画布的 nodeId 和相同分页参数，合并近期队列、该节点最近 1000 条手动尝试和保留版本，按任务 ID 去重。仅此历史查询显示已保存的提示词。错误只返回错误码。
 
 `retry_download` 和 `retry_save` 接受 taskId，可附原 runId 防止误操作新运行。下载失败只按 `downloadOnly` 恢复，产物过期时停止。原节点最近一次运行失败而任务已成功时，写回沿用原流程的事务来源，按输出序号追加一个版本；已有同任务版本时直接返回。两者都不创建生成任务，也不请求花费审批。回执含原任务 ID、节点 ID、状态和可用的运行 ID。

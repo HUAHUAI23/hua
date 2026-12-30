@@ -28,7 +28,7 @@ const slotOf = (url: string) => Number(new URL(url).pathname.at(-1))
 
 describe('cloud output download', () => {
   /** The gateway delivers both slots on submission, so every test starts at the download. */
-  async function delivered(trusted?: readonly string[]) {
+  async function delivered(trusted?: readonly string[], onSubmitted?: () => void) {
     const env = await createTestEnvironment()
     const outputs = await twoOutputs()
     await Promise.all(outputs.map(({ file }, slot) => writeFile(join(env.home, `${slot}.png`), file)))
@@ -41,7 +41,10 @@ describe('cloud output download', () => {
       const failure = operation.name === 'getMediaTask' ? failures.shift() : undefined
       if (failure) throw failure
       const response = await gateway.respond(identity as never, operation, signal)
-      if (operation.name === 'submitMediaTask') gateway.settleSucceeded(gateway.freezes[0]!.taskId, ...outputs)
+      if (operation.name === 'submitMediaTask') {
+        gateway.settleSucceeded(gateway.freezes[0]!.taskId, ...outputs)
+        onSubmitted?.()
+      }
       return response
     }, trusted)
     const importFile = (url: string, options: ImportUrlOptions) => host.store.importFile(join(env.home, `${slotOf(url)}.png`), options)
@@ -63,6 +66,83 @@ describe('cloud output download', () => {
     }
     return { ...host, open, env, gateway, operations, failures, outputs, download, importFile, stored, paidOnce, expire: () => { gatewayNow += 73 * 3_600_000 } }
   }
+
+  it.each(['queued', 'unsent', 'receipt', 'running', 'restart', 'lost receipt', 'cancellation'] as const)(
+    'resumes after vendor removal during %s without a second gateway submission', async stage => {
+      let tasks: GenTasksService
+      const { open, vendor, operations, download, gateway, paidOnce, stored } = await delivered(undefined, () => {
+        if (stage === 'receipt' || stage === 'lost receipt') vendor(tasks, false)
+        if (stage === 'lost receipt') tasks.dispose()
+      })
+      let disabled = false
+      tasks = open({
+        emit(_event, task) {
+          if (disabled) return
+          if ((stage === 'unsent' && task.status === 'submitting')
+            || ((stage === 'running' || stage === 'restart' || stage === 'cancellation') && task.status === 'running')) {
+            disabled = true
+            vendor(tasks, false)
+          }
+        },
+      })
+      const { id } = tasks.create(input)
+      if (stage === 'queued') vendor(tasks, false)
+      if (stage === 'lost receipt') {
+        await vi.waitFor(() => { expect(gateway.freezes).toHaveLength(1) })
+      } else {
+        await vi.waitFor(() => { expect(tasks.get(id)?.modelDisplay?.unavailable).toBe(true) })
+      }
+      const before = stored()
+      if (stage === 'restart' || stage === 'lost receipt' || stage === 'unsent') {
+        tasks.dispose()
+        tasks = open()
+        await vi.waitFor(() => { expect(tasks.get(id)?.modelDisplay?.unavailable).toBe(true) })
+      }
+      const queued = stage === 'queued' || stage === 'unsent'
+      expect(operations).toEqual(queued ? [] : ['submitMediaTask'])
+      expect(download).not.toHaveBeenCalled()
+      if (!queued && stage !== 'lost receipt') {
+        expect(tasks.get(id)).toMatchObject({ status: 'running', providerTaskId: gateway.freezes[0]!.taskId })
+      }
+      if (stage === 'cancellation') {
+        await expect(tasks.cancel(id)).rejects.toMatchObject({ code: 'HUA_TASK_CANCEL_UNCONFIRMED' })
+        expect(tasks.get(id)?.cancelRequestedAt).toBeDefined()
+      }
+      vendor(tasks, true)
+      tasks.vendorChanged({ keys: [input.draft.model], available: true })
+      await vi.waitFor(() => { expect(tasks.get(id)?.status).toBe('succeeded') })
+      expect(tasks.get(id)?.providerTaskId).toBe(gateway.freezes[0]!.taskId)
+      if (!queued) expect(stored()?.submission_token).toBe(before?.submission_token)
+      if (stage === 'lost receipt') expect(operations).toContain('getMediaTaskByKey')
+      expect(download.mock.calls.map(([url]) => slotOf(url))).toEqual([0, 1])
+      paidOnce()
+    },
+  )
+
+  it('resumes only the unfinished slot after a vendor reload and restart during download', async () => {
+    const { open, vendor, download, importFile, paidOnce, operations } = await delivered()
+    download.mockImplementation((url, options) => slotOf(url) === 0 ? importFile(url, options)
+      : new Promise((_resolve, reject) => { options.signal?.addEventListener('abort', () => { reject(new Error('aborted')) }) }))
+    const tasks = open()
+    const { id } = tasks.create(input)
+    await vi.waitFor(() => { expect(download).toHaveBeenCalledTimes(2) })
+    const providerTaskId = tasks.get(id)?.providerTaskId
+    vendor(tasks, false)
+    expect(download.mock.calls[1]![1].signal?.aborted).toBe(true)
+    tasks.dispose()
+    const restarted = open()
+    await vi.waitFor(() => {
+      expect(restarted.get(id)).toMatchObject({ status: 'downloading', providerTaskId, modelDisplay: { unavailable: true } })
+    })
+    const before = operations.length
+    download.mockClear().mockImplementation(importFile)
+    vendor(restarted, true)
+    await vi.waitFor(() => { expect(restarted.get(id)?.status).toBe('succeeded') })
+    expect(operations.slice(before)).toEqual(['getMediaTask'])
+    expect(download.mock.calls.map(([url]) => slotOf(url))).toEqual([1])
+    expect(restarted.get(id)?.resources).toHaveLength(2)
+    paidOnce()
+  })
 
   it('imports each slot with its promised content and keeps links out of SQLite', async () => {
     const { open, download, outputs, stored, paidOnce } = await delivered()

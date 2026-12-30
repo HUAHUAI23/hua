@@ -70,6 +70,8 @@ export const generationEn = {
   modelPaused: 'Model unavailable. This task has not been sent. Turn the plugin back on to resume, or cancel the task.',
   modelPendingReceipt: 'Model unavailable. The provider may have accepted and charged for this task. Turn the plugin back on to check the original request. Do not resubmit.',
   modelAccepted: 'Model unavailable. The provider accepted the task. Turn the plugin back on to resume tracking. Stopping tracking will not cancel the remote task or prevent charges.',
+  modelCloudAccepted: 'The cloud service accepted this task. Turn the model plugin back on to check its status. Do not resubmit.',
+  modelCloudDownload: 'The cloud result is ready. Turn the model plugin back on to resume the download.',
   stopTracking: 'Stop tracking',
   trackingStopped: 'Tracking stopped',
   pollingStopped: 'Local tracking stopped. The provider may still run the task and charge you. Check with the provider before resubmitting.',
@@ -85,6 +87,8 @@ export const generationZh: Record<keyof typeof generationEn, string> = {
   modelPaused: '模型不可用，任务已暂停。尚未发送，重新启用插件后继续，也可取消任务。',
   modelPendingReceipt: '模型不可用，任务已暂停。尚未收到回执，厂商可能已受理并计费。请重新启用插件核对原请求，勿重复提交。',
   modelAccepted: '模型不可用，任务已暂停。厂商已受理，重新启用插件后继续查询。停止跟踪只在本机生效，厂商仍可能计费。',
+  modelCloudAccepted: '云端已受理任务。重新启用模型插件后继续查询，勿重复提交',
+  modelCloudDownload: '云端已生成结果。重新启用模型插件后继续下载',
   stopTracking: '停止跟踪',
   trackingStopped: '已停止跟踪',
   pollingStopped: '已停止本地跟踪，厂商可能仍在执行并计费。请先向厂商核实，勿重复提交。',
@@ -95,9 +99,10 @@ export const generationZh: Record<keyof typeof generationEn, string> = {
  * @param task - Current generation task or canvas run.
  * @returns Locale key while the provider plugin is unavailable.
  */
-export function generationPause(task?: { status?: string; modelDisplay?: { unavailable: boolean } }) {
+export function generationPause(task?: { status?: string; modelDisplay?: { unavailable: boolean }; cloudDisplay?: { phase: string } | undefined }) {
   if (!task?.modelDisplay?.unavailable) return
   if (task.status === 'queued') return 'modelPaused'
   if (task.status === 'submitting') return 'modelPendingReceipt'
-  if (task.status === 'running') return 'modelAccepted'
+  if (task.status === 'running') return task.cloudDisplay ? 'modelCloudAccepted' : 'modelAccepted'
+  if (task.status === 'downloading' && task.cloudDisplay) return 'modelCloudDownload'
 }

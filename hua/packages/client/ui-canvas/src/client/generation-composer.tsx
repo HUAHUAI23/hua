@@ -654,7 +654,7 @@ export function GenerationComposer(props: CanvasComposerProps) {
               type="button"
               className={css.cancelButton}
               data-testid="node-cancel-button"
-              disabled={!activeRunId || !flows || isCancelling || modelPaused === 'modelPendingReceipt'}
+              disabled={!activeRunId || !flows || isCancelling || modelPaused === 'modelPendingReceipt' || modelPaused === 'modelCloudDownload'}
               onClick={() => {
                 void handleCancel()
               }}

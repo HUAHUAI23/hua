@@ -755,6 +755,16 @@ it.each([
   if (status !== 'queued') expect(JSON.stringify(checked.value)).toContain('计费')
 })
 
+it.each([['running', '继续查询'], ['downloading', '继续下载']] as const)(
+  'keeps the cloud task when the model is disabled while %s', async (status, hint) => {
+    const { task, tasks, invokeTool } = await manualTasks(status)
+    tasks.set(taskId, { ...task, source: 'cloud', modelDisplay: { revision: 1, unavailable: true } })
+    const expected: Record<string, unknown> = { taskId, status, modelUnavailable: true, summary: expect.stringContaining(hint) }
+    expect(await invokeTool('check_task', { taskId })).toMatchObject({ value: expected })
+    expect(await invokeTool('list_tasks', {})).toMatchObject({ value: { items: [expected] } })
+  },
+)
+
 it.each(['image', 'video'] as const)('distinguishes a removed %s model from a missing connection before spending', async kind => {
   const { ctx, nodes, invokeTool, approve, create, retry } = await setup('queued', kind, true)
   const data = kind === 'image' ? image : video

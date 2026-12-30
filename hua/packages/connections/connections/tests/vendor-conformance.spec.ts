@@ -44,10 +44,30 @@ it.each([
   expect(batch.probe).toBeDefined()
   expect(batch.models).toHaveLength(count)
   expect(ctx.modelCatalog.list()).toHaveLength(count)
+  const controller = new connections.ConnectionsRemoteController(ctx)
+  const inferred = []
   for (const { spec, callers } of batch.models) {
     expect(ctx.modelCatalog.get(spec.key).capabilities).toEqual(spec.capabilities)
     expect(ctx.generation.validate({ model: spec.key, params: { prompt: 'sunrise' } }).kind).toBe(spec.kind)
     for (const caller of callers) expect(ctx.generation.callers.resolve(caller.format, spec.key)).toBe(caller)
+    const route = {
+      kind: spec.kind, source: 'byok' as const, format: batch.offers[spec.kind]!.format,
+      upstream: batch.name, baseUrl: 'https://relay.test', models: [spec.key],
+    }
+    const request = { kind: spec.kind, source: route.source, model: spec.key }
+    const host = ctx.connections.upsert({
+      ...route, id: newConnectionId(), enabled: true, weight: 1, health: 'healthy', healthScore: 1,
+    })
+    expect(host).toMatchObject({ vendor, pluginVendor: true })
+    expect(ctx.connections.selector.candidates(request)).toEqual([host])
+    ctx.connections.remove(host.id)
+    const remote = await controller.upsert(route)
+    expect(remote).toMatchObject({ vendor, pluginVendor: true })
+    await controller.upsert({ ...route, id: remote.id, upstream: 'edited' })
+    const [record] = ctx.connections.selector.candidates(request)
+    expect(record).toMatchObject({ id: remote.id, vendor, pluginVendor: true, upstream: 'edited' })
+    expect(await controller.test(remote.id)).toMatchObject({ outcome: 'skipped' })
+    inferred.push({ request, id: remote.id })
   }
   const { spec } = batch.models[0]!
   const offer = batch.offers[spec.kind]!
@@ -58,7 +78,7 @@ it.each([
     health: 'healthy', healthScore: 1, secretRef: 'TEST_REFERENCE',
     ...(offer.endpoints && { endpoints: { imageGeneration: '/custom/{model}' } }),
   })
-  expect(ctx.connections.selector.candidates(request)).toEqual([saved])
+  expect(ctx.connections.selector.candidates(request)).toContainEqual(saved)
   await mounted.dispose()
   expect(ctx.connections.selector.vendors.list()).toEqual(original)
   expect(ctx.generation.listModels()).toEqual([])
@@ -69,9 +89,13 @@ it.each([
   }
   await ctx.fiber.dispose()
   ctx = await createHost()
-  expect(ctx.connections.list()).toEqual([saved])
+  expect(ctx.connections.list()).toHaveLength(count + 1)
+  for (const { request } of inferred) expect(ctx.connections.selector.candidates(request)).toEqual([])
   expect(ctx.connections.selector.candidates(request)).toEqual([])
   await ctx.plugin(plugin)
-  expect(ctx.connections.selector.candidates(request)).toEqual([saved])
+  expect(ctx.connections.selector.candidates(request)).toContainEqual(saved)
+  for (const { request, id } of inferred) {
+    expect(ctx.connections.selector.candidates(request).map(row => row.id)).toContain(id)
+  }
   expect(ctx.modelCatalog.list()).toHaveLength(count)
 })

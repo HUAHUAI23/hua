@@ -3078,7 +3078,10 @@ describe('@hua/gen-tasks', () => {
     ctx.provide('jobs', { start: deps.startJob })
     ctx.provide('connections', registry)
     ctx.provide('credentials', { resolve: credentials })
-    ctx.provide('generation', { validate, estimate: deps.estimate, submit, callers: { resolve: () => caller } })
+    ctx.provide('generation', {
+      validate, estimate: deps.estimate, submit, callers: { resolve: () => caller },
+      listModels: () => [{ key: model, kind: 'image' }],
+    })
     try {
       await ctx.plugin(generationRoute)
       const first = ctx.plugin(genTasksPlugin)

@@ -190,7 +190,9 @@ it('keeps the saved key for same-origin edits and requires a new key for a diffe
   ctx.provide('huaDb', database.database)
   const set = vi.fn(async (_ref: string, _value: string) => {})
   const unset = vi.fn(async (_ref: string) => {})
+  await ctx.plugin(generation)
   await ctx.plugin(connections)
+  await ctx.plugin(images)
   const getController = (): unknown => ctx.get('connectionsRemote')
   expect(getController()).toBeUndefined()
   ctx.provide('credentials', {
@@ -229,8 +231,12 @@ it('keeps the original endpoint and key when a cross-origin update fails to pers
   const existing = connection('012', 'byok', { secretRef: 'HUA_CONNECTION_OLD' })
   const set = vi.fn(async (_ref: string, _value: string) => {})
   const unset = vi.fn(async (_ref: string) => {})
-  const upsert = vi.fn(() => { throw new Error('database unavailable') })
-  ctx.provide('connections', { selector: new ConnectionSelector(), list: () => [existing], upsert } as never)
+  const fake = new connections.FakeConnectionsService()
+  fake.selector.register(existing)
+  vi.spyOn(fake, 'upsert').mockImplementation(() => { throw new Error('database unavailable') })
+  ctx.provide('connections', fake)
+  ctx.provide('generation', fake.generation)
+  await ctx.plugin(images)
   ctx.provide('credentials', {
     set, unset,
     resolve: async () => ({ source: 'keychain', value: 'original-secret' }),
@@ -353,7 +359,9 @@ describe('connection health', () => {
     onTestFinished(() => { database.cleanup() })
     const first = new Context()
     first.provide('huaDb', database.database)
+    await first.plugin(generation)
     await first.plugin(connections)
+    await first.plugin(images)
     first.connections.upsert(connection('010', 'byok'))
     first.connections.setSourceFor('image', 'cloud')
     expect(() => first.connections.resolveSource('image', model)).toThrow(expect.objectContaining({ code: 'HUA_GEN_CONNECTION_MISSING' }))

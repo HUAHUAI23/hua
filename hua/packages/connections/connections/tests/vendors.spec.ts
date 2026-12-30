@@ -93,13 +93,13 @@ it('requires a model list where the app cannot know the models, and no renaming 
   expect(ConnectionSettingsInputSchema.safeParse({ ...input, vendor: 'deepseek', modelAliases: { a: 'b' } }).success).toBe(false)
 })
 
-it('names the vendor and channel of connections saved before vendors were stored', async () => {
+it('binds the vendor by model key and identifies the channel for new connections', async () => {
   const { ctx, controller } = await host()
   const record: Omit<ConnectionInput, 'id' | 'format' | 'baseUrl'> = {
     kind: 'image', source: 'byok', upstream: 'old', models: [seedream], weight: 1, enabled: true, health: 'healthy', healthScore: 1,
   }
   ctx.connections.upsert({ ...record, id: newConnectionId(), format: 'volcengine-ark', baseUrl: 'https://ark.cn-beijing.volces.com/api/v3' })
-  ctx.connections.upsert({ ...record, id: newConnectionId(), format: 'openai-images', baseUrl: 'https://relay.example.test/v1' })
+  ctx.connections.upsert({ ...record, id: newConnectionId(), format: 'openai-images', baseUrl: 'https://relay.example.test/v1', models: ['image/openai/gpt-image-1'] })
   ctx.connections.upsert({
     ...record, id: newConnectionId(), kind: 'llm', format: 'openai-compatible', baseUrl: 'https://relay.example.test/v1', models: ['qwen'],
     secretRef: 'TEST_KEY',
@@ -126,6 +126,54 @@ const vendor: connections.GenerationVendor = {
   keyUrl: 'https://river.test/keys', offers: { image: offer }, models: [{ spec, callers: [caller] }],
 }
 const input = { ...official, vendor: vendor.id, format, baseUrl: offer.baseUrl }
+
+it.each(['image', 'video'] as const)('binds %s by key across shared formats, edits and plugin reloads', async kind => {
+  const { ctx, controller, set } = await host()
+  const model = ModelKeySchema.parse(`${kind}/river/draw`)
+  const format = 'volcengine-ark'
+  const probe = vi.fn<connections.GenerationProbe>(async () => ({ outcome: 'ok' }))
+  vi.stubEnv('HUA_MODEL_MODE', 'real')
+  vi.stubGlobal('fetch', vi.fn())
+  onTestFinished(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs() })
+  const plugin: connections.GenerationVendor = {
+    ...vendor, offers: { [kind]: { ...offer, format } }, probe,
+    models: [{
+      spec: { ...spec, key: model, kind, apiFormats: [format], capabilities: { outputKind: kind } },
+      callers: [{ ...caller, key: model, format }],
+    }],
+  }
+  const remove = ctx.connections.registerGenerationVendor(plugin)
+  const route = { kind, source: 'byok' as const, format, upstream: 'relay', baseUrl: 'https://relay.test', models: [model] }
+  const hostInput = { ...route, id: newConnectionId(), enabled: true, weight: 1, health: 'healthy' as const, healthScore: 1 }
+  const invalid = { code: 'HUA_GEN_INVALID_CONFIG' }
+  for (const change of [{ models: [model, seedream] }, { models: [`${kind}/river/unknown`] }, { format: 'other' }, { vendor: 'volcengine' }]) {
+    await expect(controller.upsert({ ...route, ...change, secret: 'test-key' })).rejects.toMatchObject(invalid)
+    expect(() => ctx.connections.upsert({ ...hostInput, ...change })).toThrow(expect.objectContaining(invalid))
+  }
+  expect(() => ctx.connections.upsert({ ...hostInput, models: [] })).toThrow(expect.objectContaining(invalid))
+  await expect(controller.upsert({ ...route, models: [], secret: 'test-key' })).rejects.toThrow()
+  expect(set).not.toHaveBeenCalled()
+  expect(ctx.connections.list()).toEqual([])
+  const { id } = await controller.upsert({ ...route, secret: 'test-key' })
+  const candidates = () => ctx.connections.selector.candidates({ kind, source: 'byok', model })
+  const [saved] = candidates()
+  expect(saved).toMatchObject({ id, vendor: 'river', pluginVendor: true })
+  await expect(controller.test(id)).resolves.toMatchObject({ outcome: 'ok' })
+  expect(probe).toHaveBeenCalledOnce()
+  remove()
+  expect(candidates()).toEqual([])
+  await expect(controller.test(id)).resolves.toMatchObject({ outcome: 'unsupported' })
+  expect(probe).toHaveBeenCalledOnce()
+  await expect(controller.upsert({ ...route, id, secret: 'new-key' })).rejects.toMatchObject(invalid)
+  expect(() => ctx.connections.upsert({ ...hostInput, id })).toThrow(expect.objectContaining(invalid))
+  expect(set).toHaveBeenCalledOnce()
+  ctx.connections.registerGenerationVendor(plugin)
+  expect(candidates()).toEqual([saved])
+  await controller.upsert({ ...route, id, upstream: 'updated' })
+  expect(candidates()).toEqual([{ ...saved, upstream: 'updated' }])
+  await expect(controller.test(id)).resolves.toMatchObject({ outcome: 'ok' })
+  expect(probe).toHaveBeenCalledTimes(2)
+})
 
 it.each(['image', 'video'] as const)('checks %s vendor and address before writing a credential or a connection', async kind => {
   const { ctx, controller, set } = await host()

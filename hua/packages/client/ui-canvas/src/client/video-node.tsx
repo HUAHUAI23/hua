@@ -479,7 +479,7 @@ export const VideoGenerationCard = memo(function VideoGenerationCard({
               type="button"
               className={css.videoCancelButton}
               data-testid="video-card-cancel-button"
-              disabled={!activeRunId || isCancelling || modelPaused === 'modelPendingReceipt'}
+              disabled={!activeRunId || isCancelling || modelPaused === 'modelPendingReceipt' || modelPaused === 'modelCloudDownload'}
               onClick={event => {
                 event.stopPropagation()
                 void handleQuickCancel()

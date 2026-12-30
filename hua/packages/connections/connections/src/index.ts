@@ -578,7 +578,20 @@ function pluginConnection(record: Pick<ConnectionRecord, 'kind' | 'source'> & { 
     && !!record.vendor
 }
 
-function normalizeConnection(input: z.output<typeof ConnectionRecordSchema>): ConnectionRecord {
+/** 模型键由注册时校验的用途、厂商 ID 和型号组成。格式可由多个厂商共用。 */
+function bindVendor(input: ConnectionInput, vendors: GenerationVendors) {
+  const record = normalizeConnection(ConnectionRecordSchema.parse(input))
+  if (record.source !== 'byok' || (record.kind !== 'image' && record.kind !== 'video')) return record
+  const vendor = record.vendor ?? record.models[0]?.split('/')[1]
+  if (!vendor) throw new GenerationError('请选择厂商或指定该厂商的模型', 'HUA_GEN_INVALID_CONFIG')
+  const bound = { ...record, vendor, pluginVendor: true as const }
+  if (!vendors.resolve(bound) || bound.models.some(key => !vendors.serves(bound, key))) {
+    throw new GenerationError('厂商、模型或格式不可用，请检查插件和连接设置', 'HUA_GEN_INVALID_CONFIG')
+  }
+  return bound
+}
+
+function normalizeConnection(input: z.output<typeof ConnectionRecordSchema>) {
   const { secretRef, vendor, pluginVendor, endpoints, modelAliases, visionModels, includeCatalog, chatModelNames, ...base } = input
   const route = { ...base, ...(vendor === undefined ? {} : { vendor }) }
   const selected = new Set(visionModels)
@@ -596,7 +609,7 @@ function normalizeConnection(input: z.output<typeof ConnectionRecordSchema>): Co
     ...(custom.length > 0 && { visionModels: custom }),
     ...(secretRef === undefined ? {} : { secretRef }),
     ...(modelAliases === undefined ? {} : { modelAliases }),
-  }
+  } satisfies ConnectionRecord
 }
 
 /** Vendor fields of a settings view. */
@@ -776,10 +789,8 @@ export class ConnectionsRemoteController extends TypertRemoteService {
       secretRef = existing.secretRef
     }
     const vendors = this.ctx.connections.selector.vendors
-    const plugin = parsed.kind === 'llm' ? undefined : vendors.get(parsed.vendor)
     const endpoints = parsed.endpoints ?? existing?.endpoints
-    const candidate = {
-      ...(plugin && { pluginVendor: true as const }),
+    const candidate = bindVendor({
       id,
       kind: parsed.kind,
       source: parsed.source,
@@ -798,14 +809,8 @@ export class ConnectionsRemoteController extends TypertRemoteService {
       enabled: parsed.enabled,
       health: existing?.health ?? 'healthy',
       healthScore: existing?.healthScore ?? 1,
-    }
-    if (plugin) {
-      const offer = plugin.vendor.offers[candidate.kind]
-      if (!offer || (offer.format !== candidate.format && offer.relayFormat !== candidate.format)
-        || candidate.models.some(key => !vendors.serves(candidate, key))) {
-        throw new GenerationError('厂商、模型或格式不可用，请检查插件和连接设置', 'HUA_GEN_INVALID_CONFIG')
-      }
-    } else if (existing?.pluginVendor || pluginConnection(candidate) || (!candidate.models.length && !vendorHasModels(candidate.kind, candidate.vendor))) {
+    }, vendors)
+    if (existing?.pluginVendor && !candidate.pluginVendor) {
       throw new GenerationError('厂商不可用，请检查插件和连接设置', 'HUA_GEN_INVALID_CONFIG')
     }
     validateEndpoints(candidate, vendors)
@@ -821,6 +826,7 @@ export class ConnectionsRemoteController extends TypertRemoteService {
         if (!isDeepStrictEqual(existing, this.ctx.connections.list().find(item => item.id === id))) {
           throw new GenerationError('检查路径期间连接已变更，请重新打开连接设置', 'HUA_GEN_INVALID_CONFIG')
         }
+        bindVendor(candidate, vendors)
       }
     }
     if (parsed.secret !== undefined && secretRef !== undefined) {
@@ -1072,13 +1078,11 @@ export function apply(ctx: Context, config?: Config): void {
     upsert(input) {
       cloud.assertEditable(input)
       if (!validGenerationAddress(input)) throw new GenerationError('请使用 HTTPS 或本机回环 HTTP 地址', 'HUA_GEN_INVALID_CONFIG')
-      if ((input.pluginVendor || pluginConnection(input)) && !selector.vendors.get(input.vendor)) {
-        throw new GenerationError('厂商已停用，请重新启用插件', 'HUA_GEN_INVALID_CONFIG')
-      }
-      validateEndpoints(normalizeConnection(ConnectionRecordSchema.parse(input)), selector.vendors)
+      const candidate = bindVendor(input, selector.vendors)
+      validateEndpoints(candidate, selector.vendors)
       const current = selector.list().some(record => record.id === input.id)
-      if (current) selector.replace(input)
-      else selector.register(input)
+      if (current) selector.replace(candidate)
+      else selector.register(candidate)
       const saved = selector.list().find(record => record.id === input.id)
       if (!saved) throw new GenerationError('Connection could not be registered', 'HUA_GEN_CONNECTION_MISSING')
       return saved

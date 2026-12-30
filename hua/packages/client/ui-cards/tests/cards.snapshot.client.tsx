@@ -241,6 +241,8 @@ it('replays cloud phases and account pauses on recorded image cards without subm
     ['failed', 'download_failed', 'account_mismatch', 'Account changed.'],
     ['failed', 'failed', 'account_mismatch', 'Account changed.'],
     ['unknown', 'unknown', 'signed_out', 'Signed out.'],
+    ['running', 'running', 'plugin', 'Turn the model plugin back on to check its status'],
+    ['downloading', 'downloading', 'plugin', 'Turn the model plugin back on to resume the download'],
   ] as const
   for (let offset = 0; offset < scenarios.length; offset += 4) {
     const batch = scenarios.slice(offset, offset + 4)
@@ -250,7 +252,8 @@ it('replays cloud phases and account pauses on recorded image cards without subm
       const [status, phase, pause] = scenario
       const value: CardTaskSnapshot = {
         taskId, source: 'cloud', status, statusVersion: 10, media: [],
-        cloudDisplay: { phase, revision: 1, ...(pause && { pause }) },
+        cloudDisplay: { phase, revision: 1, ...(pause && pause !== 'plugin' && { pause }) },
+        ...(pause === 'plugin' && { modelDisplay: { revision: 1, unavailable: true } }),
         ...((phase === 'expired' || phase === 'download_failed') && { errorCode: phase === 'expired' ? 'HUA_TASK_RESULT_EXPIRED' : 'HUA_TASK_DOWNLOAD_FAILED' }),
       }
       return { ok: true, value }
@@ -263,9 +266,13 @@ it('replays cloud phases and account pauses on recorded image cards without subm
     })
     onTestFinished(() => runtime.dispose())
     await waitFor(() => {
-      for (const [index, [, , , text]] of batch.entries()) {
+      for (const [index, [, , pause, text]] of batch.entries()) {
         const card = view.container.querySelector(`[data-task-id$="000${index + 1}"]`)
         expect(card?.textContent).toContain(text)
+        if (pause === 'plugin') {
+          expect(card?.textContent).toContain('Paused')
+          expect(card?.textContent).not.toContain('Check progress in the task queue')
+        }
         expect(card?.textContent).not.toMatch(/HUA_|01a28100|https?:/)
       }
     })

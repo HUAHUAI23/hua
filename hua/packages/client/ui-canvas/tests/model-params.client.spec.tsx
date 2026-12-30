@@ -1150,24 +1150,31 @@ describe('GenerationComposer & video run/cancel', () => {
     expect(view.container.innerHTML).toContain(mediaId)
   })
 
-  it.each(['submitting', 'running'] as const)('matches the %s action on the video card and composer during a pause', status => {
+  it.each([
+    ['submitting', true, 'modelPendingReceipt', true],
+    ['running', true, 'modelAccepted', false],
+    ['running', false, 'modelCloudAccepted', false],
+    ['downloading', false, 'modelCloudDownload', true],
+  ] as const)('matches the %s action on the video card and composer during %s BYOK pause', (status, byok, hint, disabled) => {
     const node = makeVideoNode({ model: seedance20Model.key, prompt: '云雾散开' })
     const cancel = vi.fn(async () => {})
     const props = {
       id: node.id, node, t: translate, selected: true, urlFor: defaultMediaUrlFor,
       flows: { cancel, run: async () => ({ id: 'run' }) }, models: [seedance20Model],
-      runtime: { runId: 'run', status, byok: true, modelDisplay: { revision: 1, unavailable: true } },
+      runtime: {
+        runId: 'run', status, byok, modelDisplay: { revision: 1, unavailable: true },
+        ...(!byok && { cloudDisplay: { phase: status, revision: 1 } }),
+      },
     }
     render(<><VideoGenerationCard {...props} /><GenerationComposer {...props} /></>)
-    const pending = status === 'submitting'
-    expect(screen.getAllByText(pending ? 'modelPendingReceipt' : 'modelAccepted')).toHaveLength(2)
+    expect(screen.getAllByText(hint)).toHaveLength(2)
     for (const id of ['video-card-cancel-button', 'node-cancel-button']) {
       const action = screen.getByTestId<HTMLButtonElement>(id)
-      expect(action.disabled).toBe(pending)
-      if (!pending) expect(action.textContent).toBe('stopTracking')
+      expect(action.disabled).toBe(disabled)
+      if (!disabled) expect(action.textContent).toBe(byok ? 'stopTracking' : 'cancel')
       fireEvent.click(action)
     }
-    expect(cancel).toHaveBeenCalledTimes(pending ? 0 : 2)
+    expect(cancel).toHaveBeenCalledTimes(disabled ? 0 : 2)
   })
 
   it('enforces shared model/connection/param validation and supports cancellation on VideoGenerationCard', async () => {
