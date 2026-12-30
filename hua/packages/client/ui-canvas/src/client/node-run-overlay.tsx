@@ -354,7 +354,7 @@ export const NodeRunOverlay = memo(function NodeRunOverlay({
 
       {(showStatusBar || isStale) && (
         <div className={css.runOverlayStack}
-          data-media-overlay={media && (active || displayStatus === 'failed') ? 'true' : undefined}>
+          data-media-overlay={media && (active || localOnly || displayStatus === 'failed') ? 'true' : undefined}>
           {showStatusBar && (
             <div
               className={css.runStatusBar}

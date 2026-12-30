@@ -1679,13 +1679,16 @@ describe('@hua/canvas-yjs', () => {
     const replica = new Y.Doc()
     Y.applyUpdate(replica, snapshot.update)
     const attributions = replica.getMap('nodeAttributions')
-    expect(attributions.get(agentNode.id)).toEqual({
+    expect(attributions.get(agentNode.id)).toHaveProperty('timestamp', expect.any(Number))
+    expect(attributions.get(agentNode.id)).toMatchObject({
       author: 'agent', action: 'created', seq: 2, sessionId, callId: 'call-create',
     })
-    expect(attributions.get(personNode.id)).toEqual({
+    expect(attributions.get(personNode.id)).toHaveProperty('timestamp', expect.any(Number))
+    expect(attributions.get(personNode.id)).toMatchObject({
       author: 'agent', action: 'modified', seq: 3, sessionId, callId: 'call-modify',
     })
-    expect(attributions.get(planNode.id)).toEqual({
+    expect(attributions.get(planNode.id)).toHaveProperty('timestamp', expect.any(Number))
+    expect(attributions.get(planNode.id)).toMatchObject({
       author: 'plan', action: 'created', seq: 4, planRunId: 'plan-run-1',
     })
     replica.destroy()
@@ -1723,7 +1726,8 @@ describe('@hua/canvas-yjs', () => {
     Y.applyUpdate(replica, provider.snapshot(canvas.id).update)
     const attributions = replica.getMap('nodeAttributions')
     expect(attributions.get(agentNodeA.id)).toBeUndefined()
-    expect(attributions.get(personNode.id)).toEqual({
+    expect(attributions.get(personNode.id)).toHaveProperty('timestamp', expect.any(Number))
+    expect(attributions.get(personNode.id)).toMatchObject({
       author: 'agent', action: 'modified', seq: 3, sessionId, callId: 'call-B',
     })
     replica.destroy()
@@ -1745,7 +1749,8 @@ describe('@hua/canvas-yjs', () => {
 
     const liveDoc = new Y.Doc()
     Y.applyUpdate(liveDoc, provider.snapshot(canvas.id).update)
-    expect(liveDoc.getMap('nodeAttributions').get(personNode.id)).toEqual({
+    expect(liveDoc.getMap('nodeAttributions').get(personNode.id)).toHaveProperty('timestamp', expect.any(Number))
+    expect(liveDoc.getMap('nodeAttributions').get(personNode.id)).toMatchObject({
       author: 'agent', action: 'modified', seq: seqAfterEdit, sessionId, callId: 'call-A',
     })
 

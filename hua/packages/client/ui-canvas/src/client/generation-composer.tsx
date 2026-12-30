@@ -631,9 +631,9 @@ export function GenerationComposer(props: CanvasComposerProps) {
           </p>
         )}
 
-        {(actionError || runtimeErrorMessage) && (
+        {(actionError || (!localOnly && runtimeErrorMessage)) && (
           <p className={css.inspectorAlert} role="alert" data-testid="inspector-error">
-            {actionError ?? (localOnly ? t('pollingStopped') : runtimeErrorMessage)}
+            {actionError ?? runtimeErrorMessage}
           </p>
         )}
 

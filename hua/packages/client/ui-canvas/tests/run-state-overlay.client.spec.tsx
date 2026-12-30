@@ -113,6 +113,7 @@ describe('NodeRunOverlay states and interactions', () => {
   it('retains the possible charge warning after tracking stops locally', () => {
     render(<NodeRunOverlay nodeId={nodeId} nodeType="video_generation" t={t}
       runtime={{ status: 'cancelled', byok: true, errorCode: 'HUA_TASK_CANCELLED', error: 'private' }} />)
+    expect(screen.getByTestId('node-run-bar').closest('[data-media-overlay]')).not.toBeNull()
     expect(screen.getByTestId('node-run-bar').textContent).toBe(t('pollingStopped'))
   })
 
