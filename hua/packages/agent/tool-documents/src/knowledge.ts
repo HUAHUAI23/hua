@@ -3,15 +3,11 @@ import type { Context } from '@deepseek-ai/cordis'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { HarnessError } from '@deepseek-ai/dsh-error'
 import type { InferValue, ToolExecution } from '@deepseek-ai/dsh-tools'
-import type {} from '@deepseek-ai/dsh-working-directory'
 import { defineHuaTool, huaToolText } from '@hua/agent-kit'
-import type { KnowledgeSession, KnowledgeVersion } from '@hua/knowledge'
+import type { KnowledgeVersion } from '@hua/knowledge'
 
 const required = { type: 'string', required: true } as const
-const libraryId = { ...required, description: 'knowledge_list 或清单中的知识库 ID。' } as const
-const path = { ...required, description: '库内路径，以知识库/开头。' } as const
-const file = { libraryId, path } as const
-const version = { ...required, description: '读取时返回的版本。' } as const
+const file = { libraryId: required, path: required } as const
 const enabled = { type: 'boolean', required: true } as const
 const read = { sideEffect: 'read', kind: 'instant' } as const
 const draft = { sideEffect: 'draft', kind: 'instant' } as const
@@ -19,14 +15,14 @@ const render = (_args: object, value: object) => huaToolText(JSON.stringify(valu
 const receipt = {
   schema: {
     type: 'object', additionalProperties: false,
-    properties: { libraryId, path: { type: 'string' }, version: { type: 'string' }, name: { type: 'string' } },
+    properties: { libraryId: required, path: { type: 'string' }, version: { type: 'string' }, name: { type: 'string' } },
   },
   render,
 } as const
 const passageSchema = {
   type: 'object', additionalProperties: false,
   properties: {
-    ...file, version, text: required, start: { type: 'integer', required: true },
+    ...file, version: required, text: required, start: { type: 'integer', required: true },
     end: { type: 'integer', required: true }, relevance: { type: 'number', required: true },
   },
 } as const
@@ -53,45 +49,47 @@ function session(exec: ToolExecution) {
   return exec.agent?.session ?? invalid('请在当前对话中使用知识库。')
 }
 
-async function namedByUser(exec: ToolExecution, name: string): Promise<void> {
+async function userText(exec: ToolExecution): Promise<string> {
   const current = session(exec)
   const events = await current.readEvents(current.inheritedEventCount)
-  const last = events.findLast(event => event.type === 'user/message' && event.data.source.kind === 'user')
-  const text = last?.type === 'user/message'
+  const last = events.findLast(event => event.type === 'turn/start' || event.type === 'turn/end'
+    || (event.type === 'user/message' && event.data.source.kind === 'user'))
+  return last?.type === 'user/message'
     ? last.data.content.flatMap(block => block.type === 'text' ? [block.text] : []).join('\n').normalize('NFC')
     : ''
-  const quoted = ['「」', '《》', '“”', '""'].some(pair => text.includes(pair.charAt(0) + name + pair.charAt(1)))
-  const named = text.split(/[\s,，。！？、]/u).some(word => word === name || word.endsWith('知识库' + name)
-    || ['引用', '加入', '添加', '使用', '参考'].some(verb => word === verb + name + '知识库'))
-  if (!name || (!quoted && !named)) {
-    invalid('请让用户在本轮消息中用「完整库名」指明要引用的知识库。')
+}
+
+function namedByUser(text: string, name: string, libraries: readonly { name: string }[]): boolean {
+  if (!name) return false
+  const longer = libraries.filter(item => item.name.length > name.length && item.name.includes(name))
+  for (let at = text.indexOf(name); at !== -1; at = text.indexOf(name, at + 1)) {
+    const covered = longer.some(item => {
+      const start = text.lastIndexOf(item.name, at)
+      return start >= 0 && start + item.name.length >= at + name.length
+    })
+    if (!covered) return true
   }
+  return false
 }
 
 /** @param ctx - 当前助手工具的作用域。 */
 export function registerKnowledgeTools(ctx: Context): void {
   const { knowledge, knowledgeFiles: files } = ctx
-  function owner(exec: ToolExecution): KnowledgeSession {
-    const current = session(exec)
-    const working = ctx.get('workingDirectory')
-    const cwd = working?.get(current) ?? current.header.cwd
-    return { id: current.id, ...(!working?.environment(current) && cwd ? { cwd } : {}) }
-  }
   function visible(exec: ToolExecution, id: string) {
-    const library = knowledge.effective(owner(exec)).find(item => item.id === id)
+    const library = knowledge.effective(session(exec).header).find(item => item.id === id)
     return library?.id ?? invalid('当前对话未引用这个知识库，请先用 knowledge_list 确认范围。')
   }
 
   ctx.huaTools.register(defineHuaTool({
     name: 'knowledge_list', hua: read,
-    description: '列出当前对话可用的知识库和资料路径。可按库筛选，按 nextOffset 续列。只读免费。',
+    description: '列引用库和资料路径，按 nextOffset 续列。免费。',
     parameters: { libraryId: { type: 'string' }, offset: { type: 'integer' } },
     output: {
       schema: {
         type: 'object', additionalProperties: false,
         properties: {
           libraries: { type: 'array', required: true, items: {
-            type: 'object', additionalProperties: false, properties: { libraryId, name: required, description: required },
+            type: 'object', additionalProperties: false, properties: { libraryId: required, name: required, description: required },
           } },
           entries: { type: 'array', required: true, items: {
             type: 'object', additionalProperties: false, properties: { ...file, kind: required, always: enabled },
@@ -103,7 +101,7 @@ export function registerKnowledgeTools(ctx: Context): void {
     },
     async execute({ libraryId: selected, offset = 0 }, exec) {
       if (!Number.isSafeInteger(offset) || offset < 0) invalid('offset 应为非负整数。')
-      const available = knowledge.effective(owner(exec))
+      const available = knowledge.effective(session(exec).header)
       const libraries = available.filter(item => selected === undefined || item.id === selected)
         .map(({ id, name, description }) => ({ libraryId: id, name, description }))
       const entries = []
@@ -120,14 +118,14 @@ export function registerKnowledgeTools(ctx: Context): void {
 
   ctx.huaTools.register(defineHuaTool({
     name: 'knowledge_search', hua: read,
-    description: '按文字检索当前对话资料，可按库筛选。返回带位置和版本的原文段落。只读免费。',
+    description: '按文字查引用库，返回原文段落。免费。',
     parameters: { query: required, libraryId: { type: 'string' } },
     output: passageOutput,
     async execute({ query, libraryId: selected }, exec) {
       if (!query.trim()) invalid('请提供检索文字。')
       const passages = []
       let truncated = false
-      for (const { id } of knowledge.effective(owner(exec))) {
+      for (const { id } of knowledge.effective(session(exec).header)) {
         if (selected !== undefined && id !== selected) continue
         const hits = await files.search({ libraryId: id }, query, exec.signal)
         truncated ||= hits.truncated
@@ -140,7 +138,7 @@ export function registerKnowledgeTools(ctx: Context): void {
 
   ctx.huaTools.register(defineHuaTool({
     name: 'knowledge_read', hua: read,
-    description: '从 start 读取最多 4096 个 UTF-16 单元，续读传 nextStart 和原版本 version。只读免费。',
+    description: '分段读取，续传 start=nextStart 和原 version。免费。',
     parameters: { ...file, start: { type: 'integer' }, limit: { type: 'integer' }, version: { type: 'string' } },
     output: passageOutput,
     async execute({ libraryId, path, version, ...args }, exec) {
@@ -153,7 +151,7 @@ export function registerKnowledgeTools(ctx: Context): void {
 
   ctx.huaTools.register(defineHuaTool({
     name: 'knowledge_create', hua: draft,
-    description: '新建独立本地知识库。不会自动引用，使用前请按用户指名调用 knowledge_reference。免费。',
+    description: '建库后须另行引用。免费。',
     parameters: { name: required, description: { type: 'string' }, cover: { type: 'string' } },
     output: receipt,
     execute(args) {
@@ -164,18 +162,23 @@ export function registerKnowledgeTools(ctx: Context): void {
 
   ctx.huaTools.register(defineHuaTool({
     name: 'knowledge_reference', hua: draft,
-    description: '按完整库名加入或移除引用，默认仅本对话。范围外的库须由本轮用户明确指名。workspace 和 work 只指当前工作区或作品。免费。',
+    description: '按全名增减引用，默认本对话。新增须本轮用户指名。免费。',
     parameters: {
       name: required, enabled,
       target: { type: 'string', enum: ['conversation', 'workspace', 'work'] },
     },
     output: receipt,
     async execute({ name, enabled, target = 'conversation' }, exec) {
-      const current = owner(exec)
+      const current = session(exec).header
+      if (current.parentSession !== undefined || current.origin === 'subagent') invalid('请在发起对话中设置知识库引用。')
       const key = name.trim().normalize('NFC')
-      const known = knowledge.effective(current).find(item => item.name === key)
-      if (!known || target !== 'conversation') await namedByUser(exec, key)
-      const book = known ?? knowledge.libraries().find(item => item.name === key)
+      let book = knowledge.effective(current).find(item => item.name === key)
+      if (!book || target !== 'conversation') {
+        const text = await userText(exec)
+        const libraries = knowledge.libraries()
+        if (!namedByUser(text, key, libraries)) invalid('请让用户在本轮消息中指明知识库全名。')
+        book = libraries.find(item => item.name === key)
+      }
       if (!book) invalid('请核对用户指明的知识库全名。')
       const parent = knowledge.parentOwner(current)
       if (target === 'conversation') knowledge.reference({ kind: 'conversation', id: current.id }, book.id, enabled)
@@ -187,9 +190,9 @@ export function registerKnowledgeTools(ctx: Context): void {
 
   ctx.huaTools.register(defineHuaTool({
     name: 'knowledge_add', hua: draft,
-    description: '向已引用的知识库添加一份文本资料或新建文件夹，重名不覆盖。免费。',
+    description: '向引用库添加资料或文件夹，不覆盖。免费。',
     parameters: {
-      libraryId, name: required, folder: { type: 'string' }, text: { type: 'string' },
+      libraryId: required, name: required, folder: { type: 'string' }, text: { type: 'string' },
       kind: { type: 'string', enum: ['folder', 'file'] },
     },
     output: receipt,
@@ -202,8 +205,8 @@ export function registerKnowledgeTools(ctx: Context): void {
 
   ctx.huaTools.register(defineHuaTool({
     name: 'knowledge_save', hua: draft,
-    description: '依据 knowledge_read 返回的版本替换一份资料的完整正文，冲突时先重读。免费。',
-    parameters: { ...file, version, text: required },
+    description: '按读取版本替换全文，冲突先重读。免费。',
+    parameters: { ...file, version: required, text: required },
     output: receipt,
     async execute({ libraryId, path, version, text }, exec) {
       const result = await files.write({ libraryId: visible(exec, libraryId) }, path, text, brandString<KnowledgeVersion>(version))
@@ -214,8 +217,8 @@ export function registerKnowledgeTools(ctx: Context): void {
 
   ctx.huaTools.register(defineHuaTool({
     name: 'knowledge_move', hua: draft,
-    description: '在同一知识库中移动或改名，目标为完整库内路径，重名不覆盖。免费。',
-    parameters: { ...file, target: path },
+    description: '库内移动或改名，传完整路径，不覆盖。免费。',
+    parameters: { ...file, target: required },
     output: receipt,
     async execute({ libraryId, path, target }, exec) {
       await files.move({ libraryId: visible(exec, libraryId) }, path, target)
@@ -225,7 +228,7 @@ export function registerKnowledgeTools(ctx: Context): void {
 
   ctx.huaTools.register(defineHuaTool({
     name: 'knowledge_remove', hua: draft,
-    description: '将资料或文件夹移至本库最近删除，返回恢复路径。免费。',
+    description: '移入回收站，返回恢复路径。免费。',
     parameters: file, output: receipt,
     async execute({ libraryId, path }, exec) {
       const removed = await files.trash({ libraryId: visible(exec, libraryId) }, path)
@@ -235,13 +238,13 @@ export function registerKnowledgeTools(ctx: Context): void {
 
   ctx.huaTools.register(defineHuaTool({
     name: 'knowledge_deleted', hua: read,
-    description: '列出已引用知识库最近删除的资料和文件夹，返回可恢复的路径。只读免费。',
-    parameters: { libraryId },
+    description: '列回收站路径。免费。',
+    parameters: { libraryId: required },
     output: {
       schema: {
         type: 'object', additionalProperties: false, properties: {
           items: { type: 'array', required: true, items: {
-            type: 'object', additionalProperties: false, properties: { path, original: required, deletedAt: { type: 'integer', required: true } },
+            type: 'object', additionalProperties: false, properties: { path: required, original: required, deletedAt: { type: 'integer', required: true } },
           } },
         },
       },
@@ -254,7 +257,7 @@ export function registerKnowledgeTools(ctx: Context): void {
 
   ctx.huaTools.register(defineHuaTool({
     name: 'knowledge_restore', hua: draft,
-    description: '恢复一项已删除的资料或文件夹，重名时追加序号。免费。',
+    description: '从回收站恢复，重名加序号。免费。',
     parameters: file, output: receipt,
     async execute({ libraryId, path }, exec) {
       return { libraryId, path: await files.restore({ libraryId: visible(exec, libraryId) }, path) }
@@ -263,7 +266,7 @@ export function registerKnowledgeTools(ctx: Context): void {
 
   ctx.huaTools.register(defineHuaTool({
     name: 'knowledge_always', hua: draft,
-    description: '设置指定资料是否在引用该库的每轮请求中都带上全文。免费。',
+    description: '开关每轮全文参考。免费。',
     parameters: { ...file, enabled }, output: receipt,
     async execute({ libraryId, path, enabled }, exec) {
       await files.setAlways(visible(exec, libraryId), path, enabled)

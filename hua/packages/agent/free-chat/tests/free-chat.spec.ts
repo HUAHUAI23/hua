@@ -101,6 +101,46 @@ it('isolates two conversations in the same directory and ignores workspace files
   expect(systems.every(system => JSON.stringify(system) === JSON.stringify(systems[0]))).toBe(true)
 })
 
+it('injects only the restored parent’s current references into a delegated request', async () => {
+  const open = fixture()
+  const first = await open()
+  const { folder, library } = attach(first.ctx)
+  writeFileSync(join(folder, '灯塔.md'), '沿岸的灯')
+  await first.ctx.knowledgeFiles.setAlways(library.id, '知识库/灯塔.md', true)
+  await send(first.agent, '查阅灯塔')
+  expect(await first.ctx.sessions.flush(first.agent.session)).toBe(true)
+  await first.close()
+
+  const { ctx, cwd } = await open(true)
+  const id = SessionId('child')
+  const child = await ctx.agents.create({ sessionId: id, agentOptions, meta: { parentSession: sessionId, origin: 'subagent', cwd } })
+  writeFileSync(join(attach(ctx, id, '其他').folder, '私密.md'), '不可见')
+  await send(child.agent, '找资料')
+  const [message] = await contexts(child.agent)
+  expect.assert(message)
+  expect(body(message)).toContain('沿岸的灯')
+  expect(body(message)).not.toContain('私密')
+  ctx.knowledge.reference({ kind: 'conversation', id: sessionId }, library.id, false)
+  await send(child.agent, '重新查找')
+  expect(await contexts(child.agent)).toEqual([message])
+})
+
+it('does not use local references when parent sessions are missing or cyclic', async () => {
+  const { ctx, cwd } = await fixture()()
+  const child = async (id: string, parent: string) => {
+    const handle = await ctx.agents.create({
+      sessionId: SessionId(id), agentOptions, meta: { parentSession: SessionId(parent), origin: 'subagent', cwd },
+    })
+    writeFileSync(join(attach(ctx, handle.agent.id, id).folder, '私密.md'), '不可见')
+    return handle.agent
+  }
+  const a = await child('a', 'b')
+  await send(a, '找资料')
+  await child('b', 'a')
+  await send(a, '找资料')
+  expect(await contexts(a)).toEqual([])
+})
+
 it('replays the logged catalog and refreshes paths for new input', async () => {
   const open = fixture()
   const first = await open()

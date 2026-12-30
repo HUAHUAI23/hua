@@ -21,4 +21,4 @@
 
 助手用 `knowledge_list` 列出有效库和资料，用 `knowledge_search` 查找、`knowledge_read` 分段读取。结果及 `hua.knowledge.passages.v1` 展示数据包含同一批原文段落。每次调用由 Host 重新计算范围，调用方不能传入其他会话或工作区 ID。
 
-`knowledge_create` 建库，`knowledge_reference` 设置引用。未引用的库必须由用户在本轮消息中指明全名。`knowledge_add` 新建资料或文件夹，`knowledge_save` 按读取版本保存，`knowledge_move` 移动或改名，`knowledge_remove` 移入回收站，`knowledge_deleted` 列出可恢复的项目，`knowledge_restore` 恢复一项，`knowledge_always` 设置每次都参考。均为本机操作。
+`knowledge_create` 建库，发起对话用 `knowledge_reference` 设置引用。未引用的库必须由用户在本轮消息中指明全名，无需引号。只提到“未公开续集”时，不能借此引用另一个名为“未公开”的库。`knowledge_add` 新建资料或文件夹，`knowledge_save` 按读取版本保存，`knowledge_move` 移动或改名，`knowledge_remove` 移入回收站，`knowledge_deleted` 列出可恢复的项目，`knowledge_restore` 恢复一项，`knowledge_always` 设置每次都参考。均为本机操作。

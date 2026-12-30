@@ -100,6 +100,16 @@ function invalidPath(): RemoteError {
   return new RemoteError('knowledge/invalid-path', '路径不在知识库内。', {})
 }
 
+function pathParts(path: string, inTrash = false): string[] {
+  const parts = path.split('/')
+  const visible = inTrash ? parts.slice(2) : parts
+  if (parts[0] !== directory || (inTrash && (parts[1] !== '.trash' || parts.length < 4))
+    || visible.some(part => !part || part.startsWith('.') || part.includes('\0') || (sep === '\\' && /[\\:]/u.test(part)))) {
+    throw invalidPath()
+  }
+  return parts
+}
+
 function tooLarge(limit: number): RemoteError {
   return new RemoteError('knowledge/too-large', '资料超过可打开和保存的大小。', { limit })
 }
@@ -156,14 +166,12 @@ export class KnowledgeFilesController extends TypertRemoteService implements Kno
   }
 
   private async workspace(scope: KnowledgeScope, create = false): Promise<string> {
+    const root = this.ctx.knowledge.root
+    if ((await info(root))?.isDirectory() === false) throw invalidPath()
     const id = this.libraryId(scope, create)
     if (!id) throw missing()
-    const root = this.ctx.knowledge.root
     const folder = join(root, id)
-    for (const path of [root, folder]) {
-      const found = await info(path)
-      if (found && !found.isDirectory()) throw invalidPath()
-    }
+    if ((await info(folder))?.isDirectory() === false) throw invalidPath()
     return folder
   }
 
@@ -211,12 +219,7 @@ export class KnowledgeFilesController extends TypertRemoteService implements Kno
 
   /** 逐级拒绝越界路径、隐藏目录和符号链接，返回绝对路径。最后一级可以不存在。 */
   private async locate(workspace: string, path: string, inTrash = false): Promise<string> {
-    const parts = path.split('/')
-    const visible = inTrash ? parts.slice(2) : parts
-    if (parts[0] !== directory || (inTrash && (parts[1] !== '.trash' || parts.length < 4))
-      || visible.some(part => !part || part.startsWith('.') || part.includes('\0') || (sep === '\\' && /[\\:]/u.test(part)))) {
-      throw invalidPath()
-    }
+    const parts = pathParts(path, inTrash)
     let current = workspace
     for (const part of parts.slice(0, -1)) {
       current = join(current, part)
@@ -495,7 +498,6 @@ export class KnowledgeFilesController extends TypertRemoteService implements Kno
   @Remote
   create(scope: KnowledgeScope, draft: KnowledgeDraft): Promise<string> {
     return this.change(async () => {
-      const workspace = await this.workspace(scope, true)
       const isFile = draft.kind === 'file'
       const [stem, extension] = isFile ? splitName(draft.name.trim()) : [draft.name.trim(), '']
       const safe = safeName(stem)
@@ -503,6 +505,8 @@ export class KnowledgeFilesController extends TypertRemoteService implements Kno
       const name = safe + (extension || (isFile ? '.md' : ''))
       const text = draft.text ?? ''
       this.check(text)
+      pathParts(draft.folder)
+      const workspace = await this.workspace(scope, true)
       // 根目录在首次新建时创建。
       if (!draft.keepBoth && await info(await this.locate(workspace, `${draft.folder}/${name}`))) throw exists()
       for (;;) {

@@ -2,10 +2,14 @@
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
+import type {} from '@deepseek-ai/dsh-agent'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { Remote, RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
+import type {} from '@deepseek-ai/dsh-working-directory'
+import { ScriptIdSchema } from '@hua/contracts'
 import type { SqliteRow } from '@hua/db'
-import { isUuidV7, uuidv7, type ProjectId } from '@hua/ids'
+import { isWritingSession } from '@hua/documents/types'
+import { isUuidV7, uuidv7 } from '@hua/ids'
 import type { CollectionId, KnowledgeLibrary, KnowledgeOwner, KnowledgeSession, LibraryInput } from './types.ts'
 
 function library(row: SqliteRow): KnowledgeLibrary {
@@ -138,21 +142,45 @@ export class KnowledgeController extends TypertRemoteService {
     [owner.kind, ownerKey(owner)]).map(row => ({ libraryId: library(row).id, enabled: Boolean(row.enabled) })))
   }
 
-  /** @param session - 当前会话。 @returns 该会话继承引用的对象。 */
-  parentOwner(session: KnowledgeSession): KnowledgeOwner | undefined {
-    const work = session.id.match(/^writing-(.+)$/u)?.[1]
-    if (work && isUuidV7(work)) return { kind: 'work', id: brandString<ProjectId>(work) }
+  private origin(session: KnowledgeSession): KnowledgeSession | undefined {
+    const agents = this.ctx.get('agents')
+    let active = agents?.get(session.id)?.session
+    let header = active?.header ?? session
+    const visited = new Set([header.id])
+    while (header.parentSession !== undefined) {
+      if (visited.has(header.parentSession)) return
+      active = agents?.get(header.parentSession)?.session
+      if (!active) return
+      header = active.header
+      visited.add(header.id)
+    }
+    if (header.origin === 'subagent') return
+    const working = this.ctx.get('workingDirectory')
+    if (!active || !working) return header
+    return working.environment(active) ? { id: header.id } : { id: header.id, cwd: working.get(active) }
+  }
+
+  private defaults(session: KnowledgeSession): KnowledgeOwner | undefined {
+    if (isWritingSession(session.id)) return { kind: 'work', id: ScriptIdSchema.parse(session.id.slice('writing-'.length)) }
     const canvas = this.ctx.get('canvas')
     const bound = canvas?.projectForSession?.(session.id)
-    const projectId = bound ?? canvas?.workspaces?.().find(item => item.path === session.cwd)?.projectId
+    const projectId = bound ?? (session.cwd && canvas?.workspaces?.().find(item => item.path === session.cwd)?.projectId)
     return projectId ? { kind: 'workspace', id: projectId } : undefined
   }
 
-  /** @param session - Host 当前会话。 @returns 合并默认值与对话增减后的有效知识库。 */
+  /** @param session - 当前会话。 @returns 发起对话继承引用的工作区或作品。 */
+  parentOwner(session: KnowledgeSession): KnowledgeOwner | undefined {
+    const root = this.origin(session)
+    return root && this.defaults(root)
+  }
+
+  /** @param session - Host 当前会话。 @returns 发起对话的有效库，父会话缺失或成环时为空。 */
   effective(session: KnowledgeSession): KnowledgeLibrary[] {
-    const owner = this.parentOwner(session)
+    const root = this.origin(session)
+    if (!root) return []
+    const owner = this.defaults(root)
     const ids = new Set(owner ? this.references(owner).map(item => item.libraryId) : [])
-    for (const { libraryId, enabled } of this.references({ kind: 'conversation', id: session.id })) {
+    for (const { libraryId, enabled } of this.references({ kind: 'conversation', id: root.id })) {
       if (enabled) ids.add(libraryId)
       else ids.delete(libraryId)
     }
@@ -178,7 +206,12 @@ export class KnowledgeController extends TypertRemoteService {
 
   /** @param id - 库标识。 @param from - 原路径。 @param to - 移动或恢复的目标路径。 */
   movePins(id: CollectionId, from: string, to: string): void {
-    this.ctx.huaDb.transaction(db => db.run(`UPDATE knowledge_pins SET path=? || substr(path,length(?)+1), updated_at=?
-      WHERE library_id=? AND (path=? OR substr(path,1,length(?)+1)=? || '/')`, [to, from, Date.now(), id, from, from, from]))
+    const subtree = "library_id=? AND (path=? OR substr(path,1,length(?)+1)=? || '/')"
+    this.ctx.huaDb.transaction(db => {
+      // 文件服务已确认目标未被占用，目标及其子目录只可能留有外部删除前的记录。
+      db.run(`DELETE FROM knowledge_pins WHERE ${subtree}`, [id, to, to, to])
+      db.run(`UPDATE knowledge_pins SET path=? || substr(path,length(?)+1), updated_at=? WHERE ${subtree}`,
+        [to, from, Date.now(), id, from, from, from])
+    })
   }
 }

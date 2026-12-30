@@ -2078,9 +2078,6 @@ importers:
       '@deepseek-ai/dsh-token-meter':
         specifier: workspace:^
         version: link:../../../../packages/llm/token-meter
-      '@deepseek-ai/dsh-working-directory':
-        specifier: workspace:^
-        version: link:../../../../packages/session/working-directory
       '@deepseek-ai/schemastery':
         specifier: link:../../../../vendor/schemastery
         version: link:../../../../vendor/schemastery
@@ -2106,6 +2103,9 @@ importers:
 
   hua/packages/agent/knowledge:
     dependencies:
+      '@deepseek-ai/dsh-agent':
+        specifier: workspace:^
+        version: link:../../../../packages/core/agent
       '@deepseek-ai/dsh-brand':
         specifier: workspace:*
         version: link:../../../../packages/util/brand
@@ -2118,15 +2118,24 @@ importers:
       '@deepseek-ai/dsh-typert-protocol':
         specifier: workspace:^
         version: link:../../../../packages/typert/protocol
+      '@deepseek-ai/dsh-working-directory':
+        specifier: workspace:^
+        version: link:../../../../packages/session/working-directory
       '@deepseek-ai/schemastery':
         specifier: link:../../../../vendor/schemastery
         version: link:../../../../vendor/schemastery
       '@hua/canvas':
         specifier: workspace:~
         version: link:../../canvas/canvas
+      '@hua/contracts':
+        specifier: workspace:~
+        version: link:../../foundation/contracts
       '@hua/db':
         specifier: workspace:^
         version: link:../../foundation/db
+      '@hua/documents':
+        specifier: workspace:~
+        version: link:../../content/documents
       '@hua/ids':
         specifier: workspace:~
         version: link:../../foundation/ids
@@ -2801,9 +2810,6 @@ importers:
       '@deepseek-ai/dsh-tools':
         specifier: workspace:~
         version: link:../../../../packages/core/tools
-      '@deepseek-ai/dsh-working-directory':
-        specifier: workspace:~
-        version: link:../../../../packages/session/working-directory
       '@hua/agent-kit':
         specifier: workspace:~
         version: link:../agent-kit

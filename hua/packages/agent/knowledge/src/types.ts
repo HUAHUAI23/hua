@@ -1,6 +1,7 @@
 /** 知识库文件操作的公开类型与引用范围。 */
 import type { Branded } from '@deepseek-ai/dsh-brand'
-import type { SessionId } from '@deepseek-ai/dsh-session/types'
+import type { SessionHeader, SessionId } from '@deepseek-ai/dsh-session/types'
+import type { ScriptId } from '@hua/contracts'
 import type { ProjectId } from '@hua/ids'
 
 /** UUIDv7 of a local collection. */
@@ -30,14 +31,12 @@ export interface LibraryInput {
 
 /** 对话引用可覆盖工作区默认值，作品单独引用。 */
 export type KnowledgeOwner =
-  | { readonly kind: 'workspace' | 'work'; readonly id: ProjectId }
+  | { readonly kind: 'workspace'; readonly id: ProjectId }
+  | { readonly kind: 'work'; readonly id: ScriptId }
   | { readonly kind: 'conversation'; readonly id: SessionId }
 
-/** Host 从会话标识和所属工作区计算引用范围。 */
-export interface KnowledgeSession {
-  readonly id: SessionId
-  readonly cwd?: string
-}
+/** Host 从会话头追溯发起对话，再计算引用范围。 */
+export type KnowledgeSession = Pick<SessionHeader, 'id' | 'cwd' | 'parentSession' | 'origin'>
 
 /** 文件操作优先指定知识库。工作区页面使用该工作区的首个默认库。 */
 export type KnowledgeScope = { readonly libraryId: CollectionId } | { readonly projectId: ProjectId }

@@ -1,7 +1,6 @@
 /** 资料清单按本次对话引用范围生成。 */
 import type { Context } from '@deepseek-ai/cordis'
 import type { PreStepDecision } from '@deepseek-ai/dsh-agent'
-import type {} from '@deepseek-ai/dsh-working-directory'
 import Schema from '@deepseek-ai/schemastery'
 import { prepareContext } from './context.ts'
 
@@ -34,11 +33,7 @@ export function apply(ctx: Context, config: Config): void {
     if (decision.kind === 'reject' || signal.aborted) return decision
     const index = decision.messages.findLastIndex(message => message.source.kind === 'user')
     if (index < 0) return decision
-    const working = ctx.get('workingDirectory')
-    const cwd = working?.get(agent.session) ?? agent.session.header.cwd
-    const catalog = await ctx.knowledgeFiles.catalog({
-      id: agent.session.id, ...(!working?.environment(agent.session) && cwd ? { cwd } : {}),
-    }, signal)
+    const catalog = await ctx.knowledgeFiles.catalog(agent.session.header, signal)
     signal.throwIfAborted()
     const context = prepareContext(ctx, catalog, config.maxTokens)
     if (!context) return decision

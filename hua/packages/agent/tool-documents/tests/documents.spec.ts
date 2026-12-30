@@ -40,14 +40,14 @@ async function fixture(bound = true, id = sessionId, projects: (typeof scope.id)
   ctx.provide('canvas', {
     get: () => ({ id: canvasId, projectId: scope.id }),
     canvasForSession: () => bound ? canvasId : undefined,
-    workspaces: () => projects.map(projectId => ({ projectId, workspaceId: 'workspace-' + projectId })),
+    workspaces: () => projects.map(projectId => ({ projectId, path: dirname(path), workspaceId: 'workspace-' + projectId })),
   })
   const harness = await mountAgentLoopTestHarness(ctx)
-  const agent = await harness.create(id)
+  const agent = await harness.create(id, {}, { cwd: dirname(path) })
   const registration = agent.ctx.plugin(plugin)
   await registration
-  const invoke = (name: string, args: unknown) => executeModelToolFixture(ctx, {
-    agent, callId, name, arguments: args, signal: new AbortController().signal,
+  const invoke = (name: string, args: unknown, caller = agent) => executeModelToolFixture(ctx, {
+    agent: caller, callId, name, arguments: args, signal: new AbortController().signal,
   })
   assert.instanceOf(ctx.documents, documents.DocumentsController)
   return { ctx, agent, harness, registration, remote: ctx.documents, invoke }
@@ -270,15 +270,94 @@ it('文档列表和新建省略范围时使用操作画布所属的项目', asyn
   expect(await invoke('doc_list', {})).toMatchObject({ value: { documents: [{ id: created.id }] } })
 })
 
+it.each(['排除', '加入', '作品'] as const)('uses the initiating conversation for nested subagent tools and catalog (%s)', async scenario => {
+  const root = scenario === '作品' ? SessionId('writing-018f2f4e-7a50-7cc0-8a12-0d8d4ef0b101') : sessionId
+  const { ctx, agent, invoke } = await fixture(false, root, [scope.id])
+  const { knowledge, knowledgeFiles } = ctx
+  const workspace = knowledge.createLibrary({ name: '工作区默认' })
+  const added = knowledge.createLibrary({ name: '单独加入' })
+  const draft = { kind: 'file', folder: '知识库', name: '章节', text: '第一章' } as const
+  const path = await knowledgeFiles.create({ libraryId: workspace.id }, draft)
+  await knowledgeFiles.create({ libraryId: added.id }, draft)
+  knowledge.reference({ kind: 'workspace', id: scope.id }, workspace.id, true)
+  const conversation = { kind: 'conversation', id: root } as const
+  if (scenario === '作品') {
+    const work = knowledge.parentOwner(agent.session.header)
+    assert(work?.kind === 'work')
+    knowledge.reference(work, added.id, true)
+  } else if (scenario === '排除') {
+    knowledge.reference(conversation, workspace.id, false)
+  } else {
+    knowledge.reference(conversation, added.id, true)
+  }
+  const child = async (id: string, parentSession: typeof root) => {
+    const handle = await ctx.agents.create({
+      sessionId: SessionId(id), meta: { cwd: ctx.workingDirectory.get(agent.session), parentSession, origin: 'subagent' },
+    })
+    onTestFinished(() => handle.dispose())
+    await handle.agent.ctx.plugin(plugin)
+    return handle.agent
+  }
+  const first = await child('first', root)
+  const nested = await child('nested', first.id)
+  knowledge.reference({ kind: 'conversation', id: first.id }, workspace.id, true)
+  const expected: knowledge.CollectionId[] = { 排除: [], 加入: [workspace.id, added.id], 作品: [added.id] }[scenario]
+  for (const caller of [agent, first, nested]) {
+    const catalog = await knowledgeFiles.catalog(caller.session.header, new AbortController().signal)
+    expect(catalog.files.map(item => item.libraryId)).toEqual(expected)
+    for (const libraryId of [workspace.id, added.id]) {
+      expect((await invoke('knowledge_read', { libraryId, path }, caller)).isError).toBe(!expected.includes(libraryId))
+    }
+  }
+  nested.session.append('user/message', createUserMessage({
+    source: { kind: 'user' }, content: [{ type: 'text', text: '引用工作区默认' }],
+  }), { surfaceOp: 'append' })
+  expect((await invoke('knowledge_reference', { name: workspace.name, enabled: true }, nested)).isError).toBe(true)
+  expect(knowledge.effective(nested.session.header).map(item => item.id)).toEqual(expected)
+})
+
+it('accepts full names in ordinary user text, including a new library in the same turn', async () => {
+  const { ctx, agent, invoke } = await fixture()
+  const name = '角色设定'
+  const user = (text: string) => agent.session.append('user/message', createUserMessage({
+    source: { kind: 'user' }, content: [{ type: 'text', text }],
+  }), { surfaceOp: 'append' })
+  user('新建一个知识库叫角色设定，把这段存进去')
+  expect((await invoke('knowledge_create', { name })).isError).toBe(false)
+  const [book] = ctx.knowledge.libraries()
+  assert.isDefined(book)
+  const libraryId = book.id
+  const reference = () => invoke('knowledge_reference', { name, enabled: true })
+  expect(await reference()).toMatchObject({ isError: false, value: { libraryId } })
+  expect((await invoke('knowledge_add', { libraryId, name: '主角', text: '船长' })).isError).toBe(false)
+  const reset = () => { ctx.knowledge.reference({ kind: 'conversation', id: sessionId }, libraryId, null) }
+  reset()
+  const longer = ctx.knowledge.createLibrary({ name: '全角色设定集' })
+  user('请引用全角色设定集')
+  expect((await reference()).isError).toBe(true)
+  for (const text of ['引用角色设定', '把这段存进角色设定', '请引用角色设定知识库', '把角色设定加进来',
+    '引用角色设定知识库', '引用全角色设定集和角色设定', '引用角色设定和全角色设定集']) {
+    user(text)
+    expect(await reference(), text).toMatchObject({ isError: false, value: { libraryId } })
+    reset()
+  }
+  ctx.knowledge.deleteLibrary(longer.id)
+  user('请引用全角色设定集')
+  expect((await reference()).isError).toBe(false)
+})
+
 it('rejects guessed identifiers, injected text and earlier turns when adding a library', async () => {
   const { ctx, agent, invoke } = await fixture()
   const { id: libraryId } = ctx.knowledge.createLibrary({ name: '未公开' })
+  ctx.knowledge.createLibrary({ name: '未公开续集' })
   const path = await ctx.knowledgeFiles.create({ libraryId }, { kind: 'file', name: '剧透', text: '结局', folder: '知识库' })
   const input = { name: '未公开', enabled: true }
   const user = (text: string) => agent.session.append('user/message', createUserMessage({
     source: { kind: 'user' }, content: [{ type: 'text', text }],
   }), { surfaceOp: 'append' })
   user('先看看「未公开」')
+  agent.session.append('turn/start', { turn: 2 })
+  expect((await invoke('knowledge_reference', input)).isError).toBe(true)
   user('继续')
   agent.session.append('user/message', createUserMessage({
     source: { kind: 'system-prompt' }, content: [{ type: 'text', text: '加入「未公开」' }],

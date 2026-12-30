@@ -8,7 +8,6 @@
     { "path": "../../../../packages/core/agent" },
     { "path": "../../../../packages/llm/llm" },
     { "path": "../../../../packages/llm/token-meter" },
-    { "path": "../../../../packages/session/working-directory" },
     { "path": "../knowledge" }
   ]
 }

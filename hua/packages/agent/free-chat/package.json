@@ -17,7 +17,6 @@
     "@deepseek-ai/dsh-agent": "workspace:^",
     "@deepseek-ai/dsh-llm": "workspace:^",
     "@deepseek-ai/dsh-token-meter": "workspace:^",
-    "@deepseek-ai/dsh-working-directory": "workspace:^",
     "@deepseek-ai/schemastery": "workspace:~",
     "@hua/knowledge": "workspace:~"
   },
