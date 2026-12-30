@@ -355,6 +355,8 @@ export const EVENT_WALK_EXEMPTIONS: Record<string, string> = {
   'hua/documents/request-agent-sync': 'client-face stale document Agent sync request — hua/packages/client/ui-documents/README.md owns the API',
   'hua/media/close': 'client-face media viewer close signal — hua/packages/client/ui-media/README.md owns the API',
   'hua/media/open': 'client-face media viewer open request — hua/packages/client/ui-media/README.md owns the API',
+  'hua/models/has-key': 'client-face saved credential status query — hua/packages/client/ui-settings-models/README.md owns the API',
+  'hua/models/connections-changed': 'client-face connection settings notification — hua/packages/client/ui-settings-models/README.md owns the API',
   'hua/models/open-price': 'client-face model price settings navigation request — hua/packages/client/ui-settings-models/README.md owns the API',
   'hua/playbooks/navigate': 'client-face playbooks workbench navigation signal — hua/packages/client/ui-playbooks/README.md owns the API',
   'hua/prompts/open': 'client-face prompt editor navigation request — hua/packages/client/ui-settings-models/README.md owns the API',
