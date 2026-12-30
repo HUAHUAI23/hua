@@ -379,7 +379,8 @@ export class MediaReviewService implements TaskMediaReview {
       return {
         signal: entry.lifetime.signal, references,
         allows: connection => !entry.lifetime.signal.aborted && bindings.all().some(row =>
-          row.adapter === binding.adapter && row.space === binding.space && bindings.matches(row, connection)),
+          row.adapter === binding.adapter && row.space === binding.space && bindings.matches(row, connection)
+          && bindings.host.connections.list('video').some(item => bindings.matches(row, item))),
       }
     }
   }

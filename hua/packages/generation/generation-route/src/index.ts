@@ -34,6 +34,12 @@ export interface CloudGenerationRouteOptions {
   readonly uploadTransport?: HttpTransport
 }
 
+/** Host 在 BYOK 请求签名并复核连接后、调用 HTTP 客户端前同步检查首次提交。 */
+export interface ResolvedRoute extends ConnectionRoute {
+  /** 未提供时由提交方在进入调用器时保守地认定请求已发出。 */
+  readonly onBeforeSend?: (check: () => void) => void
+}
+
 /** Resolves one operation without selecting another connection or reading ambient secrets. */
 export interface GenerationRouteResolver {
   /**
@@ -52,7 +58,7 @@ export interface GenerationRouteResolver {
     submissionToken: string,
     signal: AbortSignal,
     cloudBinding?: PinnedCloudTaskBinding,
-  ): Promise<ConnectionRoute>
+  ): Promise<ResolvedRoute>
 }
 
 declare module '@deepseek-ai/cordis' {
@@ -291,12 +297,19 @@ export function createGenerationRouteResolver(
       const key = await readKey(credentials, snapshot.secretRef, operation)
       operation.throwIfAborted()
       checkBinding(connections, snapshot)
-      const authenticated = byokTransport(snapshot, key, operation, transport, () => { checkBinding(connections, snapshot) }, connections.selector?.vendors)
+      let beforeSend: (() => void) | undefined
+      const authenticated = byokTransport(snapshot, key, operation, {
+        request(input, init) {
+          beforeSend?.()
+          return transport.request(input, init)
+        },
+      }, () => { checkBinding(connections, snapshot) }, connections.selector?.vendors)
       return {
         connectionId: snapshot.id, source: snapshot.source, format: snapshot.format, baseUrl: snapshot.baseUrl,
         ...(snapshot.settings && { settings: { ...snapshot.settings } }),
         ...(snapshot.modelAliases === undefined ? {} : { modelAliases: snapshot.modelAliases }),
         taskId, submissionToken, signal: operation,
+        onBeforeSend(check) { beforeSend = check },
         transport: authenticated,
         ...(snapshot.endpoints && { customEndpoint: authenticated.customEndpoint }),
       }

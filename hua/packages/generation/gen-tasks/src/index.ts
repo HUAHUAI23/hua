@@ -1,6 +1,7 @@
 import { setTimeout as delay } from 'node:timers/promises'
 import { ReadableStream } from 'node:stream/web'
 import { createHash, randomUUID } from 'node:crypto'
+import { isDeepStrictEqual } from 'node:util'
 import Schema from '@deepseek-ai/schemastery'
 import { Context } from '@deepseek-ai/cordis'
 import { HarnessError } from '@deepseek-ai/dsh-error'
@@ -8,7 +9,7 @@ import type { JobHandle, JobHooks, JobId, JobOutcome, JobSpec } from '@deepseek-
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import type { CostEstimate, GenerationTaskDraft, GenerationService, ValidatedGeneration, ConnectionRoute } from '@hua/generation'
 import { GenerationTaskDraftSchema, GenerationError, InputMediaError, RetryableSubmissionRejection, HUA_GEN_ERROR_CODES, quoteExpired, quoteStillValid } from '@hua/generation'
-import type { GenerationRouteResolver } from '@hua/generation-route'
+import type { GenerationRouteResolver, ResolvedRoute } from '@hua/generation-route'
 import { ReviewError, type PreparedReview, type TaskMediaReview, type VideoRelay } from '@hua/media-review'
 import { ConnectionRecordSchema, endpointIssue, type ConnectionRecord } from '@hua/connections'
 
@@ -999,16 +1000,18 @@ export class GenTasksService implements GenTasks {
     if (connection.pluginVendor && this.dependencies.channelAvailable?.(connection, task.model) === false) {
       throw new GenerationError('Bound channel unavailable', 'HUA_GEN_MODEL_NOT_FOUND')
     }
-    if (connection.kind !== 'video' || connection.source !== 'byok' || task.status === 'queued') return connection
+    if (connection.source !== 'byok' || task.status === 'queued') return connection
     const row = this.dependencies.database.read(db => db.get(
       'SELECT video_route_json FROM gen_task_attempts WHERE task_id=? AND attempt=? AND connection_id=?',
       [task.id, task.attempt, connection.id],
     ))
-    const saved = VideoRouteSchema.safeParse(JSON.parse(text(row?.video_route_json)))
+    const saved = ByokRouteSchema.safeParse(JSON.parse(text(row?.video_route_json)))
+    const operations = connection.kind === 'video' ? ['videoCreate', 'videoQuery'] as const : ['imageGeneration', 'imageEdit'] as const
     if (!saved.success || saved.data.format !== connection.format
+      || !isDeepStrictEqual(saved.data.settings, connection.settings)
       || new URL(saved.data.baseUrl).origin !== new URL(connection.baseUrl).origin
-      || (saved.data.endpoints && endpointIssue(['videoCreate', 'videoQuery'], saved.data.endpoints))) {
-      throw new GenerationError('Bound video route unavailable', 'HUA_GEN_CONNECTION_MISSING')
+      || (saved.data.endpoints && endpointIssue(operations, saved.data.endpoints))) {
+      throw new GenerationError('Bound generation route unavailable', 'HUA_GEN_CONNECTION_MISSING')
     }
     const { modelAliases: _aliases, endpoints: _paths, ...live } = connection
     const { baseUrl, endpoints, modelAliases } = saved.data
@@ -1343,23 +1346,25 @@ export class GenTasksService implements GenTasks {
         if (route.source === 'cloud' && !cloudInputs) beforeStart()
         startedAt = this.#now()
         try {
-          // 调用器可能还要异步解析媒体。云端免费上传完成后才进入 sent，已发出的请求继续收回执。
+          // 首次请求可能还要等待媒体解析和签名。发送后只等回执，不再退回未发送状态。
           let dispatched = false
+          const firstSend = () => {
+            if (dispatched) return
+            beforeStart()
+            dispatched = true
+          }
+          route.onBeforeSend?.(firstSend)
           const submission = this.dependencies.submit(validated, {
             ...route, ...(resolveMedia && { resolveMedia }), ...(cloudInputs && { cloudInputs }),
-            transport: {
+            transport: route.onBeforeSend ? route.transport : {
               request: (input, init) => {
-                if (!dispatched && attempt.submission === 'sent') {
-                  checkSubmission()
-                  dispatched = true
-                }
+                if (attempt.submission === 'sent') firstSend()
                 return route.transport.request(input, init)
               },
             },
-            ...(route.source === 'byok' && { beforeStart }),
+            ...(route.source === 'byok' && { beforeStart: route.onBeforeSend ? checkSubmission : beforeStart }),
           })
-          // 自定义提交实现返回在途请求后，即使没有触发回调也不再允许重发。
-          if (route.source === 'byok') attempt.submission = 'sent'
+          if (route.source === 'byok' && !route.onBeforeSend) attempt.submission = 'sent'
           start = await submission
         } catch (error) {
           if (attempt.submission !== 'unsent') {
@@ -1677,7 +1682,7 @@ export class GenTasksService implements GenTasks {
     }
   }
 
-  async #route(id: GenTaskId, attempt: Pick<Attempt, 'controller' | 'connection' | 'token' | 'submission'>): Promise<ConnectionRoute> {
+  async #route(id: GenTaskId, attempt: Pick<Attempt, 'controller' | 'connection' | 'token' | 'submission'>): Promise<ResolvedRoute> {
     const { signal } = attempt.controller
     signal.throwIfAborted()
     const { connection, token } = attempt
@@ -2486,11 +2491,12 @@ function reportedAmount(usage: unknown): number | undefined {
   return typeof amount === 'number' && Number.isFinite(amount) && amount >= 0 ? amount : undefined
 }
 
-const VideoRouteSchema = ConnectionRecordSchema.pick({ format: true, baseUrl: true, endpoints: true, modelAliases: true })
+// 异步图片也能按令牌找回，和视频共用尝试表中的 video_route_json。
+const ByokRouteSchema = ConnectionRecordSchema.pick({ format: true, baseUrl: true, endpoints: true, modelAliases: true, settings: true })
 
 function recordSubmission(db: SqliteSession, id: GenTaskId, now: number, connection: ConnectionRecord) {
-  const { kind, source, baseUrl, format, endpoints, modelAliases } = connection
-  const route = kind === 'video' && source === 'byok' ? JSON.stringify({ baseUrl, format, endpoints, modelAliases }) : null
+  const { source, baseUrl, format, endpoints, modelAliases, settings } = connection
+  const route = source === 'byok' ? JSON.stringify({ baseUrl, format, endpoints, modelAliases, settings }) : null
   db.run(`INSERT INTO gen_task_attempts(task_id,attempt,submission_token,connection_id,state,started_at,retry_approval_json,video_route_json)
     SELECT id,attempt,submission_token,connection_id,'submitting',?,retry_approval_json,? FROM gen_tasks WHERE id=?`, [now, route, id])
 }

@@ -18,4 +18,4 @@ Host 按[模块规格](../../../docs/modules/MRV.md)管理视频任务的素材�
 
 带有中转桶创建选项的适配器通过选择字段的 `createBucket` 声明确认值，用 `hint` 说明费用。仅自动查找缺桶返回 `bucket_missing`，连接设置可在用户确认后用 `configure` 的同名创建参数再检查一次，保存时恢复默认值。
 
-备案配置与生成连接共用 `@hua/connections` 的 `PluginSettingsSchema` 和字段校验。
+备案配置与生成连接共用 `@hua/connections` 的 `PluginSettingsSchema` 和字段校验。连接的项目、区域等非密钥设置参与绑定与空间判定。修改后须重新配置备案，即使适配器返回同名空间，也不能跨配置复用或清理远端副本。适配器收到的空间名仍是 `setup` 返回的原值。

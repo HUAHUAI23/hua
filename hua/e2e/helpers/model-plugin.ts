@@ -177,6 +177,16 @@ export async function connectAndGenerate(page: Page, vendor: Vendor) {
       if (use === '图片') await captureThemes(page, 'upa-2-fields')
       await dialog.getByLabel('客户密钥').fill(RIVER_CLIENT)
       await dialog.getByLabel('访问令牌').fill(RIVER_KEY)
+      await dialog.getByRole('radio', { name: /^中转站/ }).click()
+      await dialog.getByLabel('地址', { exact: true }).fill('https://other.invalid/v1')
+      if (fromOwner) await expect(dialog.getByLabel('API 密钥', { exact: true })).toHaveValue('')
+      else {
+        await expect(dialog.getByLabel('客户密钥')).toHaveValue('')
+        await expect(dialog.getByLabel('访问令牌')).toHaveValue('')
+      }
+      await dialog.getByRole('radio', { name: fromOwner ? /^River/ : /^默认地址/ }).click()
+      await expect(dialog.getByLabel('客户密钥')).toHaveValue(RIVER_CLIENT)
+      await expect(dialog.getByLabel('访问令牌')).toHaveValue(RIVER_KEY)
     } else await dialog.getByLabel('API 密钥', { exact: true }).fill(RIVER_KEY)
     await dialog.getByRole('button', { name: '保存连接' }).click()
     await expect(dialog.getByTestId('connection-test-result')).toContainText('可用，地址和密钥都已通过检查')

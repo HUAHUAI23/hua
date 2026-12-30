@@ -619,8 +619,16 @@ describe('ModelsSettingsSection', () => {
     expect(dialog.getByLabelText<HTMLInputElement>(client).value).toBe('')
     expect(dialog.getByLabelText(token).getAttribute('type')).toBe('password')
     type(dialog.getByLabelText(client), 'private-key')
+    fireEvent.click(dialog.getByRole('radio', { name: /^Relay/ }))
+    type(dialog.getByLabelText(en.fieldBaseUrl), 'https://other.test/v1')
+    expect(dialog.getByLabelText<HTMLInputElement>(en.fieldSecret).value).toBe('')
+    type(dialog.getByLabelText(en.fieldSecret), 'relay-only')
     fireEvent.click(dialog.getByRole('radio', { name: /^Official/ }))
     expect(dialog.getByLabelText<HTMLInputElement>(en.fieldSecret).value).toBe('official-only')
+    fireEvent.click(dialog.getByRole('radio', { name: /^Relay/ }))
+    expect(dialog.getByLabelText<HTMLInputElement>(en.fieldSecret).value).toBe('relay-only')
+    type(dialog.getByLabelText(en.fieldBaseUrl), 'https://other.test:8443/v1')
+    expect(dialog.getByLabelText<HTMLInputElement>(en.fieldSecret).value).toBe('')
     fireEvent.click(dialog.getByRole('radio', { name: /^Bridge/ }))
     expect(dialog.getByLabelText<HTMLInputElement>(client).value).toBe('private-key')
     fireEvent.click(dialog.getByRole('button', { name: en.dialogSave }))
@@ -634,6 +642,49 @@ describe('ModelsSettingsSection', () => {
     expect(actions.upsertConnection).toHaveBeenCalledWith(expect.objectContaining({
       settings: { team: 'film', zone: 'west' }, secrets: { client: 'private-key', token: 'private-token' },
     }))
+  })
+
+  it.each(['create', 'edit'])('isolates both plugin keys when changing addresses during %s', async mode => {
+    const saved = { ...sampleConnections[1]!, vendor: 'river', pluginVendor: true as const, format: 'river',
+      channel: 'relay' as const, baseUrl: 'https://••••' }
+    const actions = createActions({
+      listConnections: async () => [saved],
+      listVendors: async () => [{ id: 'river', name: 'River', offers: [{
+        kind: 'image', families: 'GPT', format: 'river', relayFormat: 'river', baseUrl: 'https://river.test',
+        models: [{ id: 'image/openai/gpt-image-1', name: 'GPT Image 1' }],
+        settings: [
+          { key: 'client', type: 'secret', label: { zh: '客户密钥', en: 'Client key' } },
+          { key: 'token', type: 'secret', label: { zh: '令牌', en: 'Token' } },
+        ],
+      }] }],
+    })
+    const edit = async () => {
+      renderSection('generation', actions)
+      fireEvent.click(within(await row(saved.upstream)).getByRole('button', { name: en.actionManage }))
+      return within(screen.getByRole('dialog', { name: en.dialogEditTitle }))
+    }
+    const dialog = mode === 'edit' ? await edit() : await openNew(actions, 'River')
+    const keys = () => ['Client key', 'Token'].map(label => dialog.getByLabelText<HTMLInputElement>(label).value)
+    type(dialog.getByLabelText('Client key'), 'client-a')
+    type(dialog.getByLabelText('Token'), 'token-a')
+    if (mode === 'create') fireEvent.click(dialog.getByRole('radio', { name: /^Relay/ }))
+    type(dialog.getByLabelText(en.fieldBaseUrl), 'https://b.test/v1')
+    expect(keys()).toEqual(['', ''])
+    fireEvent.click(dialog.getByRole('button', { name: en.dialogSave }))
+    expect(actions.upsertConnection).not.toHaveBeenCalled()
+    type(dialog.getByLabelText('Client key'), 'client-b')
+    type(dialog.getByLabelText('Token'), 'token-b')
+    type(dialog.getByLabelText(en.fieldBaseUrl), 'https://b.test/v2')
+    expect(keys()).toEqual(['client-b', 'token-b'])
+    if (mode === 'create') {
+      fireEvent.click(dialog.getByRole('radio', { name: /^Default address/ }))
+      expect(keys()).toEqual(['client-a', 'token-a'])
+      fireEvent.click(dialog.getByRole('radio', { name: /^Relay/ }))
+    }
+    fireEvent.click(dialog.getByRole('button', { name: en.dialogSave }))
+    await waitFor(() => { expect(actions.upsertConnection).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      baseUrl: 'https://b.test/v2', secrets: { client: 'client-b', token: 'token-b' },
+    })) })
   })
 
   it('adds an official connection with only the key, tests it once, and says that it works', async () => {
@@ -776,7 +827,9 @@ describe('ModelsSettingsSection', () => {
       type(path, '')
     }
 
+    type(key(), 'replacement-for-a')
     type(address(), 'https://b.test/next')
+    expect(key().value).toBe('')
     type(key(), 'key-b')
     await retry()
     expect(key().placeholder).toBe('••••newk')
@@ -915,6 +968,19 @@ describe('ModelsSettingsSection', () => {
     type(dialog.getByLabelText(en.fieldSecret), 'sk-relay')
     return { dialog, click }
   }
+
+  it('never probes a different chat service with the previous draft key', async () => {
+    const probeChat = vi.fn<ModelsSettingsActions['probeChat']>()
+    const { dialog, click } = await openChatRelay(createActions({ probeChat }))
+    fireEvent.click(dialog.getByRole('radio', { name: /^Official/ }))
+    expect(dialog.getByLabelText<HTMLInputElement>(en.fieldSecret).value).toBe('')
+    fireEvent.click(dialog.getByRole('radio', { name: /^Relay/ }))
+    expect(dialog.getByLabelText<HTMLInputElement>(en.fieldSecret).value).toBe('sk-relay')
+    type(dialog.getByLabelText(en.fieldBaseUrl), 'https://elsewhere.test/v1')
+    click(en.listChatModels)
+    expect(probeChat).not.toHaveBeenCalled()
+    expect(dialog.getByText(en.errorSecretRequired)).toBeTruthy()
+  })
 
   it.each(['failed connection test', 'previous step'])('refreshes relay defaults but keeps manual choices after returning from the %s', async path => {
     const probeChat = vi.fn<ModelsSettingsActions['probeChat']>()

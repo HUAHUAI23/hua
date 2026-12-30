@@ -154,6 +154,51 @@ it('rechecks only the saved identity and keeps secrets on the Host', async () =>
   expect(result.available).toBe(true)
 })
 
+it.each(['project', 'region'] as const)('isolates review, reuse and cleanup after changing only the connection %s', async field => {
+  const { service, start, input, host, database, connection, mediaObjectId, id } = fixture()
+  const original = { ...connection, settings: { project: 'A', region: 'east' } }
+  let current = original
+  host.connections = { list: () => [current] }
+  const setup = vi.fn(adapter.setup)
+  const submit = vi.fn<ReviewAdapter['submit']>().mockResolvedValueOnce('object-A').mockResolvedValueOnce('object-B')
+  const remove = vi.fn<NonNullable<ReviewAdapter['remove']>>().mockResolvedValue(undefined)
+  const plugin = { ...adapter, setup, submit, remove }
+  service.register(plugin)
+  await service.configure(id, adapter.id, {})
+  const ready = await service.prepare(input)
+  expect(ready.references.get(mediaObjectId)).toBe('asset://object-A')
+  current = { ...connection, settings: { region: 'east', project: 'A' } }
+  expect(ready.allows(current)).toBe(true)
+  current = { ...connection, settings: { ...original.settings, [field]: 'other' } }
+  expect(ready.allows(original)).toBe(false)
+  expect(ready.allows(current)).toBe(false)
+  service.dispose()
+  const restarted = start()
+  restarted.register(plugin)
+  expect(restarted.settings(id)).toMatchObject({ available: false, canRecheck: false })
+  expect(restarted.imageStatus(model, [current])).toBe('missing')
+  await expect(restarted.configure(id, adapter.id)).rejects.toMatchObject({ failure: 'space_unavailable' })
+  const next = { ...input, taskId: newGenTaskId() }
+  await expect(restarted.prepare(next)).rejects.toMatchObject({ failure: 'space_unavailable' })
+  expect(setup).toHaveBeenCalledOnce()
+  await restarted.configure(id, adapter.id, {})
+  await expect(restarted.prepare(input)).rejects.toMatchObject({ failure: 'space_unavailable' })
+  expect((await restarted.prepare(next)).references.get(mediaObjectId)).toBe('asset://object-B')
+  expect(submit).toHaveBeenCalledTimes(2)
+  expect(submit.mock.calls.map(([context]) => context.space)).toEqual(['space', 'space'])
+  database.transaction(db => { restarted.release(db, input.taskId) })
+  vi.useFakeTimers()
+  vi.setSystemTime(Date.now() + 600_001)
+  await restarted.cleanup()
+  expect(remove).not.toHaveBeenCalled()
+  current = original
+  await restarted.configure(id, adapter.id, {})
+  vi.setSystemTime(Date.now() + 300_001)
+  await restarted.cleanup()
+  expect(remove).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ space: 'space' }), 'object-A')
+  expect(restarted.list().map(item => item.remote_id)).toEqual(['object-B'])
+})
+
 it('keeps a reference video upload and cleanup valid across a successful recheck only', async () => {
   const { service, host, connection, id, input, mediaObjectId, vault } = fixture()
   const file = host.mediaStore.open

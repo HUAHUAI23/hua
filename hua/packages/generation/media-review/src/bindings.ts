@@ -35,9 +35,17 @@ export interface Registration {
   lifetime: AbortController
 }
 
-function identity({ id, baseUrl, vendor, format, secretRef, upstream }: ConnectionRecord) {
-  return JSON.stringify([id, baseUrl, vendor, format, secretRef, upstream])
+function connectionSettings({ settings }: ConnectionRecord) {
+  return settings && Object.keys(settings).sort().map(key => [key, settings[key]])
 }
+
+function identity(record: ConnectionRecord) {
+  const { id, baseUrl, vendor, format, secretRef, upstream } = record
+  return JSON.stringify([id, baseUrl, vendor, format, secretRef, upstream, connectionSettings(record)])
+}
+
+// 同一适配器在不同项目或区域可能返回相同的空间名。插件只接收 setup 返回的原名。
+const spaceSchema = z.tuple([z.string().min(1), z.array(z.tuple([z.string(), z.string()])).nullable()])
 
 function view({ id, baseUrl, vendor, format, upstream }: ConnectionRecord): ReviewConnection {
   return { id, baseUrl, format, upstream, ...(vendor && { vendor }) }
@@ -136,7 +144,7 @@ export class Bindings {
         }
         settings[consent.key] = consent.createBucket
       }
-      const space = checkedId(await untilAbort(signal, async () => {
+      const remoteSpace = checkedId(await untilAbort(signal, async () => {
         const transport = await this.#transport(record, adapter, signal)
         const context = { connection: view(record), settings: { ...settings, ...secrets }, signal, transport }
         const result = await adapter.setup(context)
@@ -145,6 +153,7 @@ export class Bindings {
       }), secrets)
       // 创建授权只适用于这一次检查，重新检查时不自动开通。
       if (consent?.type === 'select' && consent.default) settings[consent.key] = consent.default
+      const space = JSON.stringify([remoteSpace, connectionSettings(record)])
       if (adapter.credential === 'own') {
         ref = !input && old ? old.secrets : 'HUA_REVIEW_' + uuidv7().replaceAll('-', '_').toUpperCase()
       }
@@ -202,8 +211,9 @@ export class Bindings {
     const fields = resolveSettings(adapter, { ...values.parse(JSON.parse(binding.settings)), ...secrets })
     const transport = await this.#transport(record, adapter, signal)
     signal.throwIfAborted()
+    const [space] = spaceSchema.parse(JSON.parse(binding.space))
     const context: ReviewOperation = {
-      connection: view(record), settings: { ...fields.settings, ...fields.secrets }, space: binding.space, transport, signal,
+      connection: view(record), settings: { ...fields.settings, ...fields.secrets }, space, transport, signal,
     }
     return { context, secrets }
   }

@@ -90,7 +90,7 @@ Load referenced resources only as needed.
       "type": "text",
     },
   ],
-  "schemas": 13437,
+  "schemas": 13422,
   "tools": [
     "skill",
     "canvas_read",

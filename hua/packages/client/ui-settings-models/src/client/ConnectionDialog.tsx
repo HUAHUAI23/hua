@@ -70,6 +70,10 @@ function kindDescription(kind: typeof NEW_CONNECTION_KINDS[number], t: Translate
   }
 }
 
+function withoutSecrets(draft: ConnectionDraft): ConnectionDraft {
+  return { ...draft, secret: '', ...(draft.secrets && { secrets: {} }) }
+}
+
 /** Name for a connection the person leaves unnamed. */
 function automaticName(draft: ConnectionDraft, vendor: ConnectionVendorView | undefined, t: Translate): string {
   const parts = draft.channel === 'official'
@@ -146,7 +150,13 @@ export function ConnectionDialog({
   )
 
   const change = useCallback((patch: Partial<ConnectionDraft>): void => {
-    setDraft(current => ({ ...current, ...patch }))
+    setDraft(current => {
+      const next = { ...current, ...patch }
+      if (patch.baseUrl === undefined || patch.baseUrl === current.baseUrl) return next
+      const previous = URL.parse(current.baseUrl)?.origin
+      if (previous && previous !== 'null' && URL.parse(patch.baseUrl)?.origin === previous) return next
+      return withoutSecrets(next)
+    })
     // Editing a field withdraws its error. Whether a key is needed also depends on the address and channel.
     const moved = 'baseUrl' in patch || 'channel' in patch
     const formatChanged = 'format' in patch || 'customFormat' in patch || 'channel' in patch
@@ -174,7 +184,7 @@ export function ConnectionDialog({
       return
     }
     if (closed()) return
-    const clean = { ...draft, secret: '', ...(draft.secrets && { secrets: {} }) }
+    const clean = withoutSecrets(draft)
     // 对话等连接的返回地址已隐藏，弹窗内仍可用刚提交的中转地址判断同源。
     const masked = !endpointOperations(offer?.endpoints).length
     const knownAddress = masked && draft.channel === 'relay' && draft.baseUrl.trim()
@@ -399,16 +409,15 @@ function Details({ switchChannel, language, manualModels, probeChat, customChatM
       return [{ value: 'plugin/' + item.id, label: item.name, description: other.families }]
     }) : []),
   ]
+  const selectedChannel = draft.vendor === owner ? draft.channel : 'plugin/' + draft.vendor
   const chooseChannel = useCallback((value: string) => {
-    if (value === 'official' || value === 'relay') {
-      if (draft.vendor === owner) { change({ channel: value }); return }
-    }
-    // 切换服务商时隔离草稿，切回才恢复原先输入的密钥。
+    if (value === selectedChannel) return
     const id = value.startsWith('plugin/') ? value.slice('plugin/'.length) : owner
-    channelDrafts.current.set(draft.vendor, draft)
-    const next = channelDrafts.current.get(id) ?? createDraft(vendors, draft.kind, id)
-    switchChannel({ ...next, channel: value === 'relay' ? 'relay' : 'official' })
-  }, [change, draft, owner, switchChannel, vendors])
+    channelDrafts.current.set(selectedChannel, draft)
+    switchChannel(channelDrafts.current.get(value) ?? {
+      ...createDraft(vendors, draft.kind, id), channel: value === 'relay' ? 'relay' : 'official', addition: draft.addition,
+    })
+  }, [draft, owner, selectedChannel, switchChannel, vendors])
   const set = useMemo(() => {
     const text = (field: 'secret' | 'baseUrl' | 'name' | 'weight' | 'customFormat') =>
       (event: ChangeEvent<HTMLInputElement>): void => { change({ [field]: event.target.value }) }
@@ -482,7 +491,7 @@ function Details({ switchChannel, language, manualModels, probeChat, customChatM
       ) : (
         <Field label={t('fieldChannel')}>
           <RadioCards layout={channels.length > 2 ? 'stack' : 'row'} onChange={chooseChannel} options={channels}
-            value={draft.vendor === owner ? draft.channel : 'plugin/' + draft.vendor} />
+            value={selectedChannel} />
         </Field>
       )}
 
