@@ -6,13 +6,6 @@ import tsconfigPaths from 'vite-tsconfig-paths'
 import { describe, expect, it } from 'vitest'
 import { browserFixture } from './browser-fixture.client.ts'
 
-interface BrowserBox {
-  readonly x: number
-  readonly y: number
-  readonly width: number
-  readonly height: number
-}
-
 interface BrowserPage {
   on?(event: 'pageerror' | 'console', listener: (arg: unknown) => void): void
   goto(url: string, options?: { waitUntil?: string }): Promise<unknown>
@@ -73,7 +66,7 @@ function addNode(id, title, text, x, y, sessionId, callId) {
   doc.getMap('nodeAttributions').set(id, {
     author: 'agent',
     action: 'created',
-    seq: 1,
+    seq: 1, timestamp: 1700000000000,
     sessionId,
     callId,
   })
@@ -184,7 +177,7 @@ createRoot(document.getElementById('root')).render(
 const chromium = loadChromium<BrowserInstance>()
 
 describe.skipIf(!chromium)('AgentBadge Chromium visibility regression', () => {
-  it('flips popover downward at default (0, 0) node, keeps all fields inside surface, and allows continuous pointer click', async () => {
+  it('keeps the icon and summary inside the canvas at different zoom levels and jumps with one click', async () => {
     const repoRoot = process.cwd()
     const pkgRoot = resolve(repoRoot, 'hua/packages/client/ui-canvas')
     const server = await createServer({
@@ -232,127 +225,37 @@ describe.skipIf(!chromium)('AgentBadge Chromium visibility regression', () => {
         lowerNodeId: string
       })
 
-      const measureNodeBadge = async (titleText: string) => page.evaluate((title: string) => {
-        const articles = Array.from(document.querySelectorAll('[data-agent-origin="agent"]'))
-        const article = articles.find(el => el.textContent?.includes(title))
-        const badge = article?.querySelector('button')
-        if (!badge) return null
-        const rect = badge.getBoundingClientRect()
-        return { x: rect.left, y: rect.top, width: rect.width, height: rect.height }
-      }, titleText)
-
-      const measurePopoverGeometry = async () => page.evaluate(() => {
-        const surface = document.querySelector('[data-canvas-surface="true"]')
-        const tooltip = document.querySelector('[role="tooltip"]')
-        if (!surface || !tooltip) return null
-        const slot = tooltip.parentElement
-        const summary = tooltip.querySelector('p')
-        const codes = Array.from(tooltip.querySelectorAll('code'))
-        const button = tooltip.querySelector('button')
-        const toBox = (el: Element | null): BrowserBox | null => {
-          if (!el) return null
-          const r = el.getBoundingClientRect()
-          return { x: r.left, y: r.top, width: r.width, height: r.height }
-        }
-        return {
-          placement: slot?.getAttribute('data-placement') ?? null,
-          surface: toBox(surface),
-          tooltip: toBox(tooltip),
-          summary: { text: summary?.textContent ?? '', box: toBox(summary) },
-          sessionId: { text: codes[0]?.textContent ?? '', box: toBox(codes[0] ?? null) },
-          callId: { text: codes[1]?.textContent ?? '', box: toBox(codes[1] ?? null) },
-          button: { text: button?.textContent ?? '', box: toBox(button) },
-        }
-      })
-
-      const assertInsideSurface = (surfaceBox: BrowserBox, targetBox: BrowserBox | null, label: string) => {
-        expect(targetBox, `${label} bounding box should exist`).not.toBeNull()
-        const box = targetBox!
-        expect(box.width, `${label} width`).toBeGreaterThan(0)
-        expect(box.height, `${label} height`).toBeGreaterThan(0)
-        expect(box.y, `${label} top should not be clipped above surface`).toBeGreaterThanOrEqual(surfaceBox.y)
-        expect(box.y + box.height, `${label} bottom should not be clipped below surface`).toBeLessThanOrEqual(surfaceBox.y + surfaceBox.height)
-        expect(box.x, `${label} left should not be clipped left of surface`).toBeGreaterThanOrEqual(surfaceBox.x)
-        expect(box.x + box.width, `${label} right should not be clipped right of surface`).toBeLessThanOrEqual(surfaceBox.x + surfaceBox.width)
+      for (const [index, nodeId] of [testIds.defaultNodeId, testIds.lowerNodeId].entries()) {
+        const box = await page.evaluate(({ nodeId, scale }) => {
+          const node = document.querySelector<HTMLElement>(`[data-node-id="${nodeId}"]`)!
+          node.style.transformOrigin = 'top left'
+          node.style.transform = `scale(${scale})`
+          const badge = node.querySelector('button[data-author]')!
+          const rect = badge.getBoundingClientRect()
+          const card = node.getBoundingClientRect()
+          return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2,
+            inside: rect.top >= card.top && rect.right <= card.right && !badge.textContent }
+        }, { nodeId, scale: index ? 0.55 : 1.2 })
+        expect(box.inside).toBe(true)
+        await page.mouse.move(box.x, box.y)
+        await page.waitForSelector('[role="tooltip"]', { timeout: 5000 })
+        const tip = await page.evaluate(() => {
+          const tooltip = document.querySelector('[role="tooltip"]')!
+          const rect = tooltip.getBoundingClientRect()
+          const bounds = document.querySelector('[data-canvas-surface]')!.getBoundingClientRect()
+          return { text: tooltip.textContent, inside: rect.top >= bounds.top && rect.left >= bounds.left
+            && rect.bottom <= bounds.bottom && rect.right <= bounds.right }
+        })
+        expect(tip.inside).toBe(true)
+        expect(tip.text).toMatch(/^由助手创建 · /)
+        expect(tip.text).not.toMatch(/sess-|call-/)
+        await page.mouse.click(box.x, box.y)
       }
-
-      // 1. Default (0, 0) node at 100% zoom without panning: flips downward and stays completely visible
-      const defaultBadge = await measureNodeBadge('默认位置节点')
-      expect(defaultBadge).not.toBeNull()
-      const defaultBadgeCenterX = defaultBadge!.x + defaultBadge!.width / 2
-      const defaultBadgeCenterY = defaultBadge!.y + defaultBadge!.height / 2
-      await page.mouse.move(defaultBadgeCenterX, defaultBadgeCenterY)
-      await page.waitForSelector('[role="tooltip"]', { timeout: 5_000 })
-
-      const defaultGeo = await measurePopoverGeometry()
-      expect(defaultGeo).not.toBeNull()
-      expect(defaultGeo!.placement).toBe('bottom')
-      expect(defaultGeo!.summary.text).toBe('由助手创建')
-      expect(defaultGeo!.sessionId.text).toBe('sess-default')
-      expect(defaultGeo!.callId.text).toBe('call-default-1')
-      expect(defaultGeo!.button.text).toBe('定位到对话消息')
-
-      assertInsideSurface(defaultGeo!.surface!, defaultGeo!.tooltip, 'default popover')
-      assertInsideSurface(defaultGeo!.surface!, defaultGeo!.summary.box, 'default summary')
-      assertInsideSurface(defaultGeo!.surface!, defaultGeo!.sessionId.box, 'default sessionId')
-      assertInsideSurface(defaultGeo!.surface!, defaultGeo!.callId.box, 'default callId')
-      assertInsideSurface(defaultGeo!.surface!, defaultGeo!.button.box, 'default locate button')
-
-      // Continuous pointer move downward across the 6px bridge gap into the locate button
-      const gapY = defaultBadge!.y + defaultBadge!.height + 3
-      await page.mouse.move(defaultBadgeCenterX, gapY, { steps: 4 })
-      const openInGap = await page.evaluate(() => Boolean(document.querySelector('[role="tooltip"]')))
-      expect(openInGap).toBe(true)
-
-      const defaultBtn = defaultGeo!.button.box!
-      const defaultBtnX = defaultBtn.x + defaultBtn.width / 2
-      const defaultBtnY = defaultBtn.y + defaultBtn.height / 2
-      await page.mouse.move(defaultBtnX, defaultBtnY, { steps: 10 })
-      await page.mouse.click(defaultBtnX, defaultBtnY)
-
-      const callsAfterDefault = await page.evaluate(() => Reflect.get(window, '__locateCalls') as unknown[])
-      expect(callsAfterDefault).toEqual([{
-        canvasId: testIds.canvasId,
-        nodeId: testIds.defaultNodeId,
-        author: 'agent',
-        sessionId: 'sess-default',
-        callId: 'call-default-1',
-      }])
-
-      // 2. Lower node at (0, 320) with ample space above: opens upward and remains continuously clickable
-      await page.mouse.move(5, 5)
-      const lowerBadge = await measureNodeBadge('下方节点')
-      expect(lowerBadge).not.toBeNull()
-      const lowerCenterX = lowerBadge!.x + lowerBadge!.width / 2
-      const lowerCenterY = lowerBadge!.y + lowerBadge!.height / 2
-      await page.mouse.move(lowerCenterX, lowerCenterY)
-      await page.waitForSelector('[role="tooltip"]', { timeout: 5_000 })
-
-      const lowerGeo = await measurePopoverGeometry()
-      expect(lowerGeo).not.toBeNull()
-      expect(lowerGeo!.placement).toBe('top')
-      assertInsideSurface(lowerGeo!.surface!, lowerGeo!.tooltip, 'lower popover')
-      assertInsideSurface(lowerGeo!.surface!, lowerGeo!.summary.box, 'lower summary')
-      assertInsideSurface(lowerGeo!.surface!, lowerGeo!.button.box, 'lower locate button')
-
-      const upperGapY = lowerBadge!.y - 3
-      await page.mouse.move(lowerCenterX, upperGapY, { steps: 4 })
-      const openInUpperGap = await page.evaluate(() => Boolean(document.querySelector('[role="tooltip"]')))
-      expect(openInUpperGap).toBe(true)
-
-      const lowerBtn = lowerGeo!.button.box!
-      await page.mouse.move(lowerBtn.x + lowerBtn.width / 2, lowerBtn.y + lowerBtn.height / 2, { steps: 10 })
-      await page.mouse.click(lowerBtn.x + lowerBtn.width / 2, lowerBtn.y + lowerBtn.height / 2)
-
-      const callsAfterLower = await page.evaluate(() => Reflect.get(window, '__locateCalls') as unknown[])
-      expect(callsAfterLower).toHaveLength(2)
-      expect(callsAfterLower[1]).toEqual({
-        canvasId: testIds.canvasId,
-        nodeId: testIds.lowerNodeId,
-        author: 'agent',
-        sessionId: 'sess-lower',
-        callId: 'call-lower-2',
-      })
+      const calls = await page.evaluate(() => Reflect.get(window, '__locateCalls') as unknown[])
+      expect(calls).toEqual([
+        { canvasId: testIds.canvasId, nodeId: testIds.defaultNodeId, author: 'agent', sessionId: 'sess-default', callId: 'call-default-1' },
+        { canvasId: testIds.canvasId, nodeId: testIds.lowerNodeId, author: 'agent', sessionId: 'sess-lower', callId: 'call-lower-2' },
+      ])
     } finally {
       await browser.close()
       await server.close()

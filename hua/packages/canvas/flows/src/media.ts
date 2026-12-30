@@ -4,10 +4,10 @@ import { ReadableStream } from 'node:stream/web'
 import type { Context } from '@deepseek-ai/cordis'
 import type { CanvasSnapshot } from '@hua/canvas'
 import { MediaSlotNameSchema } from '@hua/contracts'
-import type { MediaSlotName, ModelKey, NodeData, NodeMediaView, SelectedOutput } from '@hua/contracts'
+import type { MediaSlotName, ModelKey, NodeMediaSlots, NodeData, NodeMediaView, SelectedOutput } from '@hua/contracts'
 import type { MediaInput, ModelCapabilities, ModelSpecView } from '@hua/generation'
 import type { MediaObjectId, NodeId } from '@hua/ids'
-import { FlowError } from './contract.ts'
+import { FlowError, type PlannedGeneration } from './contract.ts'
 
 function selectedItem(view: NodeMediaView, selected: SelectedOutput): MediaObjectId | undefined {
   return view.versions.find(version => version.taskId === selected.taskId)?.mediaIds[selected.index]
@@ -46,6 +46,56 @@ const slots = {
   referenceVideos: { kind: 'video', role: 'reference' },
   referenceAudios: { kind: 'audio', role: 'reference' },
 } as const satisfies Record<MediaSlotName, Input>
+
+function* orderedSlots(mediaSlots: NodeMediaSlots) {
+  for (const slot of MediaSlotNameSchema.options) {
+    const items = mediaSlots[slot]
+    if (!items) continue
+    for (const item of items.toSorted((a, b) => a.order - b.order || a.id.localeCompare(b.id))) {
+      yield { ...item, input: slots[slot] }
+    }
+  }
+}
+
+/**
+ * @param snapshot - Canvas at reservation or activation.
+ * @param members - Generators to capture and the predecessors whose previous outputs must be ignored.
+ * @returns Display inputs only. Task creation still resolves and validates the live canvas.
+ */
+export function plannedInputs(snapshot: CanvasSnapshot, members: readonly {
+  nodeId: NodeId
+  predecessors: readonly NodeId[]
+}[]): Map<NodeId, PlannedGeneration> {
+  const nodes = new Map(snapshot.nodes.map(node => [node.id, node.data]))
+  const continuations = new Set(snapshot.edges.filter(edge => edge.kind === 'continuation').map(edge => edge.target))
+  const result = new Map<NodeId, PlannedGeneration>()
+  for (const { nodeId, predecessors } of members) {
+    const data = nodes.get(nodeId)
+    if (!data || !('mediaSlots' in data)) continue
+    const media: PlannedGeneration['media'][number][] = []
+    if (continuations.has(nodeId)) media.push(slots.firstFrame)
+    for (const { input, source } of orderedSlots(data.mediaSlots)) {
+      if (source.type === 'media_object') {
+        media.push({ ...input, mediaObjectId: source.mediaObjectId })
+        continue
+      }
+      const upstreamNode = nodes.get(source.nodeId)
+      const ids = upstreamNode?.nodeType === 'local_upload' && upstreamNode.media
+        ? [uploadInput(upstreamNode) ?? upstreamNode.media.mediaObjectId]
+        : upstreamNode && 'mediaView' in upstreamNode && !predecessors.includes(source.nodeId)
+          ? effectiveOutput(upstreamNode.mediaView) : undefined
+      if (!ids?.length) media.push(input)
+      else for (const mediaObjectId of ids) media.push({ ...input, mediaObjectId })
+    }
+    const params: Record<string, string | number> = { prompt: data.prompt }
+    for (const key of ['resolution', 'imageSize', 'size', 'aspectRatio', 'ratio', 'durationSeconds', 'duration']) {
+      const value = data.params[key]
+      if (typeof value === 'string' || typeof value === 'number') params[key] = value
+    }
+    result.set(nodeId, { model: data.model, params, media })
+  }
+  return result
+}
 
 function upstream(data: NodeData | undefined, kind: MediaInput['kind']): MediaObjectId[] | undefined {
   if (data?.nodeType === 'local_upload') {
@@ -124,19 +174,14 @@ export function planNodeMediaInputs(
 
   const inputs: MediaInput[] = []
   const deferred: Input[] = []
-  for (const slot of MediaSlotNameSchema.options) {
-    const items = target.mediaSlots[slot]
-    if (!items) continue
-    const input = slots[slot]
-    for (const { source, required } of items.toSorted((a, b) => a.order - b.order || a.id.localeCompare(b.id))) {
-      const ids = source.type === 'media_object' ? [source.mediaObjectId] : upstream(nodes.get(source.nodeId), input.kind)
-      if (source.type !== 'media_object' && pending?.has(source.nodeId)) {
-        deferred.push(input)
-        continue
-      }
-      if (!ids?.length && required) throw new FlowError('HUA_FLOW_NO_OUTPUT')
-      for (const mediaObjectId of ids ?? []) inputs.push({ ...input, mediaObjectId })
+  for (const { source, required, input } of orderedSlots(target.mediaSlots)) {
+    const ids = source.type === 'media_object' ? [source.mediaObjectId] : upstream(nodes.get(source.nodeId), input.kind)
+    if (source.type !== 'media_object' && pending?.has(source.nodeId)) {
+      deferred.push(input)
+      continue
     }
+    if (!ids?.length && required) throw new FlowError('HUA_FLOW_NO_OUTPUT')
+    for (const mediaObjectId of ids ?? []) inputs.push({ ...input, mediaObjectId })
   }
   const edge = snapshot.edges.find(item => item.kind === 'continuation' && item.target === nodeId)
   if (!edge) {

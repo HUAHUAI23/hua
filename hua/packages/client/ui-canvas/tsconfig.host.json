@@ -15,6 +15,7 @@
     "src/video-input.ts"
   ],
   "references": [
+    { "path": "../ui-kit" },
     { "path": "../../../../packages/client/connection/tsconfig.host.json" },
     { "path": "../../connections/connections" },
     {

@@ -39,6 +39,7 @@ export interface CardTaskSnapshot {
   readonly statusVersion: number
   readonly cloudDisplay?: import('@hua/gen-tasks').CloudTaskDisplay
   readonly modelDisplay?: import('@hua/gen-tasks').ModelTaskDisplay
+  readonly submission?: import('@hua/ui-kit').SubmittedGeneration
   /** Only local polling stopped. The provider may still charge for the task. */
   readonly localCancellation?: true
   readonly errorCode?: string
@@ -96,6 +97,7 @@ export interface CardFlowRunTarget {
 
 /** Safe per-node execution state projected for a flow run card. */
 export interface CardFlowNodeSnapshot {
+  readonly submission?: import('@hua/ui-kit').SubmittedGeneration
   readonly nodeId: NodeId
   readonly title?: string
   readonly status: NodeRunStatus

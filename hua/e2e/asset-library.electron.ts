@@ -1,4 +1,5 @@
 /** The library uses local media files without creating a story or a canvas. */
+import { execFileSync } from 'node:child_process'
 import { expandSidebar } from './helpers/sidebar.ts'
 import { join } from 'node:path'
 import { mkdir, readFile } from 'node:fs/promises'
@@ -6,7 +7,7 @@ import { expect, test, type Page } from 'playwright/test'
 import { withApp } from './fixtures.ts'
 import { createScriptedLlmServer } from './fixtures/three-shot-llm.ts'
 import { MOCK_PNG_BASE64, SAMPLE_SHOT_METADATA, SAMPLE_SHOT_MP4_PATH } from './fixtures/three-shot-media.ts'
-import { expectDecoded, uploadAndSeekVideo } from './helpers/media.ts'
+import { checkNarrowAudio, expectDecoded, uploadAndSeekVideo } from './helpers/media.ts'
 
 async function openLibrary(page: Page) {
   await expandSidebar(page)
@@ -32,13 +33,18 @@ test('全局资产上传、搜索、按来源和类型筛选，重启后预览�
     const chooser = app.page.waitForEvent('filechooser')
     await button('Upload').click()
     const file = { name: 'Harbor.png', mimeType: 'image/png', buffer: Buffer.from(MOCK_PNG_BASE64.scene, 'base64') }
+    const root = process.env.HUA_FFMPEG_ROOT!
+    const voice = join(app.home, 'Voice.wav')
+    execFileSync(join(root, 'bin/ffmpeg'), ['-v', 'error', '-f', 'lavfi', '-i', 'sine=duration=5', voice],
+      { env: { ...process.env, LD_LIBRARY_PATH: join(root, 'lib') } })
     await (await chooser).setFiles([
       file, file,
       { name: 'Harbor.mp4', mimeType: 'video/mp4', buffer: await readFile(SAMPLE_SHOT_MP4_PATH) },
-      { name: 'Voice.wav', mimeType: 'audio/wav', buffer: Buffer.from('UklGRiYAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQIAAAAAAA==', 'base64') },
+      { name: 'Voice.wav', mimeType: 'audio/wav', buffer: await readFile(voice) },
     ])
     await expect(library.getByRole('listitem')).toHaveCount(3)
     await expect(library.locator('audio')).toHaveCount(1)
+    for (const width of [158, 163]) await checkNarrowAudio(library.locator('[data-audio-player]'), width)
     await library.getByRole('searchbox').fill('harbor')
     await expect(library.getByRole('listitem')).toHaveCount(2)
     await expectDecoded(library.getByTestId('hua-library-image').locator('img'), 'thumb', 1)
@@ -64,7 +70,8 @@ test('全局资产上传、搜索、按来源和类型筛选，重启后预览�
     await expect(details.locator('video')).toHaveJSProperty('videoWidth', 128)
     await app.page.keyboard.press('Escape')
     await app.page.getByRole('button', { name: 'Voice.wav', exact: true }).click()
-    await expect(details.locator('audio')).toHaveAttribute('controls', '')
+    await expect(details.locator('audio')).not.toHaveAttribute('controls', '')
+    await expect(details.getByRole('slider')).toBeVisible()
     await app.page.keyboard.press('Escape')
     await app.openCanvas()
     const draft = app.page.locator('main[data-mode] aside [data-composer-input][contenteditable=true]')

@@ -8,8 +8,8 @@
   font-size: 14px;
   line-height: 1.5;
 }
-.card :is(header, div, footer) { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.card div { padding: 8px 0; }
+.card :is(header, div, footer):not(:where([data-submission] *)) { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.card div:not(:where([data-submission] *)) { padding: 8px 0; }
 .card small { display: block; color: var(--dsw-alias-label-caption); font-size: 13px; }
 .nodeId { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .nodeId small { white-space: normal; }

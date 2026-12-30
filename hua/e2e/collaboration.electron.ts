@@ -57,7 +57,7 @@ test('助手在画布添加镜头后，可在对话旁编辑提示词', async ()
     } finally {
       release.resolve()
     }
-    await expect(node.getByText('助手正在改')).toBeVisible()
+    await expect(node.getByLabel('助手正在改', { exact: true })).toBeVisible()
     await expect(prompt).toBeFocused()
     await expect(prompt).toHaveValue('渔船正驶过白色灯塔，海面平静')
     await expect(page.getByText('提示词有新版本')).toBeVisible()

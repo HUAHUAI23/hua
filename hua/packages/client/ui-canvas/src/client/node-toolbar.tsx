@@ -179,8 +179,8 @@ function useToolbarPosition(id: NodeId, historyOpen: boolean) {
       const controls = entry?.getBoundingClientRect()
       const blocked = controls?.width && anchor.right + dx > controls.left - 8 && anchor.top < controls.bottom + 8
       const below = card && (anchor.top < bounds.top + 8 || blocked)
-      const strip = card?.querySelector(`.${css.outputStrip}`)
-      const dy = below ? (strip ?? card).getBoundingClientRect().bottom + 10 - anchor.top : 0
+      const lowerEdge = card?.querySelector(`.${css.outputStrip}`) ?? card?.querySelector(`.${css.uploadCaption}`) ?? card
+      const dy = below && lowerEdge ? lowerEdge.getBoundingClientRect().bottom + 10 - anchor.top : 0
       bar.style.translate = `${dx}px ${dy}px`
     }
     place()
@@ -188,11 +188,14 @@ function useToolbarPosition(id: NodeId, historyOpen: boolean) {
     const observer = new ResizeObserver(place)
     observer.observe(surface)
     observer.observe(bar)
+    if (card) observer.observe(card)
     if (historyPanel) observer.observe(historyPanel)
     if (entry) observer.observe(entry)
     // React Flow repositions the wrapper on node drags without changing the viewport.
     const movement = new MutationObserver(place)
     if (bar.parentElement) movement.observe(bar.parentElement, { attributes: true, attributeFilter: ['style'] })
+    // Replacing or undoing can add or remove the version strip without moving the node.
+    if (card) movement.observe(card, { childList: true })
     return () => { observer.disconnect(); movement.disconnect() }
   }, [id, x, y, zoom, historyOpen])
   return { toolbar, zoom }

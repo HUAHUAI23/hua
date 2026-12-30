@@ -1,0 +1,39 @@
+.player {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  width: 100%;
+  min-width: 0;
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-primary);
+}
+.player audio[hidden] { display: none; }
+.player .toggle {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  corner-shape: round;
+  background: var(--dsw-alias-button-primary-fill);
+  color: var(--dsw-alias-label-primary-inverted);
+  cursor: pointer;
+}
+@media (hover: hover) {
+  .player .toggle:enabled:hover { opacity: 0.84; }
+}
+.track { flex: 1; min-width: 0; }
+.name { font-size: 14px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: start; }
+.seek { position: relative; display: flex; align-items: center; height: 30px; margin: 3px 0; gap: 1px; }
+.seek i { flex: 1; background: var(--dsw-alias-label-tertiary); }
+.seek i[data-played=true] { background: var(--dsw-alias-label-primary); }
+.seek progress { width: 100%; height: 4px; accent-color: var(--dsw-alias-label-primary); }
+.seek input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; margin: 0; cursor: pointer; }
+.seek:focus-within { outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color); outline-offset: 2px; }
+.time { font-variant-numeric: tabular-nums; color: var(--dsw-alias-label-secondary); text-align: end; white-space: nowrap; font-weight: 400; }

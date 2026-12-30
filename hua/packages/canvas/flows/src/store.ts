@@ -1,14 +1,14 @@
 /** Local run and member transitions. Cancellation blocks task submission in the same transaction. */
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { CanvasOrigin } from '@hua/canvas'
-import { CanvasIdSchema, GenTaskIdSchema, ModelKeySchema, NodeIdSchema, NodeMediaSlotsSchema, PriceSpecSchema } from '@hua/contracts'
+import { CanvasIdSchema, GenTaskIdSchema, MediaObjectIdSchema, ModelKeySchema, NodeIdSchema, NodeMediaSlotsSchema, PriceSpecSchema } from '@hua/contracts'
 import { consumeTaskRestore, type HuaDb, type SqliteRow, type SqliteSession } from '@hua/db'
 import { hasGenerationTask, type GenTasks } from '@hua/gen-tasks'
-import { UUID_V7_PATTERN, type CanvasId, type GenTaskId, type NodeId } from '@hua/ids'
+import { UUID_V7_PATTERN, type CanvasId, type GenTaskId, type MediaObjectId, type NodeId } from '@hua/ids'
 import { z } from 'zod'
 import {
   FlowError, HUA_FLOW_ERROR_CODES, newFlowRunId,
-  type FlowErrorCode, type FlowRunId, type FlowRunRequest, type FlowRunStatus, type FlowRunView, type NodeRunState,
+  type FlowErrorCode, type FlowRunId, type FlowRunRequest, type FlowRunStatus, type FlowRunView, type NodeRunState, type PlannedGeneration,
 } from './contract.ts'
 import { dependenciesSchema, type Dependencies } from './dependencies.ts'
 import type { FlowMember } from './graph.ts'
@@ -18,6 +18,15 @@ const reservationBudgetSchema = z.object({
   currency: z.string().trim().min(1),
 })
 const jsonParamsSchema = z.record(z.string(), z.unknown())
+const plannedInputSchema = z.object({
+  model: ModelKeySchema.optional(),
+  params: z.record(z.string(), z.union([z.string(), z.number()])),
+  media: z.array(z.object({
+    kind: z.enum(['image', 'video', 'audio']),
+    role: z.enum(['reference', 'first_frame', 'last_frame', 'input']),
+    mediaObjectId: MediaObjectIdSchema.optional(),
+  })),
+})
 const reservedInputSchema = z.object({
   model: ModelKeySchema,
   mediaSlots: NodeMediaSlotsSchema.optional(),
@@ -73,6 +82,7 @@ const runSchema = z.object({
 })
 const memberSchema = z.object({
   run_id: runIdSchema, node_id: NodeIdSchema, status: runStatus.or(z.enum(['queued', 'skipped'])),
+  planned_input_json: z.string().nullable(),
   gen_task_id: GenTaskIdSchema.nullable(), error_code: z.enum(HUA_FLOW_ERROR_CODES).nullable(),
   error_detail: z.string().nullable(), started_at: z.int().nullable(), ...timestamps,
 })
@@ -92,6 +102,7 @@ function decodeMember(row: SqliteRow): NodeRunState {
   const node = memberSchema.parse(row)
   return {
     runId: node.run_id, nodeId: node.node_id, status: node.status, ...times(node),
+    ...(node.planned_input_json !== null && { plannedInput: plannedInputSchema.parse(JSON.parse(node.planned_input_json)) }),
     ...(node.gen_task_id !== null && { genTaskId: node.gen_task_id }),
     ...(node.error_code !== null && { errorCode: node.error_code }),
     ...(node.error_detail !== null && { errorDetail: node.error_detail }),
@@ -188,7 +199,8 @@ export class FlowStore {
   }
 
   /** Reserve member idempotency keys and, for a group, freeze the dependency order. */
-  start(canvasId: CanvasId, origin: CanvasOrigin, target: StartTarget, reservations?: ReadonlyMap<NodeId, ReservedEstimate>): FlowRunId {
+  start(canvasId: CanvasId, origin: CanvasOrigin, target: StartTarget,
+    reservations?: ReadonlyMap<NodeId, ReservedEstimate>, planned: ReadonlyMap<NodeId, PlannedGeneration> = new Map()): FlowRunId {
     const id = newFlowRunId()
     const now = Date.now()
     const group = 'groupId' in target
@@ -203,10 +215,11 @@ export class FlowStore {
       [id, canvasId, group ? 'group' : 'node', group ? target.groupId : target.nodeId,
         JSON.stringify(originSchema.parse(origin)), now, now, plan ? JSON.stringify(plan) : null])
       for (const nodeId of group ? target.plan.map(member => member.nodeId) : [target.nodeId]) {
+        const input = planned.get(nodeId)
         const estimate = reservations && estimateSchema.parse(reservations.get(nodeId))
-        db.run(`INSERT INTO flow_node_states (run_id, node_id, status, created_at, updated_at, started_at, estimate_json)
-          VALUES (?, ?, ?, ?, ?, ?, ?)`, [id, nodeId, group ? 'queued' : 'running', now, now, group ? null : now,
-          estimate ? JSON.stringify(estimate) : null])
+        db.run(`INSERT INTO flow_node_states (run_id, node_id, status, created_at, updated_at, started_at, estimate_json, planned_input_json)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, [id, nodeId, group ? 'queued' : 'running', now, now, group ? null : now,
+          estimate ? JSON.stringify(estimate) : null, input ? JSON.stringify(input) : null])
       }
     })
     return id
@@ -237,6 +250,13 @@ export class FlowStore {
       WHERE run_id = ? AND node_id = ? AND status = 'queued'`, [now, now, id, nodeId]).changes)
   }
 
+  /** Refresh resolved upstream outputs when a group member starts preparing its task. */
+  updatePlannedInput(id: FlowRunId, nodeId: NodeId, input: PlannedGeneration): void {
+    this.write(db => db.run(`UPDATE flow_node_states SET planned_input_json = ?
+      WHERE run_id = ? AND node_id = ? AND status = 'running' AND gen_task_id IS NULL`,
+    [JSON.stringify(input), id, nodeId]))
+  }
+
   /** Direct cloud members retain their permission while queued or restored. */
   direct(id: FlowRunId, nodeId: NodeId): boolean {
     return storage(() => this.database.read(db => db.get(
@@ -246,11 +266,14 @@ export class FlowStore {
   }
 
   /** Save the resolved sources before TSK can commit a task, even if binding is interrupted. */
-  recordInputs(id: FlowRunId, nodeId: NodeId, inputs: Dependencies) {
+  recordInputs(id: FlowRunId, nodeId: NodeId, inputs: Dependencies, firstFrame?: MediaObjectId) {
     return this.write(db => {
-      const result = db.get(`UPDATE flow_node_states SET inputs_json = ?
+      // A continuation always reserves the first slot for its derived frame.
+      const result = db.get(`UPDATE flow_node_states SET inputs_json = ?,
+        planned_input_json = CASE WHEN ? IS NULL THEN planned_input_json
+          ELSE json_set(planned_input_json, '$.media[0].mediaObjectId', ?) END
         WHERE run_id = ? AND node_id = ? AND status = 'running' AND gen_task_id IS NULL RETURNING estimate_json`,
-      [JSON.stringify(inputs), id, nodeId])
+      [JSON.stringify(inputs), firstFrame ?? null, firstFrame ?? null, id, nodeId])
       if (!result) throw new Error('Flow input reservation conflict')
       return result.estimate_json === null ? undefined : estimateSchema.parse(JSON.parse(z.string().parse(result.estimate_json)))
     })
@@ -271,7 +294,7 @@ export class FlowStore {
   bind(id: FlowRunId, nodeId: NodeId, taskId: GenTaskId): void {
     const now = Date.now()
     this.write(db => {
-      const result = db.run(`UPDATE flow_node_states SET gen_task_id = ?, updated_at = ?
+      const result = db.run(`UPDATE flow_node_states SET gen_task_id = ?, planned_input_json = NULL, updated_at = ?
         WHERE run_id = ? AND node_id = ? AND status = 'running' AND gen_task_id IS NULL`, [taskId, now, id, nodeId])
       if (!result.changes) throw new Error('Flow task binding conflict')
       db.run('UPDATE flow_runs SET updated_at = ? WHERE id = ?', [now, id])

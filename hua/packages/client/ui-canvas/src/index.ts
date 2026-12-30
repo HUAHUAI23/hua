@@ -1,3 +1,4 @@
+import { submittedGeneration } from '@hua/ui-kit'
 import { ReadableStream } from 'node:stream/web'
 import { isDeepStrictEqual } from 'node:util'
 import type {} from '@deepseek-ai/dsh-client-connection'
@@ -164,6 +165,7 @@ function projectNodeRunState(
     error = state.errorDetail ?? task?.errorDetail
   }
 
+  const input = task ?? state.plannedInput
   return {
     nodeId: state.nodeId,
     runId: state.runId,
@@ -174,6 +176,8 @@ function projectNodeRunState(
     updatedAt,
     ...(task?.cloudDisplay && { cloudDisplay: task.cloudDisplay }),
     ...(task?.modelDisplay && { modelDisplay: task.modelDisplay }),
+    ...(input && status !== 'succeeded' && status !== 'cancelled' && status !== 'skipped'
+      && { submission: submittedGeneration(input) }),
     ...(task?.source === 'byok' && { byok: true }),
     ...(task?.source !== 'cloud' && error !== undefined ? { error } : {}),
     ...(errorCode !== undefined ? { errorCode } : {}),

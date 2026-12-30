@@ -16,6 +16,7 @@ import {
   runCollage,
   type CollageOptions,
   type CollagePlan,
+  waveform,
   VIDEO_REV,
   type CropAnchor,
   type CropAspectPreset,
@@ -170,6 +171,8 @@ function retryableStillFailure(signal: AbortSignal, error: unknown): boolean {
 
 /** One producer per source and current recipe. Each caller owns only its subscription. */
 export class Derivatives implements MediaDerive {
+  private readonly peaks = new Map<string, readonly number[]>()
+  private readonly decoding = new Map<string, Promise<readonly number[]>>()
   private readonly jobs = new Map<string, Job>()
   private readonly queue: (() => void)[] = []
   private active = 0
@@ -195,6 +198,32 @@ export class Derivatives implements MediaDerive {
   get(id: DerivationId) {
     const row = this.store.database.read(db => db.get(select + ' WHERE id=? AND ' + current, [id, ...versions]))
     return row && record.parse(row)
+  }
+
+  /**
+   * @param object - Original checked by the authenticated media route.
+   * @returns A shared decode for simultaneous previews, cached by content until eviction or shutdown.
+   */
+  async audioPeaks(object: MediaObject): Promise<readonly number[]> {
+    const { sha256, durationMs } = object
+    if (!object.mime.startsWith('audio/') || !durationMs || this.stop.signal.aborted) throw failed()
+    const cached = this.peaks.get(sha256) ?? this.decoding.get(sha256)
+    if (cached) return cached
+    const job = this.withSlot(undefined, async signal => {
+      const ffmpeg = this.store.ffmpeg
+      if (!ffmpeg?.run) throw new MediaError('HUA_MEDIA_UNAVAILABLE', 'FFMPEG_UNAVAILABLE')
+      const values = await waveform(ffmpeg.run.bind(ffmpeg), this.store.pathFor(object.id), durationMs, signal)
+      if (this.peaks.size >= 512) {
+        const oldest = this.peaks.keys().next()
+        if (!oldest.done) this.peaks.delete(oldest.value)
+      }
+      this.peaks.set(sha256, values)
+      return values
+    }).catch((error: unknown) => {
+      throw error instanceof MediaError ? error : failed()
+    }).finally(() => { this.decoding.delete(sha256) })
+    this.decoding.set(sha256, job)
+    return job
   }
 
   /** Imported originals are durable before optional preview work starts. */
@@ -293,7 +322,7 @@ export class Derivatives implements MediaDerive {
     this.stop.abort()
     this.backlog.length = 0
     this.thumbnails.clear()
-    await Promise.allSettled([this.background, ...Array.from(this.jobs.values(), job => job.result)])
+    await Promise.allSettled([this.background, ...this.decoding.values(), ...Array.from(this.jobs.values(), job => job.result)])
   }
 
   derive<R extends DeriveRequest>(id: MediaObjectId, request: R, signal?: AbortSignal):

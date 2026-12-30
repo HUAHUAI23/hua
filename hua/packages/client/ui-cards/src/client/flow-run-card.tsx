@@ -1,5 +1,6 @@
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { FlowRunStatus, NodeRunStatus } from '@hua/flows'
+import { Submission } from '@hua/ui-kit/client'
 import type { CanvasId, NodeId } from '@hua/ids'
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { CardFlowNodeSnapshot, CardFlowRunSnapshot, CardFlowRunTarget } from '../types.ts'
@@ -285,15 +286,18 @@ export function FlowRunCard({ meta, callId, t, actions }: FlowRunCardProps) {
             ? `${t(NODE_STATUS_KEYS[node.status])} · ${t('flowNodeStale')}`
             : t(NODE_STATUS_KEYS[node.status])
           return (
-            <div key={node.nodeId} className={css.flowNodeRow} data-node-id={node.nodeId} data-node-status={node.status}>
-              <div className={css.entityInfo}>
-                <span className={css.entityTitle}>{node.title?.trim() || t('untitled')}</span>
-                <small>{errorKey ? `${statusLabel} · ${t(errorKey)}` : statusLabel}</small>
+            <section key={node.nodeId} data-node-id={node.nodeId} data-node-status={node.status}>
+              <div className={css.flowNodeRow}>
+                <div className={css.entityInfo}>
+                  <span className={css.entityTitle}>{node.title?.trim() || t('untitled')}</span>
+                  <small>{errorKey ? `${statusLabel} · ${t(errorKey)}` : statusLabel}</small>
+                </div>
+                <button type="button" disabled={locatingNode !== null} onClick={() => { void locate(node.nodeId) }}>
+                  {t(locatingNode === node.nodeId ? 'locating' : 'locate')}
+                </button>
               </div>
-              <button type="button" disabled={locatingNode !== null} onClick={() => { void locate(node.nodeId) }}>
-                {t(locatingNode === node.nodeId ? 'locating' : 'locate')}
-              </button>
-            </div>
+              {node.submission && <Submission value={node.submission} modelName={node.submission.model} t={t} collapsed />}
+            </section>
           )
         })}
       </div>

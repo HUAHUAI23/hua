@@ -4,9 +4,10 @@ import { Handle, NodeResizer, useNodeConnections, useUpdateNodeInternals, type N
 import type { CanvasEdge, CanvasNode, ModelKey, SelectedOutput } from '@hua/contracts'
 import type { CanvasId, MediaObjectId, NodeId } from '@hua/ids'
 import type { MediaViewerOpenRequest } from '@hua/ui-media/client'
-import { IconPlayOutlineRegular, IconUploadOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { IconTriangleRightFillRegular, IconUploadOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { UploadGallery, VersionGallery } from './version-gallery.tsx'
-import { AgentBadge } from './agent-badge.tsx'
+import { AudioPlayer } from '@hua/ui-kit/client'
+import { AgentBadge, AgentIcon } from './agent-badge.tsx'
 import { effectiveNodeOutputCount, resolveNodeHandles } from './connection-policy.ts'
 import {
   continuationSourceOf,
@@ -260,8 +261,7 @@ export function UploadCard({ id, node, selected, disabled, urlFor, onChooseUploa
       <div className={css.uploadPreview} data-media-kind={media.kind} onDoubleClick={openViewer}>
         {failed === media.mediaObjectId ? <span role="status">{t('previewFailed')}</span>
           : media.kind === 'audio'
-            ? <audio className="nodrag nopan nowheel" aria-label={title} controls preload="metadata" src={urlFor(media.mediaObjectId)}
-                onError={() => { setFailed(media.mediaObjectId) }} />
+            ? <AudioPlayer t={t} title={title} durationMs={media.durationMs} src={urlFor(media.mediaObjectId)} />
             : media.kind === 'video'
               ? <>
                 <video muted playsInline preload="metadata" src={urlFor(media.mediaObjectId)} onError={() => { setFailed(media.mediaObjectId) }} />
@@ -274,16 +274,16 @@ export function UploadCard({ id, node, selected, disabled, urlFor, onChooseUploa
                     onPointerDown={event => { event.stopPropagation() }}
                     onClick={openViewer}
                   >
-                    <IconPlayOutlineRegular size={18} aria-hidden="true" />
+                    <IconTriangleRightFillRegular size={18} aria-hidden="true" />
                   </button>
                 )}
               </>
               : <img src={urlFor(media.mediaObjectId, 'thumb')} alt={title} draggable={false} onError={() => { setFailed(media.mediaObjectId) }} />}
       </div>
-      <footer className={css.uploadCaption}>
+      {media.kind !== 'audio' && <footer className={css.uploadCaption}>
         <span title={title}>{title}</span>
         <span>{info}</span>
-      </footer>
+      </footer>}
     </>}
   </article>
 }
@@ -586,7 +586,11 @@ export const RegisteredNodeView = memo(function RegisteredNodeView({ id, selecte
   const pendingPlan = attribution?.author === 'plan' && node.createdBy === 'plan'
     && 'mediaView' in node.data && !node.data.mediaView.versions.length && !displayRunStatus
   const badge = editing ? (
-    <span className={css.badgeAnchor}><span className={css.agentBadge} data-highlighted="true">{ctx.t('agentEditing')}</span></span>
+    <span className={css.badgeAnchor}>
+      <span role="img" className={css.agentBadge} data-highlighted="true" aria-label={ctx.t('agentEditing')} title={ctx.t('agentEditing')}>
+        <AgentIcon />
+      </span>
+    </span>
   ) : attribution && (attribution.author === 'agent' || pendingPlan) ? (
     <AgentBadge
       nodeId={id}

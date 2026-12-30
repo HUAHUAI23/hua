@@ -1550,6 +1550,8 @@ describe('hua.canvas.surface slot integration with generation bridge', () => {
         harness.pushRunUpdate({
           nodeId,
           runId: 'run-b',
+          submission: { model: seedance20MiniModel.key, prompt: 'Submitted lanterns', resolution: '1080p',
+            durationSeconds: 8, references: [{ role: 'first_frame', kind: 'image', url: '/hua/media/' + newMediaObjectId() }] },
           status: 'running',
         })
         harness.flushRunUpdates()
@@ -1575,6 +1577,13 @@ describe('hua.canvas.surface slot integration with generation bridge', () => {
         })
 
         expect(harness.runNodeSpy).toHaveBeenCalledTimes(0)
+
+        const submitted = inspector.querySelector('[data-submission]')
+        expect(inspector.querySelector('textarea, [data-action="reference-agent"], [data-picker], button:disabled')).toBeNull()
+        expect(submitted?.textContent).toContain('Submitted lanterns')
+        expect(submitted?.textContent).toContain('1080p · 8')
+        expect(submitted?.textContent).not.toContain('Lanterns drifting')
+        expect(submitted?.querySelector('img')).toBeTruthy()
 
         // Cancelling from either entry must target run B exclusively.
         fireEvent.click(

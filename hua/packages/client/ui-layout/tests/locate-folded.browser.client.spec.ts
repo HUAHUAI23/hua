@@ -12,7 +12,6 @@ interface BrowserPage {
   waitForSelector(selector: string, options?: { timeout?: number }): Promise<unknown>
   waitForFunction<A = void>(fn: (arg: A) => unknown, arg?: A, options?: { timeout?: number }): Promise<unknown>
   mouse: {
-    move(x: number, y: number, options?: { steps?: number }): Promise<void>
     click(x: number, y: number): Promise<void>
   }
   evaluate<R, A = void>(fn: (arg: A) => R, arg?: A): Promise<R>
@@ -72,7 +71,7 @@ const foldedNodeId = newNodeId()
 const stuckNodeId = newNodeId()
 
 const doc = new Y.Doc()
-function addNode(id, title, text, x, y, callId) {
+function addNode(id, text, x, y, callId) {
   const node = new Y.Map()
   doc.getMap('nodes').set(id, node)
   node.set('id', id)
@@ -80,7 +79,7 @@ function addNode(id, title, text, x, y, callId) {
   const data = new Y.Map()
   node.set('data', data)
   data.set('nodeType', 'text')
-  data.set('title', title)
+  data.set('title', '同名历史节点')
   data.set('text', new Y.Text(text))
   const frame = new Y.Map()
   doc.getMap('nodeFrames').set(id, frame)
@@ -94,8 +93,9 @@ function addNode(id, title, text, x, y, callId) {
   })
 }
 
-addNode(foldedNodeId, '折叠历史节点', '来自已完成折叠轮次的工具调用', 40, 40, 'call-folded-1')
-addNode(stuckNodeId, '不可展开节点', '位于无展开机制容器中的节点', 40, 260, 'call-stuck-hidden')
+addNode(foldedNodeId, '来自已完成折叠轮次的工具调用', 40, 40, 'call-folded-1')
+addNode(stuckNodeId, '位于无展开机制容器中的节点', 40, 260, 'call-stuck-hidden')
+window.__nodeIds = { foldedNodeId, stuckNodeId }
 
 const update = Y.encodeStateAsUpdate(doc)
 
@@ -301,7 +301,7 @@ createRoot(document.getElementById('root')).render(
 const chromium = loadChromium<BrowserInstance>()
 
 describe.skipIf(!chromium)('CanvasHome folded conversation locate Chromium regression', () => {
-  it('reveals nested useSearchableHidden turn/group containers into visible scrollport and reports failure when unrevealable', async () => {
+  it('clicking the agent badge reveals a folded message or reports failure for an unrevealable message', async () => {
     const repoRoot = process.cwd()
     // Use ui-canvas as Vite root so virtual entry resolves react-dom, yjs, and @xyflow/react alongside ui-layout.
     const pkgRoot = resolve(repoRoot, 'hua/packages/client/ui-canvas')
@@ -355,8 +355,9 @@ describe.skipIf(!chromium)('CanvasHome folded conversation locate Chromium regre
       expect(openBtnBox, `Page errors: ${pageErrors.join(' | ')}`).not.toBeNull()
       await page.mouse.click(openBtnBox!.x, openBtnBox!.y)
 
-      await page.waitForSelector('[data-agent-origin="agent"] button', { timeout: 10_000 })
       await page.waitForSelector('[data-testid="chat-scrollport"]', { timeout: 10_000 })
+      const { foldedNodeId, stuckNodeId } = await page.evaluate(() =>
+        Reflect.get(window, '__nodeIds') as { foldedNodeId: string; stuckNodeId: string })
 
       // Confirm target starts folded inside both hidden="until-found" containers
       const beforeState = await page.evaluate(() => {
@@ -371,31 +372,17 @@ describe.skipIf(!chromium)('CanvasHome folded conversation locate Chromium regre
       })
       expect(beforeState).toEqual({ outerHidden: 'until-found', innerHidden: 'until-found', visible: false })
 
-      const hoverAndClickLocate = async (nodeTitle: string) => {
-        const badgeBox = await page.evaluate((title: string) => {
-          const articles = Array.from(document.querySelectorAll('[data-agent-origin="agent"]'))
-          const article = articles.find(el => el.textContent?.includes(title))
-          const badge = article?.querySelector('button')
-          if (!badge) return null
-          const r = badge.getBoundingClientRect()
-          return { x: r.left, y: r.top, width: r.width, height: r.height }
-        }, nodeTitle)
-        expect(badgeBox).not.toBeNull()
-        await page.mouse.move(badgeBox!.x + badgeBox!.width / 2, badgeBox!.y + badgeBox!.height / 2)
-        await page.waitForSelector('[role="tooltip"] button', { timeout: 5_000 })
-        const btnBox = await page.evaluate(() => {
-          const btn = document.querySelector('[role="tooltip"] button')
-          if (!btn) return null
-          const r = btn.getBoundingClientRect()
+      const clickAgentBadge = async (nodeId: string) => {
+        const selector = `[data-node-id="${nodeId}"] button[data-author="agent"]`
+        await page.waitForSelector(selector, { timeout: 10_000 })
+        const center = await page.evaluate(sel => {
+          const r = document.querySelector(sel)!.getBoundingClientRect()
           return { x: r.left + r.width / 2, y: r.top + r.height / 2 }
-        })
-        expect(btnBox).not.toBeNull()
-        await page.mouse.move(btnBox!.x, btnBox!.y, { steps: 10 })
-        await page.mouse.click(btnBox!.x, btnBox!.y)
+        }, selector)
+        await page.mouse.click(center.x, center.y)
       }
 
-      // 1. Click locate on the folded historical tool call node
-      await hoverAndClickLocate('折叠历史节点')
+      await clickAgentBadge(foldedNodeId)
       await page.waitForFunction(() => {
         const results = Reflect.get(window, '__locateResults') as unknown[] | undefined
         return Array.isArray(results) && results.length >= 1
@@ -447,19 +434,15 @@ describe.skipIf(!chromium)('CanvasHome folded conversation locate Chromium regre
         hitMatchesTarget: true,
       })
 
-      // 2. Click locate on the unrevealable hidden node: must report failure and keep error feedback
-      await page.mouse.move(5, 5)
-      await hoverAndClickLocate('不可展开节点')
-      await page.waitForFunction(() => {
-        const results = Reflect.get(window, '__locateResults') as unknown[] | undefined
-        return Array.isArray(results) && results.length >= 2
-      }, undefined, { timeout: 5_000 })
+      await clickAgentBadge(stuckNodeId)
+      await page.waitForSelector('[role="tooltip"] [role="status"]', { timeout: 5_000 })
 
       const afterStuck = await page.evaluate(() => {
-        const results = Reflect.get(window, '__locateResults') as { result: unknown }[]
+        const results = Reflect.get(window, '__locateResults') as { target: { callId: string }; result: unknown }[]
         const target = document.querySelector('[data-chat-call-id="call-stuck-hidden"]') as HTMLElement | null
         const status = document.querySelector('[role="tooltip"] [role="status"]')
         return {
+          calls: results.map(entry => entry.target.callId),
           result: results[1]?.result ?? null,
           locatedAttr: target?.getAttribute('data-conversation-located') ?? null,
           visible: target?.checkVisibility?.({ checkVisibilityCSS: true }) ?? null,
@@ -468,6 +451,7 @@ describe.skipIf(!chromium)('CanvasHome folded conversation locate Chromium regre
       })
 
       expect(afterStuck).toEqual({
+        calls: ['call-folded-1', 'call-stuck-hidden'],
         result: { ok: false, reason: 'not-found' },
         locatedAttr: null,
         visible: false,

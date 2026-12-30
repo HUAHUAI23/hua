@@ -91,7 +91,11 @@ describe('CardTasksRemote', () => {
   it('projects persistent task state with same-origin thumbnail URLs from mediaStore.urlFor', () => {
     const mediaA = newMediaObjectId()
     const mediaB = newMediaObjectId()
+    const reference = newMediaObjectId()
     const task = createTask({
+      draft: { model: ModelKeySchema.parse('openai/gpt-image-1'), params: { prompt: 'Blue lake' },
+        media: [{ kind: 'image', mediaObjectId: reference }] },
+      config: { size: '1024x1536', privateOption: 'do not expose' },
       status: 'succeeded',
       statusVersion: 4,
       resources: [
@@ -108,6 +112,8 @@ describe('CardTasksRemote', () => {
       taskId: task.id,
     })
     expect(snapshot).toEqual({
+      submission: { model: task.model, prompt: 'Blue lake', resolution: '1024x1536',
+        references: [{ kind: 'image', role: 'reference', url: '/hua/media/' + reference }] },
       taskId: task.id,
       status: 'succeeded',
       statusVersion: 4,
@@ -364,7 +370,18 @@ describe('CardTasksRemote', () => {
     }
     ctx.provide('canvas', { read: () => ({ nodes: [] }) })
     ctx.provide('flows', { status: () => view })
-    expect(remote.getFlowRun({ canvasId, runId })?.actualAmount).toBe(12)
+    const projected = remote.getFlowRun({ canvasId, runId })
+    expect(projected?.actualAmount).toBe(12)
+    expect(projected?.nodes[0]?.submission).toMatchObject({ prompt: 'secret prompt', model: tasks[0]!.model })
+    const nodeId = nodes[0]!.nodeId
+    view = { ...view, target: { nodeId }, nodes: [{
+      runId, nodeId, status: 'failed', createdAt: 1, updatedAt: 2,
+      plannedInput: { model: ModelKeySchema.parse('video'), params: { prompt: 'Night', durationSeconds: 8 },
+        media: [{ kind: 'image', role: 'first_frame' }] },
+    }] }
+    expect(remote.getFlowRun({ canvasId, runId })?.nodes[0]?.submission).toEqual({
+      planned: true, model: 'video', prompt: 'Night', durationSeconds: 8, references: [{ kind: 'image', role: 'first_frame' }],
+    })
     tasks[0] = { ...tasks[0]!, status: 'failed', errorCode: 'HUA_GEN_INSUFFICIENT_BALANCE' }
     view = { ...view, status: 'failed', nodes: [{ ...nodes[0]!, status: 'failed', errorCode: 'HUA_FLOW_TASK_FAILED' }] }
     expect(remote.getFlowRun({ canvasId, runId })?.nodes[0]?.errorCode).toBe('HUA_GEN_INSUFFICIENT_BALANCE')

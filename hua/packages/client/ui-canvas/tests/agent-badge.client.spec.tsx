@@ -1,6 +1,4 @@
 // @vitest-environment jsdom
-import { readFileSync } from 'node:fs'
-import { resolve } from 'node:path'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import * as Y from 'yjs'
@@ -139,7 +137,7 @@ function createFrameQueue() {
 }
 
 describe('AgentBadge', () => {
-  it('shows conversation and tool-call summary on hover and invokes locateConversation', async () => {
+  it('keeps identifiers private and jumps directly from the icon', async () => {
     const locate = vi.fn(async () => ({ ok: true as const }))
     render(<AgentBadge
       nodeId="node-1"
@@ -156,11 +154,11 @@ describe('AgentBadge', () => {
     fireEvent.mouseEnter(badge.parentElement!)
     const tooltip = screen.getByRole('tooltip')
     expect(tooltip.textContent).toContain('Modified by Agent')
-    expect(tooltip.textContent).toContain('sess-alpha')
-    expect(tooltip.textContent).toContain('call-42')
+    expect(tooltip.textContent).not.toContain('sess-alpha')
+    expect(tooltip.textContent).not.toContain('call-42')
 
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'Locate in conversation' }))
+      fireEvent.click(badge)
       await Promise.resolve()
     })
     expect(locate).toHaveBeenCalledExactlyOnceWith({
@@ -175,7 +173,7 @@ describe('AgentBadge', () => {
     expect(screen.queryByRole('tooltip')).toBeNull()
   })
 
-  it('shows plan run metadata and explicit feedback when target message cannot be located', async () => {
+  it('hides plan run metadata and explicit feedback when target message cannot be located', async () => {
     const locate = vi.fn(async () => ({ ok: false as const, reason: 'not-found' as const }))
     render(<AgentBadge
       nodeId="node-plan"
@@ -188,10 +186,10 @@ describe('AgentBadge', () => {
     fireEvent.focus(badge)
     const tooltip = screen.getByRole('tooltip')
     expect(tooltip.textContent).toContain('Created by Plan')
-    expect(tooltip.textContent).toContain('plan-run-7')
+    expect(tooltip.textContent).not.toContain('plan-run-7')
 
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'Locate in conversation' }))
+      fireEvent.click(badge)
       await Promise.resolve()
     })
     expect(locate).toHaveBeenCalledExactlyOnceWith({
@@ -202,105 +200,6 @@ describe('AgentBadge', () => {
     expect(screen.getByRole('status').textContent).toBe('Could not find the source message in the conversation.')
   })
 
-  it('keeps popover open across the continuous hover bridge from badge to locate button', async () => {
-    const cssText = readFileSync(resolve(process.cwd(), 'hua/packages/client/ui-canvas/src/client/surface.module.css'), 'utf8')
-    expect(cssText).toMatch(/\.badgePopoverSlot\s*\{[^}]*inset-block-end:\s*100%;[^}]*padding-block-end:\s*6px;/s)
-    expect(cssText).toMatch(/\.badgePopoverSlot\[data-placement=bottom\]\s*\{[^}]*inset-block-start:\s*100%;[^}]*padding-block-start:\s*6px;/s)
-
-    const locate = vi.fn(async () => ({ ok: true as const }))
-    render(<AgentBadge
-      nodeId="node-bridge"
-      attribution={{ author: 'agent', action: 'modified', seq: 6, sessionId: 'sess-bridge', callId: 'call-bridge' }}
-      t={translate as never}
-      onLocateConversation={locate}
-    />)
-
-    const badge = screen.getByRole('button', { name: 'Agent' })
-    const anchor = badge.parentElement!
-    fireEvent.mouseEnter(anchor)
-
-    const tooltip = screen.getByRole('tooltip')
-    const slotBridge = tooltip.parentElement!
-    expect(anchor.contains(slotBridge)).toBe(true)
-
-    // Pointer leaves badge into the 6px bridge slot, then enters popover and locate button without leaving anchor
-    fireEvent.mouseOut(badge, { relatedTarget: slotBridge })
-    fireEvent.mouseOver(slotBridge, { relatedTarget: badge })
-    expect(screen.queryByRole('tooltip')).not.toBeNull()
-
-    const locateButton = screen.getByRole('button', { name: 'Locate in conversation' })
-    fireEvent.mouseOut(slotBridge, { relatedTarget: locateButton })
-    fireEvent.mouseOver(locateButton, { relatedTarget: slotBridge })
-    expect(screen.queryByRole('tooltip')).not.toBeNull()
-
-    await act(async () => {
-      fireEvent.click(locateButton)
-      await Promise.resolve()
-    })
-    expect(locate).toHaveBeenCalledExactlyOnceWith({
-      nodeId: 'node-bridge',
-      author: 'agent',
-      sessionId: 'sess-bridge',
-      callId: 'call-bridge',
-    })
-
-    // Leaving the anchor closes the popover
-    fireEvent.mouseLeave(anchor, { relatedTarget: document.body })
-    expect(screen.queryByRole('tooltip')).toBeNull()
-  })
-
-  it('flips popover downward and start-aligned when available surface space above or left is insufficient', () => {
-    const rect = (left: number, top: number, width: number, height: number): DOMRect => ({
-      left,
-      top,
-      right: left + width,
-      bottom: top + height,
-      width,
-      height,
-      x: left,
-      y: top,
-      toJSON: () => ({}),
-    })
-
-    let anchorTop = 70
-    let anchorLeft = 220
-    const spy = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function mockRect(this: HTMLElement) {
-      if (this.getAttribute('data-canvas-surface') === 'true') return rect(0, 0, 960, 600)
-      if (this.getAttribute('role') === 'tooltip') return rect(0, 0, 240, 134)
-      if (this.hasAttribute('data-placement')) return rect(0, 0, 240, 140)
-      if (this.className.includes('badgeAnchor')) return rect(anchorLeft, anchorTop, 64, 22)
-      return rect(0, 0, 0, 0)
-    })
-    onTestFinished(() => {
-      spy.mockRestore()
-    })
-
-    render(<div data-canvas-surface="true">
-      <AgentBadge
-        nodeId="node-top-edge"
-        attribution={{ author: 'agent', action: 'created', seq: 1, sessionId: 'sess-edge', callId: 'call-edge' }}
-        t={translate as never}
-        onLocateConversation={vi.fn(async () => ({ ok: true as const }))}
-      />
-    </div>)
-
-    const anchor = screen.getByRole('button', { name: 'Agent' }).parentElement!
-    fireEvent.mouseEnter(anchor)
-    const slotNearTop = screen.getByRole('tooltip').parentElement!
-    expect(slotNearTop.getAttribute('data-placement')).toBe('bottom')
-    expect(slotNearTop.getAttribute('data-align')).toBe('end')
-
-    fireEvent.mouseLeave(anchor)
-    anchorTop = 340
-    anchorLeft = 20
-    fireEvent.mouseEnter(anchor)
-    const slotNearLeft = screen.getByRole('tooltip').parentElement!
-    expect(slotNearLeft.getAttribute('data-placement')).toBe('top')
-    expect(slotNearLeft.getAttribute('data-align')).toBe('start')
-  })
-})
-
-describe('Surface Agent origin highlight & badge lifecycle', () => {
   it('distinguishes person vs agent updates, auto-fades highlight, and jumps to conversation from hover', async () => {
     stubFlowViewport()
     vi.useFakeTimers()
@@ -370,10 +269,10 @@ describe('Surface Agent origin highlight & badge lifecycle', () => {
     fireEvent.mouseEnter(agentBadge.parentElement!)
     const tooltip = screen.getByRole('tooltip')
     expect(tooltip.textContent).toContain('Created by Agent')
-    expect(tooltip.textContent).toContain('sess-live')
-    expect(tooltip.textContent).toContain('call-live-1')
+    expect(tooltip.textContent).not.toContain('sess-live')
+    expect(tooltip.textContent).not.toContain('call-live-1')
 
-    fireEvent.click(screen.getByRole('button', { name: 'Locate in conversation' }))
+    fireEvent.click(agentBadge)
     expect(locateConversation).toHaveBeenCalledExactlyOnceWith({
       canvasId,
       nodeId: agentId,
@@ -387,7 +286,7 @@ describe('Surface Agent origin highlight & badge lifecycle', () => {
       vi.advanceTimersByTime(AGENT_HIGHLIGHT_DURATION_MS)
     })
     expect(agentCard?.getAttribute('data-agent-highlighted')).toBeNull()
-    expect(agentBadge.textContent).toBe('Agent')
+    expect(agentBadge.textContent).toBe('')
     expect(agentCard?.getAttribute('data-agent-origin')).toBe('agent')
 
     // 4. Plan-origin live modification highlights the node, and a subsequent person edit clears its highlight
@@ -429,7 +328,7 @@ describe('Surface Agent origin highlight & badge lifecycle', () => {
     host.getMap<unknown>('nodeAttributions').set(personModifiedId, {
       author: 'agent',
       action: 'modified',
-      seq: 5,
+      seq: 5, timestamp: 1700000000000,
       sessionId: 'sess-persisted',
       callId: 'call-persisted-5',
     })
@@ -455,11 +354,12 @@ describe('Surface Agent origin highlight & badge lifecycle', () => {
     fireEvent.mouseEnter(badge.parentElement!)
     const tooltip = screen.getByRole('tooltip')
     expect(tooltip.textContent).toContain('Modified by Agent')
-    expect(tooltip.textContent).toContain('sess-persisted')
-    expect(tooltip.textContent).toContain('call-persisted-5')
+    expect(tooltip.textContent).toContain(new Date(1700000000000).toLocaleString())
+    expect(tooltip.textContent).not.toContain('sess-persisted')
+    expect(tooltip.textContent).not.toContain('call-persisted-5')
 
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'Locate in conversation' }))
+      fireEvent.click(badge)
       await Promise.resolve()
     })
     expect(locateConversation).toHaveBeenCalledExactlyOnceWith({
@@ -544,11 +444,11 @@ describe('Surface Agent origin highlight & badge lifecycle', () => {
     fireEvent.mouseEnter(badgeButton.parentElement!)
     const tooltip = screen.getByRole('tooltip')
     expect(tooltip.textContent).toContain('Modified by Agent')
-    expect(tooltip.textContent).toContain('sess-video-1')
-    expect(tooltip.textContent).toContain('call-video-7')
+    expect(tooltip.textContent).not.toContain('sess-video-1')
+    expect(tooltip.textContent).not.toContain('call-video-7')
 
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'Locate in conversation' }))
+      fireEvent.click(badgeButton)
       await Promise.resolve()
     })
     expect(locateConversation).toHaveBeenCalledExactlyOnceWith({

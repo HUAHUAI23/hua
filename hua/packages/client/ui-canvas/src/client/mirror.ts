@@ -12,6 +12,7 @@ import type { HandleSpec } from './node-registry.ts'
 export interface AgentAttribution {
   readonly author: 'agent' | 'plan'
   readonly action: 'created' | 'modified'
+  readonly timestamp?: number
   readonly seq: number
   readonly sessionId?: string
   readonly callId?: string
@@ -56,17 +57,19 @@ function parseStoredAttribution(value: unknown): AgentAttribution | undefined {
   const author = readOwn(value, 'author')
   const action = readOwn(value, 'action')
   const seq = readOwn(value, 'seq')
+  const timestamp = readOwn(value, 'timestamp')
+  const time = typeof timestamp === 'number' && Number.isFinite(new Date(timestamp).getTime()) ? { timestamp } : {}
   if ((author !== 'agent' && author !== 'plan') || (action !== 'created' && action !== 'modified')) return undefined
   if (typeof seq !== 'number' || !Number.isSafeInteger(seq) || seq < 0) return undefined
   if (author === 'agent') {
     const sessionId = readOwn(value, 'sessionId')
     const callId = readOwn(value, 'callId')
     if (typeof sessionId !== 'string' || !sessionId || typeof callId !== 'string' || !callId) return undefined
-    return { author, action, seq, sessionId, callId }
+    return { author, action, seq, ...time, sessionId, callId }
   }
   const planRunId = readOwn(value, 'planRunId')
   if (typeof planRunId !== 'string' || !planRunId) return undefined
-  return { author, action, seq, planRunId }
+  return { author, action, seq, ...time, planRunId }
 }
 
 /** Default card size resolver for node types without an explicit frame.size. */

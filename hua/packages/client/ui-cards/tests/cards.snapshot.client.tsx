@@ -739,6 +739,8 @@ it('cold-recovers video generation and flow run cards from Session events and ct
         {
           nodeId: '01a28300-0000-7000-8000-000000000032' as CardFlowRunSnapshot['nodes'][number]['nodeId'],
           title: 'Shot 2',
+          submission: { planned: true, model: 'Seedance', prompt: 'Sky', durationSeconds: 6,
+            references: [{ kind: 'image', role: 'first_frame' }] },
           status: 'failed',
           errorCode: 'HUA_FLOW_TASK_FAILED',
           updatedAt: 250,
@@ -761,6 +763,7 @@ it('cold-recovers video generation and flow run cards from Session events and ct
         {
           nodeId: '01a28300-0000-7000-8000-000000000021' as CardFlowRunSnapshot['nodes'][number]['nodeId'],
           title: 'Hero Shot',
+          submission: { model: 'Seedream', prompt: 'Garden', resolution: '1024x1024', references: [] },
           status: 'running',
           updatedAt: 200,
         },
@@ -828,8 +831,8 @@ it('cold-recovers video generation and flow run cards from Session events and ct
     [
       "Video generation · Downloading result…AgentSeedance 1.0Est. CNY 2.50 · BYOKView on canvasQueuedSubmittingRenderingDownloadingReadyCancel",
       "Video generation · CompletedAgentSeedance 1.0Est. CNY 2.50 · Cloud creditsEditRegenerateDownloadSave to assetsView on canvasExpand video",
-      "Flow run · FailedAgent1 done · 1 failed · 1 skipped3 nodes · Est. CNY 1.50Locate groupShow failed nodes onlyShot 1DoneLocateShot 2Failed · Generation task failed.LocateShot 3Skipped · Skipped after an upstream node failed.Locate",
-      "Flow run · Running…Agent0 done · 0 failed · 0 skipped1 nodes · Est. CNY 0.50Hero ShotRunningLocateCancel flow",
+      "Flow run · FailedAgent1 done · 1 failed · 1 skipped3 nodes · Est. CNY 1.50Locate groupShow failed nodes onlyShot 1DoneLocateShot 2Failed · Generation task failed.LocateRun inputs before submissionSeedance · 6 sCopy detailsSky1. First frame · Input not readyShot 3Skipped · Skipped after an upstream node failed.Locate",
+      "Flow run · Running…Agent0 done · 0 failed · 0 skipped1 nodes · Est. CNY 0.50Hero ShotRunningLocateSubmitted prompt and settingsSeedream · 1024x1024Copy detailsGardenCancel flow",
     ]
   `)
   expect(getTask).toHaveBeenCalledTimes(4)

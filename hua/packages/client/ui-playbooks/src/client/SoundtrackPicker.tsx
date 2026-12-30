@@ -1,10 +1,11 @@
 /** 配乐选择在确认前不写草稿。独立画布合成要求原件有画布节点引用。 */
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { LocalUploadMediaSchema } from '@hua/contracts'
 import type { ComposeScope } from '@hua/compose/types'
 import type { Soundtrack, SoundtrackList } from '../types.ts'
 import type { PlaybooksLocaleKey, TranslateFn } from './locales.ts'
 import type { ComposeActions } from './queries.ts'
+import { AudioPlayer } from '@hua/ui-kit/client'
 import { mediaUrl, seconds } from './composeTime.ts'
 import styles from './playbooks.module.css'
 import css from './compose.module.css'
@@ -39,8 +40,8 @@ export function SoundtrackPicker({ scope, actions, choose, close, t }: Props) {
   const [attempt, retry] = useState(0)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<PlaybooksLocaleKey>()
+  const badMusic = useCallback(() => { setError('composeBadMusic') }, [])
   const file = useRef<HTMLInputElement>(null)
-  const playing = useRef<HTMLAudioElement | null>(null)
   const pending = useRef<AbortController | null>(null)
   useEffect(() => {
     const controller = new AbortController()
@@ -105,16 +106,11 @@ export function SoundtrackPicker({ scope, actions, choose, close, t }: Props) {
       {list && !list.items.length && <span>{t('composeNoAudio')}</span>}
       {list?.items.map(item => <div className={css.row} key={item.mediaId}>
         <span>{t(item.source === 'canvas' ? 'composeFromCanvas' : 'composeFromAssets')}</span>
-        <strong title={item.name}>{item.name || t('composeTrack')}</strong>
         {item.durationMs ? <>
+          <AudioPlayer title={item.name || t('composeTrack')} t={t} durationMs={item.durationMs} src={mediaUrl(item.mediaId)}
+            onError={badMusic} />
           <span>{seconds(item.durationMs, t)}</span>
-          <audio aria-label={item.name} controls preload="none" src={mediaUrl(item.mediaId)}
-            onPlay={event => {
-              if (playing.current !== event.currentTarget) playing.current?.pause()
-              playing.current = event.currentTarget
-            }}
-            onError={() => { setError('composeBadMusic') }} />
-        </> : <span role="alert">{t('composeBadMusic')}</span>}
+        </> : <strong>{item.name} · <span role="alert">{t('composeBadMusic')}</span></strong>}
         <button type="button" className={styles.secondaryButton} disabled={busy || !item.durationMs}
           aria-label={t('composeChoose') + ' ' + item.name} onClick={() => { void pick(item) }}>{t('composeChoose')}</button>
       </div>)}

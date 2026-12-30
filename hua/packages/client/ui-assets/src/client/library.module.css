@@ -144,10 +144,7 @@
   object-fit: contain;
 }
 
-.frame audio {
-  width: 100%;
-  min-width: 0;
-}
+.frame:has([data-audio-player]), .original:has([data-audio-player]) { grid-template-columns: minmax(0, 1fr); }
 
 .duration {
   position: absolute;
@@ -264,7 +261,7 @@
   overflow: hidden;
 }
 
-.original :is(img, video, audio) {
+.original :is(img, video) {
   display: block;
   max-height: min(55vh, 560px);
   width: 100%;

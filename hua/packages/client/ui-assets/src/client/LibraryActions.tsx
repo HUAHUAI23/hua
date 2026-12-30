@@ -3,7 +3,7 @@ import { useCallback, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import type { CanvasId, NodeId } from '@hua/ids'
 import { reserveMediaName, type LibraryMedia } from '@hua/media-store/library-types'
-import { Button, Dialog, Select } from '@hua/ui-kit/client'
+import { AudioPlayer, Button, Dialog, Select } from '@hua/ui-kit/client'
 import type { LibraryIds, LibraryNode, LibraryRemoval, LibraryUses } from '../types.ts'
 import type { StoryAssetsBoardProps } from './StoryAssetsBoard.tsx'
 import { ASSET_MEDIA_ROUTE_PREFIX } from './ref-preview.ts'
@@ -33,10 +33,10 @@ function Original({ item, t }: { item: LibraryMedia; t: Translate }) {
   const [failed, setFailed] = useState(false)
   const src = ASSET_MEDIA_ROUTE_PREFIX + '/' + item.id
   const title = mediaTitle(item, t)
-  const fail = () => { setFailed(true) }
+  const fail = useCallback(() => { setFailed(true) }, [])
   if (failed) return <span role="alert">{t('libraryUnavailable')}</span>
   if (item.kind === 'image') return <img alt={title} src={src} onError={fail} />
-  if (item.kind === 'audio') return <audio controls aria-label={title} src={src} onError={fail} />
+  if (item.kind === 'audio') return <AudioPlayer title={title} t={t} durationMs={item.durationMs} src={src} onError={fail} />
   return <video controls playsInline aria-label={title} src={src} poster={src + '?v=poster'} onError={fail} />
 }
 

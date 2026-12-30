@@ -278,6 +278,7 @@ export const NodeRunOverlay = memo(function NodeRunOverlay({
 
   const staleSummary = retryError ?? staleText
   const localOnly = stoppedLocally(runtime)
+  const coversNode = media && (active || localOnly || displayStatus === 'failed')
   const showStatusBar = displayStatus !== undefined && displayStatus !== 'succeeded' && (displayStatus !== 'cancelled' || localOnly)
 
   const unknownDialog = confirmOpen && displayStatus === 'unknown' ? (
@@ -354,7 +355,7 @@ export const NodeRunOverlay = memo(function NodeRunOverlay({
 
       {(showStatusBar || isStale) && (
         <div className={css.runOverlayStack}
-          data-media-overlay={media && (active || displayStatus === 'failed') ? 'true' : undefined}>
+          data-media-overlay={coversNode ? 'true' : undefined}>
           {showStatusBar && (
             <div
               className={css.runStatusBar}
@@ -364,7 +365,7 @@ export const NodeRunOverlay = memo(function NodeRunOverlay({
               data-node-run-bar="true"
               data-testid="node-run-bar"
               data-run-status={displayStatus}
-              onClick={event => { event.stopPropagation() }}
+              onClick={event => { if (!coversNode) event.stopPropagation() }}
             >
               {media && active && !paused && <span aria-hidden="true" className={css.runBadgeSpinner} />}
               {active && (cloud || runtime.byok) && <strong>{label}</strong>}

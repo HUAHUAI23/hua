@@ -2,7 +2,7 @@ import { generationPause, useVideoPoster } from '@hua/ui-kit/client'
 import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import { type CanvasNode, type NodeMediaView } from '@hua/contracts'
 import type { MediaObjectId } from '@hua/ids'
-import { IconPlayOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { IconTriangleRightFillRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { resolveNodeHandles } from './connection-policy.ts'
 import { GenerationComposer, localizeGenerationError } from './generation-composer.tsx'
 import { downstreamNodes, RunEstimate, useRunPrice } from './run-price.tsx'
@@ -174,7 +174,7 @@ export const VideoGenerationCard = memo(function VideoGenerationCard({
   if (!data || !readiness) return null
 
   const durationLabel = formatVideoDuration(data.params, runtime?.durationMs)
-  const isError = Boolean(actionError) || runtime?.status === 'failed' || Boolean(runtime?.error) || Boolean(runtime?.errorCode)
+  const isError = Boolean(actionError) || runtime?.status === 'failed' || (!stoppedLocally(runtime) && Boolean(runtime?.error || runtime?.errorCode))
   const runtimeSettled = runtime?.status !== undefined && isSettledNodeRunStatus(runtime.status)
   const activeRunId = runtime?.runId
   const runtimeCancelling = runtime?.cancelling === true && !runtimeSettled
@@ -202,7 +202,6 @@ export const VideoGenerationCard = memo(function VideoGenerationCard({
   const invalidParams = Boolean(flows) && Boolean(readiness.selectedModel) && readiness.hasConnection && (!readiness.paramsValid || readiness.mediaIssue)
 
   const errorMessage = actionError
-    ?? (stoppedLocally(runtime) ? t('pollingStopped') : undefined)
     ?? (runtime?.errorCode ? localizeGenerationError(runtime.errorCode, t, true) : runtime?.error)
     ?? t('videoFailed')
 
@@ -396,7 +395,7 @@ export const VideoGenerationCard = memo(function VideoGenerationCard({
               })
             }}
           >
-            <IconPlayOutlineRegular size={18} aria-hidden="true" />
+            <IconTriangleRightFillRegular size={18} aria-hidden="true" />
           </button>
         )}
         {durationLabel && (

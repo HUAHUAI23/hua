@@ -66,6 +66,14 @@ async function screenshots(page: Page, resizeWindow: (width: number, height: num
   await resizeWindow(1440, 900)
 }
 
+async function expectToolbarBelow(toolbar: Locator, content: Locator) {
+  await expect.poll(async () => {
+    const box = await content.boundingBox()
+    const actions = await toolbar.boundingBox()
+    return box && actions && actions.y >= box.y + box.height
+  }).toBe(true)
+}
+
 test('图片拖到生视频节点依次成为首帧和尾帧，切换到参考后仍然保留', async () => {
   await withApp(async ({ openCanvas, page, resizeWindow }) => {
     await resizeWindow(1440, 900)
@@ -75,11 +83,7 @@ test('图片拖到生视频节点依次成为首帧和尾帧，切换到参考�
     await expect(page.getByRole('button', { name: /Zoom percentage|缩放百分比/ })).toHaveText('83%')
     const video = await addVideo(page, 0.76, 0.19)
     const toolbar = page.locator('[data-node-toolbar]')
-    await expect.poll(async () => {
-      const box = await video.boundingBox()
-      const actions = await toolbar.boundingBox()
-      return box && actions && actions.y >= box.y + box.height
-    }).toBe(true)
+    await expectToolbarBelow(toolbar, video)
     await clearSelection(page)
     const start = await dropImage(page, 'start.png', MOCK_PNG_BASE64.scene, 0.25, 0.18)
     const end = await dropImage(page, 'end.png', MOCK_PNG_BASE64.shot1, 0.25, 0.6)
@@ -133,7 +137,7 @@ test('上传素材替换两次后切回旧版，撤销与重启保留连线和�
     const video = await addVideo(page, 0.75, 0.3)
     await dock.getByLabel(/^(Prompt|提示词)$/).fill('船驶入港口')
     await clearSelection(page)
-    await dropImage(page, 'harbour.png', MOCK_PNG_BASE64.scene, 0.25, 0.3)
+    await dropImage(page, 'harbour.png', MOCK_PNG_BASE64.scene, 0.25, 0.25)
     const upload = page.locator('.react-flow__node-local_upload')
     const id = await upload.getAttribute('data-id')
     const activeMedia = async () => {
@@ -160,9 +164,14 @@ test('上传素材替换两次后切回旧版，撤销与重启保留连线和�
       await clearSelection(page)
     }
     await run(1, mediaIds[0])
+    // Near the top edge the hovering toolbar must clear the caption, then the version strip.
+    const actions = page.locator(`[data-node-toolbar="${id}"]`)
+    await upload.hover()
+    await expectToolbarBelow(actions, upload.locator('footer'))
     for (const [index, buffer] of [cropFixture(), Buffer.from(MOCK_PNG_BASE64.shot2, 'base64')].entries()) {
       await replaceUpload(upload, { name: 'harbour.png', mimeType: 'image/png', buffer })
       await expect(upload.locator('[data-node-version]')).toHaveText('v' + String(index + 2))
+      await expectToolbarBelow(actions, upload.getByTestId('node-version-gallery'))
       await expect(upload).toHaveAttribute('data-id', id!)
       const updated = /^(Media updated|素材已更新)$/
       await expect(stale).toHaveText(updated)
@@ -170,8 +179,8 @@ test('上传素材替换两次后切回旧版，撤销与重启保留连线和�
       await expect(video.getByTestId('node-stale-reason')).toHaveText(updated)
       mediaIds.push(await activeMedia())
     }
-    await clearSelection(page)
     await screenshots(page, resizeWindow, 'upload-versions')
+    await clearSelection(page)
     await upload.getByTestId('version-select-upload:0').click()
     await expect(stale).toHaveCount(0)
     await page.keyboard.press('ControlOrMeta+z')
@@ -255,6 +264,10 @@ test('视频拖到新的视频节点成为接续，一起运行时等待上一�
     await expect(group).toHaveCount(1)
     await expect(continuation).toHaveCount(1)
     await group.locator('[data-action="run-group"]').click()
+    await second.click({ position: { x: 32, y: 24 } })
+    const inputs = dock.locator('[data-submission]')
+    await expect(inputs).toContainText('船头灯光照亮栈桥')
+    await expect(inputs).toContainText(/Input not ready|素材未就绪/)
     await expect.poll(() => providerReplay?.videoRequests.length).toBe(1)
     expect(JSON.stringify(providerReplay?.videoRequests[0]?.body.content)).toContain('木船驶入雾中的港口')
     await expect(first.locator('[data-run-status="succeeded"]').first()).toBeVisible()
@@ -263,6 +276,7 @@ test('视频拖到新的视频节点成为接续，一起运行时等待上一�
       expect.objectContaining({ type: 'text', text: expect.stringContaining('船头灯光照亮栈桥') }),
       expect.objectContaining({ type: 'image_url', role: 'first_frame' }),
     ]))
+    await expect(inputs.locator('img')).toHaveCount(1)
     await expect(second.locator('[data-run-status="succeeded"]').first()).toBeVisible()
     await expect(second.getByTestId('video-continuation-preview')).toHaveAttribute('data-continuation-state', 'ready')
     await expect(second.getByTestId('node-stale-badge')).toHaveCount(0)

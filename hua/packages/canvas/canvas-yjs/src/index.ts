@@ -975,7 +975,7 @@ export class CanvasYjsProviderService implements CanvasYjsProvider {
               const changes = deriveChanges(before, writes, seq, origin)
               doc.transact(() => {
                 applyWrites(doc, writes)
-                recordNodeAttributions(doc, changes, seq, origin)
+                recordNodeAttributions(doc, changes, seq, origin, timestamp)
               }, origin)
               const target = nodeId ?? created.text
               const node = readDocument(doc).nodes.find(item => item.id === target)
@@ -1448,9 +1448,9 @@ export class CanvasYjsProviderService implements CanvasYjsProvider {
     const seq = room.seq + 1
     const changes = deriveChanges(before, writes, seq, canonicalOrigin)
     const planChanges = projection ?? planChangesForWrites(room.plan, changes, before, after)
-    nextDoc.transact(() => { recordNodeAttributions(nextDoc, changes, seq, canonicalOrigin) }, canonicalOrigin)
-    const update = Y.encodeStateAsUpdate(nextDoc, beforeVector)
     const timestamp = Date.now()
+    nextDoc.transact(() => { recordNodeAttributions(nextDoc, changes, seq, canonicalOrigin, timestamp) }, canonicalOrigin)
+    const update = Y.encodeStateAsUpdate(nextDoc, beforeVector)
     try {
       this.persistUpdate(id, seq, timestamp, update, canonicalOrigin, changes, planChanges, before.nodes, after.nodes)
     } catch (error) {
@@ -1790,7 +1790,7 @@ function cloneDocument(doc: Y.Doc): Y.Doc {
   return clone
 }
 
-function recordNodeAttributions(doc: Y.Doc, changes: readonly CanvasChange[], seq: number, origin: CanvasOrigin): void {
+function recordNodeAttributions(doc: Y.Doc, changes: readonly CanvasChange[], seq: number, origin: CanvasOrigin, timestamp: number): void {
   const attributions = doc.getMap<unknown>('nodeAttributions')
   const added = new Set<string>()
   for (const change of changes) {
@@ -1804,11 +1804,15 @@ function recordNodeAttributions(doc: Y.Doc, changes: readonly CanvasChange[], se
     }
     if (origin.author === 'person') continue
     if (change.kind !== 'node_added' && change.kind !== 'field_changed' && change.kind !== 'output_selected') continue
+    // A flow appends output versions under its own origin. Keep the edit that links to the conversation.
+    if (origin.author === 'plan' && change.kind === 'field_changed' && change.field === 'mediaView'
+      && attributions.has(change.nodeId)) continue
     const action = added.has(change.nodeId) ? 'created' : 'modified'
     if (origin.author === 'agent') {
       attributions.set(change.nodeId, {
         author: 'agent',
         action,
+        timestamp,
         seq,
         sessionId: origin.sessionId,
         callId: origin.callId,
@@ -1817,6 +1821,7 @@ function recordNodeAttributions(doc: Y.Doc, changes: readonly CanvasChange[], se
       attributions.set(change.nodeId, {
         author: 'plan',
         action,
+        timestamp,
         seq,
         planRunId: origin.planRunId,
       })

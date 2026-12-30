@@ -2,6 +2,8 @@
 
 export { shotEn, shotZh, shotLabel, shotReport, shotGuidance } from './shot-report.ts'
 export { KnowledgeCover, knowledgeCovers } from './KnowledgeCover.tsx'
+export { Submission } from './Submission.tsx'
+export { AudioPlayer } from './AudioPlayer.tsx'
 export { Button, CloseButton, ToolbarButton, type ButtonProps } from './Button.tsx'
 export { Dialog, type DialogProps } from './Dialog.tsx'
 export { ConfirmDeleteDialog, FormDialog, type ConfirmDeleteDialogProps, type FormDialogProps } from './FormDialog.tsx'

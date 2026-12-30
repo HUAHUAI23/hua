@@ -325,6 +325,7 @@ describe('VideoGenerationCard', () => {
     expect(onOpenMedia).not.toHaveBeenCalled()
 
     const play = screen.getByRole('button', { name: 'Cover click' })
+    expect(play.querySelector('[data-icon*="triangle-right-fill"]')).toBeTruthy()
     fireEvent.pointerDown(play)
     fireEvent.click(play)
     expect(onOpenMedia).toHaveBeenCalledTimes(1)

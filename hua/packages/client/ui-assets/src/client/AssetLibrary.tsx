@@ -5,7 +5,7 @@ import { isUuidV7, uuidv7Timestamp, type CanvasId, type ProjectId } from '@hua/i
 import type { LibraryMedia, MediaFilter, MediaPage } from '@hua/media-store/library-types'
 import type { AssetId, AssetScope, AssetView } from '@hua/story-assets/types'
 import { IconLayersOutlineRegular, IconSearchOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
-import { Button, EmptyState, Select } from '@hua/ui-kit/client'
+import { AudioPlayer, Button, EmptyState, Select } from '@hua/ui-kit/client'
 import { ASSET_IMAGE_UPLOAD_PATH } from '../types.ts'
 import { CopyAssetDialog } from './CopyAssetDialog.tsx'
 import type { StoryAssetsBoardProps } from './StoryAssetsBoard.tsx'
@@ -111,7 +111,7 @@ function MediaCard({ item, selected, select, open, t }: {
   const title = mediaTitle(item, t)
   return <li className={css.card} data-selected={selected} data-testid={'hua-library-' + item.kind}>
     {item.kind === 'audio'
-      ? <div className={css.frame}><audio aria-label={title} controls preload="none" src={url} /></div>
+      ? <div className={css.frame}><AudioPlayer title={title} t={t} durationMs={item.durationMs} src={url} /></div>
       : <button type="button" className={css.frame} aria-label={title} onClick={() => { open(item) }}>
         <Preview src={assetMediaThumbUrl(item.id)} pending={t(item.kind)} fallback={t('libraryUnavailable')} />
         {item.kind !== 'image' && item.durationMs !== null && <span className={css.duration}>{duration(item.durationMs)}</span>}

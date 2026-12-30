@@ -110,6 +110,10 @@ fireEvent.click(screen.getByRole('menuitem', { name: '剧本' }))
 
 `useVideoPoster` 在首次失败后的 1、3、10 秒间隔重试同一地址。小尺寸预览用 `VideoPoster` 展示加载状态，重试用尽后使用原件首帧。尾帧和混合媒体的缩略图回退到来源或版本文字。
 
+`AudioPlayer` 供画布、角色声音、配乐与素材库试听使用。它接收原件地址、名称和可选时长，播放时暂停同一窗口内其他试听，点击波形或用方向键可跳转。窄轨道按可用宽度合并相邻采样，保留每段的峰值。
+
+Host 用 `submittedGeneration` 从流程预留输入或已绑定的任务记录中提取参数和按顺序排列的本地素材地址。客户端用 `Submission` 显示和复制，不传递完整的厂商配置。
+
 ## 知识库封面
 
 `KnowledgeCover` 接收库的 `cover` 字段和可选宽度，按 300∶380 显示。内置标识见 `knowledgeCovers`，自定义封面使用内嵌 WebP 图片。空值和未知标识使用山谷图案，不请求外部地址。

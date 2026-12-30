@@ -36,6 +36,8 @@ import {
   validateModelParams,
 } from '../src/model-params.ts'
 
+const submittedImage = { model: volcengineSeedream55Spec.key, prompt: 'A red kite', references: [] }
+const submittedVideo = { model: volcengineSeedance20MiniSpec.key, prompt: 'A red kite', references: [] }
 const veo31Spec = GOOGLE_GENAI_MODEL_SPECS.find(spec => spec.key === 'video/google/veo-3.1-generate-preview')
 const veo31FastSpec = GOOGLE_GENAI_MODEL_SPECS.find(spec => spec.key === 'video/google/veo-3.1-fast-generate-preview')
 
@@ -674,7 +676,7 @@ describe('Host CanvasImages dynamic params and flow orchestration', () => {
 
     // Snapshot preserves skipped and enriches running -> submitting from genTasks.
     expect(host.nodeRunStates({ canvasId })).toEqual([
-      { nodeId: nodeA, runId, byok: true, status: 'submitting', createdAt: 1_000, updatedAt: 1_100 },
+      { nodeId: nodeA, runId, byok: true, submission: submittedVideo, status: 'submitting', createdAt: 1_000, updatedAt: 1_100 },
       {
         nodeId: nodeB,
         runId,
@@ -869,10 +871,10 @@ describe('Host CanvasImages dynamic params and flow orchestration', () => {
     // Snapshot projection preserves specific TSK error codes under HUA_FLOW_TASK_FAILED
     // while keeping independent FLW errors such as HUA_FLOW_STORAGE_FAILED.
     expect(host.nodeRunStates({ canvasId })).toEqual([
-      { nodeId: nodeDownload, runId, byok: true, status: 'failed', errorCode: 'HUA_TASK_DOWNLOAD_FAILED', createdAt: 1_000, updatedAt: 1_150 },
-      { nodeId: nodeExpired, runId, byok: true, status: 'failed', errorCode: 'HUA_TASK_RESULT_EXPIRED', createdAt: 1_000, updatedAt: 1_250 },
-      { nodeId: nodeTimeout, runId, byok: true, status: 'failed', errorCode: 'HUA_TASK_DEADLINE_EXCEEDED', createdAt: 1_000, updatedAt: 1_350 },
-      { nodeId: nodeStorage, runId, byok: true, status: 'failed', errorCode: 'HUA_FLOW_STORAGE_FAILED', createdAt: 1_000, updatedAt: 1_450 },
+      { nodeId: nodeDownload, runId, byok: true, submission: submittedVideo, status: 'failed', errorCode: 'HUA_TASK_DOWNLOAD_FAILED', createdAt: 1_000, updatedAt: 1_150 },
+      { nodeId: nodeExpired, runId, byok: true, submission: submittedVideo, status: 'failed', errorCode: 'HUA_TASK_RESULT_EXPIRED', createdAt: 1_000, updatedAt: 1_250 },
+      { nodeId: nodeTimeout, runId, byok: true, submission: submittedVideo, status: 'failed', errorCode: 'HUA_TASK_DEADLINE_EXCEEDED', createdAt: 1_000, updatedAt: 1_350 },
+      { nodeId: nodeStorage, runId, byok: true, submission: submittedVideo, status: 'failed', errorCode: 'HUA_FLOW_STORAGE_FAILED', createdAt: 1_000, updatedAt: 1_450 },
     ])
 
     // Live stream projection matches the snapshot for all FLW + TSK combinations.
@@ -1025,7 +1027,7 @@ describe('Host CanvasImages dynamic params and flow orchestration', () => {
 
     // Initial snapshot surfaces HUA_TASK_DOWNLOAD_FAILED instead of generic HUA_FLOW_TASK_FAILED.
     expect(host.nodeRunStates({ canvasId })).toEqual([
-      { nodeId, runId, byok: true, status: 'failed', errorCode: 'HUA_TASK_DOWNLOAD_FAILED', createdAt: 1_000, updatedAt: 1_250 },
+      { nodeId, runId, byok: true, submission: submittedImage, status: 'failed', errorCode: 'HUA_TASK_DOWNLOAD_FAILED', createdAt: 1_000, updatedAt: 1_250 },
     ])
 
     // Reject stale runId without retrying or re-submitting.
@@ -1056,7 +1058,7 @@ describe('Host CanvasImages dynamic params and flow orchestration', () => {
 
     // During download recovery, snapshot reports downloading without errorCode.
     expect(host.nodeRunStates({ canvasId })).toEqual([
-      { nodeId, runId, byok: true, status: 'downloading', createdAt: 1_000, updatedAt: 2_000 },
+      { nodeId, runId, byok: true, submission: submittedImage, status: 'downloading', createdAt: 1_000, updatedAt: 2_000 },
     ])
 
     // Download completes and settles task -> CanvasImages appends output to node and emits succeeded.
@@ -1226,7 +1228,7 @@ describe('Host CanvasImages dynamic params and flow orchestration', () => {
       {
         nodeId,
         runId,
-        byok: true,
+        byok: true, submission: submittedImage,
         status: 'failed',
         errorCode: 'HUA_FLOW_STORAGE_FAILED',
         error: 'disk full',
@@ -1243,7 +1245,7 @@ describe('Host CanvasImages dynamic params and flow orchestration', () => {
       {
         nodeId,
         runId,
-        byok: true,
+        byok: true, submission: submittedImage,
         status: 'failed',
         errorCode: 'HUA_FLOW_STORAGE_FAILED',
         error: 'disk full',
@@ -1546,7 +1548,7 @@ describe('Host CanvasImages dynamic params and flow orchestration', () => {
     // Rebuilt Host while task is downloading -> subsequent HUA_TASK_RESULT_EXPIRED must push to followRuns.
     const rebuiltExpired = createHost()
     expect(rebuiltExpired.host.nodeRunStates({ canvasId })).toEqual([
-      { nodeId, runId, byok: true, status: 'downloading', createdAt: 1_000, updatedAt: 2_000 },
+      { nodeId, runId, byok: true, submission: submittedImage, status: 'downloading', createdAt: 1_000, updatedAt: 2_000 },
     ])
 
     const expiredController = new AbortController()
@@ -1569,7 +1571,7 @@ describe('Host CanvasImages dynamic params and flow orchestration', () => {
     await expiredReader
     expect(expiredReceived).toEqual([{ status: 'downloading' }, { status: 'failed', errorCode: 'HUA_TASK_RESULT_EXPIRED' }])
     expect(rebuiltExpired.host.nodeRunStates({ canvasId })).toEqual([
-      { nodeId, runId, byok: true, status: 'failed', errorCode: 'HUA_TASK_RESULT_EXPIRED', createdAt: 1_000, updatedAt: 2_600 },
+      { nodeId, runId, byok: true, submission: submittedImage, status: 'failed', errorCode: 'HUA_TASK_RESULT_EXPIRED', createdAt: 1_000, updatedAt: 2_600 },
     ])
     await rebuiltExpired.ctx.fiber.dispose()
 
@@ -2596,5 +2598,11 @@ it('restores section progress and nested member states from the single run accep
   const state = (nodeId: string) => states.find(item => item.nodeId === nodeId)
   expect(state(section)).toMatchObject({ runId: run.id, status: 'running', groupProgress: { total: 2, running: 1, queued: 1 } })
   expect(state(lead)).toMatchObject({ runId: run.id, status: 'running' })
-  expect(state(scene)).toMatchObject({ runId: run.id, status: 'queued' })
+  const queued = {
+    runId: run.id, status: 'queued',
+    submission: { planned: true, model, prompt: 'scene', references: [{ kind: 'image', role: 'reference' }] },
+  }
+  expect(state(scene)).toMatchObject(queued)
+  ctx.canvas.apply(canvasId, [{ op: 'update_node', nodeId: scene, patch: { nodeType: 'image_generation', prompt: 'later' } }], origin)
+  expect(host.nodeRunStates({ canvasId }).find(item => item.nodeId === scene)).toMatchObject(queued)
 })

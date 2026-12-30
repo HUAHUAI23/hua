@@ -15,6 +15,37 @@ export async function expectDecoded(image: Locator, variant: string, width: numb
   await expect.poll(() => image.evaluate(element => (element as HTMLImageElement).naturalWidth)).toBe(width)
 }
 
+/**
+ * @param player - Shared player inside a library card or soundtrack picker.
+ * @param width - Constrained player width in CSS pixels.
+ */
+export async function checkNarrowAudio(player: Locator, width: number): Promise<void> {
+  const previous = await player.evaluate((element, size) => {
+    const before = element.style.cssText
+    element.style.flex = 'none'
+    element.style.width = size + 'px'
+    return before
+  }, width)
+  try {
+    const slider = player.getByRole('slider')
+    const bars = player.locator('i')
+    await expect.poll(() => bars.evaluateAll(items =>
+      items.length > 1 && items.length < 96 && items.every(item => item.getBoundingClientRect().width >= 1))).toBe(true)
+    await expect(slider).toHaveCSS('width', (width - 68) + 'px')
+    await slider.click()
+    await expect.poll(() => player.locator('audio').evaluate((audio: HTMLAudioElement) =>
+      Math.abs(audio.currentTime / audio.duration - 0.5))).toBeLessThan(0.08)
+    await expect(player.locator('[data-played=true]').first()).toBeVisible()
+    await expect(player.locator('[data-played=false]').last()).toBeVisible()
+    await player.getByRole('button').click()
+    await expect.poll(() => player.locator('audio').evaluate((audio: HTMLAudioElement) =>
+      audio.currentTime / audio.duration)).toBeGreaterThan(0.55)
+    await player.getByRole('button').click()
+  } finally {
+    await player.evaluate((element, style) => { element.style.cssText = style }, previous)
+  }
+}
+
 /** What a player reported while it was dragged to the middle and resumed, in seconds. */
 export interface SeekReport {
   readonly duration: number
