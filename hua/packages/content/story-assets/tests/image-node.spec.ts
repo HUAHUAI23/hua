@@ -1,4 +1,5 @@
 /** 画布节点可多次运行，未完成任务按提交时的信息恢复。 */
+import { ModelKeySchema } from '@hua/contracts'
 import type { CanvasService } from '@hua/canvas'
 import { openTestDatabase } from '@hua/db'
 import type { GenTask, GenTasks } from '@hua/gen-tasks'
@@ -18,7 +19,7 @@ it('重启后按各次提交时的用途、风格和主图选择处理同一节�
   const profiles = createFakeStyleProfiles()
   ctx.provide('styleProfiles', profiles)
   Object.assign(ctx.mediaStore, { registerOwnerScope: () => () => undefined })
-  ctx.provide('canvas', { get: () => ({ id: scope.id }) } as Pick<CanvasService, 'get'> as CanvasService)
+  ctx.provide('canvas', { get: () => ({ id: scope.id, title: 'A', createdAt: 1, updatedAt: 1 }) } as Pick<CanvasService, 'get'> as CanvasService)
   ctx.provide('genTasks', { get: id => tasks.get(id) } as Pick<GenTasks, 'get'> as GenTasks)
   await vi.waitFor(() => { expect(database.read(db => db.get("SELECT 1 FROM sqlite_schema WHERE name='asset_image_requests'"))).toBeDefined() })
   const asset = ctx.storyAssets.upsert(scope, { name: '猫', type: 'character' }, { author: 'person' })
@@ -28,7 +29,7 @@ it('重启后按各次提交时的用途、风格和主图选择处理同一节�
     const id = newGenTaskId()
     const queued: GenTask = {
       id, origin: { kind: 'canvas_node', initiator: { author: 'person' }, nodeId, canvasId: scope.id },
-      draft: { model: 'mock', params: {}, media: [] }, model: 'mock', idempotencyKey: id, config: {}, source: 'byok',
+      draft: { model: ModelKeySchema.parse('mock'), params: {}, media: [] }, model: 'mock', idempotencyKey: id, config: {}, source: 'byok',
       status: 'queued', statusVersion: 1, attempt: 0, resources: [], createdAt: 1, updatedAt: 1, deadlineAt: 99,
       estimate: { amount: 0, currency: 'USD', metrics: { images: 1 } },
     }

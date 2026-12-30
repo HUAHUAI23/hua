@@ -12,7 +12,8 @@ import { assetNames } from '@hua/story-assets/types'
 export function deletionPreview(ctx: Context, asset: AssetDetail, variant?: AssetVariant) {
   const { scope } = asset
   const names = assetNames(ctx.storyAssets.list(scope))
-  const images = variant ? asset.images.filter(image => image.variantId === variant.id) : asset.images
+  const bindings = [...asset.images, ...asset.candidates ?? []]
+  const images = variant ? bindings.filter(image => image.variantId === variant.id) : bindings
   const keys = new Set(variant ? [variant.refKey] : [asset.refKey, ...asset.variants.map(v => v.refKey)])
   for (const image of images) keys.add(image.refKey)
   const media = new Set(images.map(image => image.mediaId))
@@ -61,5 +62,5 @@ export function deletionPreview(ctx: Context, asset: AssetDetail, variant?: Asse
     }
   }
   const token = createHash('sha256').update(JSON.stringify([asset, variant?.id, references])).digest('hex')
-  return { token, references }
+  return { token, references, imageCount: images.length }
 }

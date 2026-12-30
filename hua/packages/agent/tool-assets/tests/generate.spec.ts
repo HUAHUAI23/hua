@@ -208,7 +208,7 @@ it('显式重画替换主图并保留旧图，结果不确定时不再次扣费'
 })
 
 it('修改默认替换，候选可读、采用或放弃，附加图不动主图', async () => {
-  const { scope, storyAssets, call, create } = await setup()
+  const { agent, scope, storyAssets, call, create } = await setup()
   const asset = storyAssets.upsert(scope, { name: '小白', type: 'character' }, { author: 'person' })
   const refs = [asset.refKey]
   const old = storyAssets.addImage(asset.defaultVariantId, newMediaObjectId())
@@ -228,6 +228,8 @@ it('修改默认替换，候选可读、采用或放弃，附加图不动主图'
   }
   expect(storyAssets.get(asset.id).images.map(item => item.isPrimary)).toEqual([false, false, false, true])
   expect((await call('generate_asset_images', { refs, resultPolicy: 'bad' })).isError).toBe(true)
+  const approvals = (await agent.session.readEvents()).filter(event => event.type === 'hua/approval')
+  expect(approvals.map(event => event.data.targets?.nodes[0]?.name)).toContain('候选图 · 角色定妆照 · 小白')
   expect(create).toHaveBeenCalledTimes(4)
 })
 

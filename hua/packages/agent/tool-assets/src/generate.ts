@@ -185,7 +185,8 @@ export function registerGeneration(ctx: Context) {
         if (!approved) throw changed()
         const { items, source, model } = approved.input
         return Promise.resolve({
-          targets: approvalTargets(ctx.canvas, ctx.canvas.read(approved.input.canvasId), [], items.map(item => item.title.slice(0, 200))),
+          targets: approvalTargets(ctx.canvas, ctx.canvas.read(approved.input.canvasId), [], items.map(item =>
+            `${purposes[item.request.resultPolicy]} · ${item.title}`.slice(0, 200))),
           canvasId: approved.input.canvasId, target: `生成 ${items.length} 张资产图（${purposes[items[0]?.request.resultPolicy ?? 'primary']}）：${items.map(item => item.title).join('、')}`, quotaSource: source, model,
           snapshot: createHash('sha256').update(JSON.stringify(approved.input)).digest('hex'),
         })

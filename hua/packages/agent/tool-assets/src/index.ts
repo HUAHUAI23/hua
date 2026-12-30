@@ -400,10 +400,10 @@ export function apply(ctx: Context): void {
         if (variant && asset.variants.some(item => item.inheritsFromVariantId === variant.id)) {
           throw new AssetToolError('HUA_ASSET_CONFLICT', '其他状态仍继承此状态，无法删除。')
         }
-        const { token, references } = deletionPreview(ctx, asset, variant)
+        const { token, references, imageCount } = deletionPreview(ctx, asset, variant)
         const label = variant ? `「${asset.name}」的状态「${variant.title}」(${variant.refKey})` : `「${asset.name}」`
         if (token !== args.confirmation) {
-          const impact = variant ? `及其 ${asset.images.filter(image => image.variantId === variant.id).length} 张图片绑定` : '及其状态和图片绑定'
+          const impact = variant ? `及其 ${imageCount} 张图片绑定` : '及其状态和图片绑定'
           const summary = [`将删除${label}${impact}。`,
             ...(references.length ? references : ['未找到引用分镜或节点。']),
             `请告知用户影响范围，确认后传入 confirmation=${token}。`].join('\n')
