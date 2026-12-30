@@ -21,8 +21,9 @@ async function host() {
   for (const spec of [...GOOGLE_GENAI_MODEL_SPECS, ...VOLCENGINE_SEEDREAM_SPECS]) generation.models.register(spec)
   ctx.provide('generation', generation)
   const set = vi.fn(async (_ref: string, _value: string) => {})
+  const resolve = vi.fn(async () => ({ source: 'keychain', value: 'demo-key' }))
   ctx.provide('credentials', {
-    resolve: async () => ({ source: 'keychain', value: 'demo-key' }),
+    resolve,
     set, unset: vi.fn(async () => {}),
     describe: vi.fn(async () => ({ configured: true, writable: true, source: 'keychain', masked: '••••cret' })),
   } as never)
@@ -31,7 +32,7 @@ async function host() {
   await expect.poll(remote).toBeInstanceOf(ConnectionsRemoteController)
   const controller = remote()
   if (!(controller instanceof ConnectionsRemoteController)) throw new Error('Connections controller was not installed')
-  return { ctx, set, controller }
+  return { ctx, set, resolve, controller }
 }
 
 const official: Parameters<ConnectionsRemoteController['upsert']>[0] = {
@@ -268,4 +269,140 @@ it('limits the free probe to the saved origin and strips upstream text', async (
   const pending = controller.test(saved.id)
   stop()
   expect(await pending).toMatchObject({ outcome: 'cancelled' })
+})
+
+it('keeps a relay path on partial updates and a saved key on same-origin edits', async () => {
+  const { controller, set } = await host()
+  const baseUrl = 'https://relay.test/prefix'
+  const endpoints = { imageGeneration: '/proxy/{model}' }
+  await expect(controller.upsert({ ...official, endpoints })).rejects.toThrow()
+  const { id } = await controller.upsert({ ...official, baseUrl, endpoints })
+  const { secret: _secret, ...change } = official
+  expect(await controller.list()).toMatchObject([{ id, baseUrl, endpoints, channel: 'relay' }])
+  expect(await controller.upsert({ ...change, id, baseUrl: 'https://relay.test/new' })).toMatchObject({ endpoints })
+  await expect(controller.upsert({ ...change, id, baseUrl: 'https://other.test', endpoints })).rejects.toThrow()
+  expect(await controller.upsert({ ...change, id, baseUrl, endpoints: {} })).not.toHaveProperty('endpoints')
+  expect(set).toHaveBeenCalledOnce()
+})
+
+it.each([
+  { imageGeneration: '/proxy/top-secret-value/{model}' },
+  { imageGeneration: '' }, { imageGeneration: 'images' }, { imageGeneration: '//other.test' },
+  { imageGeneration: '/path?q' }, { imageGeneration: '/x#y' }, { imageGeneration: '/a b' },
+  { imageGeneration: '/{id}' }, { imageGeneration: '/{bad}' }, { imageGeneration: '/{{model}' },
+  { imageGeneration: '/%2e./x' }, { imageGeneration: '/' + 'x'.repeat(2000) },
+  { imageEdit: '/edits' }, { videoCreate: '/submit' }, { videoQuery: '/poll/{id}' },
+  { videoCreate: '/submit', videoQuery: '/poll' },
+])('rejects invalid relay paths before writing the credential %j', async endpoints => {
+  const { controller, set } = await host()
+  await expect(controller.upsert({
+    ...official, kind: 'videoCreate' in endpoints || 'videoQuery' in endpoints ? 'video' : 'image',
+    baseUrl: 'https://relay.test', endpoints,
+  })).rejects.toThrow()
+  expect(set).not.toHaveBeenCalled()
+})
+
+it.each([['volcengine', 'volcengine-ark'], ['google', 'google-genai']])('rejects nested query tokens before saving a %s key', async (vendor, format) => {
+  const { controller, set } = await host()
+  await expect(controller.upsert({
+    ...official, vendor, format, kind: 'video', baseUrl: 'https://relay.test',
+    endpoints: { videoCreate: '/submit', videoQuery: '/foo/{i{model}d}/{id}' },
+  })).rejects.toMatchObject({ code: 'HUA_GEN_INVALID_CONFIG' })
+  expect(set).not.toHaveBeenCalled()
+  expect(await controller.list()).toEqual([])
+})
+
+it.each([
+  ['volcengine', 'volcengine-ark', 'image', 'imageGeneration'],
+  ['volcengine', 'volcengine-ark', 'video', 'videoCreate'],
+  ['volcengine', 'volcengine-ark', 'video', 'videoQuery'],
+  ['google', 'google-genai', 'image', 'imageGeneration'],
+  ['google', 'google-genai', 'video', 'videoCreate'],
+  ['google', 'google-genai', 'video', 'videoQuery'],
+  ['openai', 'openai-images', 'image', 'imageGeneration'],
+  ['openai', 'openai-images', 'image', 'imageEdit'],
+] as const)('checks encoded keys before saving %s %s %s %s', async (vendor, format, kind, operation) => {
+  const { controller, set, resolve } = await host()
+  const input = { kind, source: 'byok' as const, upstream: 'Relay', vendor, format, baseUrl: 'https://relay.test', models: [] }
+  const secret = 'demo/key+1'
+  const paths = (part: string) => ({
+    ...(kind === 'video' && { videoCreate: '/submit', videoQuery: '/poll/{id}' }),
+    [operation]: `/proxy/${part}/${operation === 'videoQuery' ? '{id}' : '{model}'}`,
+  })
+  const endpoints = paths('demo%2fkey%2b1')
+  await expect(controller.upsert({ ...input, secret, endpoints })).rejects.toMatchObject({ code: 'HUA_CONNECTION_KEY_IN_PATH' })
+  expect(set).not.toHaveBeenCalled()
+  const { id } = await controller.upsert({ ...input, secret: 'other', endpoints })
+  await expect(controller.upsert({ ...input, id, secret })).rejects.toMatchObject({ code: 'HUA_CONNECTION_KEY_IN_PATH' })
+  const safe = paths('Demo%2Fkey+1')
+  await controller.upsert({ ...input, id, secret, endpoints: safe })
+  resolve.mockResolvedValue({ source: 'keychain', value: secret })
+  for (const part of ['demo%2Fkey+1', 'demo/key%2b1', '%64emo%2fkey+1', '%zz/%64emo%2Fkey+1']) {
+    await expect(controller.upsert({ ...input, id, endpoints: paths(part) })).rejects.toMatchObject({ code: 'HUA_CONNECTION_KEY_IN_PATH' })
+  }
+  await expect(controller.upsert({ ...input, id, endpoints, secret: 'next' })).rejects.toMatchObject({ code: 'HUA_CONNECTION_KEY_IN_PATH' })
+  expect(set).toHaveBeenCalledTimes(2)
+  expect(await controller.list()).toMatchObject([{ id, endpoints: safe }])
+})
+
+it.each([
+  ['volcengine', 'volcengine-ark', 'image'],
+  ['volcengine', 'volcengine-ark', 'video'],
+  ['google', 'google-genai', 'image'],
+  ['google', 'google-genai', 'video'],
+  ['openai', 'openai-images', 'image'],
+] as const)('checks the effective %s %s %s prefix before writing either key', async (vendor, format, kind) => {
+  const { controller, set, resolve } = await host()
+  const input = { kind, source: 'byok' as const, upstream: 'Relay', vendor, format, models: [] }
+  const secret = 'demo/key+1'
+  const invalid = { code: 'HUA_CONNECTION_KEY_IN_PATH' }
+  const prefixes = ['demo/key+1', 'demo%2fkey%2b1', '%64emo%2Fkey+1'].map(part => `https://relay.test/prefix/${part}`)
+  for (const baseUrl of prefixes) {
+    await expect(controller.upsert({ ...input, baseUrl, secret })).rejects.toMatchObject(invalid)
+  }
+  expect(set).not.toHaveBeenCalled()
+  const baseUrl = 'https://relay.test/team'
+  const endpoints = kind === 'video' ? { videoCreate: '/submit', videoQuery: '/poll/{id}' } : { imageGeneration: '/draw' }
+  const { id } = await controller.upsert({ ...input, baseUrl, endpoints, secret })
+  resolve.mockResolvedValue({ source: 'keychain', value: secret })
+  const edit = { ...input, id }
+  for (const prefix of prefixes) {
+    await expect(controller.upsert({ ...edit, baseUrl: prefix })).rejects.toMatchObject(invalid)
+    await expect(controller.upsert({ ...edit, baseUrl: prefix, secret: 'next', endpoints: {} })).rejects.toMatchObject(invalid)
+  }
+  expect(set).toHaveBeenCalledOnce()
+  expect(await controller.list()).toMatchObject([{ id, baseUrl, endpoints }])
+  const changed = 'https://relay.test/team/next%2fkey'
+  await controller.upsert({ ...edit, baseUrl: changed })
+  await expect(controller.upsert({ ...edit, secret: 'next/key' })).rejects.toMatchObject(invalid)
+  await expect(controller.upsert({ ...edit, baseUrl: changed, secret: 'next/key', endpoints: {} })).rejects.toMatchObject(invalid)
+  expect(set).toHaveBeenCalledOnce()
+  const saved = await controller.upsert({ ...edit, endpoints: {}, secret: 'replacement' })
+  expect(saved.baseUrl).toBe(changed)
+  expect(saved).not.toHaveProperty('endpoints')
+  expect(set).toHaveBeenCalledTimes(2)
+})
+
+it('checks retained paths when replacing the key and changed paths against the saved key', async () => {
+  const { controller, set } = await host()
+  const { secret: _secret, ...input } = { ...official, baseUrl: 'https://relay.test' }
+  const endpoints = { imageGeneration: '/proxy/new%2Fkey/{model}' }
+  const { id } = await controller.upsert({ ...input, endpoints, secret: 'demo-key' })
+  await expect(controller.upsert({ ...input, id, secret: 'new/key' })).rejects.toMatchObject({ code: 'HUA_CONNECTION_KEY_IN_PATH' })
+  await expect(controller.upsert({ ...input, id, endpoints: { imageGeneration: '/demo-key' } })).rejects.toMatchObject({ code: 'HUA_CONNECTION_KEY_IN_PATH' })
+  expect(set).toHaveBeenCalledOnce()
+  expect(await controller.list()).toMatchObject([{ id, endpoints }])
+})
+
+it('does not overwrite a concurrent change while checking a path against a saved key', async () => {
+  const { controller, resolve } = await host()
+  const { secret: _secret, ...input } = { ...official, baseUrl: 'https://relay.test' }
+  const { id } = await controller.upsert({ ...input, secret: 'demo-key' })
+  const pending = Promise.withResolvers<{ source: string; value: string }>()
+  resolve.mockReturnValueOnce(pending.promise)
+  const edit = controller.upsert({ ...input, id, endpoints: { imageGeneration: '/draw' } })
+  await controller.upsert({ ...input, id, baseUrl: 'https://other.test', secret: 'replacement' })
+  pending.resolve({ source: 'keychain', value: 'demo-key' })
+  await expect(edit).rejects.toThrow('连接已变更')
+  expect(await controller.list()).toMatchObject([{ id, baseUrl: 'https://other.test' }])
 })

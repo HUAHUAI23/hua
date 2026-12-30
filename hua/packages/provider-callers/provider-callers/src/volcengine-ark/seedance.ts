@@ -400,15 +400,19 @@ export class VolcengineArkSeedanceCaller implements ModelCaller {
   async #request(context: ProviderCallContext, method: 'POST' | 'GET' | 'DELETE', body?: string): Promise<Record<string, unknown>> {
     const { baseUrl, providerTaskId, signal } = context
     signal?.throwIfAborted()
-    if (!httpsUrl(baseUrl) || /[?#]/.test(baseUrl)) {
-      throw this.#error('Missing or invalid Ark endpoint', 'HUA_GEN_INVALID_CONFIG')
-    }
     if (method !== 'POST' && !taskId(providerTaskId)) {
       throw this.#error('Missing or invalid Ark task ID', 'HUA_GEN_INVALID_CONFIG')
     }
-    const parsedUrl = new URL(baseUrl)
-    const prefix = parsedUrl.pathname.replace(/\/+$/, '') || '/api/v3'
-    parsedUrl.pathname = prefix + taskPath + (method === 'POST' ? '' : `/${providerTaskId}`)
+    const operation = method === 'POST' ? 'videoCreate' : method === 'DELETE' ? 'videoCancel' : 'videoQuery'
+    let parsedUrl = context.customEndpoint?.(operation, context.modelAliases?.[this.key] ?? this.#model, providerTaskId)
+    if (!parsedUrl) {
+      if (!httpsUrl(baseUrl) || /[?#]/.test(baseUrl)) {
+        throw this.#error('Missing or invalid Ark endpoint', 'HUA_GEN_INVALID_CONFIG')
+      }
+      parsedUrl = new URL(baseUrl)
+      const prefix = parsedUrl.pathname.replace(/\/+$/, '') || '/api/v3'
+      parsedUrl.pathname = prefix + taskPath + (method === 'POST' ? '' : `/${providerTaskId}`)
+    }
     const headers = new Headers(context.headers)
     headers.set('Content-Type', 'application/json')
     let response: Response

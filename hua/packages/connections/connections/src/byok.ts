@@ -1,6 +1,7 @@
 /** 凭据只注入当前连接允许的请求。下载结果使用媒体库独立的无凭据请求。 */
 import { GenerationError } from '@hua/generation'
 import type { HttpTransport } from '@hua/provider-callers'
+import { expandEndpointTemplate, type EndpointOperation } from './endpoints.ts'
 import type { ConnectionRecord } from './index.ts'
 
 /** @param value 厂商默认地址或用户输入的服务地址。
@@ -25,23 +26,52 @@ export function savedKey(credential: { readonly source: string; readonly value: 
 }
 
 /**
+ * @param path 中转路径模板或请求路径。
+ * @param key 当前连接密钥。
+ * @returns 原文或解码一次的路径中是否含有密钥。路径中的加号始终按字面匹配。
+ */
+export function pathContainsKey(path: string, key: string): boolean {
+  if (path.includes(key)) return true
+  if (!path.includes('%')) return false
+  try {
+    return decodeURIComponent(path).includes(key)
+  } catch (error) {
+    if (!(error instanceof URIError)) throw error
+    // 无效转义不能遮住其他位置的密钥。请求头密钥只包含可打印 ASCII。
+    return path.replace(/%[2-7][0-9a-f]/giu, token => decodeURIComponent(token)).includes(key)
+  }
+}
+
+/**
  * @param record - 经过校验的连接快照。
  * @param key - 本次操作使用的密钥。
  * @param signal - 操作取消或连接失效的信号。
  * @param transport - Host HTTP 客户端。
  * @param checkBinding - 发出请求前复核连接，过期时抛错。
- * @returns 只可访问连接地址及其下级路径的传输层。
+ * @returns 仅向原地址前缀或本次解析出的同源接口发送凭据。
  */
 export function byokTransport(record: ConnectionRecord, key: string, signal: AbortSignal,
-  transport: HttpTransport, checkBinding: () => void): HttpTransport {
+  transport: HttpTransport, checkBinding: () => void): HttpTransport & {
+    customEndpoint: (operation: EndpointOperation | 'videoCancel', model: string, id?: string) => URL | undefined
+  } {
   const base = new URL(record.baseUrl)
   const prefix = base.pathname.replace(/\/+$/, '')
+  const resolved = new Set<string>()
   return {
+    customEndpoint(operation, model, id) {
+      const template = record.endpoints?.[operation === 'videoCancel' ? 'videoQuery' : operation]
+      if (!template) return undefined
+      const url = new URL(base.origin)
+      url.pathname = expandEndpointTemplate(template, model, id)
+      if (operation === 'videoCancel' && record.format === 'google-genai') url.pathname += ':cancel'
+      resolved.add(url.href)
+      return url
+    },
     async request(input, init) {
       signal.throwIfAborted()
       const request = new Request(input, { ...init, redirect: 'error' })
       const target = new URL(request.url)
-      if (target.origin !== base.origin || (target.pathname !== prefix && !target.pathname.startsWith(`${prefix}/`))) {
+      if (target.origin !== base.origin || (!resolved.has(target.href) && target.pathname !== prefix && !target.pathname.startsWith(`${prefix}/`))) {
         throw new GenerationError('请求超出连接地址范围', 'HUA_GEN_CONNECTION_MISSING')
       }
       const operation = AbortSignal.any([signal, request.signal])

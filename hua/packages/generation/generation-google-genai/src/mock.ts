@@ -38,8 +38,9 @@ function replay(request: Request): Response {
 
 /** 仅替换网络和缺省媒体解析器，保留任务、操作名和取消信号。 */
 export function mockContext(context: ProviderCallContext): ProviderCallContext {
+  const { customEndpoint: _endpoint, ...offline } = context
   return {
-    ...context, baseUrl, transport,
+    ...offline, baseUrl, transport,
     resolveMedia: context.resolveMedia ?? (() => `data:image/png;base64,${png}`),
   }
 }

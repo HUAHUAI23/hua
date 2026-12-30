@@ -69,12 +69,12 @@
 | `hua/chains/progress` | `emit` | [`hua/packages/content/chains/src/jobs.ts:69`](../hua/packages/content/chains/src/jobs.ts) | `chains` (`emit`) | `chains` |
 | `hua/chains/settled` | `emit` | [`hua/packages/content/chains/src/jobs.ts:75`](../hua/packages/content/chains/src/jobs.ts) | `chains` (`emit`) | `chains`, `playbooks`, `tool-chains` |
 | `hua/cloud/billing-changed` | `emit` | [`hua/packages/account/entitlement/src/index.ts:135`](../hua/packages/account/entitlement/src/index.ts) | `entitlement` (`emit`), `generation-cloud` (`emit`), `llm-cloud` (`emit`) | `entitlement` |
-| `hua/connections/source-changed` | `emit` | [`hua/packages/connections/connections/src/index.ts:637`](../hua/packages/connections/connections/src/index.ts) | `connections` (`emit`) | `connections`, `llm-cloud` |
-| `hua/connections/vendor-changed` | `emit` | [`hua/packages/connections/connections/src/index.ts:625`](../hua/packages/connections/connections/src/index.ts) | `connections` (`emit`) | `connections`, `gen-tasks` |
+| `hua/connections/source-changed` | `emit` | [`hua/packages/connections/connections/src/index.ts:664`](../hua/packages/connections/connections/src/index.ts) | `connections` (`emit`) | `connections`, `llm-cloud` |
+| `hua/connections/vendor-changed` | `emit` | [`hua/packages/connections/connections/src/index.ts:652`](../hua/packages/connections/connections/src/index.ts) | `connections` (`emit`) | `connections`, `gen-tasks` |
 | `hua/documents/updated` | `emit` | [`hua/packages/content/documents/src/index.ts:44`](../hua/packages/content/documents/src/index.ts) | `documents` (`emit`) | - |
 | `hua/entitlement/changed` | `emit` | [`hua/packages/account/entitlement/src/index.ts:129`](../hua/packages/account/entitlement/src/index.ts) | `entitlement` (`emit`) | - |
-| `hua/generation/call-finished` | `emit` | [`hua/packages/generation/gen-tasks/src/index.ts:2032`](../hua/packages/generation/gen-tasks/src/index.ts) | `gen-tasks` (`emit`) | `usage` |
-| `hua/generation/connection-health` | `emit` | [`hua/packages/connections/connections/src/index.ts:631`](../hua/packages/connections/connections/src/index.ts) | `connections` (`emit`) | `connections` |
+| `hua/generation/call-finished` | `emit` | [`hua/packages/generation/gen-tasks/src/index.ts:2047`](../hua/packages/generation/gen-tasks/src/index.ts) | `gen-tasks` (`emit`) | `usage` |
+| `hua/generation/connection-health` | `emit` | [`hua/packages/connections/connections/src/index.ts:658`](../hua/packages/connections/connections/src/index.ts) | `connections` (`emit`) | `connections` |
 | `hua/media/availability-changed` | `emit` | [`hua/packages/media/media-store/src/index.ts:82`](../hua/packages/media/media-store/src/index.ts) | `media-store` (`emit`) | - |
 | `hua/media/derived` | `emit` | [`hua/packages/media/media-store/src/index.ts:69`](../hua/packages/media/media-store/src/index.ts) | `media-store` (`emit`) | - |
 | `hua/media/imported` | `emit` | [`hua/packages/media/media-store/src/index.ts:75`](../hua/packages/media/media-store/src/index.ts) | `media-store` (`emit`) | `media-store` |
@@ -88,14 +88,14 @@
 | `hua/reference/progress` | `emit` | [`hua/packages/content/reference-video/src/contract.ts:236`](../hua/packages/content/reference-video/src/contract.ts) | `reference-video-local` (`emit`) | `reference-video-local` |
 | `hua/story-assets/changed` | `emit` | [`hua/packages/content/story-assets/src/contract.ts:326`](../hua/packages/content/story-assets/src/contract.ts) | `story-assets` (`emit`) | `story-assets` |
 | `hua/style-profiles/image-changed` | `emit` | [`hua/packages/content/style-profiles/src/index.ts:26`](../hua/packages/content/style-profiles/src/index.ts) | `style-profiles` (`emit`) | `story-assets` |
-| `hua/task/cancel-requested` | `emit` | [`hua/packages/generation/gen-tasks/src/index.ts:2012`](../hua/packages/generation/gen-tasks/src/index.ts) | `gen-tasks` (`emit`) | `flows` |
-| `hua/task/describe-result` | `bail` | [`hua/packages/generation/gen-tasks/src/index.ts:1996`](../hua/packages/generation/gen-tasks/src/index.ts) | `agent-wake` (`bail`) | `tool-assets` |
+| `hua/task/cancel-requested` | `emit` | [`hua/packages/generation/gen-tasks/src/index.ts:2027`](../hua/packages/generation/gen-tasks/src/index.ts) | `gen-tasks` (`emit`) | `flows` |
+| `hua/task/describe-result` | `bail` | [`hua/packages/generation/gen-tasks/src/index.ts:2011`](../hua/packages/generation/gen-tasks/src/index.ts) | `agent-wake` (`bail`) | `tool-assets` |
 | `hua/task/local-recovered` | `emit` | [`hua/packages/generation/gen-tasks/src/local.ts:201`](../hua/packages/generation/gen-tasks/src/local.ts) | `gen-tasks` (`emit`) | `compose` |
 | `hua/task/local-settled` | `emit` | [`hua/packages/generation/gen-tasks/src/local.ts:195`](../hua/packages/generation/gen-tasks/src/local.ts) | `gen-tasks` (`emit`) | `agent-wake`, `cli-run`, `compose` |
 | `hua/task/local-updated` | `emit` | [`hua/packages/generation/gen-tasks/src/local.ts:189`](../hua/packages/generation/gen-tasks/src/local.ts) | `gen-tasks` (`emit`) | `compose` |
-| `hua/task/recovered` | `emit` | [`hua/packages/generation/gen-tasks/src/index.ts:2006`](../hua/packages/generation/gen-tasks/src/index.ts) | `gen-tasks` (`emit`) | - |
-| `hua/task/settled` | `emit` | [`hua/packages/generation/gen-tasks/src/index.ts:2026`](../hua/packages/generation/gen-tasks/src/index.ts) | `gen-tasks` (`emit`) | `agent-wake`, `cli-run`, `flows`, `story-assets`, `ui-canvas`, `ui-cards`, `ui-tasks` |
-| `hua/task/updated` | `emit` | [`hua/packages/generation/gen-tasks/src/index.ts:2019`](../hua/packages/generation/gen-tasks/src/index.ts) | `gen-tasks` (`emit`) | `cli-run`, `flows`, `policy`, `story-assets`, `ui-canvas`, `ui-cards`, `ui-tasks` |
+| `hua/task/recovered` | `emit` | [`hua/packages/generation/gen-tasks/src/index.ts:2021`](../hua/packages/generation/gen-tasks/src/index.ts) | `gen-tasks` (`emit`) | - |
+| `hua/task/settled` | `emit` | [`hua/packages/generation/gen-tasks/src/index.ts:2041`](../hua/packages/generation/gen-tasks/src/index.ts) | `gen-tasks` (`emit`) | `agent-wake`, `cli-run`, `flows`, `story-assets`, `ui-canvas`, `ui-cards`, `ui-tasks` |
+| `hua/task/updated` | `emit` | [`hua/packages/generation/gen-tasks/src/index.ts:2034`](../hua/packages/generation/gen-tasks/src/index.ts) | `gen-tasks` (`emit`) | `cli-run`, `flows`, `policy`, `story-assets`, `ui-canvas`, `ui-cards`, `ui-tasks` |
 | `im/activity` | `emit` | [`packages/experimental/im/src/api.ts:271`](../packages/experimental/im/src/api.ts) | [`im`](../packages/experimental/im) (`emit`) | [`im`](../packages/experimental/im) |
 | `im/before-send` | `waterfall` | [`packages/experimental/im/src/api.ts:240`](../packages/experimental/im/src/api.ts) | [`im`](../packages/experimental/im) (`waterfall`) | - |
 | `im/button` | `emit` | [`packages/experimental/im/src/api.ts:246`](../packages/experimental/im/src/api.ts) | [`im`](../packages/experimental/im) (`emit`) | - |

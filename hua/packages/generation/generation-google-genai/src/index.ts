@@ -24,13 +24,18 @@ export function apply(ctx: Context): void {
     ...GOOGLE_GENAI_MODEL_SPECS.filter(spec => spec.kind === 'video').map(spec => new GoogleVeoCaller(spec.key)),
   ]
   for (const caller of callers) {
-    const { format, key, poll } = caller
+    const { format, key, poll, cancelRelay } = caller
     const adapter: ModelCaller = {
       format,
       key,
       async start(task, context) {
         return caller.start(task, route(context))
       },
+      ...(real && cancelRelay && {
+        async cancelRelay(task, context) {
+          await cancelRelay.call(caller, task, route(context))
+        },
+      }),
       ...(poll && {
         async poll(task, context) {
           return poll.call(caller, task, route(context))

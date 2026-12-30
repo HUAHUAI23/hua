@@ -9,7 +9,8 @@ import type { CostEstimate, GenerationTaskDraft, ValidatedGeneration, Connection
 import { GenerationTaskDraftSchema, GenerationError, InputMediaError, RetryableSubmissionRejection, HUA_GEN_ERROR_CODES, quoteExpired, quoteStillValid } from '@hua/generation'
 import type { GenerationRouteResolver } from '@hua/generation-route'
 import { ReviewError, type PreparedReview, type TaskMediaReview } from '@hua/media-review'
-import type { ConnectionRecord } from '@hua/connections'
+import { ConnectionRecordSchema, endpointIssue, type ConnectionRecord } from '@hua/connections'
+
 import { type ConnectionId, type GenTaskId, newGenTaskId, uuidv7 } from '@hua/ids'
 import { ConnectionIdSchema, GenTaskIdSchema, MediaObjectIdSchema, TaskInitiatorSchema, TaskOriginSchema, GenTaskStatusSchema, type TaskOrigin, type GenTaskStatus } from '@hua/contracts'
 import type { MediaObjectId } from '@hua/ids'
@@ -799,13 +800,14 @@ export class GenTasksService implements GenTasks {
     try {
       const caller = this.dependencies.resolveCaller(attempt.connection.format, attempt.validated.model)
       if (task.source === 'cloud' && !caller.cancel) throw new GenTaskError('HUA_TASK_CANCEL_UNCONFIRMED')
-      if (caller.cancel) {
+      const cancel = caller.cancel ?? (attempt.connection.endpoints?.videoQuery ? caller.cancelRelay : undefined)
+      if (cancel) {
         const route = await Promise.race([this.#route(task.id, attempt), interrupted.promise])
         signal.throwIfAborted()
         cancellation = 'remote'
         const startedAt = this.#now()
         try {
-          await Promise.race([caller.cancel(providerTask(attempt), { ...route, providerTaskId }), interrupted.promise])
+          await Promise.race([cancel.call(caller, providerTask(attempt), { ...route, providerTaskId }), interrupted.promise])
           this.#recordCall(task, 'cancel', startedAt, 'succeeded')
         } catch (error) {
           this.#recordCall(task, 'cancel', startedAt, signal.aborted ? 'cancelled' : 'failed')
@@ -955,7 +957,20 @@ export class GenTasksService implements GenTasks {
     if (!connection?.enabled || connection.source !== task.source || connection.kind !== validated.kind) {
       throw new GenerationError('Bound connection unavailable', 'HUA_GEN_CONNECTION_MISSING')
     }
-    return connection
+    if (connection.kind !== 'video' || connection.source !== 'byok' || task.status === 'queued') return connection
+    const row = this.dependencies.database.read(db => db.get(
+      'SELECT video_route_json FROM gen_task_attempts WHERE task_id=? AND attempt=? AND connection_id=?',
+      [task.id, task.attempt, connection.id],
+    ))
+    const saved = VideoRouteSchema.safeParse(JSON.parse(text(row?.video_route_json)))
+    if (!saved.success || saved.data.format !== connection.format
+      || new URL(saved.data.baseUrl).origin !== new URL(connection.baseUrl).origin
+      || (saved.data.endpoints && endpointIssue(connection.format, 'video', saved.data.endpoints))) {
+      throw new GenerationError('Bound video route unavailable', 'HUA_GEN_CONNECTION_MISSING')
+    }
+    const { modelAliases: _aliases, endpoints: _paths, ...live } = connection
+    const { baseUrl, endpoints, modelAliases } = saved.data
+    return { ...live, baseUrl, ...(endpoints && { endpoints }), ...(modelAliases && { modelAliases }) }
   }
 
   async #recover(id: GenTaskId, version: number, token: unknown): Promise<void> {
@@ -1161,7 +1176,7 @@ export class GenTasksService implements GenTasks {
         submission_token=?,connection_id=?,cloud_inputs_json=NULL,deadline_at=?,updated_at=? WHERE id=? AND status='queued' AND status_version=?`,
       [attempt, submissionToken, connection.id, deadlineAt, now, id, task.statusVersion])
       if (Number(result.changes) !== 1) return false
-      recordSubmission(db, id, now)
+      recordSubmission(db, id, now, connection)
       return { approvalDigest: current.approval_digest }
     })
     if (!claimed || claimed === 'expired') {
@@ -1377,7 +1392,7 @@ export class GenTasksService implements GenTasks {
         status_version=status_version+1,updated_at=? WHERE id=? AND status='submitting' AND attempt=? AND status_version=?`,
       [connection.id, token, now, task.id, task.attempt, task.statusVersion])
       if (Number(changed.changes) !== 1) throw new GenTaskError('HUA_TASK_STATE_CONFLICT')
-      recordSubmission(db, task.id, now)
+      recordSubmission(db, task.id, now, connection)
     })
     return { task: this.requireTask(task.id), token }
   }
@@ -2279,9 +2294,13 @@ function reportedAmount(usage: unknown): number | undefined {
   return typeof amount === 'number' && Number.isFinite(amount) && amount >= 0 ? amount : undefined
 }
 
-function recordSubmission(db: SqliteSession, id: GenTaskId, now: number) {
-  db.run(`INSERT INTO gen_task_attempts(task_id,attempt,submission_token,connection_id,state,started_at,retry_approval_json)
-    SELECT id,attempt,submission_token,connection_id,'submitting',?,retry_approval_json FROM gen_tasks WHERE id=?`, [now, id])
+const VideoRouteSchema = ConnectionRecordSchema.pick({ format: true, baseUrl: true, endpoints: true, modelAliases: true })
+
+function recordSubmission(db: SqliteSession, id: GenTaskId, now: number, connection: ConnectionRecord) {
+  const { kind, source, baseUrl, format, endpoints, modelAliases } = connection
+  const route = kind === 'video' && source === 'byok' ? JSON.stringify({ baseUrl, format, endpoints, modelAliases }) : null
+  db.run(`INSERT INTO gen_task_attempts(task_id,attempt,submission_token,connection_id,state,started_at,retry_approval_json,video_route_json)
+    SELECT id,attempt,submission_token,connection_id,'submitting',?,retry_approval_json,? FROM gen_tasks WHERE id=?`, [now, route, id])
 }
 
 function readTask(db: SqliteSession, id: string, active: ReadonlyMap<GenTaskId, Attempt>, dependencies: GenTaskDependencies, revision: number, offline: boolean,
