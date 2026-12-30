@@ -19,6 +19,8 @@ it.skipIf(process.platform === 'win32').each([
   'reaps groups and removes distinct profiles after $scenario', async ({ launches, succeeds }) => {
     const root = await mkdtemp(join(tmpdir(), 'office-stall-'))
     const ctx = new Context()
+    const warn = vi.fn()
+    ctx.logger.warn = warn
     try {
       const target = process.platform === 'linux' ? `linux-${process.arch}-glibc` : `darwin-${process.arch}`
       const manifest = join(root, 'package.json')
@@ -76,6 +78,10 @@ wait
         for (const attempt of [1, 2]) expect(report).toContain(`attempt ${attempt}`)
         expect(report).toMatch(/groupCpu=\d+:\S+->\d+:\d+/u)
         expect(report).toMatch(/alive=true closed=false elapsedMs=\d+/u)
+      }
+      expect(warn).toHaveBeenCalledTimes(launches - 1)
+      if (launches === 2) {
+        expect(warn).toHaveBeenCalledWith(expect.stringMatching(/^LibreOffice stalled, retrying once .*groupCpu=.*attempt 1.*$/u))
       }
       const attempts = (await readFile(join(program, 'attempts'), 'utf8')).trim().split('\n')
       expect(attempts).toHaveLength(launches)
