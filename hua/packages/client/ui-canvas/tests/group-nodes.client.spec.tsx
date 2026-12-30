@@ -169,8 +169,8 @@ describe('group-layout pure helpers', () => {
     const a = makeCard(newNodeId(), 'text', 0, 0)
     const nested = makeCard(newNodeId(), 'text', 20, 80, outerId)
     const nestedGroup = makeCard(newNodeId(), 'node_group', 320, 80, outerId)
-    const section = makeCard(newNodeId(), 'node_group', 800, 0)
-    section.data.section = true
+    const root = makeCard(newNodeId(), 'node_group', 800, 0)
+    const section = { ...root, data: { ...root.data, section: true as const } }
 
     expect(canGroupSelection([])).toBe(false)
     expect(canGroupSelection([a])).toBe(true)
