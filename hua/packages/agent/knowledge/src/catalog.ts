@@ -1,15 +1,22 @@
-/** 资料清单只读取目录项，正文由工作区文件工具按需读取。 */
+/** 资料清单只读取目录项，常用资料另行读取全文。 */
 import { lstat, opendir } from 'node:fs/promises'
 import { isAbsolute, join } from 'node:path'
+import type { CollectionId, KnowledgeText } from './types.ts'
 
 export const directory = '知识库'
 
 export interface Catalog {
+  readonly files: readonly { libraryId: CollectionId; name: string; title: string; path: string }[]
+  readonly pinned: readonly ({ libraryId: CollectionId; name: string; path: string } & Partial<KnowledgeText>)[]
+  readonly truncated: boolean
+}
+
+interface Listing {
   readonly files: readonly { title: string; path: string }[]
   readonly truncated: boolean
 }
 
-/** 目录中的一项。path 相对于工作区，统一用正斜杠。 */
+/** 目录中的一项。path 相对于库目录，统一用正斜杠。 */
 export interface KnowledgeEntry {
   readonly path: string
   readonly kind: 'folder' | 'file'
@@ -20,14 +27,14 @@ export const textFile = /\.(?:md|txt)$/iu
 
 /**
  * 按层遍历知识库，跳过符号链接、不支持的文件和以点开头的目录项。
- * @param workspace - 本地工作区绝对路径。
+ * @param workspace - 本地库目录绝对路径。
  * @param scanLimit - 目录项遍历上限，包含不支持的文件和空目录。
  * @param signal - 取消信号。
  * @yields 文件夹和资料。
  * @returns 是否因达到上限而未遍历完。
  */
 export async function* walk(workspace: string, scanLimit: number, signal: AbortSignal): AsyncGenerator<KnowledgeEntry, boolean> {
-  if (!isAbsolute(workspace)) throw new TypeError('工作区需要绝对路径')
+  if (!isAbsolute(workspace)) throw new TypeError('库目录需要绝对路径')
   const pending = [directory]
   let scanned = 0
   for (const folder of pending) {
@@ -52,14 +59,15 @@ export async function* walk(workspace: string, scanLimit: number, signal: AbortS
 }
 
 /**
- * @param workspace - 会话的本地工作区绝对路径。
+ * @param workspace - 库目录绝对路径。
  * @param limit - 最多列出的文件数。
  * @param scanLimit - 目录项遍历上限，包含不支持的文件和空目录。
  * @param signal - 当前步骤的取消信号。
- * @returns 相对于工作区的路径，统一用正斜杠，跳过符号链接。
+ * @param pins - 已单独提供的常用资料。
+ * @returns 相对于库目录的路径，统一用正斜杠，跳过符号链接。
  */
-export async function listFiles(workspace: string, limit: number, scanLimit: number, signal: AbortSignal): Promise<Catalog> {
-  const files: Catalog['files'][number][] = []
+export async function listFiles(workspace: string, limit: number, scanLimit: number, signal: AbortSignal, pins: readonly string[] = []): Promise<Listing> {
+  const files: Listing['files'][number][] = []
   const entries = walk(workspace, scanLimit, signal)
   let truncated = false
   for (;;) {
@@ -68,7 +76,7 @@ export async function listFiles(workspace: string, limit: number, scanLimit: num
       truncated = next.value
       break
     }
-    if (next.value.kind === 'folder') continue
+    if (next.value.kind === 'folder' || pins.includes(next.value.path)) continue
     if (files.length === limit) {
       await entries.return(true)
       truncated = true

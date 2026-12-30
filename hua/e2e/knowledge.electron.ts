@@ -1,9 +1,8 @@
 /** 真实桌面工作区、文件工具和 @ 文件引用共用同一份资料。 */
 import { expandSidebar } from './helpers/sidebar.ts'
-import { existsSync } from 'node:fs'
+import { existsSync, readdirSync } from 'node:fs'
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { DatabaseSync } from 'node:sqlite'
 import { expect, test, type Page } from 'playwright/test'
 import { withApp } from './fixtures.ts'
 import { createScriptedLlmServer } from './fixtures/three-shot-llm.ts'
@@ -61,30 +60,6 @@ test('知识库按需创建，助手用文件工具维护并通过 @ 引用外�
   })
 })
 
-test('启动时把旧资料迁入已登记的默认工作区', async () => {
-  await withApp(async ({ openCanvas, home, restart }) => {
-    await openCanvas()
-    const original = '\uFEFF# 灯塔\r\n夜景  \r\n'
-    const db = new DatabaseSync(join(home, 'hua.db'))
-    try {
-      db.exec("INSERT INTO knowledge_collections (id,name,created_at,updated_at,rev,origin_device_id) VALUES ('c','场景',1,1,1,'d')")
-      db.prepare("INSERT INTO knowledge_entries VALUES ('e','c','file','灯塔.md',?,'h',1,1,NULL,1,'d')").run(original)
-    } finally {
-      db.close()
-    }
-    await restart()
-    const path = join(home, 'Documents', 'deepseek-harness', 'default-workspace', '知识库', '场景', '灯塔.md')
-    await expect.poll(() => existsSync(path)).toBe(true)
-    expect(await readFile(path, 'utf8')).toBe(original)
-    const migrated = new DatabaseSync(join(home, 'hua.db'), { readOnly: true })
-    try {
-      expect(migrated.prepare('SELECT * FROM knowledge_entries').all()).toEqual([])
-    } finally {
-      migrated.close()
-    }
-  })
-})
-
 type Resize = (width: number, height: number) => Promise<unknown>
 
 async function shots(page: Page, resize: Resize, name: string) {
@@ -114,11 +89,11 @@ test('画布对话的斜杠菜单提供命令和技能', async () => {
   }, { patch: '- id: locale\n  config:\n    preference: zh\n' })
 })
 
-test('知识库页面直接编辑工作区文件，外部改动自动更新，冲突由用户选择', async () => {
+test('知识库页面直接编辑独立库文件，外部改动自动更新，冲突由用户选择', async () => {
   test.setTimeout(180_000)
   await withApp(async app => {
-    const root = join(app.home, 'Documents', 'deepseek-harness', 'default-workspace', '知识库')
-    const at = (path: string) => join(root, path)
+    const root = join(app.home, 'knowledge')
+    const at = (path: string) => join(root, readdirSync(root)[0]!, '知识库', path)
     const read = (path: string) => readFile(at(path), 'utf8')
     const page = () => app.page.getByTestId('hua-knowledge')
     const button = (name: RegExp) => page().getByRole('button', { name })

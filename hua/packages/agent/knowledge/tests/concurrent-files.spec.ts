@@ -1,16 +1,12 @@
 /** 其他程序和助手不经过页面队列，在页面操作的各个磁盘步骤之间写入。双方内容都要保留。 */
 import type * as NodeFs from 'node:fs/promises'
 import {
-  chmodSync, closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, renameSync, rmSync, statSync, unlinkSync,
+  chmodSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, unlinkSync,
   writeFileSync, writeSync,
 } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
-import { Context } from '@deepseek-ai/cordis'
-import { LocalFileSystem } from '@deepseek-ai/dsh-fs-local'
-import { newProjectId } from '@hua/ids'
-import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
-import { KnowledgeFilesController } from '../src/files.ts'
+import { dirname } from 'node:path'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { libraryFixture } from './setup.ts'
 
 /** 每个打开文件或改变目录的调用前后各运行一次，由用例决定在哪一步插入外部写入。 */
 type Step = (when: 'before' | 'after', name: 'link' | 'copyFile' | 'rename' | 'mkdir' | 'open' | 'unlink', to: string, from: string) => void
@@ -53,16 +49,7 @@ const { signal } = new AbortController()
 const path = '知识库/灯塔.md'
 
 async function setup() {
-  const workspace = mkdtempSync(join(tmpdir(), 'hua-knowledge-race-'))
-  onTestFinished(() => { rmSync(workspace, { recursive: true, force: true }) })
-  const projectId = newProjectId()
-  const ctx = new Context()
-  onTestFinished(async () => { await ctx.fiber.dispose() })
-  await ctx.plugin(LocalFileSystem, { cwd: workspace })
-  ctx.provide('canvas', { workspaces: () => [{ projectId, path: workspace, title: 'A', sessionIds: [] }] } as never)
-  const files = new KnowledgeFilesController(ctx, { maxScanEntries: 100, maxFileBytes: 1000, maxSearchResults: 5 })
-  const scope = { projectId }
-  const at = (item: string) => join(workspace, item)
+  const { ctx, files, scope, at } = await libraryFixture()
   await files.create(scope, { kind: 'file', folder: '知识库', name: '灯塔', text: '原文' })
   const opened = await files.read(scope, path, signal)
   const text = (item: string) => readFileSync(at(item), 'utf8')

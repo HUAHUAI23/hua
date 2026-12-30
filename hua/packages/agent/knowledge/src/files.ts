@@ -9,11 +9,11 @@ import type {} from '@deepseek-ai/dsh-fs'
 import { Remote, RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import type {} from '@hua/canvas'
 import { watch } from 'chokidar'
-import { directory, textFile, walk } from './catalog.ts'
+import { directory, listFiles, textFile, walk, type Catalog } from './catalog.ts'
 import { codeOf, drop, info, matches, moveFolder, place } from './moves.ts'
 import { safeName } from './names.ts'
 import type {
-  KnowledgeDeleted, KnowledgeDraft, KnowledgeEntry, KnowledgeFiles, KnowledgeMatch, KnowledgeMatches, KnowledgeSaved,
+  CollectionId, KnowledgeSession, KnowledgeDeleted, KnowledgeDraft, KnowledgeEntry, KnowledgeFiles, KnowledgeMatch, KnowledgeMatches, KnowledgeSaved,
   KnowledgeText, KnowledgeTree, KnowledgeVersion, KnowledgeScope,
 } from './types.ts'
 
@@ -21,6 +21,7 @@ const trashFolder = directory + '/.trash'
 
 /** 页面读写资料的上限，由插件配置提供。 */
 export interface KnowledgeLimits {
+  readonly maxFiles: number
   readonly maxScanEntries: number
   readonly maxFileBytes: number
   readonly maxSearchResults: number
@@ -91,10 +92,8 @@ function failure(error: unknown): unknown {
   return error
 }
 
-/** 按工作区提供「知识库」文件夹的浏览、编辑、整理、恢复和变化通知。 */
+/** 提供独立知识库的浏览、编辑、整理、恢复和变化通知。 */
 export class KnowledgeFilesController extends TypertRemoteService implements KnowledgeFiles {
-  static inject = ['remoteAccess', 'typert', 'typertGateway', 'canvas', 'fs']
-
   private queue: Promise<unknown> = Promise.resolve()
   private readonly stopping = new AbortController()
   private lastDeletedAt = 0
@@ -104,15 +103,76 @@ export class KnowledgeFilesController extends TypertRemoteService implements Kno
     ctx.effect(() => () => { this.stopping.abort() }, 'knowledge: watchers')
   }
 
-  private async workspace(scope: KnowledgeScope): Promise<string> {
-    const path = this.ctx.canvas.workspaces?.().find(item => item.projectId === scope.projectId)?.path
-    const found = path && await stat(path).catch((_error: unknown) => {
-      // 目录已移走或无权访问时按工作区不可用处理。
-    })
-    if (!path || !found || !found.isDirectory()) {
-      throw new RemoteError('knowledge/workspace-unavailable', '找不到这个工作区的文件夹。', {})
+  private libraryId(scope: KnowledgeScope, create = false): CollectionId | undefined {
+    const { knowledge } = this.ctx
+    if ('libraryId' in scope) return knowledge.active(scope.libraryId).id
+    const project = this.ctx.get('canvas')?.workspaces?.().find(item => item.projectId === scope.projectId)
+    if (!project) throw new RemoteError('knowledge/workspace-unavailable', '找不到工作区。', {})
+    const owner = { kind: 'workspace', id: project.projectId } as const
+    const current = knowledge.references(owner)[0]?.libraryId
+    if (current || !create) return current
+    // 仍由工作区进入的资料编辑页在首次新建资料时建立独立库，其他入口显式选择库。
+    const name = project.title.trim().normalize('NFC').slice(0, 96) || '知识库'
+    const taken = new Set(knowledge.libraries().map(item => item.name.toLowerCase()))
+    let title = name
+    for (let i = 2; taken.has(title.toLowerCase()); i++) title = name + ' (' + String(i) + ')'
+    const { id } = knowledge.createLibrary({ name: title })
+    knowledge.reference(owner, id, true)
+    return id
+  }
+
+  private async workspace(scope: KnowledgeScope, create = false): Promise<string> {
+    const id = this.libraryId(scope, create)
+    if (!id) throw missing()
+    const root = this.ctx.knowledge.root
+    const folder = join(root, id)
+    for (const path of [root, folder]) {
+      const found = await info(path)
+      if (found && !found.isDirectory()) throw invalidPath()
     }
-    return path
+    return folder
+  }
+
+  /** @param session - 当前会话。 @param signal - 取消信号。 @returns 清单和独立于清单上限的常用资料。 */
+  async catalog(session: KnowledgeSession, signal: AbortSignal): Promise<Catalog> {
+    const files: Catalog['files'][number][] = []
+    const pinned: Catalog['pinned'][number][] = []
+    let truncated = false
+    for (const { id: libraryId, name } of this.ctx.knowledge.effective(session)) {
+      const scope = { libraryId }
+      const pins = this.ctx.knowledge.pinned(libraryId).filter(path => !path.startsWith(trashFolder + '/'))
+      for (const path of pins) {
+        signal.throwIfAborted()
+        try {
+          pinned.push({ libraryId, name, path, ...await this.read(scope, path, signal) })
+        } catch (error) {
+          signal.throwIfAborted()
+          pinned.push({ libraryId, name, path })
+          this.ctx.logger('hua-knowledge').warn('无法读取常用资料。', { error })
+        }
+      }
+      try {
+        const listing = await listFiles(await this.workspace(scope), this.limits.maxFiles - files.length, this.limits.maxScanEntries, signal, pins)
+        files.push(...listing.files.map(file => ({ ...file, libraryId, name })))
+        truncated ||= listing.truncated
+      } catch (error) {
+        signal.throwIfAborted()
+        this.ctx.logger('hua-knowledge').warn('无法读取知识库目录。', { error })
+        truncated = true
+      }
+    }
+    return { files, pinned, truncated }
+  }
+
+  /** @param id - 库标识。 @param path - 资料路径。 @param enabled - 是否每次都参考。 */
+  @Remote
+  setAlways(id: CollectionId, path: string, enabled: boolean): Promise<void> {
+    return this.change(async () => {
+      if (!textFile.test(path)) throw invalidPath()
+      const file = await this.locate(await this.workspace({ libraryId: id }), path)
+      if (enabled) await this.text(file)
+      this.ctx.knowledge.pin(id, path, enabled)
+    })
   }
 
   /** 逐级拒绝越界路径、隐藏目录和符号链接，返回绝对路径。最后一级可以不存在。 */
@@ -274,9 +334,10 @@ export class KnowledgeFilesController extends TypertRemoteService implements Kno
     }
   }
 
-  /** @param scope - 工作区。 @param signal - 取消信号。 @returns 文件夹和资料。 */
+  /** @param scope - 知识库。 @param signal - 取消信号。 @returns 文件夹和资料。 */
   @Remote
   async list(scope: KnowledgeScope, signal: AbortSignal): Promise<KnowledgeTree> {
+    if (!this.libraryId(scope)) return { entries: [], truncated: false }
     const workspace = await this.workspace(scope)
     try {
       const entries: KnowledgeEntry[] = []
@@ -291,7 +352,7 @@ export class KnowledgeFilesController extends TypertRemoteService implements Kno
     }
   }
 
-  /** @param scope - 工作区。 @param path - 资料路径。 @param signal - 取消信号。 @returns 全文与版本。 */
+  /** @param scope - 知识库。 @param path - 资料路径。 @param signal - 取消信号。 @returns 全文与版本。 */
   @Remote
   async read(scope: KnowledgeScope, path: string, signal: AbortSignal): Promise<KnowledgeText> {
     if (!textFile.test(path)) throw invalidPath()
@@ -304,7 +365,7 @@ export class KnowledgeFilesController extends TypertRemoteService implements Kno
   }
 
   /**
-   * @param scope - 工作区。
+   * @param scope - 知识库。
    * @param path - 资料路径。
    * @param text - 完整正文。
    * @param version - 编辑所依据的版本，null 表示文件应不存在。
@@ -404,11 +465,11 @@ export class KnowledgeFilesController extends TypertRemoteService implements Kno
     else await this.put(workspace, mine.file, file)
   }
 
-  /** @param scope - 工作区。 @param draft - 名称、位置和正文。 @returns 新建项的路径。 */
+  /** @param scope - 知识库。 @param draft - 名称、位置和正文。 @returns 新建项的路径。 */
   @Remote
   create(scope: KnowledgeScope, draft: KnowledgeDraft): Promise<string> {
     return this.change(async () => {
-      const workspace = await this.workspace(scope)
+      const workspace = await this.workspace(scope, true)
       const isFile = draft.kind === 'file'
       const [stem, extension] = isFile ? splitName(draft.name.trim()) : [draft.name.trim(), '']
       const safe = safeName(stem)
@@ -436,11 +497,13 @@ export class KnowledgeFilesController extends TypertRemoteService implements Kno
     })
   }
 
-  /** @param scope - 工作区。 @param path - 原路径。 @param target - 新路径。 */
+  /** @param scope - 知识库。 @param path - 原路径。 @param target - 新路径。 */
   @Remote
   move(scope: KnowledgeScope, path: string, target: string): Promise<void> {
     return this.change(async () => {
-      const workspace = await this.workspace(scope)
+      const libraryId = this.libraryId(scope)
+      if (!libraryId) throw missing()
+      const workspace = await this.workspace({ libraryId })
       if (path === directory || target === directory || (target + '/').startsWith(path + '/')) {
         if (path === target) return
         throw invalidPath()
@@ -477,28 +540,34 @@ export class KnowledgeFilesController extends TypertRemoteService implements Kno
         }
         if (!moved) throw exists()
       })
+      this.ctx.knowledge.movePins(libraryId, path, target)
     })
   }
 
-  /** @param scope - 工作区。 @param path - 要删除的资料或文件夹。 @returns 恢复所需的记录。 */
+  /** @param scope - 知识库。 @param path - 要删除的资料或文件夹。 @returns 恢复所需的记录。 */
   @Remote
   trash(scope: KnowledgeScope, path: string): Promise<KnowledgeDeleted> {
     return this.change(async () => {
-      const workspace = await this.workspace(scope)
+      const libraryId = this.libraryId(scope)
+      if (!libraryId) throw missing()
+      const workspace = await this.workspace({ libraryId })
       const from = await this.locate(workspace, path)
       if (path === directory) throw invalidPath()
       const source = await info(from)
       if (!source) throw missing()
       if (!source.isFile() && !source.isDirectory()) throw invalidPath()
-      return (await this.exclusive([from], () => this.take(workspace, path, from))).record
+      const { record } = await this.exclusive([from], () => this.take(workspace, path, from))
+      this.ctx.knowledge.movePins(libraryId, path, record.path)
+      return record
     })
   }
 
-  /** @param scope - 工作区。 @returns 可恢复的项目，最近删除的在前。 */
+  /** @param scope - 知识库。 @returns 可恢复的项目，最近删除的在前。 */
   @Remote
   listDeleted(scope: KnowledgeScope): Promise<readonly KnowledgeDeleted[]> {
     // 保存和移动会短暂经过「最近删除」，等它们结束再列出。
     return this.change(async () => {
+      if (!this.libraryId(scope)) return []
       const workspace = await this.workspace(scope)
       const root = join(workspace, trashFolder)
       const children = async (path: string): Promise<string[]> =>
@@ -539,11 +608,13 @@ export class KnowledgeFilesController extends TypertRemoteService implements Kno
     return current
   }
 
-  /** @param scope - 工作区。 @param path - 删除记录中的路径。 @returns 恢复后的路径。 */
+  /** @param scope - 知识库。 @param path - 删除记录中的路径。 @returns 恢复后的路径。 */
   @Remote
   restore(scope: KnowledgeScope, path: string): Promise<string> {
     return this.change(async () => {
-      const workspace = await this.workspace(scope)
+      const libraryId = this.libraryId(scope)
+      if (!libraryId) throw missing()
+      const workspace = await this.workspace({ libraryId })
       const from = await this.locate(workspace, path, true)
       const [, , name = '', ...parts] = path.split('/')
       const stamp = stampOf(name)
@@ -567,17 +638,18 @@ export class KnowledgeFilesController extends TypertRemoteService implements Kno
           return true
         })
         if (!restored) continue
+        this.ctx.knowledge.movePins(libraryId, path, target)
         await this.prune(workspace, from)
         return target
       }
     })
   }
 
-  /** @param scope - 工作区。 @param query - 不区分大小写的关键词。 @param signal - 取消信号。 @returns 命中的资料。 */
+  /** @param scope - 知识库。 @param query - 不区分大小写的关键词。 @param signal - 取消信号。 @returns 命中的资料。 */
   @Remote
   async search(scope: KnowledgeScope, query: string, signal: AbortSignal): Promise<KnowledgeMatches> {
     const term = query.trim().toLowerCase()
-    if (!term) return { items: [], truncated: false }
+    if (!term || !this.libraryId(scope)) return { items: [], truncated: false }
     const workspace = await this.workspace(scope)
     const items: KnowledgeMatch[] = []
     const scan = walk(workspace, this.limits.maxScanEntries, signal)
@@ -620,18 +692,38 @@ export class KnowledgeFilesController extends TypertRemoteService implements Kno
     return undefined
   }
 
-  /** @param scope - 工作区。 @param signal - 界面离开时取消。 @returns 变化通知，短时间内的多次变化合并为一帧。 */
+  /** @param scope - 知识库。 @param signal - 界面离开时取消。 @returns 变化通知，短时间内的多次变化合并为一帧。 */
   @Remote({ mode: 'stream' })
   async *watch(scope: KnowledgeScope, signal: AbortSignal): AsyncIterable<{ readonly changed: boolean }> {
-    const workspace = await this.workspace(scope)
-    const root = join(workspace, directory)
     const stop = AbortSignal.any([signal, this.stopping.signal])
+    let ready = false
+    while (!stop.aborted) {
+      const changed = this.ctx.knowledge.referencesChanged
+      const refresh = AbortSignal.any([stop, changed])
+      const id = this.libraryId(scope)
+      if (id) {
+        const workspace = await this.workspace({ libraryId: id })
+        await mkdir(workspace, { recursive: true })
+        for await (const event of this.watchDirectory(workspace, refresh)) {
+          yield { changed: ready || event.changed }
+          ready = true
+        }
+      } else {
+        yield { changed: ready }
+        ready = true
+        if (!refresh.aborted) await new Promise<void>(resolve => { refresh.addEventListener('abort', () => { resolve() }, { once: true }) })
+      }
+    }
+  }
+
+  private async *watchDirectory(workspace: string, stop: AbortSignal) {
+    const root = join(workspace, directory)
     const events: { readonly error?: unknown }[] = []
     let wake: (() => void) | undefined
     const notify = (): void => { wake?.() }
     // 每次重新读取状态，等待期间可能已取消。
     const active = (): boolean => !stop.aborted
-    // 文件夹尚未创建时也要发现外部程序新建它，因此监听工作区中的这一项。
+    // 文件夹尚未创建时也要发现外部程序新建它，因此监听库目录中的这一项。
     const watcher = watch(workspace, {
       ignoreInitial: true,
       followSymlinks: false,

@@ -2106,18 +2106,15 @@ importers:
 
   hua/packages/agent/knowledge:
     dependencies:
-      '@deepseek-ai/dsh-api-workspace-controller':
-        specifier: workspace:^
-        version: link:../../../../packages/api/workspace-controller
       '@deepseek-ai/dsh-brand':
         specifier: workspace:*
         version: link:../../../../packages/util/brand
-      '@deepseek-ai/dsh-error':
-        specifier: workspace:^
-        version: link:../../../../packages/util/error
       '@deepseek-ai/dsh-fs':
         specifier: workspace:^
         version: link:../../../../packages/fs/fs
+      '@deepseek-ai/dsh-session':
+        specifier: workspace:~
+        version: link:../../../../packages/core/session
       '@deepseek-ai/dsh-typert-protocol':
         specifier: workspace:^
         version: link:../../../../packages/typert/protocol

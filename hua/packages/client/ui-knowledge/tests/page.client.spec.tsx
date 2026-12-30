@@ -35,7 +35,7 @@ function mount(initial: Record<string, string> = {}, override: Partial<Knowledge
       workspaces: [{ projectId, title: 'default-workspace', registered: true }, { projectId: other, title: '短片', registered: true }],
     }),
     list: async scope => ({
-      entries: scope.projectId === other ? [] : [
+      entries: 'projectId' in scope && scope.projectId === other ? [] : [
         ...[...folders].map(path => ({ path, kind: 'folder' as const })), ...[...files.keys()].map(path => ({ path, kind: 'file' as const })),
       ],
       truncated: false,

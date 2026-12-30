@@ -1,27 +1,13 @@
 /** 知识库页面在真实目录上的浏览、保存、整理、恢复和变化通知。 */
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { Context } from '@deepseek-ai/cordis'
-import { LocalFileSystem } from '@deepseek-ai/dsh-fs-local'
 import { newProjectId } from '@hua/ids'
-import { expect, it, onTestFinished } from 'vitest'
-import { KnowledgeFilesController } from '../src/files.ts'
+import { expect, it } from 'vitest'
+import { libraryFixture } from './setup.ts'
 
 const { signal } = new AbortController()
 
-async function setup(limits: Partial<{ maxScanEntries: number; maxFileBytes: number; maxSearchResults: number }> = {}) {
-  const workspace = mkdtempSync(join(tmpdir(), 'hua-knowledge-page-'))
-  onTestFinished(() => { rmSync(workspace, { recursive: true, force: true }) })
-  const projectId = newProjectId()
-  const ctx = new Context()
-  onTestFinished(async () => { await ctx.fiber.dispose() })
-  await ctx.plugin(LocalFileSystem, { cwd: workspace })
-  ctx.provide('canvas', { workspaces: () => [{ projectId, path: workspace, title: 'A', sessionIds: [] }] } as never)
-  const files = new KnowledgeFilesController(ctx, { maxScanEntries: 100, maxFileBytes: 1000, maxSearchResults: 5, ...limits })
-  const at = (path: string) => join(workspace, path)
-  return { files, scope: { projectId }, workspace, at }
-}
+const setup = libraryFixture
 
 it('creates the folder on first use, lists nested entries and hides links, dot entries and other formats', async () => {
   const { files, scope, at } = await setup()
