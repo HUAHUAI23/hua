@@ -2277,6 +2277,9 @@ importers:
       '@deepseek-ai/dsh-attachment-local':
         specifier: workspace:~
         version: link:../../../../packages/attachment/attachment-local
+      '@deepseek-ai/dsh-fs-local':
+        specifier: workspace:~
+        version: link:../../../../packages/fs/fs-local
       '@deepseek-ai/dsh-jobs':
         specifier: workspace:~
         version: link:../../../../packages/jobs/jobs
@@ -2334,6 +2337,9 @@ importers:
       '@hua/ids':
         specifier: workspace:~
         version: link:../../foundation/ids
+      '@hua/knowledge':
+        specifier: workspace:~
+        version: link:../knowledge
       '@hua/media-store':
         specifier: workspace:~
         version: link:../../media/media-store
@@ -2795,6 +2801,9 @@ importers:
       '@deepseek-ai/dsh-tools':
         specifier: workspace:~
         version: link:../../../../packages/core/tools
+      '@deepseek-ai/dsh-working-directory':
+        specifier: workspace:~
+        version: link:../../../../packages/session/working-directory
       '@hua/agent-kit':
         specifier: workspace:~
         version: link:../agent-kit
@@ -2807,6 +2816,9 @@ importers:
       '@hua/ids':
         specifier: workspace:~
         version: link:../../foundation/ids
+      '@hua/knowledge':
+        specifier: workspace:~
+        version: link:../knowledge
       '@hua/story-assets':
         specifier: workspace:~
         version: link:../../content/story-assets

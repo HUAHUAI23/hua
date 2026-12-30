@@ -42,6 +42,13 @@ export interface KnowledgeSession {
 /** 文件操作优先指定知识库。工作区页面使用该工作区的首个默认库。 */
 export type KnowledgeScope = { readonly libraryId: CollectionId } | { readonly projectId: ProjectId }
 
+/** 续读时携带上一段的版本，可限制本次读取的 UTF-16 长度。 */
+export interface PassageRequest {
+  readonly start?: number
+  readonly limit?: number
+  readonly version?: KnowledgeVersion
+}
+
 /** 知识库、资料相对路径和原文中的 UTF-16 半开区间。 */
 export interface KnowledgePassage {
   readonly libraryId: CollectionId
@@ -89,6 +96,7 @@ export interface KnowledgeDraft {
 
 /** 名称或正文命中的资料。snippet 是正文中命中位置附近的一行。 */
 export interface KnowledgeMatch {
+  readonly passage: KnowledgePassage
   readonly path: string
   readonly snippet?: string
 }

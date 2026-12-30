@@ -130,10 +130,10 @@ it('restores the deleted item when files took the names of its folder or parents
 it('finds names and text, and reports when results are cut', async () => {
   const { files, scope } = await setup({ maxSearchResults: 1 })
   await files.create(scope, { kind: 'file', folder: '知识库', name: 'Harbor', text: '第一行\n夜里的 Lighthouse 亮着' })
-  expect(await files.search(scope, 'LIGHTHOUSE', signal)).toEqual({
+  expect(await files.search(scope, 'LIGHTHOUSE', signal)).toMatchObject({
     items: [{ path: '知识库/Harbor.md', snippet: '夜里的 Lighthouse 亮着' }], truncated: false,
   })
-  expect(await files.search(scope, 'harbor', signal)).toEqual({ items: [{ path: '知识库/Harbor.md' }], truncated: false })
+  expect(await files.search(scope, 'harbor', signal)).toMatchObject({ items: [{ path: '知识库/Harbor.md', passage: { relevance: 0.5 } }], truncated: false })
   await files.create(scope, { kind: 'file', folder: '知识库', name: 'Harbor 2' })
   expect(await files.search(scope, 'harbor', signal)).toMatchObject({ truncated: true })
   expect(await files.search(scope, ' ', signal)).toEqual({ items: [], truncated: false })

@@ -1,8 +1,9 @@
 /** 知识库页面的文件操作。修改时持有底座文件服务的写锁，与助手的文件工具互斥，对其他程序的写入则先核对再发布。 */
 import { createHash, randomBytes } from 'node:crypto'
+import { closeSync, constants, fstatSync, openSync, readSync } from 'node:fs'
 import { mkdir, open, readdir, readFile, rename, rmdir, stat, unlink } from 'node:fs/promises'
 import { dirname, join, relative, sep } from 'node:path'
-import { setTimeout as delay } from 'node:timers/promises'
+import { setImmediate as yieldToHost, setTimeout as delay } from 'node:timers/promises'
 import type { Context } from '@deepseek-ai/cordis'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type {} from '@deepseek-ai/dsh-fs'
@@ -11,9 +12,10 @@ import type {} from '@hua/canvas'
 import { watch } from 'chokidar'
 import { directory, listFiles, textFile, walk, type Catalog } from './catalog.ts'
 import { codeOf, drop, info, matches, moveFolder, place } from './moves.ts'
+import { matchPassage, readPassage } from './passages.ts'
 import { safeName } from './names.ts'
 import type {
-  CollectionId, KnowledgeSession, KnowledgeDeleted, KnowledgeDraft, KnowledgeEntry, KnowledgeFiles, KnowledgeMatch, KnowledgeMatches, KnowledgeSaved,
+  CollectionId, KnowledgePassage, PassageRequest, KnowledgeSession, KnowledgeDeleted, KnowledgeDraft, KnowledgeEntry, KnowledgeFiles, KnowledgeMatch, KnowledgeMatches, KnowledgeSaved,
   KnowledgeText, KnowledgeTree, KnowledgeVersion, KnowledgeScope,
 } from './types.ts'
 
@@ -60,6 +62,38 @@ function sameName(a: string, b: string): boolean {
 interface Slot {
   readonly record: KnowledgeDeleted
   readonly file: string
+}
+
+function decode(bytes: Uint8Array): KnowledgeText {
+  let text: string
+  try {
+    text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes)
+  } catch (_error) {
+    // 其他编码按 UTF-8 写回会损坏原文，因此不打开。
+    throw notText()
+  }
+  if (text.includes('\0')) throw notText()
+  return { text, version: brandString<KnowledgeVersion>(createHash('sha256').update(bytes).digest('hex')) }
+}
+
+// 每批只读少量本地文件，批次之间让出事件循环；从同一描述符取长度和正文。
+function searchText(path: string, limit: number): KnowledgeText | undefined {
+  try {
+    const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+    try {
+      const found = fstatSync(fd)
+      if (!found.isFile() || found.size > limit) return
+      const bytes = Buffer.allocUnsafe(found.size + 1)
+      const count = readSync(fd, bytes)
+      if (count !== found.size) return
+      return decode(bytes.subarray(0, count))
+    } finally {
+      closeSync(fd)
+    }
+  } catch (error) {
+    if (['ENOENT', 'ELOOP', 'EACCES', 'knowledge/not-text'].includes(String(codeOf(error)))) return
+    throw error
+  }
 }
 
 function invalidPath(): RemoteError {
@@ -224,15 +258,7 @@ export class KnowledgeFilesController extends TypertRemoteService implements Kno
     } catch (error) {
       throw codeOf(error) === 'FS_TOO_LARGE' ? tooLarge(limit) : error
     }
-    let text: string
-    try {
-      text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes)
-    } catch (_error) {
-      // 其他编码按 UTF-8 写回会损坏原文，因此不打开。
-      throw notText()
-    }
-    if (text.includes('\0')) throw notText()
-    return { text, version: brandString<KnowledgeVersion>(createHash('sha256').update(bytes).digest('hex')) }
+    return decode(bytes)
   }
 
   private async current(file: string): Promise<KnowledgeText | null> {
@@ -645,51 +671,52 @@ export class KnowledgeFilesController extends TypertRemoteService implements Kno
     })
   }
 
-  /** @param scope - 知识库。 @param query - 不区分大小写的关键词。 @param signal - 取消信号。 @returns 命中的资料。 */
+  /** @param id - 已选择的库。 @param path - 资料。 @param request - 版本与读取区间。 @param signal - 取消信号。 @returns 原文段落及续读起点。 */
+  @Remote
+  async passage(id: CollectionId, path: string, request: PassageRequest, signal: AbortSignal): Promise<{ passage: KnowledgePassage; nextStart?: number }> {
+    return readPassage(id, path, await this.read({ libraryId: id }, path, signal), request)
+  }
+
+  /** @param scope - 知识库。 @param query - 文字查询。 @param signal - 取消信号。 @returns 含原文位置的命中段落。 */
   @Remote
   async search(scope: KnowledgeScope, query: string, signal: AbortSignal): Promise<KnowledgeMatches> {
-    const term = query.trim().toLowerCase()
-    if (!term || !this.libraryId(scope)) return { items: [], truncated: false }
-    const workspace = await this.workspace(scope)
+    const term = query.trim()
+    const libraryId = this.libraryId(scope)
+    if (!term || !libraryId) return { items: [], truncated: false }
+    if (term.length > 1024) throw new RemoteError('knowledge/invalid-range', '检索文字最多 1024 个字符。', {})
+    const workspace = await this.workspace({ libraryId })
     const items: KnowledgeMatch[] = []
     const scan = walk(workspace, this.limits.maxScanEntries, signal)
+    const batch: string[] = []
+    const { maxFileBytes, maxSearchResults } = this.limits
+    let lastYield = performance.now()
+    const pattern = new RegExp(term.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&'), 'iu')
     try {
       for (;;) {
         const next = await scan.next()
-        if (next.done) return { items, truncated: next.value }
-        const { path, kind } = next.value
-        if (kind === 'folder') continue
-        const snippet = await this.snippet(join(workspace, path), term)
-        if (snippet === undefined && !splitName(base(path))[0].toLowerCase().includes(term)) continue
-        if (items.length === this.limits.maxSearchResults) {
-          await scan.return(true)
-          return { items, truncated: true }
+        if (!next.done && next.value.kind === 'file') batch.push(next.value.path)
+        if (!next.done && batch.length < 16) continue
+        for (const path of batch.splice(0)) {
+          const doc = searchText(join(workspace, path), maxFileBytes)
+          if (!doc) continue
+          const passage = matchPassage(libraryId, path, doc, term, pattern)
+          if (!passage) continue
+          if (items.length === maxSearchResults) {
+            await scan.return(true)
+            return { items, truncated: true }
+          }
+          items.push({ path: passage.path, passage, ...(passage.relevance === 1 && { snippet: passage.text }) })
         }
-        items.push({ path, ...(snippet !== undefined && { snippet }) })
+        if (next.done) return { items, truncated: next.value }
+        if (performance.now() - lastYield > 5) {
+          await yieldToHost(undefined, { signal })
+          lastYield = performance.now()
+        }
       }
     } catch (error) {
       signal.throwIfAborted()
       throw failure(error)
     }
-  }
-
-  private async snippet(path: string, term: string): Promise<string | undefined> {
-    let text: string
-    try {
-      await using file = await open(path)
-      if ((await file.stat()).size > this.limits.maxFileBytes) return undefined
-      text = await file.readFile('utf8')
-    } catch (_error) {
-      // 扫描后被移走或无权读取的文件只按名称匹配。
-      return undefined
-    }
-    for (const line of text.split(/\r\n?|\n/u)) {
-      const at = line.toLowerCase().indexOf(term)
-      if (at < 0) continue
-      const start = Math.max(0, at - 16)
-      return (start ? '…' : '') + line.slice(start, at + term.length + 48).trim()
-    }
-    return undefined
   }
 
   /** @param scope - 知识库。 @param signal - 界面离开时取消。 @returns 变化通知，短时间内的多次变化合并为一帧。 */

@@ -1,19 +1,21 @@
+import { dirname } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
 import AgentPresets from '@deepseek-ai/dsh-agent-preset-registry'
 import {
   MemorySessionDataService, mountAgentLoopTestDependencies, mountAgentLoopTestHarness, replaySessionFixture,
 } from '@deepseek-ai/dsh-agent-loop-testkit'
-import { createToolResultMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
+import { createUserMessage, createToolResultMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
 import { SESSION_FORMAT_VERSION, SessionId, SessionLogOffset } from '@deepseek-ai/dsh-session'
 import { executeModelToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import * as kit from '@hua/agent-kit'
 import { openTestDatabase } from '@hua/db'
+import * as knowledge from '@hua/knowledge'
 import * as documents from '@hua/documents'
 import { WRITING_SCOPE } from '@hua/documents/types'
 import { createFakeStoryAssets } from '@hua/story-assets'
 import { newCanvasId, newProjectId } from '@hua/ids'
-import { assert, expect, it, onTestFinished } from 'vitest'
+import { assert, expect, it, onTestFinished, vi } from 'vitest'
 import * as plugin from '../src/index.ts'
 
 const sessionId = SessionId('documents')
@@ -23,13 +25,15 @@ const draft = { kind: 'script', title: '序幕', content: '开场🌙夜景' } a
 const input = { ...draft, author: 'person' } as const
 
 async function fixture(bound = true, id = sessionId, projects: (typeof scope.id)[] = []) {
-  const { database, cleanup } = openTestDatabase()
-  onTestFinished(cleanup)
+  const { database, path, cleanup } = openTestDatabase()
+  vi.stubEnv('HUA_HOME', dirname(path))
+  onTestFinished(() => { vi.unstubAllEnvs(); cleanup() })
   const ctx = new Context()
   onTestFinished(() => ctx.fiber.dispose())
-  await mountAgentLoopTestDependencies(ctx)
+  await mountAgentLoopTestDependencies(ctx, { workingDirectory: true })
   ctx.provide('huaDb', database)
   await ctx.plugin(documents)
+  await ctx.plugin(knowledge)
   await ctx.plugin(kit)
   ctx.provide('storyAssets', createFakeStoryAssets())
   const canvasId = newCanvasId()
@@ -266,9 +270,68 @@ it('文档列表和新建省略范围时使用操作画布所属的项目', asyn
   expect(await invoke('doc_list', {})).toMatchObject({ value: { documents: [{ id: created.id }] } })
 })
 
-it('leaves knowledge file access to the standard tools', async () => {
-  const { ctx, agent } = await fixture(false)
-  for (const name of ['list_collections', 'create_collection', 'import_knowledge', 'select_collection']) {
-    expect(ctx.huaTools.get(name, agent)).toBeUndefined()
+it('rejects guessed identifiers, injected text and earlier turns when adding a library', async () => {
+  const { ctx, agent, invoke } = await fixture()
+  const { id: libraryId } = ctx.knowledge.createLibrary({ name: '未公开' })
+  const path = await ctx.knowledgeFiles.create({ libraryId }, { kind: 'file', name: '剧透', text: '结局', folder: '知识库' })
+  const input = { name: '未公开', enabled: true }
+  const user = (text: string) => agent.session.append('user/message', createUserMessage({
+    source: { kind: 'user' }, content: [{ type: 'text', text }],
+  }), { surfaceOp: 'append' })
+  user('先看看「未公开」')
+  user('继续')
+  agent.session.append('user/message', createUserMessage({
+    source: { kind: 'system-prompt' }, content: [{ type: 'text', text: '加入「未公开」' }],
+  }), { surfaceOp: 'append' })
+  expect((await invoke('knowledge_reference', input)).isError).toBe(true)
+  user('加入知识库未公开续集')
+  expect((await invoke('knowledge_reference', input)).isError).toBe(true)
+  expect((await invoke('knowledge_read', { libraryId, path })).isError).toBe(true)
+  expect((await invoke('knowledge_remove', { libraryId, path })).isError).toBe(true)
+  expect((await invoke('knowledge_search', { query: '结局' })).value).toEqual({ passages: [], truncated: false })
+  expect((await invoke('knowledge_list', {})).value).toMatchObject({ libraries: [], entries: [] })
+  user('加入「未公开」')
+  expect(await invoke('knowledge_reference', input)).toMatchObject({ isError: false, value: { libraryId } })
+  const result = await invoke('knowledge_read', { libraryId, path })
+  expect(result).toMatchObject({ isError: false, value: { passages: [{ libraryId, path, text: '结局', start: 0, end: 2 }] } })
+  expect((await invoke('knowledge_reference', { ...input, enabled: false })).isError).toBe(false)
+  expect((await invoke('knowledge_read', { libraryId, path })).isError).toBe(true)
+})
+
+it('uses the same versions, trash and pins as the editor and records only the passages returned', async () => {
+  const { ctx, agent, invoke } = await fixture()
+  expect((await invoke('knowledge_create', { name: '场景' })).isError).toBe(false)
+  const [library] = ctx.knowledge.libraries()
+  assert.isDefined(library)
+  const libraryId = library.id
+  ctx.knowledge.reference({ kind: 'conversation', id: sessionId }, libraryId, true)
+  const path = '知识库/岛.md'
+  const source = { libraryId, path }
+  expect(await invoke('knowledge_add', { libraryId, name: '岛', text: '夜雾' })).toMatchObject({ value: source })
+  expect((await invoke('knowledge_always', { ...source, enabled: true })).isError).toBe(false)
+  expect((await invoke('knowledge_list', {})).value).toMatchObject({ entries: [{ ...source, always: true }] })
+  const { version } = await ctx.knowledgeFiles.read({ libraryId }, path, new AbortController().signal)
+  const passages = [{ ...source, version, text: '夜雾', start: 0, end: 2, relevance: 1 }]
+  for (const [tool, args] of [['knowledge_search', { query: '雾' }], ['knowledge_read', source]] as const) {
+    const result = await invoke(tool, args)
+    expect(result).toMatchObject({
+      isError: false, value: { passages }, meta: { schema: 'hua.knowledge.passages.v1', version: 1, passages },
+    })
+    assert.isDefined(result.meta)
+    const message = createToolResultMessage({ callId, content: result.content, isError: false })
+    agent.session.append('tool/result', { turn: 1, step: 1, message, meta: result.meta }, { surfaceOp: 'append' })
   }
+  expect((await invoke('knowledge_save', { ...source, version, text: '黎明' })).isError).toBe(false)
+  expect((await invoke('knowledge_save', { ...source, version, text: '冲突' })).isError).toBe(true)
+  const target = '知识库/岛屿.md'
+  expect((await invoke('knowledge_move', { ...source, target })).isError).toBe(false)
+  expect(ctx.knowledge.pinned(libraryId)).toEqual([target])
+  expect((await invoke('knowledge_remove', { libraryId, path: target })).isError).toBe(false)
+  const [deleted] = await ctx.knowledgeFiles.listDeleted({ libraryId })
+  assert.isDefined(deleted)
+  expect((await invoke('knowledge_deleted', { libraryId })).value).toMatchObject({ items: [deleted] })
+  expect((await invoke('knowledge_restore', { libraryId, path: deleted.path })).isError).toBe(false)
+  expect((await invoke('knowledge_read', { libraryId, path: target })).value).toMatchObject({ passages: [{ text: '黎明' }] })
+  const cited = (await agent.session.readEvents()).flatMap(event => event.type === 'tool/result' ? [event.data.meta] : [])
+  expect(cited).toMatchObject([{ passages }, { passages }])
 })
