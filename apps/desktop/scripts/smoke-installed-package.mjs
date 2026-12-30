@@ -24,7 +24,7 @@ import { verifyWindowsCuaHelper } from './verify-windows-cua-helper.ts'
 import { startCredentialAcceptance } from './smoke-cli-credentials.ts'
 import { captureCredentialFiles, smokeRenderer } from './smoke-renderer.mjs'
 import { verifyReinstallation } from './smoke-reinstall.mjs'
-import { installWindowsPackage } from './smoke-windows-install.ts'
+import { checkWindowsProcesses, installWindowsPackage } from './smoke-windows-install.ts'
 import { VIDEO_ACCEPTANCE_PATCH, verifyVideoWorkspace } from './smoke-video.mjs'
 
 const SCENARIO_TIMEOUT_MS = 240_000
@@ -39,7 +39,8 @@ if (!values.target || !values.artifact || !values.screenshots) {
   throw new Error('desktop acceptance: --target, --artifact, and --screenshots are required')
 }
 
-const temporary = mkdtempSync(join(tmpdir(), 'hua-installed-package-'))
+// Windows TEMP can include an 8.3 alias. Launch every installed process under the same name as /D.
+const temporary = realpathSync.native(mkdtempSync(join(tmpdir(), 'hua-installed-package-')))
 const mount = join(temporary, 'mounted')
 const installation = join(temporary, 'installed')
 const reinstallHome = join(temporary, 'reinstall-home')
@@ -498,6 +499,7 @@ async function verifyInstalledVideo(executable, ffmpegRoot) {
 }
 
 try {
+  if (values.target === 'win-x64') checkWindowsProcesses(temporary, 'probe')
   const application = installedApplication()
   verifyInstalledComputerUse(application.archive)
   await verifyHuaBundle(application.archive)
@@ -588,6 +590,13 @@ try {
     try { run('hdiutil', ['detach', mount, '-quiet']) }
     catch (error) { console.warn(`desktop acceptance: DMG detach failed: ${String(error)}`) }
   }
+  if (values.target === 'win-x64') {
+    try { checkWindowsProcesses(temporary, 'cleanup') }
+    catch (error) { console.warn(`desktop acceptance: cleanup process check failed: ${String(error)}`) }
+  }
+  const cleanupStart = Date.now()
+  console.log('desktop acceptance: removing temporary installation and profiles')
   // Node's asynchronous remover handles Windows EPERM on individual read-only files.
   await rm(temporary, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
+  console.log(`desktop acceptance: removed temporary installation and profiles in ${Date.now() - cleanupStart}ms`)
 }
