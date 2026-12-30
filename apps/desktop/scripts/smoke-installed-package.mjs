@@ -23,6 +23,7 @@ import { packagedMacOSCua } from './prepare-macos-cua.ts'
 import { verifyWindowsCuaHelper } from './verify-windows-cua-helper.ts'
 import { startCredentialAcceptance } from './smoke-cli-credentials.ts'
 import { captureCredentialFiles, smokeRenderer } from './smoke-renderer.mjs'
+import { verifyReinstallation } from './smoke-reinstall.mjs'
 import { VIDEO_ACCEPTANCE_PATCH, verifyVideoWorkspace } from './smoke-video.mjs'
 
 const SCENARIO_TIMEOUT_MS = 240_000
@@ -40,14 +41,15 @@ if (!values.target || !values.artifact || !values.screenshots) {
 const temporary = mkdtempSync(join(tmpdir(), 'hua-installed-package-'))
 const mount = join(temporary, 'mounted')
 const installation = join(temporary, 'installed')
+const reinstallHome = join(temporary, 'reinstall-home')
 const screenshotRoot = join(values.screenshots, `hua-acceptance-screenshots-${values.target}`)
 mkdirSync(mount)
 mkdirSync(installation)
 mkdirSync(screenshotRoot, { recursive: true })
 let mounted = false
 
-function run(file, args) {
-  execFileSync(file, args, { stdio: 'inherit', timeout: 120_000, windowsHide: true })
+function run(file, args, env = process.env) {
+  execFileSync(file, args, { env, stdio: 'inherit', timeout: 120_000, windowsHide: true })
 }
 
 function verifyInstalledComputerUse(archive) {
@@ -88,8 +90,10 @@ function verifyInstalledElectronResources(target, root) {
 
 function installedApplication() {
   if (values.target.startsWith('mac-')) {
-    run('hdiutil', ['attach', values.artifact, '-readonly', '-nobrowse', '-mountpoint', mount])
-    mounted = true
+    if (!mounted) {
+      run('hdiutil', ['attach', values.artifact, '-readonly', '-nobrowse', '-mountpoint', mount])
+      mounted = true
+    }
     const appName = readdirSync(mount).find(name => name.endsWith('.app'))
     if (!appName) throw new Error('desktop acceptance: final DMG contains no .app')
     const appPath = join(installation, appName)
@@ -103,7 +107,8 @@ function installedApplication() {
     }
   }
   if (values.target === 'win-x64') {
-    run(values.artifact, ['/S', `/D=${installation}`])
+    // The replacement uninstaller must see the same user data as the application.
+    run(values.artifact, ['/S', `/D=${installation}`], { ...process.env, HUA_HOME: reinstallHome, DSH_HOME: join(reinstallHome, 'dsh') })
     verifyInstalledElectronResources(values.target, installation)
     return {
       appPath: installation,
@@ -517,6 +522,8 @@ try {
   assertNoKeychainAccess(fresh.hostOutput, 'fresh HOME startup')
   assertHuaBaseFromApplication(fresh.hostOutput, 'fresh HOME startup')
   console.log(`desktop acceptance: ${values.target} fresh HOME reached the canvas editor without system keychain access`)
+
+  await verifyReinstallation(application.executable, reinstallHome, screenshotRoot, installedApplication)
 
   const keyHome = join(temporary, 'saved-key-home')
   mkdirSync(keyHome)
