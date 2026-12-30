@@ -19,6 +19,10 @@ function publicUrl(value: string) {
   return value
 }
 
+function warnRelay() {
+  process.emitWarning('素材中转副本未清理，请检查中转存储的自动清理规则。', { code: 'HUA_MEDIA_REVIEW_RELAY' })
+}
+
 export class Scheduler {
   readonly #pending = new Map<string, Promise<void>>()
   readonly #cooldown = new Map<string, number>()
@@ -47,9 +51,14 @@ export class Scheduler {
         await untilAbort(signal, async () => {
           const { context, secrets } = await this.bindings.open(binding, adapter, signal)
           if (!this.records.active(item.id)) return
+          const name = 'hua-' + item.id
+          const removeSource = async () => {
+            await entry.relay?.remove(context, name).catch(warnRelay)
+          }
           if (item.remote_id) {
             const result = await adapter.inspect(context, item.remote_id)
             signal.throwIfAborted()
+            if (result.state !== 'processing') await removeSource()
             if (result.state === 'rejected') throw new ReviewError('rejected')
             if (result.state === 'processing') {
               this.records.save(item, { failure: null, next_at: Date.now() + this.config.pollMs })
@@ -60,7 +69,6 @@ export class Scheduler {
             this.records.save(item, { state: 'ready', ref, failure: null })
             return
           }
-          const name = 'hua-' + item.id
           const found = item.attempts > 0 ? await adapter.find(context, name) : undefined
           signal.throwIfAborted()
           let remote = found
@@ -83,6 +91,16 @@ export class Scheduler {
               if (adapter.source === 'file') {
                 send()
                 remote = await adapter.submit(context, { ...info, source: 'file', stream: file.stream })
+              } else if (entry.relay) {
+                const url = publicUrl(await entry.relay.put(context, name, file))
+                try {
+                  send()
+                  remote = await adapter.submit(context, { ...info, source: 'url', url })
+                } catch (error) {
+                  // 请求结果未知时保留源文件，供已受理的异步任务继续读取。
+                  if (current === item || (error instanceof ReviewError && (error.throttled || error.failure !== 'transient'))) await removeSource()
+                  throw error
+                }
               } else {
                 signal.throwIfAborted()
                 if (!relay) throw new ReviewError('source_unreachable')
@@ -92,9 +110,7 @@ export class Scheduler {
                   send()
                   remote = await adapter.submit(context, { ...info, source: 'url', url })
                 } finally {
-                  await source.dispose().catch(() => {
-                    process.emitWarning('素材中转副本未清理，请检查中转存储的自动清理规则。', { code: 'HUA_MEDIA_REVIEW_RELAY' })
-                  })
+                  await source.dispose().catch(warnRelay)
                 }
               }
             } finally {
@@ -151,6 +167,7 @@ export class Scheduler {
             await untilAbort(signal, async () => {
               const { context } = await this.bindings.open(binding, adapter, signal)
               await removeCopy(adapter, context, item)
+              if (item.state !== 'ready') await entry.relay?.remove(context, 'hua-' + item.id)
             })
           }
           if (!lifetime.signal.aborted) this.records.finishRemoval(item.id)

@@ -4,6 +4,6 @@ Host 按[模块规格](../../../docs/modules/MRV.md)管理视频任务的素材�
 
 `configure` 调用 setup 得到稳定的账号空间 ID，保存非密钥值和凭据引用。独立密钥仅在插件请求上下文中出现，连接密钥由 Host 注入。适配器通过 transport 发送单次请求，使用 signal 取消，并以 ReviewError 报告六类故障。find 仅在确认名称不存在时返回 undefined，无法确认时抛出临时错误。inspect 就绪时提供厂商引用或 HTTPS 地址。支持删除时 remove 应把已不存在视为成功。
 
-`prepare` 接受已授权的任务媒体和候选连接，返回素材引用及同空间连接判定。新任务只复用 pending、submitting、processing 和 ready 记录，已经失败、被拒或正在删除的记录独立清理。上传被明确拒绝或限流不计尝试次数，审核被拒的已上传副本仍需回收。任务在终态事务中调用 release。list 和 progress 提供本地状态。URL 来源需由中转插件通过 registerRelay 登记临时地址提供者，文件来源直接获得可读流。退出时 dispose 停止所有调度，重启由任务服务按原任务 ID 继续。
+`prepare` 接受已授权的任务媒体和候选连接，返回素材引用及同空间连接判定。新任务只复用 pending、submitting、processing 和 ready 记录，已经失败、被拒或正在删除的记录独立清理。上传被明确拒绝或限流不计尝试次数，审核被拒的已上传副本仍需回收。任务在终态事务中调用 release。list 和 progress 提供本地状态。URL 来源优先使用 register(adapter, relay) 绑定的中转。仅该中转可以访问同一连接的适配器设置，按记录 ID 上传并在处理结束时删除，即使中途重启仍能定位原件。registerRelay 提供不含设置的通用临时地址，文件来源直接获得可读流。退出时 dispose 停止所有调度，重启由任务服务按原任务 ID 继续。
 
 运行 `node hua/scripts/verify-media-review.ts` 检查通用服务新增的厂商依赖。包测试也执行该检查。

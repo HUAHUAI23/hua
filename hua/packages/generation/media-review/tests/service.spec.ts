@@ -4,7 +4,7 @@ import * as plugin from '../src/index.ts'
 import { afterEach, expect, it, vi } from 'vitest'
 import { openTestDatabase } from '@hua/db'
 import { newConnectionId, newGenTaskId, newMediaObjectId } from '@hua/ids'
-import { MEDIA_REVIEW_MIGRATIONS, MediaReviewService, ReviewError, type Inspection, type ReviewAdapter, type ReviewHost, type ReviewRequest } from '../src/index.ts'
+import { MEDIA_REVIEW_MIGRATIONS, MediaReviewService, ReviewError, type Inspection, type MediaRelay, type ReviewAdapter, type ReviewHost, type ReviewRequest } from '../src/index.ts'
 
 const model = 'video/test/demo'
 const label = { en: 'Token', zh: '令牌' }
@@ -380,4 +380,34 @@ it('installs the Host service twice and preserves a single migration and binding
     }
   }
   expect(db.database.read(tx => tx.all("SELECT version FROM hua_migrations WHERE module='media_review'"))).toEqual([{ version: 1 }])
+})
+
+it('retains the scoped relay source until async inspection completes and reuses its key on recovery', async () => {
+  const { service, start, id, input } = fixture()
+  const put = vi.fn(async () => 'https://private.invalid/file?signature=secret')
+  const remove = vi.fn<MediaRelay['remove']>(async () => {})
+  const relay = { setup: vi.fn(async () => {}), put, remove }
+  const inspect = vi.fn<ReviewAdapter['inspect']>().mockResolvedValueOnce({ state: 'processing' })
+    .mockResolvedValue({ state: 'ready', ref: 'asset://remote' })
+  const submit = vi.fn<ReviewAdapter['submit']>(async () => 'remote')
+  service.register({ ...own, submit, inspect }, relay)
+  await service.configure(id, own.id, { token: 'private-value-12' })
+  const controller = new AbortController()
+  const pending = service.prepare({ ...input, signal: controller.signal }).catch(() => undefined)
+  inspect.mockImplementationOnce(async () => {
+    controller.abort()
+    return { state: 'processing' }
+  })
+  await pending
+  expect(remove).not.toHaveBeenCalled()
+  service.dispose()
+  const resumed = start()
+  resumed.register({ ...own, submit, inspect }, relay)
+  await resumed.prepare(input)
+  expect(put).toHaveBeenCalledOnce()
+  expect(submit).toHaveBeenCalledOnce()
+  expect(remove).toHaveBeenCalledOnce()
+  expect(remove.mock.calls[0]![0].settings.token).toBe('private-value-12')
+  expect(remove.mock.calls[0]![1]).toBe(submit.mock.calls[0]![1].name)
+  expect(JSON.stringify(resumed.list())).not.toContain('signature')
 })

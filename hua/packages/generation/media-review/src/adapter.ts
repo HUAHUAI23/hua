@@ -85,6 +85,13 @@ export type ReviewAdapter = z.input<typeof metadata> & {
   readonly remove?: (context: ReviewOperation, remoteId: string) => Promise<void>
 }
 
+/** 只接收随同注册的适配器的设置。key 由 Host 分配，重启后可据此清理，不持久化签名地址。 */
+export interface MediaRelay {
+  readonly setup: (context: ReviewContext) => Promise<void>
+  readonly put: (context: ReviewOperation, key: string, file: OpenedMedia) => Promise<string>
+  readonly remove: (context: ReviewOperation, key: string) => Promise<void>
+}
+
 /** 中转实现拥有临时对象，上传请求结束后撤销临时地址。 */
 export type ReviewRelay = (file: OpenedMedia, signal: AbortSignal) => Promise<{ url: string; dispose(): Promise<void> }>
 

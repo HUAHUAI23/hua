@@ -6,6 +6,9 @@ import {
 } from '@hua/provider-callers'
 import { z } from 'zod'
 import { account, call } from './client.ts'
+import { createS3Relay } from './relay.ts'
+
+export { createS3Relay }
 
 const groupName = 'hua-assets'
 const id = z.string().regex(/^[\w.-]{1,128}$/)
@@ -73,6 +76,15 @@ export const adapter: ReviewAdapter = {
     { type: 'text', key: 'region', label: { zh: '地域', en: 'Region' }, default: 'cn-beijing' },
     { type: 'text', key: 'projectName', label: { zh: '与视频 API Key 一致的项目', en: 'Project of the video API key' }, default: 'default' },
     { type: 'text', key: 'groupId', label: { zh: '虚拟人像素材组 ID（auto 自动查建）', en: 'AIGC group ID (auto to find or create)' }, default: 'auto' },
+    { type: 'text', key: 'bucket', label: { zh: '私有中转桶（auto 自动查建）', en: 'Private relay bucket (auto to find or create)' }, default: 'auto' },
+    {
+      type: 'select', key: 'bucketConsent', default: 'deny',
+      label: { zh: '新建私有桶将产生存储和流量费用', en: 'Creating a bucket incurs storage and traffic fees' },
+      options: [
+        { value: 'deny', label: { zh: '仅使用已有桶', en: 'Use an existing bucket only' } },
+        { value: 'confirm', label: { zh: '我确认费用并允许创建', en: 'I accept the charges and allow creation' } },
+      ],
+    },
   ],
   supports: VOLCENGINE_SEEDANCE_KEYS.filter(key => key !== VOLCENGINE_SEEDANCE_1_5_PRO_KEY),
   reviews: ['image'],
@@ -143,5 +155,5 @@ export const inject = ['mediaReview']
 
 /** @param ctx 提供素材备案服务的主机。 */
 export function apply(ctx: Context): void {
-  ctx.effect(() => ctx.mediaReview.register(adapter), name)
+  ctx.effect(() => ctx.mediaReview.register(adapter, createS3Relay()), name)
 }

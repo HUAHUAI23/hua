@@ -10,7 +10,7 @@ import type { HttpTransport } from '@hua/provider-callers'
 import { z } from 'zod'
 import {
   resolveSettings, ReviewError, safeFailure, validateAdapter,
-  type ReviewAdapter, type ReviewConnection, type ReviewOperation,
+  type MediaRelay, type ReviewAdapter, type ReviewConnection, type ReviewOperation,
 } from './adapter.ts'
 
 export interface ReviewHost {
@@ -30,6 +30,7 @@ export type Binding = z.infer<typeof bindingSchema>
 
 export interface Registration {
   adapter: ReviewAdapter
+  relay?: MediaRelay
   lifetime: AbortController
 }
 
@@ -73,10 +74,13 @@ export class Bindings {
   readonly #saving = new Set<ConnectionId>()
   constructor(readonly host: ReviewHost, readonly timeoutMs: number) {}
 
-  register(input: ReviewAdapter) {
+  register(input: ReviewAdapter, relay?: MediaRelay) {
     const adapter = validateAdapter(input)
     if (this.registrations.has(adapter.id)) throw new ReviewError('space_unavailable')
-    const entry = { adapter, lifetime: new AbortController() }
+    if (relay && (adapter.source !== 'url' || typeof relay.setup !== 'function' || typeof relay.put !== 'function' || typeof relay.remove !== 'function')) {
+      throw new ReviewError('space_unavailable')
+    }
+    const entry = { adapter, ...(relay && { relay }), lifetime: new AbortController() }
     this.registrations.set(adapter.id, entry)
     return () => {
       if (this.registrations.get(adapter.id) !== entry) return
@@ -124,7 +128,10 @@ export class Bindings {
     try {
       const space = checkedId(await untilAbort(signal, async () => {
         const transport = await this.#transport(record, adapter, signal)
-        return adapter.setup({ connection: view(record), settings: { ...settings, ...secrets }, signal, transport })
+        const context = { connection: view(record), settings: { ...settings, ...secrets }, signal, transport }
+        const result = await adapter.setup(context)
+        await entry.relay?.setup(context)
+        return result
       }), secrets)
       if (ref) {
         await this.host.credentials.set(credentialRef(ref), JSON.stringify(secrets))

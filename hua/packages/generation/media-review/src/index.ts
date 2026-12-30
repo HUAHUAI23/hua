@@ -6,7 +6,7 @@ import type { SqliteSession } from '@hua/db'
 import type { MediaInput } from '@hua/generation'
 import type { ConnectionId, GenTaskId, MediaObjectId } from '@hua/ids'
 import { createHttpTransport } from '@hua/provider-callers'
-import { checkMedium, ReviewError, type ReviewAdapter, type ReviewRelay } from './adapter.ts'
+import { checkMedium, ReviewError, type MediaRelay, type ReviewAdapter, type ReviewRelay } from './adapter.ts'
 import { Bindings, untilAbort, type ReviewHost } from './bindings.ts'
 import { Records, type ReviewRecord } from './records.ts'
 import { Config, Scheduler } from './scheduler.ts'
@@ -14,7 +14,7 @@ import { MEDIA_REVIEW_MIGRATIONS } from './schema.ts'
 
 export { Config, MEDIA_REVIEW_MIGRATIONS, ReviewError }
 export type { ReviewHost }
-export type { Inspection, ReviewAdapter, ReviewConnection, ReviewContext, ReviewFailure, ReviewOperation, ReviewRelay, ReviewUpload } from './adapter.ts'
+export type { Inspection, MediaRelay, ReviewAdapter, ReviewConnection, ReviewContext, ReviewFailure, ReviewOperation, ReviewRelay, ReviewUpload } from './adapter.ts'
 
 /** 安全的连接设置视图，停用后仍可读取已保存的普通字段。 */
 export interface ReviewSettings {
@@ -69,10 +69,14 @@ export class MediaReviewService implements TaskMediaReview {
     this.#timer.unref()
   }
 
-  /** @param adapter 版本 1 的适配器。@returns 停用函数，保留配置与任务占用。 */
-  register(adapter: ReviewAdapter): () => void {
+  /**
+   * @param adapter 版本 1 的适配器。
+   * @param relay 仅该适配器可用的中转，使用同一连接的设置。
+   * @returns 停用函数，保留配置与任务占用。
+   */
+  register(adapter: ReviewAdapter, relay?: MediaRelay): () => void {
     this.#lifetime.signal.throwIfAborted()
-    const remove = this.#bindings.register(adapter)
+    const remove = this.#bindings.register(adapter, relay)
     for (const wake of this.#waiting) wake()
     return remove
   }
