@@ -1909,8 +1909,10 @@ describe('交给助手制作', () => {
     expect(boxes[2]?.disabled).toBe(true)
     expect(screen.getByText(zh.handoffMissing)).toBeTruthy()
     fireEvent.click(boxes[1]!)
+    fireEvent.click(screen.getByRole('switch', { name: zh.handoffBooks }))
     fireEvent.click(screen.getByText(zh.handoffPrepare))
     await waitFor(() => { expect(start).toHaveBeenCalledTimes(1) })
+    expect(start.mock.calls[0]?.[5]).toBe(work.id)
     expect(handoff.mock.calls).toEqual([[work.id, 1], [work.id, 2]])
     expect(start.mock.calls[0]![1]).toBe('制作《雾港密信》第 1–2 集')
     const text = start.mock.calls[0]![2]
@@ -1931,6 +1933,7 @@ describe('交给助手制作', () => {
       onClose={vi.fn()} onReady={vi.fn()} destinations={destinations} place={createPlaceStore()} />)
     fireEvent.click(screen.getByText(zh.handoffPrepare))
     await waitFor(() => { expect(start.mock.calls[0]?.[1]).toBe('制作《雾港密信》') })
+    expect(start.mock.calls[0]?.[5]).toBeUndefined()
   })
 
   it('跳选时标题不包含未选集数', async () => {

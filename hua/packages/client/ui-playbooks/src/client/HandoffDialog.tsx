@@ -4,7 +4,7 @@ import type { ScriptView } from '@hua/playbooks/types'
 import { Button, Dialog, FormDialog, Notice, ToolbarButton } from '@hua/ui-kit/client'
 import type { WorkspaceId, WorkspaceView } from '@deepseek-ai/dsh-api-workspace-controller/client'
 import type { PropsRenderFactories } from '@deepseek-ai/dsh-client-ui-slots/client'
-import { IconChevronDownOutlineRegular, IconLinkOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { Switch, IconChevronDownOutlineRegular, IconLinkOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { PlaceStore } from './place.ts'
 import { useHandler } from './useHandler.ts'
 import { handoffSummary } from './handoffReference.tsx'
@@ -45,6 +45,7 @@ interface Props {
 /** @param props - 当前作品的交付步骤与制作工作区。 */
 export function HandoffDialog({ view, actions, destinations, place, t, onClose, onReady }: Props) {
   const [selected, select] = useState([view.focus.episode])
+  const [includeBooks, setIncludeBooks] = useState(false)
   const [busy, setBusy] = useState(false)
   const [failed, setFailed] = useState(false)
   const anchorRef = useRef<HTMLButtonElement>(null)
@@ -91,7 +92,7 @@ export function HandoffDialog({ view, actions, destinations, place, t, onClose, 
         setFailed(true)
         return
       }
-      await actions.startProduction(target.workspaceId, productionTitle(t, workTitle, chosen), message, summary, signal)
+      await actions.startProduction(target.workspaceId, productionTitle(t, workTitle, chosen), message, summary, signal, ...(includeBooks ? [view.id] : []))
       place.write({ handoffs: { ...place.read().handoffs, [view.id]: target.workspaceId } })
       if (!signal.aborted) onReady()
     } catch {
@@ -99,7 +100,7 @@ export function HandoffDialog({ view, actions, destinations, place, t, onClose, 
     } finally {
       setBusy(false)
     }
-  }, [actions, busy, chosen, drafts, onReady, place, t, target, view])
+  }, [includeBooks, actions, busy, chosen, drafts, onReady, place, t, target, view])
   const prepare = useCallback(() => { void submit() }, [submit])
 
   return <FormDialog title={t('barHandoff')} t={t} testId="handoff-dialog" onClose={onClose}
@@ -135,6 +136,9 @@ export function HandoffDialog({ view, actions, destinations, place, t, onClose, 
         </li>
       })}
     </ul>
+    <div className={styles.episodeRow}><span>{t('handoffBooks')}</span>
+      <Switch label={t('handoffBooks')} disabled={busy} checked={includeBooks} onChange={setIncludeBooks}/>
+    </div>
     <p className={styles.actionHint}>{t('handoffSession')}</p>
   </FormDialog>
 }

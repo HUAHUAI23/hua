@@ -26,6 +26,8 @@ export interface Selection {
 }
 
 interface Props extends KnowledgePageProps {
+  readonly creatingInitially: boolean
+  readonly onCreated: () => void
   readonly Heading: ComponentType<{ readonly children: ReactNode }>
   readonly libraries: readonly KnowledgeLibrary[]
   readonly projects: readonly Workspace[]
@@ -90,9 +92,10 @@ export function LibraryHome(props: Props) {
   const { Heading, actions, libraries, projects, open, query, setQuery, t } = props
   const [creating, setCreating] = useState(false)
   const show = useHandler(() => { setCreating(true) })
-  const close = useHandler(() => { setCreating(false) })
+  const close = useHandler(() => { setCreating(false); props.onCreated() })
   const create = useHandler(async (input: LibraryInput, sources: readonly Source[]) => {
     const library = await actions.createLibrary(input)
+    props.onCreated()
     setQuery('')
     if (!sources.length) open({ library })
     else {
@@ -122,6 +125,6 @@ export function LibraryHome(props: Props) {
         </button>
       })}
     </div> : <EmptyState icon={<IconDatabaseOutlineRegular/>} title={t('noBooks')} description={t('noBooksHint')}/>}
-    {creating && <NewLibrary t={t} onClose={close} create={create}/>}
+    {(creating || props.creatingInitially) && <NewLibrary t={t} onClose={close} create={create}/>}
   </div>
 }

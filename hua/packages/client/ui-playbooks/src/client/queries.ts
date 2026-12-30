@@ -125,7 +125,7 @@ export interface PlaybooksActions {
   decide(edit: Edit, runId: RunId, action: 'adopt' | 'reject' | { readonly restore: RunId }): Promise<ScriptView>
   exportWork(id: ScriptId, options: WorkExportOptions): Promise<WorkExport>
   /** 在指定工作区打开独立的新会话，预填定稿引用并等待作者发送。 */
-  startProduction(workspace: WorkspaceId, title: string, message: string, summary: QuoteSummary, signal: AbortSignal): Promise<void>
+  startProduction(workspace: WorkspaceId, title: string, message: string, summary: QuoteSummary, signal: AbortSignal, work?: ScriptId): Promise<void>
   handoff(id: ScriptId, episode: number | null): Promise<BasisRef>
   watchChain(sessionId: SessionId, id: ChainRunId, signal: AbortSignal): AsyncIterable<ChainSnapshot>
   amend(step: Step, draft: BasisRef): Promise<ScriptView>

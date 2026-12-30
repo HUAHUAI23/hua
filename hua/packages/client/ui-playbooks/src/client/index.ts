@@ -13,6 +13,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-workspace/client'
 import type {} from '@hua/ui-layout-host/remote'
 import type { EnsureCanvasMainSessionRequest } from '@hua/ui-layout-host/types'
 import writingRemote from '@hua/ui-playbooks/remote'
+import type {} from '@hua/knowledge/remote'
 import composeRemote from '@hua/compose/remote'
 import playbooksRemote from '@hua/playbooks/remote'
 import type { Context } from '@deepseek-ai/cordis'
@@ -229,7 +230,7 @@ export async function apply(ctx: Context): Promise<() => Promise<void>> {
   try {
     disposeWriting = await ctx.remote.$mount(writingRemote)
     disposeCompose = await ctx.remote.$mount(composeRemote)
-    ctx.inject(['remote.playbooks', 'remote.writingContext', 'remote.composeAudio', 'remote.compose', 'remote.chains', 'remote.storyAssets'], registerPlaybooks)
+    ctx.inject(['remote.knowledge', 'remote.playbooks', 'remote.writingContext', 'remote.composeAudio', 'remote.compose', 'remote.chains', 'remote.storyAssets'], registerPlaybooks)
     return dispose
   } catch (error) {
     await dispose()
@@ -358,7 +359,7 @@ function registerPlaybooks(ctx: Context): void {
     reconcile: id => ctx.remote.playbooks.reconcile(id).then(unwrap),
     decide: (edit, id, action) => ctx.remote.playbooks.decide(edit, id, action).then(unwrap),
     exportWork: (id, options) => ctx.remote.playbooks.exportWork(id, options).then(unwrap),
-    async startProduction(workspaceId, title, message, summary, signal) {
+    async startProduction(workspaceId, title, message, summary, signal, work) {
       const sessions = ctx.get('sessions')
       const conversation = ctx.get('conversation')
       if (!conversation || !sessions || !isClientSessions(sessions)) throw new Error('HUA_PLY_STORAGE_FAILED')
@@ -366,6 +367,16 @@ function registerPlaybooks(ctx: Context): void {
       signal.throwIfAborted()
       await sessions.using(sessionId, { source: 'huaPlaybooks', signal }, async ({ binding }) => {
         signal.throwIfAborted()
+        if (work) {
+          const { currentProjectId } = unwrap(await ctx.remote.canvas.list(sessionId))
+          if (!currentProjectId) throw new Error('HUA_PLY_STORAGE_FAILED')
+          const books = ctx.remote.knowledge
+          const refs = unwrap(await books.references({ kind: 'work', id: work }))
+          for (const ref of refs) {
+            signal.throwIfAborted()
+            if (ref.enabled) unwrap(await books.reference({ kind: 'workspace', id: currentProjectId }, ref.libraryId, true))
+          }
+        }
         unwrap(await binding.session.rename(title))
         signal.throwIfAborted()
         if (!conversation.input.for(binding.ctx).insertQuote(message, summary)) throw new Error('HUA_PLY_STORAGE_FAILED')

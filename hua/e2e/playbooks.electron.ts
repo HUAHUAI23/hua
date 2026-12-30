@@ -1,4 +1,5 @@
 /** 文字创作的产品装配验收。服务、Remote 与 Agent 工具来自产品 profile，只有模型回复来自本地回放。 */
+import { addBook } from './helpers/knowledge.ts'
 import { expandSidebar } from './helpers/sidebar.ts'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
@@ -522,6 +523,10 @@ test('从空白新建不分集的文案方法，写出初稿并改写定稿', as
     const { open, primary, candidate, shot } = workbench(app, model)
     await app.resizeWindow(1440, 900)
     await app.openCanvas()
+    const book = await addBook(page, '春茶手册', '品种', '茶树来自天目山')
+    const pin = book.getByRole('switch', { name: /品种/ })
+    await pin.click()
+    await expect(pin).toBeChecked()
     await open()
     await page.getByTestId('playbooks-tab-methods').click()
     await page.getByRole('button', { name: /^(New method|新建方法)$/ }).click()
@@ -561,6 +566,13 @@ test('从空白新建不分集的文案方法，写出初稿并改写定稿', as
     const final = steps.getByRole('button', { name: /定稿/ })
     await expect(stages.getByRole('button', { name: '广告语' })).toHaveAttribute('aria-current', 'step')
     await expect(first).toHaveAttribute('aria-current', 'step')
+    const picker = detail.getByTestId('knowledge-picker')
+    await picker.click()
+    const library = page.getByRole('switch', { name: '春茶手册' })
+    await library.click()
+    await expect(library).toBeChecked()
+    await expect(picker).toContainText('1')
+    await page.keyboard.press('Escape')
     await primary(/^(Start writing: |开始写作：)初稿$/).click()
     await expect(candidate()).toContainText(drafts[0])
     await primary(/^(Confirm and write: |确认并继续：)定稿$/).click()
@@ -576,11 +588,18 @@ test('从空白新建不分集的文案方法，写出初稿并改写定稿', as
     await shot('series-only')
     expect(requests).toHaveLength(2)
     expect(requests[1]).toContain(drafts[0])
+    for (const request of requests) expect(request).toContain('茶树来自天目山')
     await primary(/Let the assistant produce it|交给助手制作/).click()
     const handoff = page.getByTestId('handoff-dialog')
     await expect(handoff.getByRole('checkbox')).toHaveCount(0)
+    await handoff.getByRole('switch', { name: /知识库|libraries/ }).click()
     await handoff.getByRole('button', { name: /Add to conversation|填入对话/ }).click()
     await expect(page.locator('[data-ordinary=true] [data-composer-input]')).toContainText('v1')
+    const production = page.locator('[data-ordinary=true]').getByTestId('knowledge-picker')
+    await expect(production).toContainText('1')
+    await production.click()
+    await expect(page.getByRole('switch', { name: '春茶手册' })).toBeChecked()
+    await expect(page.getByRole('dialog')).toContainText(/默认工作区|Default workspace/)
   }, {
     llm: options => createScriptedLlmServer({ apiKey: options.apiKey }, blocks => {
       const text = blocks.map(block => block.text ?? '').join('\n')
