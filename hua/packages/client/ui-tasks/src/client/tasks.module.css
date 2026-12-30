@@ -132,6 +132,7 @@
 .warning { color: var(--dsw-alias-state-warn-label); }
 .error { color: var(--dsw-alias-state-error-primary); }
 .actions { position: relative; z-index: 1; display: flex; width: fit-content; gap: 8px; margin-top: 6px; }
+.actions > [data-action='cancel'] { margin-inline-start: -12px; }
 
 /* Completion notices. The overlay layer ignores the pointer, so each notice takes it back. */
 .notices {
@@ -158,7 +159,7 @@
   line-height: 20px;
   pointer-events: auto;
 }
-.notice img { flex: none; width: 36px; height: 48px; border-radius: var(--dsw-radius-sm); object-fit: cover; }
+.notice .thumb { width: 36px; height: 48px; }
 .noticeMark { flex: none; width: 8px; height: 8px; border-radius: 50%; corner-shape: round; background: var(--dsw-alias-state-success-primary); }
 .notice[data-notice-status='failed'] .noticeMark { background: var(--dsw-alias-state-error-primary); }
 .noticeAction { display: grid; flex: 1; min-width: 0; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; text-align: start; cursor: pointer; }

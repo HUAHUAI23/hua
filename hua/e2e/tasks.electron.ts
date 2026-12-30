@@ -70,7 +70,7 @@ async function startVendor() {
       }
       const gate = Promise.withResolvers<boolean>()
       waiting.set(name, gate.resolve)
-      // 400 是厂商明确拒绝，不会被当作结果未知。
+      // 同步模型提交时出错，无法确定厂商是否受理。任务转为待确认。
       if (await gate.promise) json(200, { url: `${baseUrl}/files/${encodeURIComponent(name)}` })
       else json(400, { error: 'rejected' })
     })()
@@ -143,7 +143,7 @@ test('侧栏任务入口显示进行中的任务，完成、失败和定位都�
       const notice = page.locator('[data-hua-tasks-toast]')
       const leave = async () => {
         await expandSidebar(page)
-        await page.getByRole('navigation', { name: '全局面板' }).getByRole('button', { name: '画布', exact: true }).click()
+        await page.getByRole('button', { name: '你的画布', exact: true }).click()
         await expect(page.locator('[data-canvas-surface]')).toHaveCount(0)
       }
 
@@ -176,7 +176,7 @@ test('侧栏任务入口显示进行中的任务，完成、失败和定位都�
       await expect(entry('leading')).toHaveAccessibleName('生成中 2')
       await expect(notice).toHaveCount(0)
 
-      // 离开画布后完成，提示几秒后消失。失败的提示保留。
+      // 离开画布后，待确认的提示保留到用户查看，确认后才重新提交。
       await leave()
       await expect(entry('sidebar')).toHaveText('生成中 2')
       const settingsBox = await boxOf(page.getByRole('button', { name: '设置', exact: true }))
@@ -185,10 +185,14 @@ test('侧栏任务入口显示进行中的任务，完成、失败和定位都�
       await expect(notice.and(page.locator('[data-notice-status=failed]'))).toBeVisible()
       await entry('sidebar').click()
       await expect(notice).toHaveCount(0)
-      await list.locator('li[data-task-status=failed]').getByRole('button', { name: '重试' }).click()
-      await expect(list.locator('li[data-task-status=failed]')).toHaveCount(0)
+      await list.locator('li[data-task-status=unknown]').getByRole('button', { name: '重试' }).click()
+      expect(vendor.submitted).toHaveLength(3)
+      await page.locator('[data-action=unknown-confirm]').click()
+      await expect(list.locator('li[data-task-status=unknown]')).toHaveCount(0)
+      await expect(list.getByRole('region', { name: '进行中' }).getByRole('listitem')).toHaveCount(2)
       await captureThemes(page, 'running-sidebar')
       await page.keyboard.press('Escape')
+      // 完成的提示几秒后消失。
       await vendor.finish('窗前')
       await expect(notice).toHaveCount(1)
       await expect(notice).toHaveAttribute('data-notice-status', 'succeeded')
@@ -198,6 +202,7 @@ test('侧栏任务入口显示进行中的任务，完成、失败和定位都�
       await expect(notice).toBeVisible({ timeout: 60_000 })
       await expect(page.locator('[data-hua-tasks-entry]')).toHaveCount(0)
       await notice.hover()
+      await expect.poll(() => notice.locator('img').evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0)
       await page.emulateMedia({ colorScheme: 'light' })
       await page.screenshot({ animations: 'disabled', path: test.info().outputPath('finished-light.png') })
       await page.emulateMedia({ colorScheme: 'dark' })
@@ -211,7 +216,7 @@ test('侧栏任务入口显示进行中的任务，完成、失败和定位都�
 
       // 窄窗口里失败提示停在画布工具栏和输入框上方。
       await app.resizeWindow(1024, 700)
-      await generate(page, 'image', '海岸', '同一片礁石海岸，换成清晨')
+      await generate(page, 'video', '海岸', '同一片礁石海岸，镜头缓慢推近')
       await page.getByRole('button', { name: '放大画布' }).click()
       await page.locator('.react-flow__pane').click({ position: { x: 24, y: 120 } })
       await leave()

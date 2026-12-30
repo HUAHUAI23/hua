@@ -6,6 +6,7 @@ import { Button, CloseButton, Dialog } from '@hua/ui-kit/client'
 import type { TaskQueueItem } from '../types.ts'
 import { taskName } from './task-queue-model.ts'
 import type { TaskListAnchor, TaskStore } from './task-store.ts'
+import { Thumbnail } from './TaskList.tsx'
 import css from './tasks.module.css'
 
 /** Props accepted by {@link TaskNotices}. */
@@ -42,15 +43,28 @@ function useClearCorner(ref: RefObject<HTMLElement | null>, shown: boolean): num
       }
       setBottom(Math.max(EDGE, Math.min(next, window.innerHeight - height - EDGE)))
     }
-    place()
-    const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(place)
-    for (const item of [stack, ...document.querySelectorAll(OBSTACLES)]) observer?.observe(item)
+    const sizes = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(place)
+    const track = () => {
+      // Observing an element again does not report it again.
+      for (const item of [stack, ...document.querySelectorAll(OBSTACLES)]) sizes?.observe(item)
+      place()
+    }
+    let frame = 0
+    // Opening another page mounts its composer and toolbar while the notice stays.
+    const mounts = new MutationObserver(() => {
+      cancelAnimationFrame(frame)
+      frame = requestAnimationFrame(track)
+    })
+    track()
+    mounts.observe(document.body, { childList: true, subtree: true })
     window.addEventListener('resize', place)
     return () => {
-      observer?.disconnect()
+      cancelAnimationFrame(frame)
+      mounts.disconnect()
+      sizes?.disconnect()
       window.removeEventListener('resize', place)
     }
-  })
+  }, [ref, shown])
   return bottom
 }
 
@@ -94,14 +108,13 @@ export function TaskNotices({ store, t }: TaskNoticesProps) {
     const name = taskName(task) ?? t('unnamedModel')
     const text = many ? t(kind === 'succeeded' ? 'noticeSucceededMany' : 'noticeFailedMany', { count: tasks.length })
       : t(kind === 'succeeded' ? 'noticeSucceeded' : task.status === 'unknown' ? 'noticeUnknown' : 'noticeFailed', { name })
-    const [media] = kind === 'succeeded' && !many && task.kind !== 'audio' ? task.media : []
     const located = !many && task.canvasTitle !== null
     return <div className={css.notice} role={kind === 'failed' ? 'alert' : 'status'} data-hua-tasks-toast data-notice-status={kind}
       {...(kind === 'succeeded' && {
         onPointerEnter: () => { setHeld(true) }, onPointerLeave: () => { setHeld(false) },
         onFocus: () => { setHeld(true) }, onBlur: () => { setHeld(false) },
       })}>
-      {media ? <img src={media.thumbUrl} alt="" /> : <span className={css.noticeMark} aria-hidden="true" />}
+      {kind === 'succeeded' && !many && task.media.length > 0 ? <Thumbnail task={task} /> : <span className={css.noticeMark} aria-hidden="true" />}
       <button type="button" className={css.noticeAction} data-action="toast-locate" title={text}
         onClick={() => { if (located) store.locate(task); else store.open(visibleAnchor()) }}>
         <span>{text}</span><small>{t(located ? 'noticeLocate' : 'noticeView')}</small>

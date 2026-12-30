@@ -106,7 +106,11 @@ const KIND_ICONS = {
   audio: 'M9 17V6l10-2v11M9 17a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0zM19 15a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0z',
 } as const
 
-function Thumbnail({ task }: { readonly task: TaskQueueItem }) {
+/**
+ * @param props - Task whose first output is shown.
+ * @returns The output image, or an icon for its kind while there is none.
+ */
+export function Thumbnail({ task }: { readonly task: TaskQueueItem }) {
   const [media] = task.media
   const [failed, setFailed] = useState<string>()
   return <span className={css.thumb} aria-hidden="true">

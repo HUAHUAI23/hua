@@ -12,7 +12,7 @@ export function apply(ctx, { origin }) {
   registerRiver(ctx)
   for (const [kind, model] of [['image', 'still'], ['video', 'motion']]) {
     ctx.effect(() => ctx.connections.selector.register({
-      id: newConnectionId(), source: 'byok', kind, upstream: 'river', format: 'river-v1', baseUrl: `${origin}/v1`,
+      id: newConnectionId(), source: 'byok', kind, vendor: 'river', pluginVendor: true, upstream: 'river', format: 'river-v1', baseUrl: `${origin}/v1`,
       models: [`${kind}/river/${model}`], secretRef: 'HUA_TASKS_FIXTURE', weight: 1, enabled: true, health: 'healthy', healthScore: 1,
     }), `${kind} connection`)
   }

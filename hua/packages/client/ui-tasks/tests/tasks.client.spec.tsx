@@ -392,6 +392,24 @@ describe('completion notices', () => {
     expect(notices()).toEqual([])
   })
 
+  it('moves above a composer that appears after the notice', async () => {
+    const task = makeItem()
+    const bench = setup([task])
+    await mount(bench)
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+      return this.matches('[data-composer-card]') ? new DOMRect(0, window.innerHeight - 100, window.innerWidth, 80)
+        : new DOMRect(window.innerWidth - 336, 0, 320, 64)
+    })
+    bench.emit(settle(task, 'failed'))
+    const stack = notices()[0]!.parentElement!
+    expect(stack.style.bottom).toBe('16px')
+    const composer = document.createElement('div')
+    composer.dataset.composerCard = ''
+    onTestFinished(() => { composer.remove() })
+    document.body.append(composer)
+    await waitFor(() => { expect(stack.style.bottom).toBe('112px') })
+  })
+
   it('stays silent while the user sees the node, its conversation or the list', async () => {
     const sessionId = SessionId('session-1')
     const [viewed, listed] = [makeItem({ sessionId }), makeItem()]
