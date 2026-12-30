@@ -588,6 +588,28 @@ describe('@hua/canvas-yjs', () => {
     expect(await remote.list()).toEqual({ items: [], views: [], desktopProfileDir })
   })
 
+  it('persists each generation choice independently across copying, undo and restart', () => {
+    const database = createDatabase(databases)
+    const context = new Context()
+    contexts.push(context)
+    new CanvasServiceController(context, createProvider(database, providers))
+    const canvas = context.canvas
+    const { id } = canvas.create({ title: 'Original' })
+    const image = { model: 'image/example', params: { size: '2K' } }
+    const video = { model: 'video/example', params: { durationSeconds: 8 } }
+    const set = { op: 'set_generation_default', kind: 'image', choice: image } as const
+    expect(() => canvas.apply(id, [{ ...set, choice: { ...image, model: ' ' } }], origin)).toThrow()
+    canvas.apply(id, [set], origin)
+    canvas.apply(id, [{ ...set, kind: 'video', choice: video }], { author: 'person', clientId: 'second' })
+    const copy = canvas.manage({ action: 'duplicate', canvasId: id, title: 'Copy' })
+    canvas.undo(id, origin)
+    expect(canvas.read(id).generationDefaults).toEqual({ video })
+    canvas.apply(id, [{ ...set, kind: 'video', choice: null }], origin)
+    const reopened = createProvider(database, providers)
+    expect(reopened.read(copy.id).generationDefaults).toEqual({ image, video })
+    expect(reopened.read(id).generationDefaults).toBeUndefined()
+  })
+
   it('reopens a copy with independent node and edge identities and no session or undo history', () => {
     const database = createDatabase(databases)
     const provider = createProvider(database, providers)
