@@ -1,4 +1,4 @@
-/** Check client activation, canvas home loading, and canvas creation in the installed Electron application. */
+/** Check client activation, canvas home loading, and canvas editing in the installed Electron application. */
 import { createHash } from 'node:crypto'
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
@@ -70,14 +70,14 @@ export async function captureCredentialFiles(home, apiKey) {
 }
 
 /** Require a clean shutdown before another process may use this profile. */
-async function closeCredentialInstance(app) {
+async function requireNormalExit(app) {
   const child = app.process()
   const exited = child.exitCode !== null || child.signalCode !== null
     ? Promise.resolve()
     : new Promise(resolve => { child.once('exit', resolve) })
   await closeElectronApp(app)
-  await withTimeout(exited, CLOSE_TIMEOUT_MS, 'desktop acceptance: credential scenario process did not exit')
-  if (child.exitCode !== 0 || child.signalCode !== null) throw new Error('desktop acceptance: credential scenario requires normal exit')
+  await withTimeout(exited, CLOSE_TIMEOUT_MS, 'desktop acceptance: process did not exit')
+  if (child.exitCode !== 0 || child.signalCode !== null) throw new Error('desktop acceptance: profile reuse requires normal exit')
 }
 
 /**
@@ -359,8 +359,8 @@ export async function captureBrandPages(app, page, directory) {
 
 /**
  * @param {string} executablePath Installed Electron executable.
- * @param {{ home?: string, developmentApp?: string, imageReplayEnv?: Record<string, string>, screenshotPath?: string, editorScreenshotPath?: string, brandScreenshotDirectory?: string, requireNormalExit?: boolean, diagnosticDirectory?: string, timeoutMs?: number, workspaceAction?: (page: any) => Promise<void> }} [options] Isolated application data, screenshot destinations, diagnostics directory, and an action run in the workspace after the canvas editor opens.
- * @returns {Promise<{ hostOutput: string }>} Main and Host output after canvas home loads, a new canvas opens in the editor with visible canvas controls, conversation input and visible sidebar opener and New session button, `workspaceAction` completes, and all client plugins activate; rejects if startup failure replaces it.
+ * @param {{ home?: string, developmentApp?: string, imageReplayEnv?: Record<string, string>, screenshotPath?: string, editorScreenshotPath?: string, reopenCanvasTitle?: string, brandScreenshotDirectory?: string, requireNormalExit?: boolean, diagnosticDirectory?: string, timeoutMs?: number, workspaceAction?: (page: any) => Promise<void> }} [options] Isolated application data, screenshot destinations, diagnostics directory, and an action run in the workspace after the canvas editor opens.
+ * @returns {Promise<{ hostOutput: string }>} Main and Host output after canvas home loads, the new or saved canvas opens in the editor with visible canvas controls, conversation input and visible sidebar opener and New session button, `workspaceAction` completes, and all client plugins activate; rejects if startup failure replaces it.
  */
 export async function smokeRenderer(executablePath, options = {}) {
   const ownedHome = options.home === undefined
@@ -499,6 +499,11 @@ export async function smokeRenderer(executablePath, options = {}) {
               }
               const newCanvasButton = await headerButton.isVisible() ? headerButton : tile
               const homeText = await page.locator('body').innerText()
+              // The recovery dialog includes the workspace path, which can also match the branding check.
+              if (options.reopenCanvasTitle !== undefined && await page.getByRole('dialog')
+                .getByRole('button', { name: /^(Locate folder|重新指定文件夹)$/u }).isVisible()) {
+                throw new Error('desktop acceptance: workspace folder reported missing after reinstall')
+              }
               assertNoCanvasOrBrandErrors(homeText, 'canvas home')
               if (options.screenshotPath !== undefined) {
                 await captureScreenshot({ app, page, path: options.screenshotPath })
@@ -508,12 +513,20 @@ export async function smokeRenderer(executablePath, options = {}) {
               if (options.brandScreenshotDirectory !== undefined) {
                 await captureBrandPages(app, page, options.brandScreenshotDirectory)
               }
-              const creationStart = Date.now()
-              await newCanvasButton.click({ timeout: 15_000 })
-              const editorHeading = page.getByRole('heading', { name: CANVAS_EDITOR_HEADING_PATTERN })
+              const openingStart = Date.now()
+              const title = options.reopenCanvasTitle
+              if (title === undefined) {
+                await newCanvasButton.click({ timeout: 15_000 })
+              } else {
+                if (homeStatus === 'empty') throw new Error('desktop acceptance: canvas missing after reinstall')
+                await canvasHome.getByRole('list').getByTitle(title, { exact: true }).click({ timeout: 15_000 })
+              }
+              const editorHeading = page.getByRole('heading', title === undefined
+                ? { name: CANVAS_EDITOR_HEADING_PATTERN }
+                : { name: title, exact: true })
               const editorReady = (async () => {
                 await editorHeading.waitFor({ state: 'visible', timeout: 60_000 })
-                if (typeof page.getByText === 'function') {
+                if (title === undefined && typeof page.getByText === 'function') {
                   await page.getByText(CANVAS_SURFACE_READY_PATTERN).first()
                     .waitFor({ state: 'visible', timeout: 60_000 })
                 }
@@ -532,13 +545,13 @@ export async function smokeRenderer(executablePath, options = {}) {
                 await editorReady
               }
               // The surface can render before the Host creates and binds the conversation.
-              recordRenderer(`[canvas] surface visible after ${Date.now() - creationStart}ms`)
+              recordRenderer(`[canvas] surface visible after ${Date.now() - openingStart}ms`)
               await Promise.all([
                 page.locator('main [data-session-loading]').waitFor({ state: 'detached', timeout: WORKSPACE_VISIBLE_TIMEOUT_MS }),
                 page.locator('main header [data-layout-controls]').waitFor(visible),
                 page.locator('main aside [data-composer-input]').waitFor(visible),
               ])
-              recordRenderer(`[canvas] conversation and controls visible after ${Date.now() - creationStart}ms`)
+              recordRenderer(`[canvas] conversation and controls visible after ${Date.now() - openingStart}ms`)
               const editorText = await page.locator('body').innerText()
               assertNoCanvasOrBrandErrors(editorText, 'canvas editor')
               await waitForEditorControls(page)
@@ -570,7 +583,7 @@ export async function smokeRenderer(executablePath, options = {}) {
           screenshotCaptured: scenarioError === undefined || (screenshotCaptured && (options.editorScreenshotPath === undefined || editorScreenshotCaptured)),
         })
       }
-      if (options.requireNormalExit) await closeCredentialInstance(app)
+      if (options.requireNormalExit) await requireNormalExit(app)
       else await closeElectronApp(app)
     }
     return { hostOutput }
