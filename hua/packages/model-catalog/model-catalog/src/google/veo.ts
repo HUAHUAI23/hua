@@ -45,7 +45,8 @@ function acceptsMedia(items: readonly MediaInput[], params: VeoParams): boolean 
 const veo = {
   description: 'Requires a compatible connection. Veo 3.1 Preview is retired on the Gemini API.',
   capabilities: {
-    outputKind: 'video', maxOutputs: 1,
+    outputKind: 'video', maxOutputs: 1, inlineRequestMiB: 16, acceptsWebp: false,
+    exclusiveFrameMode: true, personGenerationByMedia: true, referenceDurationSeconds: 8,
     maxInputImages: maxReferenceImages, maxReferenceImages,
     minInputImageWidth: 320, minInputImageHeight: 320,
     supportsFirstFrame: true, supportsLastFrame: true, supportsReferenceImages: true,

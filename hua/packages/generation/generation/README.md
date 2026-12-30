@@ -11,7 +11,7 @@ GEN 提供图片、视频和音频生成的 Host 服务定义。它维护 `Model
 - `hua-cloud` 网关连接使用统一的媒体协议，模型的 `apiFormats` 仍约束自备密钥连接。只有网关 caller 能收到本次提交的 `cloudInputs`，用于按槽位读取原件、等待审批复核和上传 ID 落库 或沿用原键已有的输入 ID。
 - `generation` Typert namespace 暴露安全的模型列表与单模型公开能力信息，不暴露 ModelSpec 的 schema、闭包或 caller。
 - caller 仅在上游明确拒收且可重试时抛出 `RetryableSubmissionRejection`。普通 `HUA_GEN_PROVIDER_RETRYABLE` 允许重试幂等查询，提交时无法据此判断是否受理。
-- 真实模式的 BYOK 任务由 Host 按次注入 `resolveMedia`。Seedance 通过 `hua/generation/can-relay-video` 在估价审批前检查是否有可用的参考视频中转，提交时再次检查。手动运行节点或向下重跑时，网关保留 `HUA_GEN_REFERENCE_VIDEO_REQUIRES_HTTPS`，画布提示参考视频只接受公网 HTTPS 地址。
+- 真实模式的 BYOK 任务由 Host 按次注入 `resolveMedia`。声明了 `referenceVideoRequiresHttps` 的模型通过 `hua/generation/can-relay-video` 在估价审批前检查是否有可用的参考视频中转，提交时再次检查。手动运行节点或向下重跑时，网关保留 `HUA_GEN_REFERENCE_VIDEO_REQUIRES_HTTPS`，画布提示参考视频只接受公网 HTTPS 地址。
 - `validate(draft, 'recovery')` 用于查询已有提交和取回结果，保留模型、参数与媒体规格检查，跳过当前中转预检。排队任务和重新生成仍使用默认校验。
 - 持久任务、轮询恢复、结果下载和媒体入库由 TSK 与 MED 负责。
 - 生成不经过 `ctx.llm`，也不注册 Agent 工具或 UI。

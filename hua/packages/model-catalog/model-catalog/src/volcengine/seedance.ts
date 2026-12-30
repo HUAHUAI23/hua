@@ -417,7 +417,7 @@ export function createVolcengineSeedanceSpec(model: string = VOLCENGINE_SEEDANCE
   const paramsSchema = createClassicSeedanceParamsSchema(model, profile)
   const resolutions = VOLCENGINE_VIDEO_RESOLUTIONS.filter(res => res !== '1080p' || profile.supports1080p)
   const capabilities: ModelCapabilities = {
-    outputKind: 'video',
+    outputKind: 'video', referenceVideoRequiresHttps: true,
     maxOutputs: 1,
     maxInputImages: profile.images,
     maxReferenceImages: profile.referenceImages,
@@ -539,8 +539,9 @@ export const volcengineSeedance20MiniSpec: ModelSpec = {
   apiFormats: [VOLCENGINE_ARK_FORMAT],
   paramsSchema: VolcengineSeedance20MiniParamsSchema,
   capabilities: {
-    outputKind: 'video',
+    outputKind: 'video', referenceVideoRequiresHttps: true, exclusiveFrameMode: true, adaptiveFirstFrame: true,
     maxOutputs: 1,
+    audioNeedsVisualReference: true,
     maxInputImages: 9,
     maxReferenceImages: 9,
     minInputImageWidth: 300,
@@ -717,7 +718,7 @@ export const volcengineSeedance25Spec: ModelSpec = {
   apiFormats: [VOLCENGINE_ARK_FORMAT],
   paramsSchema: VolcengineSeedance25ParamsSchema,
   capabilities: {
-    outputKind: 'video',
+    outputKind: 'video', referenceVideoRequiresHttps: true, exclusiveFrameMode: true, adaptiveFirstFrame: true,
     maxOutputs: 1,
     maxInputImages: 30,
     maxReferenceImages: 30,
@@ -795,7 +796,7 @@ export const volcengineSeedance25FlashSpec: ModelSpec = {
   apiFormats: [VOLCENGINE_ARK_FORMAT],
   paramsSchema: VolcengineSeedance25FlashParamsSchema,
   capabilities: {
-    outputKind: 'video',
+    outputKind: 'video', referenceVideoRequiresHttps: true, exclusiveFrameMode: true, adaptiveFirstFrame: true,
     maxOutputs: 1,
     maxInputImages: 10,
     maxReferenceImages: 10,

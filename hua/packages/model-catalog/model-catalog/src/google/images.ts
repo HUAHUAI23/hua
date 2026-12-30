@@ -28,7 +28,7 @@ const imagen = googleSpec({
   displayName: 'Imagen 4',
   description: 'Requires a compatible connection. Imagen is retired on the Gemini API.',
   capabilities: {
-    outputKind: 'image', maxInputImages: 0, maxOutputs: imagenMaxOutputs,
+    outputKind: 'image', inlineRequestMiB: 16, maxInputImages: 0, maxOutputs: imagenMaxOutputs,
   },
   aspectRatios: imagenRatios,
   resolutions: imagenSizes,
@@ -64,7 +64,7 @@ const gemini = {
       item.kind === 'image' && (item.role === undefined || item.role === 'input')),
   usage: imageUsage,
 }
-const geminiCapabilities = { outputKind: 'image', supportsReferenceImages: true, maxInputImages, maxOutputs } as const
+const geminiCapabilities = { outputKind: 'image', inlineRequestMiB: 16, supportsReferenceImages: true, maxInputImages, maxOutputs } as const
 const geminiFields = {
   prompt,
   count: geminiCount.default(1),

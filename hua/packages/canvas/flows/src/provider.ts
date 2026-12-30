@@ -64,7 +64,7 @@ export function validatePlanReferences(snapshot: CanvasSnapshot, nodeIds: readon
   const members = new Set(nodeIds)
   for (const { id, data } of snapshot.nodes) {
     if (members.has(id) && data.nodeType === 'video_generation' && data.model && data.mediaSlots.referenceVideos?.length) {
-      validateLocalReferenceVideo(data.model, ctx)
+      validateLocalReferenceVideo(data.model, ctx.generation.spec(data.model).capabilities, ctx)
     }
   }
 }
@@ -104,7 +104,7 @@ export function resolveNodeQuoteInput(ctx: Context, snapshot: CanvasSnapshot, no
 function nodeInputs(ctx: Context, snapshot: CanvasSnapshot, nodeId: NodeId, pending?: ReadonlySet<NodeId>) {
   const data = snapshot.nodes.find(node => node.id === nodeId)?.data
   if (!data || !('mediaView' in data) || !data.model) throw new FlowError('HUA_FLOW_TARGET_INVALID')
-  if (data.mediaSlots.referenceVideos?.length) validateLocalReferenceVideo(data.model, ctx)
+  if (data.mediaSlots.referenceVideos?.length) validateLocalReferenceVideo(data.model, ctx.generation.spec(data.model).capabilities, ctx)
   const kind = data.nodeType === 'image_generation' ? 'image' : 'video'
   const source = ctx.connections.resolveSource(kind, data.model)
   const draft = { model: data.model, params: { ...data.params, prompt: data.prompt } }

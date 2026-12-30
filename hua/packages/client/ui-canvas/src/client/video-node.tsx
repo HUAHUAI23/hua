@@ -464,7 +464,7 @@ export const VideoGenerationCard = memo(function VideoGenerationCard({
       )}
       {!isError && !busyStatus && invalidParams && (
         <div className={css.videoError} role="alert" data-testid="video-card-invalid-params">
-          {t(readiness.mediaIssue ?? 'invalidParams')}
+          {t(readiness.mediaIssue ?? 'invalidParams').replace('{seconds}', String(readiness.selectedModel?.capabilities?.referenceDurationSeconds))}
         </div>
       )}
       {!isError && busyStatus && (

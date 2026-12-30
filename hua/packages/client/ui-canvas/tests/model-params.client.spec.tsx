@@ -424,6 +424,8 @@ describe('GenerationComposer & video run/cancel', () => {
   const seedance25Model: GenerationModelOption = {
     ...seedance20Model,
     key: ModelKeySchema.parse('video/volcengine/doubao-seedance-2-5-260628'),
+    capabilities: { outputKind: 'video', exclusiveFrameMode: true, adaptiveFirstFrame: true,
+      supportsFirstFrame: true, supportsLastFrame: true, supportsReferenceImages: true, supportsReferenceVideos: true },
     displayName: 'Seedance 2.5',
     ui: {
       defaults: { omniReferenceTaskType: 'auto' },
@@ -605,7 +607,8 @@ describe('GenerationComposer & video run/cancel', () => {
 
   it('keeps audio while filtering mini and enables submission with a reference image or video', () => {
     const mini = { ...seedance20Model, key: ModelKeySchema.parse('video/volcengine/doubao-seedance-2-0-mini-260615'),
-      displayName: 'Seedance 2.0 mini' }
+      capabilities: { outputKind: 'video' as const, audioNeedsVisualReference: true, supportsReferenceAudio: true,
+        supportsReferenceImages: true, supportsReferenceVideos: true }, displayName: 'Seedance 2.0 mini' }
     const node = makeVideoNode({ model: mini.key, prompt: 'Waves', params: { durationSeconds: 6 } })
     const audio = { referenceAudios: [mediaItem()] }
     const onChangeNode = vi.fn()
@@ -659,6 +662,8 @@ describe('GenerationComposer & video run/cancel', () => {
 
   it.each(['veo-3.1-generate-preview', 'veo-3.1-fast-generate-preview'])('rechecks %s person generation when media changes', model => {
     const veo: GenerationModelOption = {
+      capabilities: { outputKind: 'video', personGenerationByMedia: true, referenceDurationSeconds: 8,
+        supportsFirstFrame: true, supportsLastFrame: true, supportsReferenceImages: true },
       key: ModelKeySchema.parse('video/google/' + model), kind: 'video', displayName: 'Veo', hasConnection: true,
       ui: { defaults: { durationSeconds: 8 }, fields: [
         { key: 'personGeneration', label: 'People', kind: 'select', section: 'advanced',
@@ -682,13 +687,13 @@ describe('GenerationComposer & video run/cancel', () => {
     expect(choices()).toEqual(['', 'allow_all'])
     rerender(view(refs, { personGeneration: 'allow_all' }))
     expect(choices()).toEqual(['', 'allow_adult'])
-    expectBlocked('veoPersonGeneration')
+    expectBlocked('incompatiblePersonGeneration')
     fireEvent.change(select, { target: { value: '' } })
     expect(onChangeNode).toHaveBeenCalledWith({ ...data, mediaSlots: refs, params: {} })
     rerender(view(refs, {}))
     expect(screen.getByTestId<HTMLButtonElement>('node-run-button').disabled).toBe(false)
     rerender(view({}, { personGeneration: 'allow_adult' }))
-    expectBlocked('veoPersonGeneration')
+    expectBlocked('incompatiblePersonGeneration')
     expect(run).not.toHaveBeenCalled()
   })
 
@@ -697,6 +702,8 @@ describe('GenerationComposer & video run/cancel', () => {
     ['video/google/veo-3.1-fast-generate-preview', false],
   ] as const)('reconciles 720p references for %s and blocks manual changes to six seconds', async (key, remote) => {
     const veo: GenerationModelOption = {
+      capabilities: { outputKind: 'video', personGenerationByMedia: true, referenceDurationSeconds: 8,
+        supportsFirstFrame: true, supportsLastFrame: true, supportsReferenceImages: true },
       key: ModelKeySchema.parse(key), kind: 'video', displayName: 'Veo', hasConnection: true,
       ui: {
         defaults: { durationSeconds: 8, resolution: '720p' },

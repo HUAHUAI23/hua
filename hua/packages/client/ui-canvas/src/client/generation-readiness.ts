@@ -15,7 +15,7 @@ export function supportsNodeMedia(
   continuation: boolean,
 ): boolean {
   if (!continuation && !Object.values(data.mediaSlots).some(items => items.length)) return true
-  if (videoMediaRules(data.mediaSlots, model.key, continuation).incompatible) return false
+  if (videoMediaRules(data.mediaSlots, model.capabilities, continuation).incompatible) return false
   const slots = mediaSlotsForNodeType(data.nodeType, model.capabilities)
   if (continuation && (data.mediaSlots.firstFrame?.length || !slots.some(item => item.slot === 'firstFrame'))) return false
   const remaining = remainingMediaInputs(slots, data.mediaSlots, model.capabilities, nodes, continuation)
@@ -42,7 +42,7 @@ function unsupportedMedia(data: GenerationData, model: GenerationModelOption, co
   for (const { slot } of mediaSlotsForNodeType(data.nodeType)) {
     if (slots[slot]?.length && !supported.has(slot)) return UNSUPPORTED_MEDIA[slot]
   }
-  if (videoMediaRules(slots, model.key, continuation).incompatible) {
+  if (videoMediaRules(slots, model.capabilities, continuation).incompatible) {
     return continuation || slots.firstFrame?.length ? 'framesWithReferences' : 'lastFrameNeedsFirst'
   }
   return 'tooManyMedia'
@@ -57,14 +57,14 @@ function mediaIssue(
 ) {
   const continuation = edges.some(edge => edge.target === node.id && edge.kind === 'continuation')
   const { params, mediaSlots } = data
-  const rules = videoMediaRules(mediaSlots, model.key, continuation)
+  const rules = videoMediaRules(mediaSlots, model.capabilities, continuation)
   if (rules.audioNeedsVisualReference) return 'audioNeedsVisualReference'
   if (!supportsNodeMedia(data, model, nodes, continuation)) return unsupportedMedia(data, model, continuation)
   if (rules.adaptive && (params.ratio ?? model.ui.defaults.ratio) !== 'adaptive') return 'firstFrameRatio'
   if (rules.personGeneration && params.personGeneration !== undefined && params.personGeneration !== rules.personGeneration) {
-    return 'veoPersonGeneration'
+    return 'incompatiblePersonGeneration'
   }
-  if (rules.eightSeconds && (params.durationSeconds ?? model.ui.defaults.durationSeconds) !== 8) {
+  if (rules.durationSeconds && (params.durationSeconds ?? model.ui.defaults.durationSeconds) !== rules.durationSeconds) {
     return 'referenceImageDuration'
   }
   const singleImage = params.layerDecomposition === true

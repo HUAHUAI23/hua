@@ -71,11 +71,9 @@ export async function prepareMedia(
 ): Promise<ProviderMediaResolver> {
   if (!store || !canvas) throw new InputMediaError('媒体库或画布服务不可用，请重新启动应用。')
   const resolved = new Map<string, { kind: string; url: string }>()
-  const google = validated.model.includes('/google/')
-  const veo = google && validated.kind === 'video'
-  // Reserve space for JSON, model options and up to 32k prompt characters after escaping.
-  const seedream = validated.model.startsWith('image/volcengine/')
-  let remaining = (google || seedream ? 16 : 64) * MiB - 256 * 1024
+  const { acceptsWebp = true, inlineRequestMiB = 64, maxInlineBytesExclusive: limit = 10_000_000 } = validated.capabilities ?? {}
+  // Leave space for JSON, options and the escaped prompt.
+  let remaining = inlineRequestMiB * MiB - 256 * 1024
   try {
     for (const input of validated.media) {
       signal.throwIfAborted()
@@ -108,10 +106,9 @@ export async function prepareMedia(
       const { mime, bytes } = object
       if (kind === 'audio') {
         if (mime !== 'audio/mpeg' && mime !== 'audio/wav') throw new InputMediaError('请将参考音频转为 MP3 或 WAV。')
-      } else if (mime !== 'image/png' && mime !== 'image/jpeg' && (veo || mime !== 'image/webp')) {
+      } else if (mime !== 'image/png' && mime !== 'image/jpeg' && (!acceptsWebp || mime !== 'image/webp')) {
         throw new InputMediaError('请将参考图片转为 PNG 或 JPEG。')
       }
-      const limit = validated.model.includes('/openai/') ? 32_000_000 : 10_000_000
       if (!bytes || bytes >= limit) throw new InputMediaError(`请将单个参考素材压缩到 ${limit / 1_000_000} MB 以下。`)
       remaining -= Math.ceil(bytes / 3) * 4 + 128
       if (remaining < 0) throw new InputMediaError('参考素材总大小超过请求上限，请压缩或减少参考素材。')
