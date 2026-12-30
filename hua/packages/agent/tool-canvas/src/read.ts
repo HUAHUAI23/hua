@@ -80,20 +80,20 @@ export function createCanvasReadTool(canvas: CanvasToolService, logger?: CanvasT
       nodeIds: {
         type: 'array',
         items: { type: 'string' },
-        description: '可选节点 ID 列表；省略时分页返回画布摘要。',
+        description: '省略则分页读摘要。',
       },
       depth: {
         type: 'string',
         enum: ['summary', 'full'],
-        description: 'summary 返回 ID、类型、标题与关联连线；full 需同时指定 nodeIds 并返回完整字段。',
+        description: 'summary 含 ID、类型、标题及连线；full 需 nodeIds。',
       },
       offset: {
         type: 'integer',
-        description: '分页起始下标，默认 0。',
+        description: '起点，默认 0。',
       },
       limit: {
         type: 'integer',
-        description: '每页数量（1–100），默认 100。',
+        description: '每页 1–100，默认 100。',
       },
     },
     output,

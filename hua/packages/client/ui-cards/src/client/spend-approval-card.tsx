@@ -174,6 +174,8 @@ interface TargetProps {
   readonly locate?: ((canvasId: ApprovalTargets['canvasId'], nodeId: NonNullable<ApprovalTargets['nodes'][number]['nodeId']>) => Promise<boolean>) | undefined
 }
 
+const internalName = /[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}|\bsh_\w+\b|^(?:text_to_video|first_frame|first_last_frame|reference_images)$/iu
+
 function displayName(name: string, ordinal?: number) {
   return ordinal ? `${name} (${ordinal})` : name
 }
@@ -206,10 +208,12 @@ function TargetList({ targets, locate, t }: TargetProps & { targets: ApprovalTar
     }
   }
   return <div className={css.targetList}>
-    <dt>{displayName(targets.title, targets.ordinal)}</dt>
-    {targets.nodes.map(node => {
+    <dt>{displayName(internalName.test(targets.title) ? t('approvalCanvas') : targets.title, targets.ordinal)}</dt>
+    {targets.nodes.map((node, index) => {
       const { nodeId } = node
-      const name = displayName(node.name, node.ordinal)
+      const shot = t('shotNumber', { n: index + 1 })
+      const suffix = / (?:首帧|first frame)$/iu.test(node.name) ? ' · ' + t('approvalFirstFrame') : ''
+      const name = internalName.test(node.name) ? shot + suffix : displayName(node.name, node.ordinal)
       const settings = node.settings
       const frame = (value?: string) => !value || value === 'auto' || value === 'adaptive' ? t('approvalAutomatic') : value
       const details = settings && [
@@ -263,7 +267,7 @@ function ApprovalDetails({ action, target, targets, locate, model, spec, estimat
         <dt>{t('approvalFieldAction')}</dt>
         <dd>{resolveActionLabel(action, t)}</dd>
       </div>
-      {targets ? <TargetList targets={targets} locate={locate} t={t} /> : target && !/[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}/iu.test(target) && (
+      {targets ? <TargetList targets={targets} locate={locate} t={t} /> : target && !internalName.test(target) && (
         <div className={css.approvalField}>
           <dt>{t('approvalFieldTarget')}</dt>
           <dd>{target}</dd>

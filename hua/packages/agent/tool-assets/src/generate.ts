@@ -43,9 +43,9 @@ function plan(ctx: Context, args: Args, exec: ToolExecution) {
   const source = ctx.connections.sourceFor('image')
   const edit = args.operation === 'edit'
   const choice = ctx.canvas.read(canvasId).generationDefaults?.image
-  if (!choice) throw chooseGenerationDefault('image')
-  const requested = args.model ?? choice.model
-  if (requested !== choice.model && !args.userOverride) throw new ToolArgsError(['仅用户明确要求更换模型时传 userOverride。'])
+  const requested = args.model ?? choice?.model
+  if (!requested) throw chooseGenerationDefault('image')
+  if (choice && requested !== choice.model && !args.userOverride) throw new ToolArgsError(['仅用户明确要求更换模型时传 userOverride。'])
   const model = ctx.generation.listModels({ kind: 'image' }).find(item =>
     item.key === requested
     && (!edit || (item.capabilities.supportsReferenceImages && (item.capabilities.maxInputImages ?? 0) >= 1

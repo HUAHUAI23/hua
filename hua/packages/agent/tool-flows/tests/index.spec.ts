@@ -56,8 +56,12 @@ it('quotes each output without submitting, and requires a choice even in direct 
     count: 2, items: [1, 2].map(() => ({ model: openAIImageSpec.displayName, resolution: '1024x1024', ratio: '1:1' })),
     estimate: { currency: 'USD' },
   })
-  ctx.canvas.apply(id, [{ op: 'set_generation_default', kind: 'image', choice: null }], person)
-  expect((await invoke({ groupId })).error?.message).toContain('canvas_set_default')
+  const { created: { draft } } = ctx.canvas.apply(id, [
+    { op: 'set_generation_default', kind: 'image', choice: null },
+    { op: 'add_node', tempId: 'draft', node: { nodeType: 'image_generation', title: '未选模型', prompt: '雨' } },
+  ], person)
+  expect((await invoke({ groupId }, 'estimate_generation')).isError).toBe(false)
+  expect((await invoke({ nodeId: draft })).error?.message).toContain('canvas_set_default')
   expect(ask).not.toHaveBeenCalled()
   expect(create).not.toHaveBeenCalled()
   expect(run).not.toHaveBeenCalled()

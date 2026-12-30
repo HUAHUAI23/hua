@@ -1,6 +1,8 @@
-import { generationEn, generationZh, kitEn, kitZh } from '@hua/ui-kit/client'
+import { shotEn, shotZh, generationEn, generationZh, kitEn, kitZh } from '@hua/ui-kit/client'
 
 export const en = {
+  ...shotEn,
+  specHigh: 'High', specMedium: 'Medium', specLow: 'Low', approvalCanvas: 'Canvas', approvalFirstFrame: 'First frame',
   ...kitEn,
   cloud_queued: 'Queued',
   cloud_running: 'Generating',
@@ -38,11 +40,6 @@ export const en = {
   priceSettings: 'Set model price',
   chainReport: 'Read-only report',
   chainPly: 'Review at the checkpoint in Writing',
-  chainReady: 'Ready',
-  chainBlocked: 'Blocked',
-  durationSeparator: ', ',
-  shotTiming: 'Requested {requested} s · Available {options} s',
-  nearestTiming: 'Nearest {seconds} s',
   adjustDurations: 'Use nearest durations for all shots',
   adjustingDurations: 'Checking durations…',
   chainInsert: 'Insert into canvas',
@@ -282,6 +279,8 @@ export const en = {
 export type CanvasCardsLocaleKey = keyof typeof en
 
 export const zh: Record<CanvasCardsLocaleKey, string> = {
+  ...shotZh,
+  specHigh: '高', specMedium: '中', specLow: '低', approvalCanvas: '画布', approvalFirstFrame: '首帧',
   ...kitZh,
   cloud_queued: '排队中',
   cloud_running: '生成中',
@@ -319,11 +318,6 @@ export const zh: Record<CanvasCardsLocaleKey, string> = {
   priceSettings: '填写模型价格',
   chainReport: '只读报告',
   chainPly: '请在文字创作的检查点审阅采纳',
-  chainReady: '可插入',
-  chainBlocked: '阻塞',
-  durationSeparator: '、',
-  shotTiming: '要求 {requested} 秒 · 可选 {options} 秒',
-  nearestTiming: '最近可用 {seconds} 秒',
   adjustDurations: '整批调整到最近可用时长',
   adjustingDurations: '正在校验时长…',
   chainInsert: '插入画布',

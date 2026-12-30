@@ -137,8 +137,8 @@ function Breakdown({ api, target, t }: Copy & { api: Connection; target: Target 
     {snapshot.limitations.map(note => <small key={note}>{note}</small>)}
     {!active && <Brief api={api} target={target} value={brief} t={t} disabled={offline} />}
     <h3>{t('shots')}</h3>
-    {partial && snapshot.shots.map(shot => <div key={shot.id} className={css.shot}>
-      <button type="button" onClick={() => { seek(shot.startMs) }}>{shot.id} · {shot.startMs / 1000}–{shot.endMs / 1000}s</button>
+    {partial && snapshot.shots.map((shot, index) => <div key={shot.id} className={css.shot}>
+      <button type="button" onClick={() => { seek(shot.startMs) }}>{t('shotNumber', { n: index + 1 })} · {shot.startMs / 1000}–{shot.endMs / 1000}s</button>
       <div>{shot.action}</div>
     </div>)}
     {!snapshot.unreadableDraft && !active && <Editor api={api} id={id} t={t} target={target}

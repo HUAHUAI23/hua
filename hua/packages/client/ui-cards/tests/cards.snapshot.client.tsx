@@ -1002,7 +1002,8 @@ it('replays the recorded chain cost and blockers without a live chain service', 
     canvas: {}, cardTasks: {}, chains: { watch: remote, apply: remote, cancel: remote },
   })
   onTestFinished(() => runtime.dispose())
-  expect(await view.findByText('s02 · Blocked')).toBeTruthy()
+  const card = await view.findByText('Open the report to see which shots need changes')
+  expect(card.closest('section')?.textContent).not.toMatch(/s02|Blocked|[a-f0-9-]{36}/)
   expect(view.getByText('Used 2 CNY')).toBeTruthy()
   expect(view.getByText(/3\/3/)).toBeTruthy()
   expect(remote).not.toHaveBeenCalled()

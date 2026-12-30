@@ -3,6 +3,7 @@ import { useAssetNames, type NameActions } from './asset-names.ts'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { ChainRunId, ChainSnapshot, Selection } from '@hua/chains/types'
+import { shotGuidance, shotLabel, shotReport } from '@hua/ui-kit/client'
 import { isPlanItemBlocked, shotTiming } from '@hua/contracts'
 import { useEffect, useState } from 'react'
 import { ASSET_TYPE_KEYS, type AssetCardActions } from './asset-changed-card.tsx'
@@ -55,14 +56,14 @@ export function ChainCard({ meta, locale, session, actions, t }: Props) {
     {estimate && <small>{t('estimateLabel', { amount: `${estimate.amount} ${estimate.currency}` })}</small>}
     {usage && <small>{t('plyUsed', { amount: `${usage.amount} ${usage.currency}` })}</small>}
     {'application' in meta && meta.application !== 'direct' && <p>{t(meta.application === 'playbook' ? 'chainPly' : 'chainReport')}</p>}
-    {meta.schema === 'hua.chain.run.v1' && meta.watchSegments?.map((s, i) => <small key={i}>{s.mediaId} · {s.fromMs}–{s.toMs} ms</small>)}
-    {meta.schema === 'hua.chain.apply.v1' && <p>{meta.receipt.kind} · {
-      meta.receipt.kind === 'document' ? `${meta.receipt.documentId} v${meta.receipt.version}`
-        : meta.receipt.kind === 'asset' ? t('assetSaved')
-          : meta.receipt.kind === 'style' ? meta.receipt.id : meta.receipt.result.canvasId
-    }</p>}
+    {meta.schema === 'hua.chain.run.v1' && meta.watchSegments?.map((s, i) => <small key={i}>{s.fromMs}–{s.toMs} ms</small>)}
+    {meta.schema === 'hua.chain.apply.v1' && <>
+      {meta.receipt.kind === 'plan' && <p>{t('shotInserted')}</p>}
+      {meta.receipt.kind === 'document' && <p>v{meta.receipt.version}</p>}
+      {meta.receipt.kind === 'style' && <p>v{meta.receipt.rev}</p>}
+      {meta.receipt.kind === 'asset' && <p>{t('assetSaved')}</p>}
+    </>}
     <div className={css.playbookActions}>
-      <small>{meta.runId}</small>
       <button type="button" onClick={() => { actions.openPrompt(meta.chain, locale) }}>{t('editPrompts')}</button>
     </div>
     <Review key={session + meta.runId} meta={meta} session={session} t={t} actions={actions} />
@@ -74,6 +75,7 @@ function Review({ meta, session, actions, t }: Omit<Props, 'locale'> & { meta: E
   const [snapshot, update] = useState<ChainSnapshot>()
   const names = useAssetNames(actions, snapshot?.run.scope)
   const [failed, fail] = useState(false)
+  const [stale, setStale] = useState(false)
   const [busy, lock] = useState(false)
   const [position, select] = useState('')
   const [submitted, mark] = useState<number>()
@@ -96,8 +98,9 @@ function Review({ meta, session, actions, t }: Omit<Props, 'locale'> & { meta: E
   }, [attempt, session, actions, id, meta.chain])
   if (failed || !attempt) return <>
     {meta.schema === 'hua.chain.read.v1' && <>
-      <small>{t('chainIssues')} {meta.diagnosticCount} · {t('chainReceipts')} {meta.receiptCount} {meta.errorCode}</small>
-      {meta.blockedShotIds.map(id => <p key={id}>{id} · {t('chainBlocked')}</p>)}
+      <small>{t('chainIssues')} {meta.diagnosticCount} · {t('chainReceipts')} {meta.receiptCount}</small>
+      {meta.errorCode && <p>{t(meta.chain === 'shots_compile' ? shotGuidance(meta.errorCode) : 'chainError')}</p>}
+      {meta.blockedShotIds.length > 0 && <p>{t('shotReview')}</p>}
     </>}
     <footer className={css.playbookActions}>
       {failed && <p role="alert">{t('chainError')}</p>}
@@ -113,8 +116,9 @@ function Review({ meta, session, actions, t }: Omit<Props, 'locale'> & { meta: E
     lock(true)
     try {
       if (await task() === false) fail(true)
-    } catch {
-      fail(true)
+    } catch (error) {
+      if (error instanceof Error && ['HUA_CHAIN_STALE_INPUT', 'HUA_CANVAS_FINGERPRINT_CONFLICT'].includes(error.message)) setStale(true)
+      else fail(true)
     } finally {
       lock(false)
     }
@@ -126,13 +130,18 @@ function Review({ meta, session, actions, t }: Omit<Props, 'locale'> & { meta: E
     update(prev => prev && prev.run.seq >= next.run.seq ? prev : next)
   }
   const blocked = plan && candidate.graph.items.some(isPlanItemBlocked)
-  const pending = busy || submitted === run.seq
+  const pending = stale || busy || submitted === run.seq
+  const items = plan ? candidate.graph.items : []
+  const shotName = (id: string, fallback: number) => {
+    const index = items.findIndex(item => item.identity.shotId === id)
+    return shotLabel(t, (index < 0 ? fallback : index) + 1, items[index])
+  }
   const submit = (task: () => Promise<void>) => {
     mark(run.seq)
     void perform(task)
   }
-  const locations = candidate?.chain === 'review' ? candidate.shots.map(s => s.shotId)
-    : candidate?.chain === 'watch' ? candidate.observations.map(s => `${s.mediaId} · ${s.fromMs}–${s.toMs} ms`) : []
+  const locations = candidate?.chain === 'review' ? candidate.shots.map((_, i) => shotLabel(t, i + 1))
+    : candidate?.chain === 'watch' ? candidate.observations.map(s => `${s.fromMs}–${s.toMs} ms`) : []
   const style = candidate?.chain === 'style' ? candidate : undefined
   const receipts = outcome?.receipts ?? []
   return <article>
@@ -143,15 +152,15 @@ function Review({ meta, session, actions, t }: Omit<Props, 'locale'> & { meta: E
         onClick={() => { submit(() => actions.cancelChain(session, id)) }}>{t('cancelTask')}</button>}
     </>}
     {outcome && outcome.usage.currency !== 'unknown' && <small>{t('plyUsed', { amount: `${outcome.usage.amount} ${outcome.usage.currency}` })}</small>}
-    {outcome && 'errorCode' in outcome && <p role="alert">{outcome.errorCode}</p>}
-    {outcome?.diagnostics.map((d, i) => <p key={i}>{d.shotId} {d.code} · {d.message}</p>)}
+    {outcome && 'errorCode' in outcome && <p role="alert">{t(meta.chain === 'shots_compile' ? shotGuidance(outcome.errorCode) : 'chainError')}</p>}
+    {outcome?.diagnostics.map((d, i) => <p key={i}>{d.shotId && items.some(item => item.identity.shotId === d.shotId) && shotName(d.shotId, i) + ' · '}{meta.chain === 'shots_compile' ? t(shotGuidance(d.code)) : d.message}</p>)}
     {candidate && 'content' in candidate && <>
       {candidate.basisRefs.map(ref => <button type="button" key={ref.documentId} disabled={busy}
-        onClick={() => { void perform(() => actions.openDocument(ref.documentId, ref.version)) }}>{ref.documentId} v{ref.version}</button>)}
+        onClick={() => { void perform(() => actions.openDocument(ref.documentId, ref.version)) }}>{t('openInEditor')} v{ref.version}</button>)}
       <p className={css.chainText}>{candidate.chain === 'storyboard' ? names.display(candidate.content) : candidate.content}</p>
     </>}
-    {candidate?.chain === 'storyboard' && candidate.shots.map(shot =>
-      <small key={shot.shotId}>{shot.shotId} · {shot.durationSeconds} s · {names.display(shot.body)}</small>)}
+    {candidate?.chain === 'storyboard' && candidate.shots.map((shot, i) =>
+      <small key={shot.shotId}>{shotLabel(t, i + 1)} · {shot.durationSeconds} s · {names.display(shot.body)}</small>)}
     {style && <article>
       <strong>{style.unchanged ? t('chainSame') : t(run.styleBaseRev ? 'chainUpdate' : 'chainCreate')}
         {run.styleBaseRev && <> · v{run.styleBaseRev}</>}</strong>
@@ -169,14 +178,14 @@ function Review({ meta, session, actions, t }: Omit<Props, 'locale'> & { meta: E
     </select></label>}
     {candidate?.chain === 'review' && candidate.shots.map((s, i) => (!position || Number(position) === i) &&
       <article key={s.shotId}>
-        <p>{s.shotId} · {s.evidence}</p>
+        <p>{shotLabel(t, i + 1)} · {s.evidence}</p>
         {s.deviations.length > 0 && <Field label={t('chainDeviations')} value={s.deviations.join('\n')} />}
         {s.suggestions.length > 0 && <Field label={t('chainSuggestions')} value={s.suggestions.join('\n')} />}
         {s.unknowns.length > 0 && <Field label={t('chainUnknowns')} value={s.unknowns.join('\n')} />}
       </article>)}
     {candidate?.chain === 'watch' && candidate.observations.map((s, i) => (!position || Number(position) === i) &&
       <article key={i}>
-        <p>{s.mediaId} {s.fromMs}–{s.toMs} ms · {s.observation}</p>
+        <p>{s.fromMs}–{s.toMs} ms · {s.observation}</p>
         {s.matches.length > 0 && <Field label={t('chainMatches')} value={s.matches.join('\n')} />}
         {s.differences.length > 0 && <Field label={t('chainDifferences')} value={s.differences.join('\n')} />}
         {s.unknowns.length > 0 && <Field label={t('chainUnknowns')} value={s.unknowns.join('\n')} />}
@@ -192,26 +201,30 @@ function Review({ meta, session, actions, t }: Omit<Props, 'locale'> & { meta: E
       {direct && <button type="button" disabled={pending || receipts.some(r => r.kind === 'asset' && r.itemId === item.itemId)}
         onClick={() => { submit(() => actions.applyChain(session, id, { kind: 'asset', itemId: item.itemId })) }}>{t('chainApply')}</button>}
     </article>)}
-    {candidate?.chain === 'shots_compile' && candidate.graph.items.map(({ identity, report }) => {
+    {items.map((item, i) => {
+      const { identity, report } = item
       const timing = shotTiming(report)
+      const display = shotReport(t, report)
       return <article key={identity.shotId}>
-        <button type="button" disabled={busy} onClick={() => { void perform(() => actions.openDocument(identity.documentId)) }}>{identity.shotId}</button>
-        {' · '}{t(isPlanItemBlocked({ report }) ? 'chainBlocked' : 'chainReady')} {report.mode}
-        {timing && <small>{t('shotTiming', { requested: timing.requested, options: timing.options.join(t('durationSeparator')) })}
+        <button type="button" disabled={busy} onClick={() => { void perform(() => actions.openDocument(identity.documentId)) }}>{shotLabel(t, i + 1, item)}</button>
+        {display.mode && ' · ' + display.mode}
+        {!receipts.length && display.status && ' · ' + display.status}
+        {timing && <small>{t('shotTiming', { requested: timing.requested, options: display.options })}
           {timing.needsAdjustment && ' · ' + t('nearestTiming', { seconds: timing.seconds })}</small>}
-        {report.adjustments.filter(a => !timing || a.code !== 'duration_clamped').map((a, i) => <small key={i}>{a.code} · {String(a.before)} → {String(a.after)}</small>)}
-        {report.blockedRefs.map((ref, i) => <p key={i}>{ref.reason} <button type="button" disabled={busy}
-          onClick={() => { void perform(() => actions.locateAsset({ scope: run.scope, ref: ref.refKey })) }}>{names.labels.get(ref.refKey) ?? ref.refKey}</button></p>)}
-        {Array.from(new Set(report.issues.map(issue => issue.message ?? issue.code)), message => <small key={message}>{message}</small>)}
+        {report.blockedRefs.map(ref => <p key={ref.refKey}>{t(shotGuidance(ref.reason))} <button type="button" disabled={busy}
+          onClick={() => { void perform(() => actions.locateAsset({ scope: run.scope, ref: ref.refKey })) }}>{names.labels.get(ref.refKey) ?? t('openAssetBoard')}</button></p>)}
+        {display.notes.map(message => <small key={message}>{message}</small>)}
       </article>
     })}
+    {stale && <p role="alert">{t('shotStale')}</p>}
     {receipts.map((r, i) => r.kind === 'document' ? <button type="button" key={i} disabled={busy}
       onClick={() => { void perform(() => actions.openDocument(r.documentId, r.version)) }}>{t('openInEditor')} v{r.version}</button>
       : r.kind === 'asset' ? <button type="button" key={i} disabled={busy}
         onClick={() => { void perform(() => actions.locateAsset({ scope: run.scope, ref: r.refKey, assetId: r.assetId })) }}>{names.labels.get(r.refKey) ?? t('openAssetBoard')}</button>
-        : r.kind === 'plan' ? r.result.items.map(item => item.nodes.map(node => <button type="button" key={node.nodeId} disabled={busy}
-            onClick={() => { void perform(() => actions.locate(r.result.canvasId, node.nodeId)) }}>{t('locate')} {item.identity.shotId} {'skipReason' in node && node.skipReason}</button>))
-          : <small key={i}>{r.id} v{r.rev}</small>)}
+        : r.kind === 'plan' ? r.result.items.map((item, index) => item.nodes.map(node => <button type="button" key={node.nodeId} disabled={busy}
+            onClick={() => { void perform(() => actions.locate(r.result.canvasId, node.nodeId)) }}>{t('locate')} {shotName(item.identity.shotId, index)}
+              {'skipReason' in node && node.skipReason === 'prompt_edited' && ' · ' + t('shotPreserved')}</button>))
+          : <small key={i}>{t('setStyle')} v{r.rev}</small>)}
     {direct && candidate.chain !== 'assets_extract' && <footer className={plan ? css.playbookActions : undefined}>
       {plan && !receipts.length && candidate.graph.items.some(({ report }) => shotTiming(report)?.needsAdjustment) &&
         <button type="button" disabled={pending} onClick={() => { void perform(adjust) }}>

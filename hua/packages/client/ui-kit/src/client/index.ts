@@ -1,5 +1,6 @@
 /** Shared dialog and form components for Hua client packages; usage is described in the package README. */
 
+export { shotEn, shotZh, shotLabel, shotReport, shotGuidance } from './shot-report.ts'
 export { KnowledgeCover, knowledgeCovers } from './KnowledgeCover.tsx'
 export { Button, CloseButton, ToolbarButton, type ButtonProps } from './Button.tsx'
 export { Dialog, type DialogProps } from './Dialog.tsx'

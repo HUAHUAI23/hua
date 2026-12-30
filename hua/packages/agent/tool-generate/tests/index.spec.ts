@@ -251,6 +251,19 @@ it('presents connected options, validates and saves a chosen frame or clears onl
   expect(approve).not.toHaveBeenCalled()
 })
 
+it.each(['image', 'video'] as const)('keeps an explicit %s model without setting a canvas default', async kind => {
+  const { generationDefaults, invokeTool, create, approve } = await setup('queued', kind)
+  delete generationDefaults.image
+  delete generationDefaults.video
+  const input = kind === 'image' ? image : video
+  const result = await invokeTool('generate_' + kind, { nodeId })
+  expect(result.isError).toBe(false)
+  expect(approve).toHaveBeenCalledOnce()
+  expect(create).toHaveBeenCalledOnce()
+  expect(create.mock.calls[0]?.[0].draft).toMatchObject({ model: input.model, params: input.params })
+  expect(generationDefaults[kind]).toBeUndefined()
+})
+
 it.each(['direct', 'confirm'] as const)('requires a first choice before %s approval and resolves an unconfigured node without editing it', async mode => {
   const { ctx, nodes, generationDefaults, invoke, approve, create, removePolicy } = await setup()
   removePolicy()

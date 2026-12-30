@@ -130,8 +130,8 @@ export function Editor({ api, id, run, hasPreviewShots, t, target, seek, disable
       } catch { if (ownsDraft()) fail(true) }
     } finally { if (request === generation.current) pending(false) }
   }
-  function summary(shot: Shot) {
-    return <div key={shot.shotId}><strong>{shot.shotId} · {shot.startMs}–{shot.endMs} ms</strong>
+  function summary(shot: Shot, index: number) {
+    return <div key={shot.shotId}><strong>{t('shotNumber', { n: index + 1 })} · {shot.startMs}–{shot.endMs} ms</strong>
       {fields.map(key => <p key={key}>{t(key)} · {key === 'refs' ? shot.refs.join(', ') : shot[key]}</p>)}</div>
   }
   if (!shots.length && !error) return hasPreviewShots ? null : <small>{t('empty')}</small>
@@ -154,7 +154,7 @@ export function Editor({ api, id, run, hasPreviewShots, t, target, seek, disable
         const cut = cuts[shotId] ?? String(Math.floor((startMs + endMs) / 2))
         return <div key={shotId} className={css.shotLine}>
           <button type="button" aria-label={t('seek', { n: index + 1 })} onClick={() => { seek(startMs) }}>
-            R{index + 1}<small>{(startMs / 1000).toFixed(1)}s</small>
+            {t('shotNumber', { n: index + 1 })}<small>{(startMs / 1000).toFixed(1)}s</small>
           </button>
           <details>
           <summary><small>{[shot.framing, shot.camera, ((endMs - startMs) / 1000).toFixed(1) + 's'].filter(Boolean).join(' · ')}</small>
@@ -203,8 +203,8 @@ export function Editor({ api, id, run, hasPreviewShots, t, target, seek, disable
         {preview && <>
           <div className={css.compare}><strong>{t('latest')}</strong><strong>{t('local')}</strong>
             {preview.changes.flatMap(({ shotId, before, after }) => [
-              before ? summary(before) : <span key={'add' + shotId}>{t('added')}</span>,
-              after ? <div key={'new' + after.shotId}>{summary(after)}</div> : <span key={'del' + shotId}>{t('removed')}</span>,
+              before ? summary(before, base.shots.findIndex(shot => shot.shotId === shotId)) : <span key={'add' + shotId}>{t('added')}</span>,
+              after ? <div key={'new' + after.shotId}>{summary(after, preview.shots.findIndex(shot => shot.shotId === shotId))}</div> : <span key={'del' + shotId}>{t('removed')}</span>,
             ])}</div>
           <button type="button" disabled={disabled || !preview.changes.length} onClick={() => void submit('save')}>{t('save')}</button>
         </>}

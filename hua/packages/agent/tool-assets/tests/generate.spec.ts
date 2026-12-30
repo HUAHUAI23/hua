@@ -87,6 +87,20 @@ async function setup() {
   return { ...host, getMedia, bindings, registration, agent, scope, approval, names, calls, call, draw, create, outcomes, settle, tasks }
 }
 
+it('未设默认值的资产图只在没有指定模型时要求先选，核价不提交', async () => {
+  const { ctx, scope, call, storyAssets, create } = await setup()
+  ctx.canvas.apply(scope.id, [{ op: 'set_generation_default', kind: 'image', choice: null }], { author: 'person', clientId: 'fixture' })
+  storyAssets.upsert(scope, { type: 'character', name: '林雾' }, { author: 'person' })
+  const refs = ['林雾']
+  expect((await call('estimate_asset_images', { refs })).error?.message).toContain('canvas_set_default')
+  const request = { refs, model: openAIImageSpec.key }
+  expect((await call('estimate_asset_images', request)).isError).toBe(false)
+  expect(create).not.toHaveBeenCalled()
+  expect((await call('generate_asset_images', request)).isError).toBe(false)
+  expect(create).toHaveBeenCalledOnce()
+  expect(ctx.canvas.read(scope.id).generationDefaults?.image).toBeUndefined()
+})
+
 it('资产图仅换模型时用原尺寸表换算目标尺寸，报价与节点和任务一致', async () => {
   const { ctx, scope, call, storyAssets, create } = await setup()
   const source = ModelKeySchema.parse('image/test/source')

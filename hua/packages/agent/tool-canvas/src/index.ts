@@ -70,7 +70,7 @@ interface CanvasAddResult {
 
 const addNodeFrameSpec = deriveValueSpecFromZod(NodeFrameSchema, {
   omitKeys: ['parentId'],
-  description: '可选初始画布位置与正数尺寸；省略时由 Host 自动排版。',
+  description: '位置和宽高（正数），默认自动排版。',
 })
 
 const addNodeItemSpec = deriveMergedObjectSpecFromZod(NodeInitSchema, {
@@ -79,15 +79,15 @@ const addNodeItemSpec = deriveMergedObjectSpecFromZod(NodeInitSchema, {
   optionalNestedKeys: ['id', 'order', 'required'],
   extraProperties: { frame: addNodeFrameSpec },
   descriptions: {
-    nodeType: '节点类型，省略时默认为 text。分组请用 canvas_group 创建。',
-    title: '简短节点标题（1–200 字符）。',
-    text: '文本节点正文（text 节点必填非空内容）。',
-    prompt: '生图或生视频提示词。',
-    model: '已登记的生图或生视频模型 key。',
-    params: '模型参数对象，按已登记模型的规格校验。',
+    nodeType: '默认 text，分组用 canvas_group。',
+    title: '标题（1–200 字）。',
+    text: 'text 节点必填正文。',
+    prompt: '生成提示词。',
+    model: '已登记的模型 key。',
+    params: '按模型规格填参数。',
     mediaSlots: '生图用 inputImages，视频用 firstFrame、lastFrame、referenceImages/Videos/Audios。仅传 media_object，上游用 canvas_connect。',
-    media: '本地上传节点关联的媒体库对象信息。',
-    documentId: '文档引用节点关联的文档 ID。',
+    media: '上传节点的媒体对象。',
+    documentId: '引用的文档 ID。',
   },
 })
 
@@ -135,13 +135,12 @@ export function createCanvasAddNodesTool(
 ): HuaToolDefinition {
   return defineHuaTool({
     name: 'canvas_add_nodes',
-    description: '批量建节点，沿用画布默认值，视频按镜选秒数。分镜用 compile_shots。不生成。',
+    description: '按画布默认值建节点，不生成。视频逐镜定时长，分镜用 compile_shots。',
     hua: canvasToolMetadata.canvas_add_nodes,
     parameters: {
-      userOverride: { type: 'boolean', description: '仅用户明确指定不同参数时传 true。' },
+      userOverride: { type: 'boolean', description: '仅用户明确要求不同参数时启用。' },
       nodes: {
         type: 'array', required: true,
-        description: '节点列表，自动排版。',
         items: addNodeItemSpec,
       },
     },

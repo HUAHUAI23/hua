@@ -23,7 +23,7 @@ export function assistantGeneration(
     if (!ids.has(id) || !('mediaView' in data)) continue
     const kind = data.nodeType === 'image_generation' ? 'image' : 'video'
     const choice = saved.generationDefaults?.[kind]
-    if (!choice) throw chooseGenerationDefault(kind)
+    if (!choice && !data.model) throw chooseGenerationDefault(kind)
     const model = data.model
     if (!model || !generation.models.has(model)) {
       throw new ModelUnavailable([`${kind} 模型 ${model} 不可用，请用户重新启用插件或重新选择模型，勿自动替换。`])
