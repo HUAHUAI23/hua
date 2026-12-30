@@ -114,7 +114,7 @@ M1 的 `canvases.session_id` 是可空的单个主会话引用，首次发送消
 | 原文拆分与撤销记录 | hua.db `canvas_splits` 按工作区保存来源摘要、发起会话和撤销记录。超过 64 KB 的记录保存在数据库旁的 `hua.db.canvas-splits/`，表内存文件 ID 和 SHA-256 | 仅留本机，画布内容按上条备份 |
 | 画布视图状态 | hua.db `canvas_view_state` | ✅（体积很小，恢复后保持原来的视口） |
 | 流程运行与节点运行态 | hua.db `flow_runs`、`flow_node_states` | — 只属于这台电脑 |
-| 资产图生成与状态的关联回执 | hua.db `asset_image_requests` | — 仅供本机任务恢复和去重，关联后的资产图片随资产备份 |
+| 资产图节点用途与任务关联回执 | hua.db `story_asset_image_nodes`、`asset_image_requests` | — 用于本机节点再次生成、任务恢复和去重。关联后的图片及候选状态随资产备份 |
 | 生成任务（含 BYOK 与云端来源） | hua.db `gen_tasks`、`gen_task_resources`、`gen_task_attempts`、`gen_task_deliveries` | — 只属于这台电脑（结果媒体会备份） |
 | 模型连接（不含密钥） | hua.db `connections` | ✅ 只备份配置，恢复后需要重新填写密钥 |
 | 对话模型自定义价格 | hua.db `hua_llm_model_prices` | — 仅本机计价配置 |

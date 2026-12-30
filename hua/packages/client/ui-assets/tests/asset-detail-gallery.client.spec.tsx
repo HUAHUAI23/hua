@@ -9,10 +9,11 @@ import { cleanup, fireEvent, render, waitFor, within } from '@testing-library/re
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import type { CanvasMeta } from '@hua/canvas/types'
 import { TaskInitiatorSchema } from '@hua/contracts'
-import { newCanvasId, newMediaObjectId, newNodeId } from '@hua/ids'
+import { newCanvasId, newGenTaskId, newMediaObjectId, newNodeId } from '@hua/ids'
 import {
   AssetError,
   createFakeStoryAssets,
+  imageRequest,
   type AddImageRequest,
   type AssetFilter,
   type AssetId,
@@ -372,17 +373,47 @@ describe('AssetDetailPanel variants, gallery, media viewer, and canvas jump', ()
       expect(within(detailPanel).queryByTestId(`hua-gallery-image-${initialImage.refKey}`)).toBeNull()
     })
 
-    // One-click generate / locate image node on canvas
+    const policy = within(detailPanel).getByRole('combobox', { name: en.resultPolicy })
+    expect((policy as HTMLSelectElement).value).toBe('primary')
+    fireEvent.change(policy, { target: { value: 'additional' } })
     fireEvent.click(within(detailPanel).getByTestId('hua-asset-generate-canvas-btn'))
     await waitFor(() => {
       expect(actions.openImageNode).toHaveBeenCalledWith({
         canvasId,
         assetId: alice.id,
         variantId: alice.defaultVariantId,
+        resultPolicy: 'additional',
       })
     })
     expect(navigatedTargets).toEqual([{ canvasId, nodeId: createdNodeId }])
     expect(within(detailPanel).getByTestId('hua-asset-canvas-notice').textContent).toBe(en.openImageNodeCreated)
+  })
+
+  it('shows stale and late reasons, previews, dismisses and adopts candidates', async () => {
+    const id = newCanvasId()
+    const { store, actions, openedMedia } = createFullFakeActions([{ id, title: 'A', createdAt: 1, updatedAt: 1 }])
+    const scope = { kind: 'canvas', id } as const
+    const asset = store.upsert(scope, { name: '林岚', type: 'character' }, { author: 'person' })
+    const variant = store.get(asset.id).variants[0]!
+    const request = imageRequest(asset, variant, { prompt: '水墨' }, 'primary')
+    store.addImage(variant.id, newMediaObjectId())
+    const media = [newMediaObjectId(), newMediaObjectId()]
+    store.applyImageResults(variant.id, newGenTaskId(), request, media)
+    store.upsert(scope, { id: asset.id, name: asset.name, type: asset.type, description: '短发' }, { author: 'person' })
+    const queryClient = createStoryAssetsQueryClient()
+    onTestFinished(() => { queryClient.clear() })
+    const view = render(<StoryAssetsBoard actions={actions} initialSelectedAssetId={asset.id}
+      queryClient={queryClient} t={createTranslator('zh')} />)
+    const candidates = within(await view.findByTestId('hua-asset-candidates'))
+    expect(candidates.getAllByText(zh.selectionChanged)).toHaveLength(2)
+    expect(candidates.getAllByText(zh.outdatedBoth)).toHaveLength(2)
+    fireEvent.click(candidates.getByRole('button', { name: zh.galleryOpenViewer + ' 2' }))
+    expect(openedMedia[0]).toMatchObject({ index: 1, items: media.map(mediaId => ({ mediaId })) })
+    fireEvent.click(candidates.getAllByText(zh.dismissCandidate)[0]!)
+    await waitFor(() => { expect(candidates.getAllByText(zh.adoptCandidate)).toHaveLength(1) })
+    fireEvent.click(candidates.getByText(zh.adoptCandidate))
+    await waitFor(() => { expect(view.queryByTestId('hua-asset-candidates')).toBeNull() })
+    expect(store.get(asset.id).images.find(image => image.isPrimary)?.mediaId).toBe(media[1])
   })
 
   it('shows inherited preview images on child variants and handles detail error + retry', async () => {

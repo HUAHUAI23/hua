@@ -61,7 +61,10 @@ export function AssetCover({ actions, asset, links, canvasId, open, reference, t
     {isError ? <button type="button" className={css.reference} onClick={() => { void refetch() }}>{t('retry')}</button>
       : data && !available && canvasId && <button type="button" className={css.reference}
         disabled={!actions.openImageNode || generate.isPending}
-        onClick={() => { generate.mutate({ canvasId, assetId: asset.id }) }}>
+        onClick={() => { generate.mutate({
+          canvasId, assetId: asset.id,
+          resultPolicy: data.imageNodes?.find(node => node.nodeId === links?.imageProducer(data.defaultVariantId, data.images))?.resultPolicy ?? 'primary',
+        }) }}>
           {t(links?.imageProducer(data.defaultVariantId, data.images) ? 'viewImageNode' : 'generateReference')}
         </button>}
     {generate.isError && <span role="alert">{t('openImageNodeError')}</span>}
