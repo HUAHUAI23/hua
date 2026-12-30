@@ -31,7 +31,7 @@ const target = ctx.storyAssets.resolveRef(scope, image.refKey)
 
 ## 资产变更事件
 
-Host 提交写事务后发布 `hua/story-assets/changed`。订阅方根据 `StoryAssetsChange` 的 `kind` 和 `scope` 处理变更。`upsert` 表示按 `assetId` 重读资产（含变体和图片编辑），`delete` 表示按 `assetId` 移除资产。回滚与重复绑定同一图片且主图不变时不通知。
+Host 提交写事务后发布 `hua/story-assets/changed`。订阅方根据 `StoryAssetsChange` 的 `kind` 和 `scope` 处理变更。`upsert` 表示按 `assetId` 重读资产（含变体和图片编辑），`delete` 表示按 `assetId` 移除资产。画面风格改变时，含生成图的同作用域资产也会收到刷新通知。回滚与重复绑定同一图片且主图不变时不通知。
 
 ## Desktop Remote
 
@@ -41,6 +41,6 @@ Host 提交写事务后发布 `hua/story-assets/changed`。订阅方根据 `Stor
 
 提示词和素材列表以 `@名称` 显示资产，跨类型重名时附加类型，如 `@旧港口（场景）`。用 `assetNames` 在编辑时转换，持久化保留稳定键。
 
-`AssetActions` 供资产面板和助手共用。保存造型时读取最新资产信息。准备参考图节点时优先匹配目标造型 ID，其次查找产出该造型已绑定图片的节点。提示词和输入槽中的引用只算使用。没有匹配时由画布按已有节点的实际尺寸在右侧留出间隔。调用方提供写入来源，复用时不写画布。
+`AssetActions` 供资产面板和助手共用。保存造型时读取最新资产信息。准备参考图节点时优先匹配目标造型 ID，再查找已绑定节点。按图片匹配时只认领没有指定造型且没有绑定的节点。提示词和输入槽中的引用只算使用。没有匹配时由画布按已有节点的实际尺寸在右侧留出间隔。调用方提供写入来源，复用时不写画布。
 
-生成图通过 `applyImageResults` 一次提交。详情的 `candidates` 独立于可供自动选图的 `images`。通过 `updateImage` 设为主图即采用，通过 `removeImage` 放弃。主图保护、可能过期的判定与任务恢复见 [AST 模块规格](../../../docs/modules/AST.md)。
+生成图与任务回执通过 `applyImageResults` 在同一事务中提交。候选与原图相同时可单独放弃，采用时保留原图引用。详情的 `candidates` 独立于可供自动选图的 `images`。通过 `updateImage` 设为主图即采用，通过 `removeImage` 放弃。主图保护、可能过期的判定与任务恢复见 [AST 模块规格](../../../docs/modules/AST.md)。

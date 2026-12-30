@@ -113,7 +113,12 @@ export const STORY_ASSET_MIGRATIONS: readonly ModuleMigration[] = [{
       ALTER TABLE story_asset_images ADD COLUMN generation_id TEXT;
       ALTER TABLE story_asset_images ADD COLUMN description_revision TEXT;
       ALTER TABLE story_asset_images ADD COLUMN style_revision TEXT;
-      CREATE INDEX story_asset_generation ON story_asset_images(generation_id) WHERE generation_id IS NOT NULL;
+      DROP INDEX story_asset_media;
+      CREATE UNIQUE INDEX story_asset_media ON story_asset_images(asset_id, media_id)
+        WHERE deleted_at IS NULL AND candidate_reason IS NULL;
+      CREATE UNIQUE INDEX story_asset_candidate ON story_asset_images(variant_id, media_id)
+        WHERE deleted_at IS NULL AND candidate_reason IS NOT NULL;
+      CREATE TABLE story_asset_image_results (task_id TEXT PRIMARY KEY, image_id TEXT NOT NULL) STRICT;
       CREATE TABLE story_asset_image_nodes (
         node_id TEXT PRIMARY KEY, variant_id TEXT NOT NULL,
         result_policy TEXT NOT NULL CHECK (result_policy IN ('primary','additional','candidate'))

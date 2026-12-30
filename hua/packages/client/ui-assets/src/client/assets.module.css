@@ -650,6 +650,7 @@
 }
 
 .detailBody {
+  scrollbar-gutter: stable;
   min-height: 0;
   overflow-y: auto;
   padding: 16px 20px;

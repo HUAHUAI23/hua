@@ -531,9 +531,12 @@ export function apply(ctx: Context): void {
         try {
           const target = resolve(ctx, scopeFor(ctx, agentFor(exec)), args.ref)
           if (target.kind !== 'image') throw new AssetToolError('HUA_ASSET_REF_INVALID', '请用 asset_read 获取图片引用。')
-          if (adopt) ctx.storyAssets.updateImage(target.imageId, { isPrimary: true })
-          else ctx.storyAssets.removeImage(target.imageId)
-          return Promise.resolve({ ref: args.ref, summary: adopt ? `已将 ${args.ref} 设为主图。` : `已移除图片 ${args.ref}。` })
+          if (adopt) {
+            const image = ctx.storyAssets.updateImage(target.imageId, { isPrimary: true })
+            return Promise.resolve({ ref: image.refKey, summary: `已将 ${image.refKey} 设为主图。` })
+          }
+          ctx.storyAssets.removeImage(target.imageId)
+          return Promise.resolve({ ref: args.ref, summary: `已移除图片 ${args.ref}。` })
         } catch (error) {
           throw serviceFailure(error, operation)
         }

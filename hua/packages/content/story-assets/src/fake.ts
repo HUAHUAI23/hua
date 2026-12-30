@@ -71,7 +71,7 @@ function summary({ videos: _videos, voices: _voices, variants, images: _images, 
  * @returns An isolated store with the same synchronous calls as the Host service.
  */
 export function createFakeStoryAssets(styleFor: (scope: AssetScope) => StylePromptProfile | undefined = () => undefined): StoryAssets {
-  const completed = new Set<string>()
+  const completed = new Map<string, AssetImageId>()
   const revisions = new Map<AssetImageId, ImageRequest>()
   const nodes = new Map<string, NonNullable<AssetDetail['imageNodes']>[number]>()
   function selected(asset: AssetDetail, variantId: VariantId) {
@@ -198,39 +198,54 @@ export function createFakeStoryAssets(styleFor: (scope: AssetScope) => StyleProm
       })
     },
     setImageNode(variantId, nodeId, resultPolicy) {
+      const owner = nodes.get(nodeId)
+      if (owner && owner.variantId !== variantId) throw new AssetError('HUA_ASSET_CONFLICT')
       nodes.set(nodeId, { nodeId, variantId, resultPolicy })
     },
-    applyImageResults(variantId, taskId, request, outputs) {
-      if (completed.has(taskId)) return
+    applyImageResults(variantId, taskId, request, outputs, link) {
+      const receipt = completed.get(taskId)
+      if (receipt) {
+        link?.(receipt)
+        return
+      }
       const asset = [...records.values()].find(record => record.variants.some(v => v.id === variantId))
       const variant = asset?.variants.find(v => v.id === variantId)
       if (!asset || !variant) throw new AssetError('HUA_ASSET_VARIANT_NOT_FOUND')
       if (asset.images.some(item => outputs.includes(item.mediaId) && item.variantId !== variantId)) throw new AssetError('HUA_ASSET_CONFLICT')
+      let first: AssetImageId | undefined
+      let record = asset
+      const generated: AssetImageId[] = []
       for (const [i, mediaId] of [...new Set(outputs)].entries()) {
         const target = placement(request, variant, i === 0)
-        const existing = asset.images.find(item => item.mediaId === mediaId)
-        if (existing) {
-          if (target.isPrimary) this.updateImage(existing.id, { isPrimary: true })
+        const matches = record.images.filter(item => item.mediaId === mediaId)
+        const existing = target.candidateReason ? matches.find(item => item.candidateReason)
+          : matches.find(item => !item.candidateReason) ?? matches[0]
+        if (existing && !target.candidateReason && !existing.candidateReason && (!target.isPrimary || existing.isPrimary)) {
+          first ??= existing.id
           continue
         }
-        const record = records.get(asset.id)
-        if (!record) throw new AssetError('HUA_ASSET_NOT_FOUND')
-        const image = {
-          id: newAssetImageId(), assetId: asset.id, variantId, mediaId, ...target, caption: null,
-          refKey: allocateKey('img', '', keys(asset.scope)),
+        const image: AssetImage = {
+          id: existing?.id ?? newAssetImageId(), assetId: asset.id, variantId, mediaId, ...target, caption: existing?.caption ?? null,
+          refKey: existing?.refKey ?? allocateKey('img', '', keys(asset.scope)),
         }
-        revisions.set(image.id, request)
-        records.set(asset.id, {
-          ...record, variants: image.isPrimary ? selected(record, variantId) : record.variants,
-          images: [...record.images.map(item => image.isPrimary && item.variantId === variantId ? { ...item, isPrimary: false } : item), image],
-        })
+        first ??= image.id
+        generated.push(image.id)
+        const images = record.images.map(item => item.id === image.id ? image
+          : image.isPrimary && item.variantId === variantId ? { ...item, isPrimary: false } : item)
+        if (!existing) images.push(image)
+        record = { ...record, variants: image.isPrimary ? selected(record, variantId) : record.variants, images }
       }
-      completed.add(taskId)
+      if (!first) throw new AssetError('HUA_ASSET_INVALID_INPUT')
+      link?.(first)
+      for (const id of generated) revisions.set(id, request)
+      records.set(asset.id, record)
+      completed.set(taskId, first)
     },
     addImage(variantId, mediaId, opts = {}) {
       const asset = [...records.values()].find(record => record.variants.some(variant => variant.id === variantId))
       if (!asset) throw new AssetError('HUA_ASSET_VARIANT_NOT_FOUND')
-      const existing = asset.images.find(image => image.mediaId === mediaId)
+      const existing = asset.images.find(image => image.mediaId === mediaId && !image.candidateReason)
+        ?? asset.images.find(image => image.mediaId === mediaId)
       if (existing && existing.variantId !== variantId) throw new AssetError('HUA_ASSET_CONFLICT')
       if (existing && (!opts.isPrimary || existing.isPrimary)) return { ...existing }
 
@@ -251,6 +266,13 @@ export function createFakeStoryAssets(styleFor: (scope: AssetScope) => StyleProm
       const asset = [...records.values()].find(record => record.images.some(image => image.id === imageId))
       const prior = asset?.images.find(image => image.id === imageId)
       if (!asset || !prior) throw new AssetError('HUA_ASSET_NOT_FOUND')
+      if (input.isPrimary && prior.candidateReason) {
+        const original = asset.images.find(item => item.mediaId === prior.mediaId && !item.candidateReason)
+        if (original) {
+          this.removeImage(imageId)
+          return this.updateImage(original.id, input)
+        }
+      }
       const { candidateReason: _reason, ...accepted } = prior
       const updated: AssetImage = {
         ...(input.isPrimary ? accepted : prior),

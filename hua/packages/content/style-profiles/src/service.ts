@@ -59,7 +59,7 @@ function validateExpectedRev(value: number | null): void {
 }
 
 /** Create a service over the registered style profile table. */
-export function createStyleProfilesService(database: HuaDb): StyleProfiles {
+export function createStyleProfilesService(database: HuaDb, imageChanged?: (scope: StyleProfileScope) => void): StyleProfiles {
   function read(scopeValue: StyleProfileScope): StyleProfile | undefined {
     validateScope(scopeValue)
     return database.read(session => {
@@ -94,9 +94,12 @@ export function createStyleProfilesService(database: HuaDb): StyleProfiles {
       })
       const saved = session.get('SELECT * FROM style_profiles WHERE id=?', [id])
       if (!saved) throw new StyleProfileError('HUA_STYLE_PROFILE_STORAGE_FAILED')
-      return fromRow(saved)
+      const previous = current && fromRow(current).image
+      const profile = fromRow(saved)
+      return { profile, changed: previous?.prompt !== profile.image.prompt || previous.negativePrompt !== profile.image.negativePrompt }
     })
-    return result
+    if (result.changed) imageChanged?.(result.profile.scope)
+    return result.profile
   }
 
   return { read, save }

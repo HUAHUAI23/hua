@@ -3,7 +3,7 @@ import { ASSET_IMAGE_REQUEST_MIGRATIONS } from './request-migrations.ts'
 import { isDeepStrictEqual } from 'node:util'
 import type { Context } from '@deepseek-ai/cordis'
 import { GenTaskIdSchema, TaskOriginSchema, type TaskOrigin } from '@hua/contracts'
-import type { SqliteRow } from '@hua/db'
+import type { SqliteRow, SqliteSession } from '@hua/db'
 import type { GenTask } from '@hua/gen-tasks'
 import type { AssetVariant, ImageRequest } from './contract.ts'
 import { imageRequest, imageRequestSchema, resultPolicySchema } from './image-policy.ts'
@@ -92,16 +92,23 @@ export function bindImage(ctx: Context, task: GenTask) {
   const { projectId } = ctx.canvas.get(canvasId)
   const target = ctx.storyAssets.resolveRef(projectId ? { kind: 'project', id: projectId } : { kind: 'canvas', id: canvasId }, String(row.variant_ref))
   if (target?.kind !== 'variant' || target.variantId !== row.variant_id) return undefined
-  const [first, ...rest] = task.resources.filter(item => item.role === 'output')
-  if (!first) return undefined
+  const outputs = task.resources.filter(item => item.role === 'output').toSorted((a, b) => a.ordinal - b.ordinal)
+  if (!outputs.length) return undefined
+  let imageId = row.image_id
   if (row.linked !== 1) {
     const request = imageRequestSchema.parse(JSON.parse(String(row.request_json)))
-    ctx.storyAssets.applyImageResults(target.variantId, task.id, request, [first.mediaId, ...rest.map(item => item.mediaId)])
-    ctx.huaDb.transaction(db => db.run('UPDATE asset_image_requests SET linked=1,task_id=? WHERE request_id=?', [task.id, String(row.request_id)]))
+    ctx.storyAssets.applyImageResults(target.variantId, task.id, request, outputs.map(item => item.mediaId), (id, session) => {
+      const record = (db: SqliteSession) => db.run(
+        'UPDATE asset_image_requests SET linked=1,task_id=?,image_id=? WHERE request_id=?',
+        [task.id, id, String(row.request_id)],
+      )
+      if (session) record(session)
+      else ctx.huaDb.transaction(record)
+      imageId = id
+    })
   }
   const detail = ctx.storyAssets.get(target.assetId)
-  return [...detail.images, ...detail.candidates ?? []].find(image =>
-    image.variantId === target.variantId && image.mediaId === first.mediaId)
+  return [...detail.images, ...detail.candidates ?? []].find(image => image.id === imageId)
 }
 
 /** 各预设共享本地任务记录，恢复只读已有任务，不发起生成。 */

@@ -1,6 +1,6 @@
 /** Shared behavior for the in-memory and persistent Host services. */
 import { assetNames } from '@hua/story-assets/types'
-import { newGenTaskId, isUuidV7, type CanvasId, type MediaObjectId, type ProjectId } from '@hua/ids'
+import { newGenTaskId, newNodeId, isUuidV7, type CanvasId, type MediaObjectId, type ProjectId } from '@hua/ids'
 import { AssetError, newAssetId, newVariantId, type StoryAssets } from '@hua/story-assets'
 import { imageRequest } from '../src/image-policy.ts'
 import { expect, it } from 'vitest'
@@ -21,6 +21,57 @@ const character = { type: 'character', name: 'Li' } as const
  * @param setup - creates empty scopes and distinct image and audio objects.
  */
 export function storyAssetsContract(setup: () => Fixture | Promise<Fixture>): void {
+  it('keeps the node owner when two assets share its output', async () => {
+    const { assets, canvas, images: [one] } = await setup()
+    const a = assets.upsert(canvas, character, origin)
+    const b = assets.upsert(canvas, { ...character, name: 'Bo' }, origin)
+    const node = newNodeId()
+    assets.setImageNode(a.defaultVariantId, node, 'additional')
+    for (const asset of [a, b]) assets.addImage(asset.defaultVariantId, one)
+    expect(() => { assets.setImageNode(b.defaultVariantId, node, 'primary') }).toThrow(expect.objectContaining({ code: 'HUA_ASSET_CONFLICT' }))
+    expect(assets.get(a.id).imageNodes).toEqual([{ nodeId: node, variantId: a.defaultVariantId, resultPolicy: 'additional' }])
+    expect(assets.get(b.id).imageNodes).toBeUndefined()
+  })
+
+  it('keeps original references when late outputs match the old and current primary', async () => {
+    const { assets, canvas, images: [one, two, three] } = await setup()
+    const asset = assets.upsert(canvas, character, origin)
+    const id = asset.defaultVariantId
+    const old = assets.addImage(id, one, { caption: '原图' })
+    const request = imageRequest(asset, assets.get(asset.id).variants[0]!, undefined, 'primary')
+    const chosen = assets.addImage(id, two, { isPrimary: true })
+    const task = newGenTaskId()
+    const outputs = [one, two, three, one]
+    assets.applyImageResults(id, task, request, outputs)
+    const detail = assets.get(asset.id)
+    expect(detail.candidates?.map(image => [image.mediaId, image.candidateReason])).toEqual(
+      [one, two, three].map(media => [media, 'selection_changed']))
+    expect(detail.images).toEqual([{ ...old, isPrimary: false }, chosen])
+    assets.removeImage(detail.candidates![1]!.id)
+    expect(assets.resolveRef(canvas, asset.refKey, {})).toMatchObject({ mediaId: two })
+    expect(assets.updateImage(detail.candidates![0]!.id, { isPrimary: true })).toEqual(old)
+    assets.removeImage(detail.candidates![2]!.id)
+    assets.applyImageResults(id, task, request, outputs)
+    expect(assets.get(asset.id).candidates).toBeUndefined()
+    expect(assets.get(asset.id).images).toEqual([old, { ...chosen, isPrimary: false }])
+  })
+
+  it('does not replay an all-existing promotion after removal', async () => {
+    const { assets, canvas, images: [one, two] } = await setup()
+    const asset = assets.upsert(canvas, character, origin)
+    const id = asset.defaultVariantId
+    const original = assets.addImage(id, one)
+    const promoted = assets.addImage(id, two)
+    const request = imageRequest(asset, assets.get(asset.id).variants[0]!, undefined, 'primary')
+    const task = newGenTaskId()
+    assets.applyImageResults(id, task, request, [two, one])
+    expect(assets.get(asset.id).images.filter(item => item.isPrimary)).toEqual([{ ...promoted, isPrimary: true }])
+    assets.removeImage(promoted.id)
+    assets.applyImageResults(id, task, request, [two, one])
+    expect(assets.get(asset.id).images).toEqual([{ ...original, isPrimary: false }])
+    expect(assets.get(asset.id).candidates).toBeUndefined()
+  })
+
   it('keeps late outputs as candidates after a round trip through another primary', async () => {
     const { assets, canvas, images: [one, two, three] } = await setup()
     const asset = assets.upsert(canvas, character, origin)

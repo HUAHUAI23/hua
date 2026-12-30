@@ -373,9 +373,9 @@ describe('AssetDetailPanel variants, gallery, media viewer, and canvas jump', ()
       expect(within(detailPanel).queryByTestId(`hua-gallery-image-${initialImage.refKey}`)).toBeNull()
     })
 
-    const policy = within(detailPanel).getByRole('combobox', { name: en.resultPolicy })
-    expect((policy as HTMLSelectElement).value).toBe('primary')
-    fireEvent.change(policy, { target: { value: 'additional' } })
+    const policy = within(detailPanel).getByRole('button', { name: en.resultPolicy + ' ' + en.primaryResult })
+    fireEvent.click(policy)
+    fireEvent.click(within(document.body).getByRole('menuitem', { name: en.additionalResult }))
     fireEvent.click(within(detailPanel).getByTestId('hua-asset-generate-canvas-btn'))
     await waitFor(() => {
       expect(actions.openImageNode).toHaveBeenCalledWith({

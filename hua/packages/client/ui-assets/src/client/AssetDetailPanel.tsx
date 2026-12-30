@@ -6,7 +6,7 @@ import { useMutation } from '@tanstack/react-query'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { assetUses } from './asset-uses.ts'
 import type { CanvasAssetLinks } from '@hua/ui-layout/client'
-import { CloseButton, ToolbarButton } from '@hua/ui-kit/client'
+import { CloseButton, Select, ToolbarButton } from '@hua/ui-kit/client'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { uuidv7, type CanvasId, type MediaObjectId } from '@hua/ids'
 import type {
@@ -439,7 +439,7 @@ export function AssetDetailPanel({
     actions.openMedia(request)
   }, [actions])
 
-  const producer = detail && activeVariant && links?.imageProducer(activeVariant.id, detail.images)
+  const producer = detail && activeVariant && links?.imageProducer(activeVariant.id, detail.imageNodes)
   const [draftPolicy, setDraftPolicy] = useState<{ variantId: VariantId; value: ImageResultPolicy }>()
   const savedPolicy = detail?.imageNodes?.find(item => item.nodeId === producer && item.variantId === activeVariant?.id)?.resultPolicy
   const policy = savedPolicy ?? (draftPolicy && draftPolicy.variantId === activeVariant?.id ? draftPolicy.value : 'primary')
@@ -465,6 +465,12 @@ export function AssetDetailPanel({
       },
     })
   }, [activeCanvasId, activeVariant, detail, openNodeMutation])
+
+  const changePolicy = useCallback((value: ImageResultPolicy) => {
+    if (!activeVariant) return
+    if (producer) handleGenerateOrLocateOnCanvas(value)
+    else setDraftPolicy({ variantId: activeVariant.id, value })
+  }, [activeVariant, handleGenerateOrLocateOnCanvas, producer])
 
   const markThumbFailed = useCallback((imageId: AssetImageId): void => {
     setFailedThumbIds(prev => {
@@ -752,24 +758,20 @@ export function AssetDetailPanel({
               </section>
             ) : null}
             <div className={css.canvasActionBar}>
-              <label className={css.field}>
+              <div className={css.field}>
                 <span className={css.fieldHint}>{t('resultPolicy')}</span>
-                <select
-                  className={css.scopeSelect}
+                <Select<ImageResultPolicy>
+                  aria-label={t('resultPolicy')}
                   disabled={!activeVariant || !actions.openImageNode || openNodeMutation.isPending}
                   value={policy}
-                  onChange={event => {
-                    if (!activeVariant) return
-                    const value = event.currentTarget.value as ImageResultPolicy
-                    if (producer) handleGenerateOrLocateOnCanvas(value)
-                    else setDraftPolicy({ variantId: activeVariant.id, value })
-                  }}
-                >
-                  <option value="primary">{t('primaryResult')}</option>
-                  <option value="additional">{t('additionalResult')}</option>
-                  <option value="candidate">{t('candidateResult')}</option>
-                </select>
-              </label>
+                  options={[
+                    { value: 'primary', label: t('primaryResult') },
+                    { value: 'additional', label: t('additionalResult') },
+                    { value: 'candidate', label: t('candidateResult') },
+                  ]}
+                  onChange={changePolicy}
+                />
+              </div>
               <button
                 className={css.primaryButton}
                 data-testid="hua-asset-generate-canvas-btn"

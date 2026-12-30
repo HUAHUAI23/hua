@@ -83,7 +83,8 @@ Application listeners are outside this package matrix. Desktop Host subscribes t
 | `hua/playbooks/run` | `emit` | [`hua/packages/content/playbooks/src/contract.ts:207`](../hua/packages/content/playbooks/src/contract.ts) | `playbooks` (`emit`) | `playbooks` |
 | `hua/reference/changed` | `emit` | [`hua/packages/content/reference-video/src/contract.ts:231`](../hua/packages/content/reference-video/src/contract.ts) | `reference-video-local` (`emit`) | `reference-video-local` |
 | `hua/reference/progress` | `emit` | [`hua/packages/content/reference-video/src/contract.ts:236`](../hua/packages/content/reference-video/src/contract.ts) | `reference-video-local` (`emit`) | `reference-video-local` |
-| `hua/story-assets/changed` | `emit` | [`hua/packages/content/story-assets/src/contract.ts:321`](../hua/packages/content/story-assets/src/contract.ts) | `story-assets` (`emit`) | `story-assets` |
+| `hua/story-assets/changed` | `emit` | [`hua/packages/content/story-assets/src/contract.ts:326`](../hua/packages/content/story-assets/src/contract.ts) | `story-assets` (`emit`) | `story-assets` |
+| `hua/style-profiles/image-changed` | `emit` | [`hua/packages/content/style-profiles/src/index.ts:26`](../hua/packages/content/style-profiles/src/index.ts) | `style-profiles` (`emit`) | `story-assets` |
 | `hua/task/describe-result` | `bail` | [`hua/packages/generation/gen-tasks/src/index.ts:1824`](../hua/packages/generation/gen-tasks/src/index.ts) | `agent-wake` (`bail`) | `tool-assets` |
 | `hua/task/local-recovered` | `emit` | [`hua/packages/generation/gen-tasks/src/local.ts:201`](../hua/packages/generation/gen-tasks/src/local.ts) | `gen-tasks` (`emit`) | `compose` |
 | `hua/task/local-settled` | `emit` | [`hua/packages/generation/gen-tasks/src/local.ts:195`](../hua/packages/generation/gen-tasks/src/local.ts) | `gen-tasks` (`emit`) | `agent-wake`, `cli-run`, `compose` |

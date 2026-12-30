@@ -1,6 +1,7 @@
 /** Host service for scoped characters, scenes, props and their visual references. */
 import { brandString, type Branded } from '@deepseek-ai/dsh-brand'
 import { HarnessError } from '@deepseek-ai/dsh-error'
+import type { SqliteSession } from '@hua/db'
 import type { AssetVideo, TaskInitiator } from '@hua/contracts'
 import { uuidv7, type AssetVariantId, type CanvasId, type GenTaskId, type MediaObjectId, type NodeId, type ProjectId } from '@hua/ids'
 
@@ -267,9 +268,13 @@ export interface StoryAssets {
    * @throws AssetError with HUA_ASSET_VARIANT_NOT_FOUND for an absent variant.
    */
   deleteVariant(id: VariantId): void
-  /** Commit a task's ordered outputs together, including the primary change. */
-  applyImageResults(variantId: VariantId, taskId: GenTaskId, request: ImageRequest, outputs: readonly MediaObjectId[]): void
-  /** Remember the destination and result policy for subsequent runs of this node. */
+  /**
+   * Commit ordered outputs once per task, including the primary change.
+   * @param link - Synchronously records the first result ID, including on replay. Failure aborts the write. In-memory providers omit the session.
+   */
+  applyImageResults(variantId: VariantId, taskId: GenTaskId, request: ImageRequest, outputs: readonly MediaObjectId[],
+    link?: (id: AssetImageId, session?: SqliteSession) => void): void
+  /** Remember the policy for subsequent runs. A node already owned by another variant raises HUA_ASSET_CONFLICT. */
   setImageNode(variantId: VariantId, nodeId: NodeId, resultPolicy: ImageResultPolicy): void
   /**
    * @param variantId - target state.

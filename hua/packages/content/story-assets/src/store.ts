@@ -499,36 +499,54 @@ export function createStoryAssets(
     setImageNode(variantId, nodeId, resultPolicy) {
       write('setImageNode', session => {
         const variant = liveVariant(session, variantId)
-        session.run(`INSERT INTO story_asset_image_nodes(node_id,variant_id,result_policy) VALUES(?,?,?)
-          ON CONFLICT(node_id) DO UPDATE SET variant_id=excluded.variant_id,result_policy=excluded.result_policy`,
+        const claim = session.run(`INSERT INTO story_asset_image_nodes(node_id,variant_id,result_policy) VALUES(?,?,?)
+          ON CONFLICT(node_id) DO UPDATE SET result_policy=excluded.result_policy
+          WHERE variant_id=excluded.variant_id`,
         [nodeId, variantId, resultPolicy])
+        if (!Number(claim.changes)) throw new AssetError('HUA_ASSET_CONFLICT')
         return { value: undefined, change: { kind: 'upsert', scope: fromScope(variant), assetId: readVariant(variant).assetId } }
       })
     },
-    applyImageResults(variantId, taskId, request, outputs) {
+    applyImageResults(variantId, taskId, request, outputs, link) {
       write('applyImageResults', session => {
-        // Tombstones still identify completed tasks, even if delivery stopped before the receipt.
-        if (row(session, 'SELECT id FROM story_asset_images WHERE generation_id=?', [taskId])) return { value: undefined }
+        const receipt = row(session, 'SELECT image_id FROM story_asset_image_results WHERE task_id=?', [taskId])
+        if (receipt) {
+          link?.(receipt.image_id as AssetImageId, session)
+          return { value: undefined }
+        }
         const variant = readVariant(liveVariant(session, variantId))
         const asset = readAsset(session, liveAsset(session, variant.assetId))
+        const generated = {
+          generation_id: taskId, description_revision: request.descriptionRevision, style_revision: request.styleRevision,
+        }
+        let first: AssetImageId | undefined
         for (const [index, mediaId] of [...new Set(outputs)].entries()) {
-          const existing = row(session, 'SELECT * FROM story_asset_images WHERE asset_id=? AND media_id=? AND deleted_at IS NULL', [asset.id, mediaId])
-          if (existing && existing.variant_id !== variantId) throw new AssetError('HUA_ASSET_CONFLICT')
           const target = placement(request, variant, index === 0)
+          const matches = rows<Row>(session, `SELECT * FROM story_asset_images
+            WHERE asset_id=? AND media_id=? AND deleted_at IS NULL ORDER BY candidate_reason IS NOT NULL`, [asset.id, mediaId])
+          if (matches.some(item => item.variant_id !== variantId)) throw new AssetError('HUA_ASSET_CONFLICT')
+          // Dismissing a duplicate candidate must never remove the original binding.
+          const existing = target.candidateReason ? matches.find(item => item.candidate_reason) : matches[0]
           if (target.isPrimary && !existing?.is_primary) {
             clearPrimary(session, variantId)
             selectionChanged(session, variantId)
           }
           if (existing) {
-            if (target.isPrimary && !existing.is_primary) {
-              session.writeSyncable('story_asset_images', { id: String(existing.id), is_primary: 1, candidate_reason: null })
+            const id = existing.id as AssetImageId
+            first ??= id
+            if (target.candidateReason || existing.candidate_reason || (target.isPrimary && !existing.is_primary)) {
+              session.writeSyncable('story_asset_images', {
+                id, ...generated, is_primary: Number(target.isPrimary), candidate_reason: target.candidateReason ?? null,
+              })
             }
-            continue
+          } else {
+            const image = insertImage(session, asset.scope, { assetId: asset.id, variantId, mediaId, caption: null, ...target }, undefined, generated)
+            first ??= image.id
           }
-          insertImage(session, asset.scope, { assetId: asset.id, variantId, mediaId, caption: null, ...target }, undefined, {
-            generation_id: taskId, description_revision: request.descriptionRevision, style_revision: request.styleRevision,
-          })
         }
+        if (!first) throw new AssetError('HUA_ASSET_INVALID_INPUT')
+        session.run('INSERT INTO story_asset_image_results(task_id,image_id) VALUES(?,?)', [taskId, first])
+        link?.(first, session)
         return { value: undefined, change: { kind: 'upsert', scope: asset.scope, assetId: asset.id } }
       })
     },
@@ -537,7 +555,7 @@ export function createStoryAssets(
         const variant = readVariant(liveVariant(session, variantId))
         const asset = readAsset(session, liveAsset(session, variant.assetId))
         const existing = row(session,
-          'SELECT * FROM story_asset_images WHERE asset_id=? AND media_id=? AND deleted_at IS NULL', [asset.id, mediaId])
+          'SELECT * FROM story_asset_images WHERE asset_id=? AND media_id=? AND deleted_at IS NULL ORDER BY candidate_reason IS NOT NULL', [asset.id, mediaId])
         if (existing && existing.variant_id !== variantId) throw new AssetError('HUA_ASSET_CONFLICT')
         const change: StoryAssetsChange = { kind: 'upsert', scope: asset.scope, assetId: asset.id }
         if (existing) {
@@ -570,17 +588,21 @@ export function createStoryAssets(
         const currentRow = row(session,
           'SELECT * FROM story_asset_images WHERE id=? AND deleted_at IS NULL', [imageId])
         if (!currentRow) throw new AssetError('HUA_ASSET_NOT_FOUND')
-        const current = readImage(currentRow)
-        const patch: { id: AssetImageId; caption?: string | null; is_primary?: number; candidate_reason?: null } = { id: imageId }
+        const duplicate = input.isPrimary && currentRow.candidate_reason ? row(session,
+          'SELECT * FROM story_asset_images WHERE variant_id=? AND media_id=? AND deleted_at IS NULL AND candidate_reason IS NULL',
+          [String(currentRow.variant_id), String(currentRow.media_id)]) : undefined
+        if (duplicate) removeImageIn(session, readImage(currentRow))
+        const current = readImage(duplicate ?? currentRow)
+        const patch: { id: AssetImageId; caption?: string | null; is_primary?: number; candidate_reason?: null } = { id: current.id }
         if (input.caption !== undefined) patch.caption = input.caption
         if (input.isPrimary !== undefined) patch.is_primary = Number(input.isPrimary)
         if (input.isPrimary !== undefined && input.isPrimary !== current.isPrimary) selectionChanged(session, current.variantId)
         if (input.isPrimary === true) {
-          clearPrimary(session, current.variantId, imageId)
+          clearPrimary(session, current.variantId, current.id)
           patch.candidate_reason = null
         }
         session.writeSyncable('story_asset_images', patch)
-        const value = readImage({ ...currentRow, ...patch })
+        const value = readImage({ ...(duplicate ?? currentRow), ...patch })
         return { value, change: { kind: 'upsert', scope: fromScope(currentRow), assetId: current.assetId } }
       })
     },

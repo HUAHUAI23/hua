@@ -14,6 +14,7 @@
     { "path": "../../connections/connections" },
     { "path": "../../content/style-profiles" },
     { "path": "../../foundation/db" },
+    { "path": "../../foundation/ids" },
     { "path": "../../generation/generation" },
     { "path": "../../generation/gen-tasks" },
     { "path": "../../canvas/flows" },

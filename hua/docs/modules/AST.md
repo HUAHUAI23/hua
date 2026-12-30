@@ -25,7 +25,7 @@
 | `deleteVariant(id)` | 软删除非默认变体及图片。仍被其他有效变体继承时返回冲突。 |
 | `addImage(variantId, mediaId, opts?)` | 首图自动成为该变体主图。显式设主图时替换原主图。同一变体重复绑定返回原图片，可提升为主图。同一资产下的其他变体不能占用这张图。 |
 | `applyImageResults(variantId, taskId, request, outputs)` | 按提交时的用途和选择版本，在同一事务内关联去重后的输出。替换只提升首张，保留原图。附加图不占主图位。候选图只放在详情的 `candidates`，不进清单、封面、自动分镜选图或跨工作区副本。 |
-| `setImageNode(variantId, nodeId, resultPolicy)` | 记录画布节点的目标造型和下次生成的用途，已提交任务不受影响。 |
+| `setImageNode(variantId, nodeId, resultPolicy)` | 节点首次绑定后只能更新用途，不能改绑到其他造型。已提交任务不受影响。 |
 | `updateImage(id, input)` | 更新图片说明或主图选择。主图变更会备份所有受影响行。 |
 | `removeImage(id)` | 软删除图片绑定，并在同一事务解除媒体引用。 |
 | `manifest(scope, opts?)` | 返回紧凑文本与按裸引用键索引的 `refs`，可按类型过滤或省略图片。按 UTF-8 字节保守估算 token，默认 4096，可通过 `maxTokens` 调整。 |
@@ -53,19 +53,19 @@
 |---|---|---|
 | `story_assets` | 类型、名称、规范化名称、描述、主声音媒体 ID、其他声音 ID 数组、视频片段 JSON、发起人 JSON。有效资产按作用域、类型和规范化名称唯一。 | `story_asset` |
 | `story_asset_variants` | 资产 ID、状态键、标题、继承来源、主图选择版本。有效状态键在资产内唯一，默认状态由 `base` 标识。 | `story_asset_variant` |
-| `story_asset_images` | 资产 ID、变体 ID、媒体 ID、图片说明、主图标记、候选原因、生成任务 ID、描述和画面风格摘要。有效媒体在资产内唯一，每个变体最多一张有效主图。 | `story_asset_image` |
+| `story_asset_images` | 资产 ID、变体 ID、媒体 ID、图片说明、主图标记、候选原因、生成任务 ID、描述和画面风格摘要。同一媒体只保留一个正式绑定，可另有一个候选，放弃候选不会删除原图。每个变体最多一张有效主图。 | `story_asset_image` |
 
 三表只能在 `huaDb.transaction` 内调用 `session.writeSyncable` 写入。数据库管理 `created_at`、`updated_at`、`deleted_at`（Unix 毫秒）、`rev` 和 `origin_device_id`，同事务写入 `cloud_outbox`。删除传 `{ id, deleted: true }`。实体只存媒体 ID。图片、声音和视频原件的持久引用通过 `mediaStore.ref` / `unref` 在同一事务内维护。
 
-本机的 `story_asset_image_nodes` 按节点记录造型和用途。主图变更、移除或重新选回都会推进造型的选择版本。提交后版本有变，替换结果全部转为候选并注明主图已变。已移除图片的墓碑仍能识别原任务，重复通知不会恢复图片。
+本机的 `story_asset_image_nodes` 按节点记录造型和用途。打开节点先找明确指定造型的节点，再找已绑定节点。只在节点未指定造型且没有其他绑定时，才可按已有输出建立绑定。主图变更、移除或重新选回都会推进造型的选择版本。提交后版本有变，替换结果全部转为候选并注明主图已变。本机的 `story_asset_image_results` 按任务 ID 记录首张结果绑定 ID，和任务请求的关联标记、全部图片变更一起提交。即使所有输出都命中已有媒体，移除后重放也不会恢复。采用与原图相同的候选时保留原图引用。
 
 ## 5. 事件、工具与界面
 
 写事务提交后发布 `hua/story-assets/changed`，变体与图片编辑按所属资产通知。Desktop 通过 `StoryAssetsController` 调用同一 Host 服务，写入来源由 Host 指定为用户。清单供后续工具和编译器消费，清单正文只呈现短引用和用户填写的内容。
 
-`generate_asset_images` 的 `operation` 指定首次生成、修改或重做。`resultPolicy` 为 `primary`（默认）、`additional` 或 `candidate`。修改和重做默认替换，普通批量补图跳过已有图。资产面板和 `prepare_asset_node` 可指定画布节点的用途。助手在批准后派发前记录快照，画布运行在任务首次排队时记录。资产 Host 监听任务结算并在重启时按本机 `asset_image_requests` 的任务 ID 或原始调用核对，恢复过程不重新派发。用 `asset_read` 查看候选及原因，`adopt_asset_image` 采用为主图，`remove_asset_image` 放弃。
+`generate_asset_images` 的 `operation` 指定首次生成、修改或重做。`resultPolicy` 为 `primary`（默认）、`additional` 或 `candidate`。修改和重做默认替换，普通批量补图显式传入 `primary` 也跳过已有图。修改以当前造型主图为必填参考图，报价、审批预览和节点派发共用该图。缺图或模型无法使用参考图时停止，批准前换图需要重新确认。资产面板和 `prepare_asset_node` 可指定画布节点的用途。助手在批准后派发前记录快照，画布运行在任务首次排队时记录。资产 Host 监听任务结算并在重启时按本机 `asset_image_requests` 的任务 ID 或原始调用核对，恢复过程不重新派发。用 `asset_read` 查看候选及原因，`adopt_asset_image` 采用为主图，`remove_asset_image` 放弃。
 
-读取生成图时分别比较资产描述与造型标题、画面风格正负提示词，按差异返回 `outdatedReasons`。可能过期的图仍可引用，提示不改变主图，用户上传的图片不参与比较。
+读取生成图时分别比较资产描述与造型标题、画面风格正负提示词，按差异返回 `outdatedReasons`。可能过期的图仍可引用，提示不改变主图，用户上传的图片不参与比较。Host 保存画面风格后通知同作用域有生成图的资产刷新详情，恢复原风格时清除相应提示。
 
 ## 6. 失败与恢复
 

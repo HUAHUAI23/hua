@@ -586,6 +586,25 @@ it('places prepared nodes beyond moved and resized shots with room for connector
   }
 })
 
+it('prepares a separate node for an asset sharing the output of another look', async () => {
+  const { storyAssets, canvas, scope, invoke } = await setup()
+  const a = storyAssets.upsert(scope, { type: 'scene', name: '南岸' }, { author: 'person' })
+  const b = storyAssets.upsert(scope, { type: 'scene', name: '北岸' }, { author: 'person' })
+  const media = newMediaObjectId()
+  const nodeId = newNodeId()
+  const other = newNodeId()
+  for (const asset of [a, b]) storyAssets.addImage(asset.defaultVariantId, media)
+  storyAssets.setImageNode(a.defaultVariantId, nodeId, 'candidate')
+  canvas.read.mockReturnValue({ nodes: [{ id: nodeId, data: {
+    nodeType: 'image_generation', assetVariantId: a.defaultVariantId, mediaView: { versions: [{ mediaIds: [media] }] },
+  } }] })
+  canvas.apply.mockReturnValue({ created: { 'asset-image-node': other } })
+  expect((await invoke('prepare_asset_node', { ref: b.refKey, resultPolicy: 'additional' })).value)
+    .toMatchObject({ nodeId: other, created: true })
+  expect(storyAssets.get(a.id).imageNodes).toEqual([{ nodeId, variantId: a.defaultVariantId, resultPolicy: 'candidate' }])
+  expect(storyAssets.get(b.id).imageNodes).toEqual([{ nodeId: other, variantId: b.defaultVariantId, resultPolicy: 'additional' }])
+})
+
 it('records the agent call for undo and reuses the node without writing', async () => {
   const { ctx, storyAssets, scope, invoke } = await setup(undefined, true)
   if (scope.kind !== 'canvas') throw new Error('Expected bound canvas')

@@ -1160,23 +1160,27 @@ it('shows the same reference action on an empty card and its detail, even when a
   const asset = store.upsert({ kind: 'canvas', id: canvas.id }, { type: 'character', name: 'Iris' }, AGENT_ORIGIN)
   const shot = { id: newNodeId(), title: 'Shot' }
   const producer = newNodeId()
+  store.setImageNode(asset.defaultVariantId, producer, 'candidate')
+  const openImageNode = vi.fn(async () => ({ canvasId: canvas.id, nodeId: producer, created: false }))
   const queryClient = createStoryAssetsQueryClient()
   onTestFinished(() => { queryClient.clear() })
-  const commands = { ...actions, getAsset: async (id: AssetId) => store.get(id) }
+  const commands = { ...actions, openImageNode, getAsset: async (id: AssetId) => store.get(id) }
   const board = (prepared: boolean) => <StoryAssetsBoard actions={commands} canvasId={canvas.id}
     drawer={{ close: vi.fn(), insert: vi.fn(), assetLinks: {
       canvasId: canvas.id, target: shot.id, usage: new Map([[asset.refKey, [shot]]]),
       highlight: vi.fn(), attach: vi.fn(),
-      imageProducer: id => prepared && id === asset.defaultVariantId ? producer : undefined,
+      imageProducer: (id, bindings) => prepared ? bindings?.find(item => item.variantId === id)?.nodeId : undefined,
     } }} queryClient={queryClient} t={createTranslator()} />
   const view = render(board(false))
   expect(await view.findByText(en.generateReference)).toBeTruthy()
   expect(view.queryByText(en.useReference)).toBeNull()
   view.rerender(board(true))
-  expect(await view.findByText(en.viewImageNode)).toBeTruthy()
+  fireEvent.click(await view.findByText(en.viewImageNode))
+  await waitFor(() => { expect(openImageNode).toHaveBeenCalledWith({ canvasId: canvas.id, assetId: asset.id }) })
   fireEvent.click(view.getByText('Iris'))
   const detail = within(await view.findByTestId('hua-asset-detail-panel'))
   expect(await detail.findByText(en.viewImageNode)).toBeTruthy()
+  expect(detail.getByRole('button', { name: en.resultPolicy + ' ' + en.candidateResult })).toBeTruthy()
   view.rerender(board(false))
   expect(await detail.findByText(en.generateReference)).toBeTruthy()
 })
