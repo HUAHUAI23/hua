@@ -1,8 +1,8 @@
 /** Tests for the generated Cordis core API reference. */
 
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
   CORDIS_CORE_API_PAGES,
@@ -31,6 +31,20 @@ describe('Cordis core API generation', () => {
     expect(fiber).toContain('```\n\nRegister a cleanup-aware effect on this fiber.')
     expect(fiber).toContain('- `execute` — the effect body; see `Effect` for accepted shapes.')
     expect(fiber).toContain('**Returns** a disposer that tears the effect down and settles once done.')
+  })
+
+  it('renders the same pages when blank lines shift every declaration', () => {
+    const root = mkdtempSync(join(tmpdir(), 'dsh-cordis-core-api-'))
+    roots.push(root)
+    const source = join(root, 'vendor/cordis/src')
+    cpSync(resolve(import.meta.dirname, '../vendor/cordis/src'), source, { recursive: true })
+    const before = renderCordisCoreApiPages(root)
+    for (const name of ['context', 'events', 'fiber', 'reflect', 'registry', 'service']) {
+      const path = join(source, `${name}.ts`)
+      writeFileSync(path, `\n\n${readFileSync(path, 'utf8')}`)
+    }
+    expect(renderCordisCoreApiPages(root)).toEqual(before)
+    expect([...before.values()].join('\n')).not.toMatch(/#L\d/)
   })
 
   it('rejects a public core class without source JSDoc', () => {

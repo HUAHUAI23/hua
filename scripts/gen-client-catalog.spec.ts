@@ -10,7 +10,7 @@
 import { resolve } from 'node:path'
 import ts from 'typescript'
 import { describe, expect, it } from 'vitest'
-import { collectSlotEntries, oversizedSlotReports, resolveSlotEntries, validateSlotContracts } from './gen-client-catalog.ts'
+import { collectSlotEntries, oversizedSlotReports, renderClientCatalog, resolveSlotEntries, validateSlotContracts } from './gen-client-catalog.ts'
 import { slotRegistrations } from './slot-walk.ts'
 import type { SlotDeclaration, SlotRegistration, TypeDeclaration } from './slot-walk.ts'
 
@@ -234,6 +234,16 @@ describe('client slot projection', () => {
       declaration({ jsDoc: '/** A seat.\n * @example\n * return { custom: true }\n */' }),
     ], [], OWNER_TYPES, kits)
     expect(entry?.example).toBe('return { custom: true }')
+  })
+})
+
+describe('the committed slot catalog', () => {
+  it('stays the same when blank lines shift a declaration', () => {
+    const render = (source: string): string =>
+      renderClientCatalog(resolveSlotEntries([declaration({ source })], [], OWNER_TYPES, new Map()))
+    const source = 'packages/client/demo/src/client/contract/slots.ts'
+    expect(render(`${source}:2`)).toBe(render(`${source}:1`))
+    expect(render(`${source}:1`)).toContain(`source: '${source}',`)
   })
 })
 
