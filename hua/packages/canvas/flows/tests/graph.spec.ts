@@ -20,7 +20,11 @@ const b = member()
 const c = member()
 const outside = { ...member(), frame: group.frame }
 const generated: CanvasNode = {
-  ...outside, data: { ...outside.data, mediaView: { versions: [{ taskId: newGenTaskId(), mediaIds: [newMediaObjectId()] }] } },
+  ...outside,
+  data: {
+    nodeType: 'video_generation', title: 'Shot', prompt: '', params: {}, mediaSlots: {},
+    mediaView: { versions: [{ taskId: newGenTaskId(), mediaIds: [newMediaObjectId()] }] },
+  },
 }
 const upload: CanvasNode = { ...member(), data: { nodeType: 'local_upload', title: 'Input' } }
 const snapshot = { id: newCanvasId(), seq: 1, nodes: [group, c, b, a, upload, outside], edges: [] }
