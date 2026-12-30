@@ -121,3 +121,5 @@ export const STORY_ASSET_MIGRATIONS: readonly ModuleMigration[] = [{
       CREATE INDEX story_asset_node_variant ON story_asset_image_nodes(variant_id)`)
   },
 }]
+
+export { ASSET_IMAGE_REQUEST_MIGRATIONS } from './request-migrations.ts'

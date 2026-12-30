@@ -1,6 +1,7 @@
 /** 两次模型工具调用经过真实链工具、审批策略、画布与流程服务，替身只返回提取候选和生成回执。 */
 import { isDeepStrictEqual } from 'node:util'
 import type { ChainRunId } from '@hua/chains'
+import { installBindings } from '@hua/story-assets'
 import * as flows from '@hua/flows'
 import type { GenTask, GenTasks } from '@hua/gen-tasks'
 import * as generation from '@hua/generation'
@@ -61,7 +62,9 @@ async function setup() {
   })
   await ctx.plugin(flows)
   const agent = await openAgent('asset-images')
-  const registration = agent.ctx.plugin(plugin)
+  const bindings = { inject: ['huaDb', 'genTasks', 'canvas', 'storyAssets', 'styleProfiles'], apply: installBindings }
+  const registration = ctx.plugin(bindings)
+  await agent.ctx.plugin(plugin)
   await registration
   const { id } = ctx.canvas.create({ title: '渡口' })
   ctx.canvas.bindSession(id, agent.session.id)
@@ -74,7 +77,7 @@ async function setup() {
     return invoke(agent, name, args)
   }
   const draw = (refs = names) => call('generate_asset_images', { refs, request: '白底正面' })
-  return { ...host, registration, agent, scope, approval, names, calls, call, draw, create, outcomes, settle, tasks }
+  return { ...host, bindings, registration, agent, scope, approval, names, calls, call, draw, create, outcomes, settle, tasks }
 }
 
 it('抽出剧本里的角色并给每个人画一张定妆照', async () => {
@@ -162,7 +165,7 @@ it('拒绝批准或审批时修改资产不会放置节点或提交任务', asyn
 })
 
 it('会话关闭期间任务重试成功，重开只关联一次，用户移除后不重复挂图', async () => {
-  const { ctx, scope, agent, storyAssets, registration, draw, tasks, settle, outcomes, create } = await setup()
+  const { ctx, scope, agent, storyAssets, bindings, registration, draw, tasks, settle, outcomes, create } = await setup()
   const asset = storyAssets.upsert(scope, { name: '阿雨', type: 'character' }, { author: 'person' })
   outcomes.push('failed')
   await draw([asset.refKey])
@@ -171,7 +174,7 @@ it('会话关闭期间任务重试成功，重开只关联一次，用户移除�
   await registration.dispose()
   settle(failed!, 'succeeded')
   expect(storyAssets.get(asset.id).images).toEqual([])
-  const reopened = agent.ctx.plugin(plugin)
+  const reopened = ctx.plugin(bindings)
   await reopened
   const images = storyAssets.get(asset.id).images
   expect(images).toHaveLength(1)
@@ -179,14 +182,14 @@ it('会话关闭期间任务重试成功，重开只关联一次，用户移除�
   expect(receipt()?.result.imageRef).toBe(images[0]!.refKey)
   storyAssets.removeImage(images[0]!.id)
   await reopened.dispose()
-  await agent.ctx.plugin(plugin)
+  await ctx.plugin(bindings)
   ctx.emit('hua/task/settled', tasks.get(failed!.id)!, 'running')
   expect(receipt()?.result.imageRef).toBeUndefined()
   expect(storyAssets.get(asset.id).images).toEqual([])
   expect(create).toHaveBeenCalledOnce()
 })
 
-it('显式重画保留现有主图，结果不确定时不再次扣费', async () => {
+it('显式重画替换主图并保留旧图，结果不确定时不再次扣费', async () => {
   const { scope, storyAssets, call, outcomes, create } = await setup()
   const asset = storyAssets.upsert(scope, { name: '渡口', type: 'scene' }, { author: 'person' })
   const primary = storyAssets.addImage(asset.defaultVariantId, newMediaObjectId())
@@ -195,11 +198,48 @@ it('显式重画保留现有主图，结果不确定时不再次扣费', async (
   const imageRef = storyAssets.get(asset.id).images[1]!.refKey
   expect(redrawn.value).toMatchObject({ results: [{ imageRef }] })
   expect((redrawn.value as { summary: string }).summary).toContain(imageRef)
-  expect(storyAssets.get(asset.id).images).toMatchObject([{ id: primary.id, isPrimary: true }, { isPrimary: false }])
+  expect(storyAssets.get(asset.id).images).toMatchObject([{ id: primary.id, isPrimary: false }, { isPrimary: true }])
   expect((await call('adopt_asset_image', { ref: imageRef })).isError).toBe(false)
   expect(storyAssets.get(asset.id).images.find(image => image.isPrimary)?.refKey).toBe(imageRef)
   outcomes.push('unknown')
   expect((await redraw()).value).toMatchObject({ results: [{ status: 'unknown' }] })
   expect((await redraw()).isError).toBe(true)
   expect(create).toHaveBeenCalledTimes(2)
+})
+
+it('修改默认替换，候选可读、采用或放弃，附加图不动主图', async () => {
+  const { scope, storyAssets, call, create } = await setup()
+  const asset = storyAssets.upsert(scope, { name: '小白', type: 'character' }, { author: 'person' })
+  const refs = [asset.refKey]
+  const old = storyAssets.addImage(asset.defaultVariantId, newMediaObjectId())
+  await call('generate_asset_images', { refs, operation: 'edit', request: '改成短发' })
+  expect(storyAssets.get(asset.id).images).toMatchObject([{ id: old.id, isPrimary: false }, { isPrimary: true }])
+  await call('generate_asset_images', { refs, resultPolicy: 'additional' })
+  expect(storyAssets.get(asset.id).images.map(item => item.isPrimary)).toEqual([false, true, false])
+  for (const action of ['remove_asset_image', 'adopt_asset_image']) {
+    const result = await call('generate_asset_images', { refs, request: '多来几张看看', resultPolicy: 'candidate' })
+    const candidate = storyAssets.get(asset.id).candidates![0]!
+    expect(result.value).toMatchObject({ results: [{ imageRef: candidate.refKey }] })
+    expect((await call('asset_read', { ref: candidate.refKey })).value).toMatchObject({
+      asset: { images: [{ candidateReason: 'candidate', isPrimary: false }] },
+    })
+    expect((await call(action, { ref: candidate.refKey })).isError).toBe(false)
+    expect(storyAssets.get(asset.id).candidates).toBeUndefined()
+  }
+  expect(storyAssets.get(asset.id).images.map(item => item.isPrimary)).toEqual([false, false, false, true])
+  expect((await call('generate_asset_images', { refs, resultPolicy: 'bad' })).isError).toBe(true)
+  expect(create).toHaveBeenCalledTimes(4)
+})
+
+it('任务排队后手动选图，回执说明为什么转为候选', async () => {
+  const { agent, scope, storyAssets, call, tasks, settle, outcomes } = await setup()
+  const asset = storyAssets.upsert(scope, { name: '渡口', type: 'scene' }, { author: 'person' })
+  outcomes.push('queued')
+  await call('generate_asset_images', { refs: [asset.refKey] })
+  const chosen = storyAssets.addImage(asset.defaultVariantId, newMediaObjectId())
+  const [task] = tasks.values()
+  settle(task!, 'succeeded')
+  const result = agent.ctx.bail('hua/task/describe-result', tasks.get(task!.id)!)
+  expect(result?.summary).toContain('提交后主图已变')
+  expect(storyAssets.get(asset.id).images).toEqual([chosen])
 })

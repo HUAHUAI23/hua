@@ -2,6 +2,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { CanvasError, type CanvasOrigin } from '@hua/canvas'
 import { CanvasIdSchema, type TaskInitiator } from '@hua/contracts'
+import { resultPolicySchema } from './image-policy.ts'
 import { imageProducers } from './image-nodes.ts'
 import {
   AssetError, type AssetDetail, type AssetVariant, type AssetView,
@@ -82,9 +83,16 @@ export class AssetActions {
       : detail.variants.find(item => item.id === detail.defaultVariantId) ?? detail.variants[0]
     if (!variant) throw new AssetError('HUA_ASSET_VARIANT_NOT_FOUND')
 
+    if (request.resultPolicy !== undefined && !resultPolicySchema.safeParse(request.resultPolicy).success) {
+      throw new AssetError('HUA_ASSET_INVALID_INPUT')
+    }
     const snapshot = this.ctx.canvas.read(canvasId)
     const existingNodeId = imageProducers(snapshot.nodes)(variant.id, detail.images)
     if (existingNodeId) {
+      const binding = detail.imageNodes?.find(item => item.nodeId === existingNodeId)
+      if (!binding || (request.resultPolicy && binding.resultPolicy !== request.resultPolicy)) {
+        this.ctx.storyAssets.setImageNode(variant.id, existingNodeId, request.resultPolicy ?? 'primary')
+      }
       return { canvasId, nodeId: existingNodeId, created: false }
     }
 
@@ -102,6 +110,7 @@ export class AssetActions {
 
     const nodeId = applied.created[tempId]
     if (!nodeId) throw new CanvasError('Failed to create image generation node', 'HUA_CANVAS_STORAGE_FAILED')
+    this.ctx.storyAssets.setImageNode(variant.id, nodeId, request.resultPolicy ?? 'primary')
     return { canvasId, nodeId, created: true }
   }
 }

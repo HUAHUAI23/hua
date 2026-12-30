@@ -553,7 +553,7 @@ it.each(['少年', 'YOUNG'])('invalidates deletion confirmation when a shot sele
   })
   expect(changed.value).not.toMatchObject({ confirmation })
   expect(JSON.stringify(changed.value)).not.toContain('第1镜')
-  expect(storyAssets.get(asset.id).variants).toContainEqual(young)
+  expect(storyAssets.get(asset.id).variants).toContainEqual(expect.objectContaining(young))
 })
 
 it('在选中的其他会话画布读取保留引用并准备节点', async () => {

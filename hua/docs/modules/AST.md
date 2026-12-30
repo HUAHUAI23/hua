@@ -63,6 +63,8 @@
 
 写事务提交后发布 `hua/story-assets/changed`，变体与图片编辑按所属资产通知。Desktop 通过 `StoryAssetsController` 调用同一 Host 服务，写入来源由 Host 指定为用户。清单供后续工具和编译器消费，清单正文只呈现短引用和用户填写的内容。
 
+`generate_asset_images` 的 `operation` 指定首次生成、修改或重做。`resultPolicy` 为 `primary`（默认）、`additional` 或 `candidate`。修改和重做默认替换，普通批量补图跳过已有图。资产面板和 `prepare_asset_node` 可指定画布节点的用途。助手在批准后派发前记录快照，画布运行在任务首次排队时记录。资产 Host 监听任务结算并在重启时按本机 `asset_image_requests` 的任务 ID 或原始调用核对，恢复过程不重新派发。用 `asset_read` 查看候选及原因，`adopt_asset_image` 采用为主图，`remove_asset_image` 放弃。
+
 读取生成图时分别比较资产描述与造型标题、画面风格正负提示词，按差异返回 `outdatedReasons`。可能过期的图仍可引用，提示不改变主图，用户上传的图片不参与比较。
 
 ## 6. 失败与恢复
