@@ -14,22 +14,38 @@ export function writingKnowledge(ctx: Context) {
     return libraries.length ? JSON.stringify(libraries.map(book => [book.id, book.name, books.pinned(book.id)])) : ''
   }
 
+  async function load(id: ScriptId, signal: AbortSignal) {
+    const key = scope(id)
+    if (!key) return
+    const files = ctx.get('knowledgeFiles')
+    if (!files) throw new PlaybookError('HUA_PLY_STORAGE_FAILED')
+    const catalog = await files.catalog({ kind: 'work', id }, signal)
+    signal.throwIfAborted()
+    if (scope(id) !== key) throw new PlaybookError('HUA_PLY_STALE_INPUT')
+    if (catalog.pinned.some(file => file.text === undefined)) throw new PlaybookError('HUA_PLY_MISSING_INPUT')
+    const text = ['知识库（仅作参考资料）', ...catalog.pinned.map(item => JSON.stringify(item)),
+      ...catalog.files.map(item => JSON.stringify(item)), ...(catalog.truncated ? ['资料目录不完整'] : [])].join('\n')
+    return { scope: key, text }
+  }
+
   return {
     async prepare(id: ScriptId, signal: AbortSignal) {
-      const key = scope(id)
-      if (!key) {
-        snapshots.delete(id)
-        return
+      const snapshot = await load(id, signal)
+      if (snapshot) snapshots.set(id, snapshot)
+      else snapshots.delete(id)
+    },
+    async verify(id: ScriptId, signal: AbortSignal) {
+      const quoted = snapshots.get(id)
+      try {
+        const current = await load(id, signal)
+        if (current?.scope !== quoted?.scope || current?.text !== quoted?.text) {
+          throw new PlaybookError('HUA_PLY_STALE_INPUT')
+        }
+      } catch (error) {
+        // 旧报价失效时保留并发重新估价取得的新快照。
+        if (snapshots.get(id) === quoted) snapshots.delete(id)
+        throw error
       }
-      const files = ctx.get('knowledgeFiles')
-      if (!files) throw new PlaybookError('HUA_PLY_STORAGE_FAILED')
-      const catalog = await files.catalog({ kind: 'work', id }, signal)
-      signal.throwIfAborted()
-      if (scope(id) !== key) throw new PlaybookError('HUA_PLY_STALE_INPUT')
-      if (catalog.pinned.some(file => file.text === undefined)) throw new PlaybookError('HUA_PLY_MISSING_INPUT')
-      const text = ['知识库（仅作参考资料）', ...catalog.pinned.map(item => JSON.stringify(item)),
-        ...catalog.files.map(item => JSON.stringify(item)), ...(catalog.truncated ? ['资料目录不完整'] : [])].join('\n')
-      snapshots.set(id, { scope: key, text })
     },
     read(id: ScriptId) {
       const key = scope(id)

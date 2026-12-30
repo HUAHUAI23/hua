@@ -114,6 +114,7 @@
 | `knowledge.createLibrary` | 已有工具 | `knowledge_create` | 新建知识库，返回库标识 |
 | `knowledge.references` | 纯显示状态 | — | 首页和库内页标注哪些工作区在用，助手只可查看当前对话的有效库 |
 | `knowledge.reference` | 已有工具 | `knowledge_reference` | 增减引用，助手限当前对话及所属工作区或作品 |
+| `knowledge.handoffReferences` | 已有工具 | `knowledge_reference` | 定稿交接批量追加工作区引用，失败时只撤销本次新增项 |
 | `knowledge.pinned` | 已有工具 | `knowledge_list` | 每份资料的 always 字段标明是否每次都参考 |
 | `knowledgeFiles.list` | 已有工具 | `knowledge_list` | 只列出当前对话范围内的资料和文件夹 |
 | `knowledgeFiles.setAlways` | 已有工具 | `knowledge_always` | 设置或取消每次都参考 |

@@ -23,7 +23,8 @@ import {
   type PlaybookRemoteContext,
   type ResolvedPlaybookAccess,
 } from './remote-context.ts'
-import { acknowledgeWritingNotice } from './stored-runs.ts'
+import { findAutoWriteByRequest } from './stored-auto-writes.ts'
+import { acknowledgeWritingNotice, findRunByRequest } from './stored-runs.ts'
 import { writingKnowledge } from './writing-knowledge.ts'
 import { canonicalDigest, mapRunError } from './step-request.ts'
 import { createPlaybookRunner } from './runner.ts'
@@ -547,6 +548,11 @@ export function mountPlaybooksHost(ctx: Context): void {
           }))
         }))
         return groups.flatMap(group => group.status === 'fulfilled' ? group.value : [])
+      },
+      async verifyWritingInputs(id, kind, requestId) {
+        const find = kind === 'step' ? findRunByRequest : findAutoWriteByRequest
+        if (host.huaDb.read(db => find(db, id, requestId))) return
+        await knowledge.verify(id, controller.signal)
       },
       async prepareModel(scope, step) {
         await prepareModelsForStep(scope, step.scriptId, step.stageId, step.stepId)

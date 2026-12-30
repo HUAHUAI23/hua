@@ -7,6 +7,7 @@ import type { PropsRenderFactories } from '@deepseek-ai/dsh-client-ui-slots/clie
 import { Switch, IconChevronDownOutlineRegular, IconLinkOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { PlaceStore } from './place.ts'
 import { useHandler } from './useHandler.ts'
+import { UnconfirmedReferences } from './handoffLibraries.ts'
 import { handoffSummary } from './handoffReference.tsx'
 import { episodeLabel, formatMessage, type TranslateFn } from './locales.ts'
 import { useCanvasScopesQuery, type PlaybooksActions, type PlaybookCanvasSummary } from './queries.ts'
@@ -47,7 +48,7 @@ export function HandoffDialog({ view, actions, destinations, place, t, onClose, 
   const [selected, select] = useState([view.focus.episode])
   const [includeBooks, setIncludeBooks] = useState(false)
   const [busy, setBusy] = useState(false)
-  const [failed, setFailed] = useState(false)
+  const [error, setError] = useState<string>()
   const anchorRef = useRef<HTMLButtonElement>(null)
   const [open, setOpen] = useState(false)
   const toggle = useHandler(() => { setOpen(!open) })
@@ -70,7 +71,7 @@ export function HandoffDialog({ view, actions, destinations, place, t, onClose, 
     const signal = active.current?.signal
     if (!target || !signal || busy || !chosen.length) return
     setBusy(true)
-    setFailed(false)
+    setError(undefined)
     try {
       const workTitle = view.title.replace(/[\r\n]+/gu, ' ')
       const lines = await Promise.all(chosen.map(async ({ episode }) => {
@@ -82,21 +83,29 @@ export function HandoffDialog({ view, actions, destinations, place, t, onClose, 
       }))
       signal.throwIfAborted()
       if (lines.includes(undefined)) {
-        setFailed(true)
+        setError(t('handoffFailed'))
         return
       }
       const message = [formatMessage(t('handoffWork'), { title: workTitle }), ...lines,
         formatMessage(t('handoffReference'), { id: view.id })].join('\n')
       const summary = handoffSummary(message)
       if (!summary) {
-        setFailed(true)
+        setError(t('handoffFailed'))
         return
       }
       await actions.startProduction(target.workspaceId, productionTitle(t, workTitle, chosen), message, summary, signal, ...(includeBooks ? [view.id] : []))
       place.write({ handoffs: { ...place.read().handoffs, [view.id]: target.workspaceId } })
       if (!signal.aborted) onReady()
-    } catch {
-      setFailed(true)
+    } catch (cause) {
+      if (cause instanceof UnconfirmedReferences) {
+        const message = formatMessage(t('handoffCheckBooks'), {
+          workspace: target.path || workspaceName(target.title, t), libraries: cause.libraries.join(t('listSeparator')),
+        })
+        if (signal.aborted) window.alert(message)
+        else setError(message)
+      } else {
+        setError(t('handoffFailed'))
+      }
     } finally {
       setBusy(false)
     }
@@ -105,7 +114,7 @@ export function HandoffDialog({ view, actions, destinations, place, t, onClose, 
 
   return <FormDialog title={t('barHandoff')} t={t} testId="handoff-dialog" onClose={onClose}
     busy={busy} submitLabel={t('handoffPrepare')} submitDisabled={!chosen.length || !target}
-    error={failed ? t('handoffFailed') : undefined} onSubmit={prepare}>
+    error={error} onSubmit={prepare}>
     <div className={styles.episodeRow}>
       <span>{t('handoffWorkspace')}</span>
       <Button type="button" disabled={busy} aria-haspopup="menu" aria-expanded={open} ref={anchorRef}

@@ -8,6 +8,7 @@ import { newCanvasId, uuidv7 } from '@hua/ids'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { WRITING_SCOPE } from '@hua/playbooks/types'
 import type { Position, RequestId, RunId, ScriptId } from '@hua/playbooks'
+import { UnconfirmedReferences } from '../src/client/handoffLibraries.ts'
 import { HandoffDialog } from '../src/client/HandoffDialog.tsx'
 import { QueryClientProvider } from '@tanstack/react-query'
 import { useManuscript } from '../src/client/useManuscript.ts'
@@ -1896,6 +1897,26 @@ describe('位置与资料', () => {
 })
 
 describe('交给助手制作', () => {
+  it.each(['zh', 'en'] as const)('撤销结果未知时标明工作区路径和待核对的库名（%s）', async locale => {
+    const { playbooks, actions, adopt, work } = setup({ episodes: 1 })
+    for (const position of [at.outline, at.cast, at.episode(1)]) await adopt(position)
+    const t = createTranslator(locale)
+    const start = vi.spyOn(actions, 'startProduction')
+      .mockRejectedValueOnce(new UnconfirmedReferences(['渡口', '灯塔'], new Error('offline')))
+    const ready = vi.fn()
+    render(<HandoffDialog view={playbooks.read(work.id, at.episode(1))} actions={actions} t={t}
+      onClose={vi.fn()} onReady={ready} destinations={destinations} place={createPlaceStore()} />)
+    const toggle = screen.getByRole('switch', { name: t('handoffBooks') })
+    fireEvent.click(toggle)
+    fireEvent.click(screen.getByText(t('handoffPrepare')))
+    expect((await screen.findByText(/渡口.*灯塔/u)).textContent).toContain('/a')
+    expect(ready).not.toHaveBeenCalled()
+    fireEvent.click(toggle)
+    fireEvent.click(screen.getByText(t('handoffPrepare')))
+    await waitFor(() => { expect(ready).toHaveBeenCalledOnce() })
+    expect(start.mock.calls[1]?.[5]).toBeUndefined()
+  })
+
   it('逐集勾选交付稿，跳过未定稿的集，不带入其他文字步骤', async () => {
     const { playbooks, actions, adopt, work } = setup({ episodes: 3 })
     for (const position of [at.outline, at.cast, at.episode(1), at.episode(2)]) await adopt(position)

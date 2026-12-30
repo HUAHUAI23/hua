@@ -315,8 +315,9 @@ it('没有工作区时同名作品并发打开只各建一个会话，归档、�
   expect(open).toHaveBeenCalledTimes(2)
 })
 
-it('报价带入作品知识库目录与常用全文，关闭后不能拿旧报价发起写作', async () => {
-  const { state, first, agent, ownerA, work, step } = await openWritingStep(1)
+async function openKnowledgeStep() {
+  const fixture = await openWritingStep(1)
+  const { state, first, work } = fixture
   vi.stubEnv('HUA_HOME', state.home)
   onTestFinished(() => { vi.unstubAllEnvs() })
   const { ctx } = first
@@ -330,6 +331,44 @@ it('报价带入作品知识库目录与常用全文，关闭后不能拿旧报�
   const owner = { kind: 'work', id: work.id } as const
   ctx.knowledge.reference(owner, book.id, true)
   await ctx.knowledgeFiles.setAlways(book.id, '知识库/设定.md', true)
+  return { ...fixture, owner, book, file: join(folder, '设定.md') }
+}
+
+it.each(['单步', '连写'] as const)('%s派发前同路径常用资料改写、删除或不可读时拒绝旧报价', async mode => {
+  const { first, ownerA, step, file, work } = await openKnowledgeStep()
+  const request = { scriptId: work.id, expectedRevision: work.revision, stageId: step.stageId, toEpisode: 1 }
+  const single = mode === '单步'
+  const estimate = () => first.invoke<Quote | playbooks.AutoWriteQuote>(ownerA,
+    single ? 'estimate' : 'estimateAutoWrite', single ? { step } : { request })
+  const start = (quoteId: Quote['id'], requestId = uuidv7()) => first.invoke<RunView | playbooks.AutoWriteView>(ownerA,
+    single ? 'run' : 'startAutoWrite', { ...(single ? { step } : { request }), quoteId, requestId })
+  const quote = await estimate()
+  await writeFile(file, '午夜渡船只点两盏灯')
+  await expect(start(quote.id)).rejects.toMatchObject({ code: 'HUA_PLY_STALE_INPUT' })
+  await rm(file)
+  await expect(start(quote.id)).rejects.toMatchObject({ code: 'HUA_PLY_MISSING_INPUT' })
+  await mkdir(file)
+  await expect(start(quote.id)).rejects.toMatchObject({ code: 'HUA_PLY_MISSING_INPUT' })
+  expect(first.adapter.requests).toHaveLength(0)
+  expect(first.ctx.playbooks.read(work.id).activeRun).toBeNull()
+  await rm(file, { recursive: true })
+  await writeFile(file, '午夜渡船只点一盏灯')
+  await expect(start(quote.id)).rejects.toMatchObject({ code: 'HUA_PLY_STALE_INPUT' })
+  expect(first.adapter.requests).toHaveLength(0)
+  await writeFile(file, '午夜渡船只点两盏灯')
+  const updated = await estimate()
+  expect(updated.id).not.toBe(quote.id)
+  const key = uuidv7()
+  const started = await start(updated.id, key)
+  await rm(file)
+  expect((await start(updated.id, key)).id).toBe(started.id)
+  await vi.waitFor(() => { expect(first.adapter.requests).toHaveLength(1) })
+  expect(JSON.stringify(first.adapter.requests)).toContain('午夜渡船只点两盏灯')
+})
+
+it('报价带入作品知识库目录与常用全文，关闭后不能拿旧报价发起写作', async () => {
+  const { state, first, agent, ownerA, work, step, owner, book } = await openKnowledgeStep()
+  const { ctx } = first
   const conversation = { kind: 'conversation', id: playbooks.writingSessionId(work.id) } as const
   const privateBook = ctx.knowledge.createLibrary({ name: '对话私有资料' })
   ctx.knowledge.reference(conversation, privateBook.id, true)

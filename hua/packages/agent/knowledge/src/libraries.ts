@@ -10,7 +10,7 @@ import { ScriptIdSchema } from '@hua/contracts'
 import type { SqliteRow } from '@hua/db'
 import { isWritingSession } from '@hua/documents/types'
 import { isUuidV7, uuidv7 } from '@hua/ids'
-import type { CollectionId, KnowledgeLibrary, KnowledgeOwner, KnowledgeSession, LibraryInput } from './types.ts'
+import type { CollectionId, KnowledgeHandoffId, KnowledgeLibrary, KnowledgeOwner, KnowledgeSession, LibraryInput } from './types.ts'
 
 function library(row: SqliteRow): KnowledgeLibrary {
   const id = String(row.id)
@@ -132,6 +132,43 @@ export class KnowledgeController extends TypertRemoteService {
       }
     })
     this.notify()
+  }
+
+  /**
+   * 整批追加工作区引用或撤销本次新增项。已有引用与删除后重新建立的引用保持不变。
+   * @param owner - 只允许制作工作区。
+   * @param handoffId - 客户端为本次交接生成的唯一标识，撤销时沿用。
+   * @param libraries - 要带入的库。
+   * @param action - 追加或在交接未完成时撤销。
+   * @returns 本次实际写入或删除的库标识。任一写入失败时整批回滚。
+   */
+  @Remote
+  handoffReferences(owner: KnowledgeOwner, handoffId: KnowledgeHandoffId, libraries: readonly CollectionId[], action: 'add' | 'undo'): CollectionId[] {
+    if (owner.kind !== 'workspace' || !isUuidV7(handoffId) || !['add', 'undo'].includes(action)) invalid()
+    const projectId = ownerKey(owner)
+    const now = Date.now()
+    const changed = this.ctx.huaDb.transaction(db => {
+      const result: CollectionId[] = []
+      for (const id of new Set(libraries)) {
+        if (!isUuidV7(id)) invalid()
+        const key = handoffId + ':' + id
+        if (action === 'undo') {
+          const removed = db.run(`DELETE FROM knowledge_references
+            WHERE id=? AND owner_kind='workspace' AND owner_id=? AND library_id=?`, [key, projectId, id])
+          if (removed.changes) result.push(id)
+          continue
+        }
+        if (!db.get('SELECT 1 FROM knowledge_libraries WHERE id=? AND deleted_at IS NULL', [id])) {
+          throw new RemoteError('knowledge/missing', '知识库不存在或已删除。', {})
+        }
+        const added = db.run(`INSERT INTO knowledge_references VALUES (?,?,'workspace',?,1,?,?)
+          ON CONFLICT(owner_kind,owner_id,library_id) DO NOTHING`, [key, id, projectId, now, now])
+        if (added.changes) result.push(id)
+      }
+      return result
+    })
+    if (changed.length) this.notify()
+    return changed
   }
 
   /** @param owner - 引用对象。 @returns 直接指定的引用，含对话关掉的默认库。 */

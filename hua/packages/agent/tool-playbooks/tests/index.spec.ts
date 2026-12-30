@@ -6,7 +6,7 @@ import { estimateMessage } from '@deepseek-ai/dsh-token-meter/estimate'
 import { setApprovalPolicy } from '@deepseek-ai/dsh-user-approval'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { newProjectId, uuidv7 } from '@hua/ids'
-import { defaultMethod, exportMethod, type RunId } from '@hua/playbooks'
+import { defaultMethod, exportMethod, PlaybookError, type RunId } from '@hua/playbooks'
 import { getPlaybookToolAccess } from '../src/index.ts'
 import { expect, it, vi } from 'vitest'
 import { host, method } from './fixture.ts'
@@ -583,6 +583,22 @@ it('助手按待审稿修改且不弹写作确认，能查历史并取回', asyn
     .toMatchObject({ value: { status: 'restored', runId: first } })
   expect(service.read(scriptId).activeRun?.id).toBe(first)
   expect(execute).toHaveBeenCalledTimes(2)
+})
+
+it.each(['step', 'auto'] as const)('助手派发 %s 前再次复核资料，过期时不启动写作', async kind => {
+  const { ctx, service, invoke, create, execute } = await host()
+  const { scriptId, step } = await create()
+  vi.spyOn(ctx.approval, 'request').mockResolvedValue('allowed-once')
+  const verify = vi.fn().mockRejectedValue(new PlaybookError('HUA_PLY_STALE_INPUT'))
+  service.verifyWritingInputs = verify
+  const requestId = uuidv7()
+  const result = kind === 'step' ? await invoke('run', { ...step, requestId }) : await invoke('auto_write', {
+    scriptId, expectedRevision: step.expectedRevision, stageId: step.position.stageId, toEpisode: 2, requestId,
+  })
+  expect(verify).toHaveBeenCalledWith(scriptId, kind, requestId)
+  expect(result.isError).toBe(true)
+  expect(execute).not.toHaveBeenCalled()
+  expect(service.read(scriptId).autoWrite).toBeUndefined()
 })
 
 it('分集连写沿用会话「询问 / 直接生成」权限与预算，支持进度查询与取消', async () => {

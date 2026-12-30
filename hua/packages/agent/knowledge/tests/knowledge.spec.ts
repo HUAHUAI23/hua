@@ -4,7 +4,7 @@ import { brandString } from '@deepseek-ai/dsh-brand'
 import { ScriptIdSchema } from '@hua/contracts'
 import { uuidv7 } from '@hua/ids'
 import { expect, it } from 'vitest'
-import type { KnowledgeSession } from '../src/types.ts'
+import type { KnowledgeHandoffId, KnowledgeSession } from '../src/types.ts'
 import { libraryFixture } from './setup.ts'
 
 const signal = new AbortController().signal
@@ -31,6 +31,29 @@ it('edits metadata, refuses ambiguous names, and restores the same folder and re
   expect(knowledge.restoreLibrary(library.id, '新北')).toEqual({ ...edited, name: '新北' })
   expect(knowledge.references(owner)).toEqual([{ libraryId: library.id, enabled: true }])
   expect(await files.read(scope, path, signal)).toMatchObject({ text: '外景' })
+})
+
+it('交接整批写入，失败或中止后保留原引用和其他操作新增的引用', async () => {
+  const { ctx, library, projectId } = await libraryFixture()
+  const { knowledge } = ctx
+  const owner = { kind: 'workspace', id: projectId } as const
+  const first = knowledge.createLibrary({ name: '第一本' })
+  const second = knowledge.createLibrary({ name: '第二本' })
+  const batch = [library.id, first.id, second.id]
+  const handoff = brandString<KnowledgeHandoffId>(uuidv7())
+  const references = () => knowledge.references(owner).map(ref => ref.libraryId)
+  knowledge.reference(owner, library.id, true)
+  knowledge.deleteLibrary(second.id)
+  expect(() => knowledge.handoffReferences(owner, handoff, batch, 'add')).toThrow(expect.objectContaining({ code: 'knowledge/missing' }))
+  expect(references()).toEqual([library.id])
+  knowledge.restoreLibrary(second.id)
+  expect(knowledge.handoffReferences(owner, handoff, [...batch, first.id], 'add')).toEqual([first.id, second.id])
+  expect(knowledge.handoffReferences(owner, brandString<KnowledgeHandoffId>(uuidv7()), batch, 'undo')).toEqual([])
+  knowledge.reference(owner, first.id, false)
+  knowledge.reference(owner, first.id, true)
+  expect(knowledge.handoffReferences(owner, handoff, batch, 'undo')).toEqual([second.id])
+  expect(knowledge.handoffReferences(owner, handoff, batch, 'undo')).toEqual([])
+  expect(references()).toEqual([library.id, first.id])
 })
 
 it('combines workspace defaults and per-session overrides, keeping works independent', async () => {

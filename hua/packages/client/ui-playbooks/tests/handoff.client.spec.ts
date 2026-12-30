@@ -1,4 +1,7 @@
-import { describe, expect, it } from 'vitest'
+import { brandString } from '@deepseek-ai/dsh-brand'
+import type { CollectionId, KnowledgeHandoffId } from '@hua/knowledge/types'
+import { completeHandoff, UnconfirmedReferences } from '../src/client/handoffLibraries.ts'
+import { describe, expect, it, vi } from 'vitest'
 import { formatQuoteText } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { handoffRule, handoffSummary } from '../src/client/handoffReference.tsx'
 import { en, formatMessage, zh } from '../src/client/locales.ts'
@@ -26,4 +29,35 @@ describe.each([zh, en])('交接引用 $handoffPrepare', locale => {
     expect(handoffSummary(message.replace('draft-1', ''))).toBeUndefined()
     expect(handoffSummary(message + '\n附言')).toBeUndefined()
   })
+})
+
+it.each(['插入失败', '中止', '写入回执丢失'] as const)('交接%s时等待撤销，保留其他操作已添加的库', async mode => {
+  const first = brandString<CollectionId>('one')
+  const second = brandString<CollectionId>('two')
+  const names = new Map([[first, '渡口'], [second, '灯塔']])
+  const controller = new AbortController()
+  const finish = vi.fn(() => { throw new Error('insertQuote') })
+  const change = vi.fn(async (_id: KnowledgeHandoffId, _ids: readonly CollectionId[], action: 'add' | 'undo') => {
+    if (action === 'add') {
+      if (mode === '中止') controller.abort()
+      if (mode === '写入回执丢失') throw new Error('offline')
+    }
+    return [first]
+  })
+  await expect(completeHandoff({ names, change }, controller.signal, finish)).rejects.toThrow()
+  const id = change.mock.calls[0]![0]
+  expect(change.mock.calls).toEqual([
+    [id, [first, second], 'add'], [id, mode === '写入回执丢失' ? [first, second] : [first], 'undo'],
+  ])
+  expect(finish).toHaveBeenCalledTimes(mode === '插入失败' ? 1 : 0)
+})
+
+it('撤销请求失败时只列出本次写入的库', async () => {
+  const first = brandString<CollectionId>('one')
+  const second = brandString<CollectionId>('two')
+  const names = new Map([[first, '渡口'], [second, '灯塔']])
+  const change = vi.fn().mockResolvedValueOnce([second]).mockRejectedValueOnce(new Error('offline'))
+  const result = completeHandoff({ names, change }, new AbortController().signal, () => { throw new Error('insertQuote') })
+  await expect(result).rejects.toBeInstanceOf(UnconfirmedReferences)
+  await expect(result).rejects.toMatchObject({ libraries: ['灯塔'] })
 })
