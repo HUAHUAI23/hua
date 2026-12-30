@@ -15,9 +15,13 @@ function reply(blocks: readonly ScriptedMessageBlock[], tools: readonly string[]
   const said = blocks.filter(block => block.type === 'text').map(block => block.text ?? '').join('\n')
   if (said.includes('由程序逐字转交')) return said.includes(script) ? '收到完整剧本，开始制作。' : '剧本不完整'
   const calls = collectInvocations(blocks)
+  if (!said.includes(script)) {
+    return calls.some(call => call.name === 'create_asset' && call.ok) ? '场景已创建。'
+      : { name: 'create_asset', input: { type: 'scene', name: '海边来信', description: '林岚收信的海滩' } }
+  }
   const read = calls.find(call => call.name === 'read_workspace')
   if (!read) return { name: 'read_workspace', input: {} }
-  if (!read.ok || !read.text.includes('海边来信') || !read.text.includes('"keepHere":false')) return `没有读到本工作区的内容：${read.text}`
+  if (!read.ok || !read.text.includes('海边来信') || read.text.includes('独立作品') || !read.text.includes('"keepHere":false')) return `没有读到本工作区的内容：${read.text}`
   if (!said.includes(agree)) return ask
   const created = calls.find(call => call.name === 'create_workspace')
   if (!created) return { name: 'create_workspace', input: { title: '雪原夜车', messages: [script.slice(0, 20)] } }
@@ -32,12 +36,14 @@ test('接到另一部片子时先询问，同意后新建工作区并带上完�
     await page.getByRole('navigation', { name: /^(Global panels|全局面板)$/u }).getByRole('button', { name: /^(Writing|文字创作)$/u }).click()
     await page.getByTestId('playbooks-new-script-button').click()
     const modal = page.getByTestId('create-script-modal')
-    await modal.getByTestId('create-script-title').fill('海边来信')
+    await modal.getByTestId('create-script-title').fill('独立作品')
     await modal.getByTestId('create-script-story').fill('林岚收到了来自海边的信。')
     await modal.getByRole('button', { name: /^(Create work|新建作品)$/u }).click()
-    await expect(page.getByTestId('script-detail-title')).toHaveText('海边来信')
+    await expect(page.getByTestId('script-detail-title')).toHaveText('独立作品')
 
     await app.openCanvas()
+    await app.chat('新建场景海边来信')
+    await expect(page.getByText('场景已创建。', { exact: true })).toBeVisible()
     await app.chat(script)
     await expect(page.getByText(ask, { exact: true })).toBeVisible()
     await expect(page.getByRole('dialog')).toHaveCount(0)

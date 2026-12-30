@@ -36,6 +36,19 @@ function title(text: string): string {
   return text.replace(/\s+/gu, ' ').trim().slice(0, 80).toWellFormed()
 }
 
+/**
+ * @param ctx - 提供画布目录与会话选择的 Host。
+ * @param session - 准备把稿件交给画布制作的作品会话。
+ * @returns 已选画布的工作区，未选画布时只接受唯一已登记的工作区。不会绑定作品或创建画布。
+ */
+export function productionProject(ctx: Context, session: Session): CanvasMeta['projectId'] {
+  const selected = ctx.canvasSelection.current(ctx.canvas, session)
+  const workspaces = ctx.canvas.workspaces?.().filter(item => item.workspaceId) ?? []
+  if (!selected) return workspaces.length === 1 ? workspaces[0]?.projectId : undefined
+  const id = ctx.canvas.get(selected).projectId
+  return workspaces.find(item => item.projectId === id)?.projectId
+}
+
 function available(canvas: CanvasService, id: Id, session: Session): CanvasMeta {
   try {
     const meta = canvas.get(id)

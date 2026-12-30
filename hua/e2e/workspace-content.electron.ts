@@ -38,7 +38,7 @@ test('工作区隔离，同域画布共用角色，旧资产重启后归属稳�
     const scripts = app.page.getByTestId(/^playbook-script-card-/u)
     const write = async (title: string) => {
       await panel(/^(Writing|文字创作)$/u)
-      await expect(app.page.getByRole('button', { name: /Filter by workspace|按工作区筛选/u })).toBeVisible()
+      await expect(app.page.getByRole('button', { name: /Filter by workspace|按工作区筛选/u })).toHaveCount(0)
       await app.page.getByTestId('playbooks-new-script-button').click()
       const modal = app.page.getByTestId('create-script-modal')
       await modal.getByTestId('create-script-title').fill(title)
@@ -46,8 +46,7 @@ test('工作区隔离，同域画布共用角色，旧资产重启后归属稳�
       await modal.getByRole('button', { name: /^(Create work|新建作品)$/u }).click()
       await expect(app.page.getByTestId('script-detail-title')).toHaveText(title)
       await app.page.getByTestId('script-detail-back').click()
-      await expect(scripts).toHaveCount(1)
-      await expect(scripts).toContainText(title)
+      await expect(scripts.filter({ hasText: title })).toHaveCount(1)
     }
     const role = async (description: string, hasScript: boolean) => {
       await app.openCanvas()
@@ -61,7 +60,7 @@ test('工作区隔离，同域画布共用角色，旧资产重启后归属稳�
       await button(/^(Create asset|创建资产)$/u).click()
       await expect(app.page.getByTestId('hua-asset-detail-panel')).toContainText('林岚')
     }
-    // 进入文字创作后只显示作品筛选器，先在空白会话中核对工作区。
+    // 先在空白会话中核对工作区，写作不改变该会话。
     const { row: session } = await openFirstSession(app.page)
     const workspace = button(/^(Choose workspace|选择工作区)$/u)
     await expect(workspace).toHaveText(/^(Default workspace|默认工作区)$/u)
@@ -91,7 +90,7 @@ test('工作区隔离，同域画布共用角色，旧资产重启后归属稳�
     await expect(workspace).toHaveText('雪原')
     await expect(session).toHaveAttribute('aria-selected', 'true')
     await expect(session).not.toHaveAttribute('data-row-key', original)
-    await role('列车长', false)
+    await role('列车长', true)
     const snow = rows('SELECT project_id FROM canvas_workspaces WHERE path=?', path)[0]?.project_id
     expect(snow).toBeTruthy()
     expect(rows("SELECT scope_id FROM story_assets WHERE description='列车长'")).toEqual([{ scope_id: snow }])
@@ -135,13 +134,12 @@ test('工作区隔离，同域画布共用角色，旧资产重启后归属稳�
     await roles.getByRole('button', { name: /林岚/u }).click()
     await expect(app.page.getByTestId('hua-asset-detail-panel')).toContainText('列车长')
     await write('雪原夜车')
-    expect(rows('SELECT title,scope_id FROM scripts ORDER BY title')).toEqual([
-      { title: '海边来信', scope_id: first?.project_id },
-      { title: '雪原夜车', scope_id: snow },
-    ])
-    await showAllWorkspaces()
+    const domains = rows('SELECT DISTINCT scope_id FROM scripts')
+    expect(domains).toHaveLength(1)
+    expect([first?.project_id, snow]).not.toContain(domains[0]?.scope_id)
+    expect(rows("SELECT id FROM script_methods WHERE library_state='builtin'")).toHaveLength(1)
     await expect(scripts).toHaveCount(2)
-    await expect(scripts.filter({ hasText: '雪原夜车' })).toContainText('雪原')
+    await expect(scripts.filter({ hasText: '海边来信' })).toHaveCount(1)
     await shot('writing')
     expect(rows('SELECT DISTINCT project_id FROM canvases')).toHaveLength(2)
     const assets = rows('SELECT id,scope_id,name,ref_key,description FROM story_assets ORDER BY id')

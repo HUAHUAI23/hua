@@ -4,7 +4,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { join } from 'node:path'
 import { expect, test, type Page } from 'playwright/test'
-import { captureThemes, cutShots, expectShotSequence, useChinese } from './helpers/creation.ts'
+import { captureThemes, cutShots, expectShotSequence, openFirstSession, sendOrdinaryMessage, useChinese } from './helpers/creation.ts'
 import { withApp } from './fixtures.ts'
 import { THREE_SHOT_VIDEO_MODEL_KEY } from './fixtures/three-shot-video-chain.ts'
 import { collectInvocations, createScriptedLlmServer, type ScriptedLlmReply, type ScriptedMessageBlock } from './fixtures/three-shot-llm.ts'
@@ -224,6 +224,37 @@ function breakWrites(home: string, write: string): () => void {
   execute(`CREATE TRIGGER e2e_broken_write BEFORE ${write} BEGIN SELECT RAISE(ABORT, 'e2e'); END`)
   return () => { execute('DROP TRIGGER e2e_broken_write') }
 }
+
+test('普通对话用默认方法新建并读取作品，从回执打开独立会话', async () => {
+  const request = '帮我写个剧本，叫雨夜灯塔'
+  const done = '已核对作品'
+  await withApp(async ({ page }) => {
+    await useChinese(page)
+    await openFirstSession(page)
+    await sendOrdinaryMessage(page, request)
+    const chat = page.locator('[data-ordinary=true]')
+    await expect(chat.getByText(done, { exact: true })).toBeVisible()
+    await chat.getByRole('button', { name: /^(Completed in|已完成)/ }).last().click()
+    await chat.getByRole('button', { name: /^(Called tools|已调用工具)$/ }).last().click()
+    await chat.locator('[data-card-kind=playbook][data-status=created]').getByRole('button', { name: '打开文字创作' }).click()
+    await expect(page.getByTestId('script-detail-title')).toHaveText(title)
+    const pane = page.getByTestId('playbooks-conversation-pane')
+    await expect(pane.getByRole('textbox')).toBeVisible()
+    await expect(pane).not.toContainText(request)
+    await expect(page.locator('[data-row-key^="session:writing-"]')).toHaveCount(0)
+  }, {
+    llm: options => createScriptedLlmServer(options, blocks => {
+      if (!blocks.some(block => block.text === request)) return options.defaultReply
+      const calls = collectInvocations(blocks)
+      const created = calls.find(call => call.name === 'playbook_create_from_text')
+      if (!created) return { name: 'playbook_create_from_text', input: { title, text: '雾中传来汽笛声。', requestId: 'lighthouse' } }
+      if (!created.ok) return created.text
+      const read = calls.find(call => call.name === 'playbook_read')
+      if (!read) return { name: 'playbook_read', input: { view: 'script', id: (JSON.parse(created.text) as { scriptId: string }).scriptId } }
+      return read.ok ? done : read.text
+    }),
+  })
+})
 
 test('作品网格在两种桌面宽度下与顶栏右侧对齐', async () => {
   test.setTimeout(120_000)
@@ -1364,12 +1395,15 @@ test('分集自动连写展示集范围与预计费用，实时推进多集并�
   })
 })
 
-test('同一会话中排队的改稿意见在切换作品后仍修改发送时的候选稿', async () => {
+test('作品对话和模型上下文相互隔离，排队的改稿意见在切换作品后仍修改原候选稿', async () => {
   const model = scriptedModel(() => ({ scriptId: '', revision: 0 }))
   const busy = '先帮我想一个片名'
   const revision = '把手改的开头写得更紧张'
   const edited = '一艘快艇从雾中冲出。'
   const other = '渡船失联'
+  const question = '这条渡船叫什么名字'
+  const answer = '白鹭号'
+  let otherRequest = ''
   const release = Promise.withResolvers<string>()
   let context: Record<string, unknown> | undefined
   await withApp(async app => {
@@ -1413,6 +1447,13 @@ test('同一会话中排队的改稿意见在切换作品后仍修改发送时�
       await expect(page.locator('[data-queue-dock] li:not([data-submission-echo])')).toContainText(revision)
       await open(other)
       await expect(candidate()).toContainText('林岚望着远处的船灯')
+      const pane = page.getByTestId('playbooks-conversation-pane')
+      await send(question)
+      await expect(pane).toContainText(answer)
+      await expect(pane).not.toContainText(busy)
+      await expect(pane).not.toContainText(revision)
+      expect(otherRequest).toContain(question)
+      for (const text of [busy, revision, edited]) expect(otherRequest).not.toContain(text)
     } finally {
       release.resolve('可以叫《雾港》。')
     }
@@ -1429,10 +1470,15 @@ test('同一会话中排队的改稿意见在切换作品后仍修改发送时�
     await expect(candidate()).toContainText('林岚望着远处的船灯')
     await open(title)
     await expect(candidate()).toContainText('汽笛骤响')
+    await expect(page.getByTestId('playbooks-conversation-pane')).not.toContainText(question)
   }, {
     llm: options => createScriptedLlmServer({ apiKey: options.apiKey }, blocks => {
       if (blocks.some(block => block.text?.includes(instruction))) {
         return model.writes.length === 2 ? '第一场 雾港 夜\n汽笛骤响，快艇冲出浓雾。' : model.reply(blocks, options.defaultReply)
+      }
+      if (blocks.some(block => block.text === question)) {
+        otherRequest = JSON.stringify(blocks)
+        return answer
       }
       const index = blocks.findLastIndex(block => block.text === revision)
       if (index < 0) return blocks.some(block => block.text === busy) ? release.promise : model.reply(blocks, options.defaultReply)
