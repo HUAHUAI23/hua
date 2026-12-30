@@ -395,15 +395,12 @@ const startsDollarRun: Previous = function (code) {
 
 /**
  * The math grammar as a micromark syntax extension for one parse; pair it with {@link mathFromMarkdown}.
- * @param source - The Markdown source of that parse. Display math reads ahead in it for its closing
+ * @param text - Markdown starting at micromark offset zero. Display math reads ahead in it for its closing
  * delimiter before it takes any line, so that an opening delimiter without one leaves the lines after it to
  * the rest of the Markdown grammar.
  * @returns The micromark syntax extension.
  */
-export function math(source: string): Extension {
-  // micromark drops a byte order mark, and its offsets count from the character after it.
-  const text = source.charCodeAt(0) === codes.byteOrderMarker ? source.slice(1) : source
-
+export function math(text: string): Extension {
   /**
    * Display math for one delimiter pair. Where a paragraph could start, the formula runs to the next closing
    * delimiter; where the formula would end a paragraph, it holds no blank line. That closing delimiter ends

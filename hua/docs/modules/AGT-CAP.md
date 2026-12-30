@@ -378,7 +378,7 @@
 | `playbook_auto_write` | 工作台 | 否 | `playbook_auto_write` | 按分集阶段与终点集连续推进并自动采纳无诊断候选，返回连写任务 ID 与范围 |
 | `playbook_decide` | 工作台 | 否 | `accept_draft`、`reject_draft` | 作者明确指示后采纳、拒绝或从候选历史取回 |
 | `playbook_revisions` | 工作台 | 是 | `playbook_revisions` | 稿件版本、作者、时间与逐处修改摘要 |
-| `playbook_rewrite_selection` | 工作台 | 是 | `playbook_rewrite_selection` | 预览并确认选区改写后返回新稿版本 |
+| `playbook_rewrite_selection` | 工作台 | 是 | `playbook_rewrite_selection` | 作者确认后写回未完成稿或保存文档新版本 |
 | `playbook_undo_change` | 工作台 | 是 | `playbook_undo_change` | 撤销指定修改的冲突或确认后的新版本 |
 | `playbook_redo_change` | 工作台 | 是 | `playbook_redo_change` | 重做指定修改的冲突或确认后的新版本 |
 | `playbook_continue` | 工作台 | 是 | `playbook_continue` | 从旧结果继续，返回新版本和下一位置 |

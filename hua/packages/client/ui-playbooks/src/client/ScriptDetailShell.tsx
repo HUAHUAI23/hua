@@ -330,7 +330,8 @@ export function ScriptDetailShell({
   // 读取下一个位置期间保持分栏，避免会话宽度来回跳动。
   const [split, setSplit] = useState(false)
   if (focused && split !== hasManuscript) setSplit(hasManuscript)
-  const locked = pending || failed || writing.busy || manuscript.busy || activeRun !== undefined || autoRunning
+  const updating = pending || failed || writing.busy || manuscript.busy || autoRunning
+  const locked = updating || activeRun !== undefined
   const followAutoWrite = useHandler(() => { away.current = false })
   const action = focused && primaryAction(
     manuscript.dirty && !activeRun && step?.status === 'done'
@@ -503,7 +504,8 @@ export function ScriptDetailShell({
             documentCopy={documentCopy}
             expanded={expanded}
             key={positionKey}
-            locked={locked}
+            locked={updating
+              || (!!activeRun && (activeRun.state !== 'awaiting_checkpoint' || !samePosition(activeRun.position, focused.focus)))}
             manuscript={manuscript}
             navigate={navigate}
             onClose={closePanel}

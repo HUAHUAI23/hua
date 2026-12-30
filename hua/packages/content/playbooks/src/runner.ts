@@ -1103,6 +1103,25 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
 
   return {
     ...catalog,
+    update(edit, change, author) {
+      if (change.kind !== 'replaceUnfinished') return catalog.update(edit, change, author)
+      const { runId, position, original, text } = change
+      const work = storage(() => database.transaction(db => {
+        const loaded = script(db, edit.scriptId)
+        const location = runLocation(loaded.episodeKeys, position)
+        const stopped = unfinishedRun(db, loaded.id, location)
+        if (!stopped || stopped.runId !== runId) throw new PlaybookError('HUA_PLY_NOT_FOUND')
+        const active = loaded.active?.view
+        loaded.checkStep({ ...position, ...edit, ...(active && { candidate: { runId: active.id } }) })
+        if (!isStopped(stopped.state)) throw new PlaybookError('HUA_PLY_BUSY')
+        if (original !== stopped.text) throw new PlaybookError('HUA_PLY_STALE_INPUT', { positions: [position] })
+        if (typeof text !== 'string' || !text.trim() || !splitWrittenText(text)) throw new PlaybookError('HUA_PLY_MISSING_INPUT')
+        db.run('UPDATE script_runs SET partial_text=? WHERE id=?', [text, runId])
+        return loaded
+      }))
+      notify({ scope: work.method.scope, methodId: work.method.id, scriptId: work.id })
+      return this.read(work.id, position)
+    },
     read(id, focus) {
       const view = catalog.read(id, focus)
       const location = runLocation(view.episodeKeys, view.focus)
@@ -1406,6 +1425,12 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
         work.checkStep(step)
         const currentSlot = locate(work.slots, step)
         work.checkQuote(currentSlot, quote)
+        if (step.continueFrom) {
+          const current = unfinishedRun(db, work.id, runLocation(work.episodeKeys, step))
+          if (current?.runId !== step.continueFrom || splitWrittenText(current.text)?.text !== request.intent.step?.written?.text) {
+            throw new PlaybookError('HUA_PLY_STALE_INPUT', { positions: [currentSlot.position] })
+          }
+        }
         const id = brandString<RunId>(uuidv7())
         if (step.candidate) {
           updateRunState(db, step.candidate.runId, {

@@ -65,10 +65,44 @@ export function markdownRange(source: string, free: boolean, start: Point, end: 
 
 interface Point { index: number, text: string, offset: number }
 
+// 实体解码、转义和续行缩进会改变节点内部的偏移，整段仍可用解析器标出的两端。
+function renderedPassage(root: HTMLElement, range: Range, source: string): Passage | undefined {
+  const before = document.createRange()
+  before.selectNodeContents(root)
+  before.setEnd(range.startContainer, range.startOffset)
+  const start = before.toString().length
+  const end = start + range.toString().length
+  const nodes = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
+  let offset = 0
+  let left, right
+  for (let node = nodes.nextNode(); node && offset < end; node = nodes.nextNode()) {
+    const text = node.textContent ?? ''
+    const from = offset
+    offset += text.length
+    if (offset <= start) continue
+    const span = node.parentElement
+    if (!span?.hasAttribute('data-source-start') || !span.hasAttribute('data-source-end')) {
+      if (text.trim()) return
+      continue
+    }
+    const first = Number(span.dataset.sourceStart)
+    const last = Number(span.dataset.sourceEnd)
+    if (first < 0 || last > source.length || last <= first) return
+    // 跨段只允许排版标记，不能连同隐藏的链接定义、目标地址或移位的脚注一起替换。
+    if (right !== undefined && (first < right || /[^\s#>*_~+.-]/u.test(source.slice(right, first)))) return
+    const skip = Math.max(0, start - from)
+    const trim = Math.max(0, offset - end)
+    if ((skip || trim) && source.slice(first, last) !== text) return
+    left ??= first + skip
+    right = last - trim
+  }
+  if (left !== undefined && right !== undefined && right > left) return { start: left, end: right }
+}
+
 /** @param root - 仅包含此稿件的编辑器容器。
  * @param source - 当前 Markdown。
  * @param free - 是否为自由格式文档。
- * @returns 正向和反向选择均使用 DOM Range 的有序端点。
+ * @returns 正反向选择均按原文顺序定位，另取浏览器选中的可见文字供工具条预览。
  */
 export function selectedPassage(root: HTMLElement, source: string, free: boolean) {
   const field = root.querySelector('textarea')
@@ -77,6 +111,14 @@ export function selectedPassage(root: HTMLElement, source: string, free: boolean
   if (!selection?.rangeCount || selection.isCollapsed) return
   const range = selection.getRangeAt(0)
   if (!root.contains(range.commonAncestorContainer)) return
+  const rendered = root.querySelector<HTMLElement>('[data-manuscript-markdown]')
+  if (rendered && rendered.contains(range.commonAncestorContainer)) {
+    const rect = range.getBoundingClientRect()
+    const passage = rendered.hasAttribute('data-writing') ? undefined : renderedPassage(rendered, range, source)
+    if (passage) return { ...passage, visibleText: selection.toString(), rect }
+    const quote = selection.toString()
+    return { start: 0, end: quote.length, quote, rect }
+  }
   const spans = Array.from(root.querySelectorAll('[data-slate-string]'))
   function point(node: Node, offset: number) {
     const index = spans.findIndex(span => span.contains(node))
@@ -90,5 +132,5 @@ export function selectedPassage(root: HTMLElement, source: string, free: boolean
   const start = point(range.startContainer, range.startOffset)
   const end = point(range.endContainer, range.endOffset)
   const passage = start && end && markdownRange(source, free, start, end)
-  if (passage) return { ...passage, rect: range.getBoundingClientRect() }
+  if (passage) return { ...passage, visibleText: selection.toString(), rect: range.getBoundingClientRect() }
 }

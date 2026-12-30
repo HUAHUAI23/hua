@@ -253,6 +253,75 @@ it('真实 Host 装配下 Agent 工具完成发布、建剧、紧预算单次计
   expect(ctx.documents.read(documentId)).toMatchObject({ content: '另一版', version: 7 })
 })
 
+it('助手经作者确认只改未完成正文，保留候选并拒绝读取或确认后过期的修改', async () => {
+  const { ctx, stream, openBoundAgent } = await createRealToolHost()
+  const { invoke, scope } = await openBoundAgent('unfinished')
+  const outsider = await openBoundAgent('elsewhere')
+  const source = ctx.documents.create(scope, { kind: 'text', title: '原文', content: '海雾。', author: 'person' })
+  const approval = vi.spyOn(ctx.approval, 'request').mockResolvedValue('allowed-once')
+  await invoke('publish', { ...method, formatVersion: 2 })
+  const methodId = ctx.playbooks.listMethods(scope).items[0]!.id
+  await invoke('create', { methodId, title: '雾海', source: { documentId: source.id, version: 1 } })
+  const scriptId = ctx.playbooks.list(scope).items[0]!.id
+  await invoke('episode_count', { scriptId, expectedRevision: 1, count: 2 })
+  const position = ctx.playbooks.read(scriptId).focus
+  const step = { scriptId, expectedRevision: 2, position }
+  expect(await invoke('run', { ...step, requestId: 'first' })).toMatchObject({ isError: false })
+  const candidateRunId = ctx.playbooks.read(scriptId).activeRun!.id
+  await vi.waitFor(() => { expect(ctx.playbooks.reconcile(candidateRunId).state).toBe('awaiting_checkpoint') })
+  const text = '雾港，雾港。'
+  const stopped = Promise.withResolvers<undefined>()
+  stream.mockImplementationOnce(async function* () {
+    yield { type: 'text-delta', index: 0, text }
+    await stopped.promise
+  })
+  const view = () => ctx.playbooks.read(scriptId, position)
+  try {
+    expect(await invoke('run', { ...step, requestId: 'second', candidateRunId, authorRequest: '精简' })).toMatchObject({ isError: false })
+    const taskId = view().activeRun!.id
+    await vi.waitFor(() => { expect(ctx.playbooks.reconcile(taskId).progress?.continuable).toBe(true) })
+    await invoke('cancel_task', { taskId })
+  } finally {
+    stopped.resolve(undefined)
+  }
+  await vi.waitFor(() => { expect(view().unfinished?.text).toBe(text) })
+  const runId = view().unfinished!.runId
+  const readDraft = async () => {
+    const { value } = await invoke('read', { view: 'unfinished', id: scriptId, position })
+    return (value as { draft: object }).draft
+  }
+  const rewrite = { scriptId, position, draft: await readDraft(), original: '雾港', replacement: '灯塔', start: 3 }
+  approval.mockClear()
+  const save = vi.spyOn(ctx.documents, 'save')
+  expect(await outsider.invoke('rewrite_selection', rewrite)).toMatchObject({ isError: true })
+  for (const invalid of [{ start: undefined }, { start: -1 }, { original: '' }, { original: '旧原文' },
+    { draft: { ...rewrite.draft, runId: '' } }, { draft: { ...rewrite.draft, expectedRevision: 1 } }]) {
+    expect(await invoke('rewrite_selection', { ...rewrite, ...invalid })).toMatchObject({ isError: true })
+  }
+  expect(approval).not.toHaveBeenCalled()
+  approval.mockResolvedValueOnce('rejected')
+  expect(await invoke('rewrite_selection', rewrite)).toMatchObject({ isError: true })
+  expect(approval.mock.lastCall?.[0].reason).toContain('− 雾港\n+ 灯塔')
+  expect(approval.mock.lastCall?.[1]).toBe('confirmation')
+  expect(view().unfinished?.text).toBe(text)
+  approval.mockImplementationOnce(async () => {
+    ctx.playbooks.update(step, { kind: 'replaceUnfinished', position, runId, original: text, text: text + '作者补记' }, 'person')
+    return 'allowed-once'
+  })
+  expect(await invoke('rewrite_selection', rewrite)).toMatchObject({ isError: true })
+  expect(view().unfinished?.text).toBe(text + '作者补记')
+  expect(await invoke('rewrite_selection', rewrite)).toMatchObject({ isError: true })
+  expect(approval).toHaveBeenCalledTimes(2)
+  const fresh = { ...rewrite, draft: await readDraft() }
+  expect(await invoke('rewrite_selection', fresh)).toMatchObject({ value: { status: 'saved', runId } })
+  expect(view()).toMatchObject({
+    activeRun: { id: candidateRunId, state: 'awaiting_checkpoint' }, checkpoints: [],
+    unfinished: { runId, text: '雾港，灯塔。作者补记' },
+  })
+  expect(save).not.toHaveBeenCalled()
+  expect(stream).toHaveBeenCalledTimes(2)
+})
+
 it.each([0.2, 'unlimited'] as const)('真实 Host 按材料选择模块、写作并自动采纳，预算 %s 时不请求生成批准', async budget => {
   const { ctx, stream, openBoundAgent } = await createRealToolHost(budget)
   const model = { provider: ROUTE.provider, model: 'writer' }
