@@ -4,7 +4,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { EMPTY_CHAT_SNAPSHOT, type ChatSnapshot } from '@deepseek-ai/dsh-client-ui-chat/client'
 import { createPlaceStore } from '../src/client/place.ts'
 import { SelectionEditor } from '../src/client/SelectionEditor.tsx'
-import { markdownRange } from '../src/client/selection.ts'
+import { markdownRange, selectedPassage } from '../src/client/selection.ts'
 import { selectionMessage, selectionRule } from '../src/client/selectionMessage.tsx'
 import { en, zh } from '../src/client/locales.ts'
 
@@ -16,6 +16,34 @@ it.each([true, false])('按文字节点定位第二个加粗段落，保留两�
   expect(markdownRange(source, free, { ...point, offset: 0 }, { ...point, offset: 2 })).toEqual({ start: 10, end: 12 })
   expect(markdownRange(source, free, { ...point, offset: 0 }, { ...point, offset: 3 })).toBeUndefined()
   expect(markdownRange('**雾港**', free, { ...point, offset: 0 }, { ...point, offset: 2 })).toBeUndefined()
+})
+
+it('只读正文从第二个同名标题跨段落定位，保留段落间的标题符号', () => {
+  const source = '# 雾港\n\n## 雾港\n\n灯塔\n\n## 夜航\n\n靠岸。'
+  const { container } = render(<div data-manuscript-markdown=""><h1>雾港</h1><h2>雾港</h2><p>灯塔</p><h2>夜航</h2><p>靠岸。</p></div>)
+  const range = document.createRange()
+  range.setStart(container.querySelector('h2')!.firstChild!, 0)
+  range.setEnd(container.querySelector('p:last-child')!.firstChild!, 2)
+  range.getBoundingClientRect = () => new DOMRect()
+  window.getSelection()!.removeAllRanges()
+  window.getSelection()!.addRange(range)
+  const selected = selectedPassage(container, source, false)!
+  expect(source.slice(selected.start, selected.end)).toBe('雾港\n\n灯塔\n\n## 夜航\n\n靠岸')
+})
+
+it.each([zh, en])('稿件锁定且会话未就绪时仍提供选段工具条（$selectionTitle）', locale => {
+  render(<SelectionEditor identity="locked" title="稿件" source="雾港" free={false} disabled
+    conversation={undefined} apply={vi.fn()} place={createPlaceStore()} t={key => locale[key]}>
+    <textarea readOnly value="雾港" />
+  </SelectionEditor>)
+  const editor = screen.getByRole<HTMLTextAreaElement>('textbox')
+  editor.focus()
+  editor.setSelectionRange(0, 2)
+  fireEvent.select(editor)
+  expect(screen.getByText(locale.selectionLocked)).toBeTruthy()
+  expect(screen.getByText(locale.selectionLoading)).toBeTruthy()
+  expect(screen.getByRole('radio', { name: locale.rewriteSelection })).toHaveProperty('disabled', true)
+  expect(screen.getByRole('button', { name: locale.sendSelection })).toHaveProperty('disabled', true)
 })
 
 it.each([zh, en])('按发送时的语言还原多行选段，区分原文、上版和要求（$selectionTitle）', locale => {

@@ -65,6 +65,40 @@ export function markdownRange(source: string, free: boolean, start: Point, end: 
 
 interface Point { index: number, text: string, offset: number }
 
+// 只读 Markdown 没有 Slate 叶节点。逐个对齐可见文字，保留端点之间的换行和标题标记。
+// 两个方向定位不一致时只允许提问，避免把同名文字替换到别处。
+function renderedPassage(root: HTMLElement, range: Range, source: string): Passage | undefined {
+  const before = document.createRange()
+  before.selectNodeContents(root)
+  before.setEnd(range.startContainer, range.startOffset)
+  const start = before.toString().length
+  const end = start + range.toString().length
+  const nodes = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
+  const pieces = []
+  let offset = 0
+  let cursor = 0
+  for (let node = nodes.nextNode(); node; node = nodes.nextNode()) {
+    const text = node.textContent ?? ''
+    const from = offset
+    offset += text.length
+    if (!text.trim()) continue
+    const index = source.indexOf(text, cursor)
+    if (index < 0) return
+    pieces.push({ from, to: offset, text, index })
+    cursor = index + text.length
+  }
+  cursor = source.length
+  let left, right
+  for (const piece of pieces.reverse()) {
+    cursor = source.lastIndexOf(piece.text, cursor - piece.text.length)
+    if (piece.to <= start || piece.from >= end) continue
+    if (cursor !== piece.index) return
+    left = cursor + Math.max(0, start - piece.from)
+    right ??= cursor + Math.min(piece.text.length, end - piece.from)
+  }
+  if (left !== undefined && right !== undefined && right > left) return { start: left, end: right }
+}
+
 /** @param root - 仅包含此稿件的编辑器容器。
  * @param source - 当前 Markdown。
  * @param free - 是否为自由格式文档。
@@ -77,6 +111,14 @@ export function selectedPassage(root: HTMLElement, source: string, free: boolean
   if (!selection?.rangeCount || selection.isCollapsed) return
   const range = selection.getRangeAt(0)
   if (!root.contains(range.commonAncestorContainer)) return
+  const rendered = root.querySelector<HTMLElement>('[data-manuscript-markdown]')
+  if (rendered && rendered.contains(range.commonAncestorContainer)) {
+    const rect = range.getBoundingClientRect()
+    const passage = rendered.hasAttribute('data-writing') ? undefined : renderedPassage(rendered, range, source)
+    if (passage) return { ...passage, rect }
+    const quote = selection.toString()
+    return { start: 0, end: quote.length, quote, rect }
+  }
   const spans = Array.from(root.querySelectorAll('[data-slate-string]'))
   function point(node: Node, offset: number) {
     const index = spans.findIndex(span => span.contains(node))

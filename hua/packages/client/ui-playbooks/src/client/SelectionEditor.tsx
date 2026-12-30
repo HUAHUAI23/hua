@@ -37,7 +37,8 @@ interface Props {
   disabled: boolean
   place: PlaceStore
   conversation: SelectionConversation | undefined
-  apply: (value: string) => void
+  apply?: (value: string) => void | Promise<boolean>
+  live?: boolean
   t: TranslateFn
 }
 
@@ -62,38 +63,44 @@ const actions = ['polish', 'expandPassage', 'shorten', 'rephrase'] as const
 /** @param props - 当前稿件及对应作品会话。
  * @returns 编辑器、贴近选区的操作条与逐处处理的原位建议。
  */
-export function SelectionEditor({ children, identity, title, source, free, disabled, place, conversation, apply, t }: Props) {
+export function SelectionEditor({ children, identity, title, source, free, disabled, place, conversation, apply, live = false, t }: Props) {
   const editor = useRef<HTMLDivElement>(null)
   const toolbar = useRef<HTMLDivElement>(null)
   const input = useRef<HTMLInputElement>(null)
   const [rect, anchor] = useState<DOMRect>()
   const [reviews, setReviews] = useState(() => place.read().reviews)
   const state = reviews?.[identity]
-  const current = state?.key === identity && state.source === source ? state : undefined
+  // 流式正文仍会增长。提问只保留选中的文字，不把整份实时稿写入本机记录。
+  const [quoteReview, setQuoteReview] = useState<Review>()
+  const current = quoteReview ?? (state?.key === identity && state.source === source ? state : undefined)
+  const [saving, setSaving] = useState(false)
+  const readOnly = live || !!quoteReview || disabled
   const [mode, setMode] = useState<'edit' | 'ask'>('edit')
-  const ask = mode === 'ask'
+  const ask = readOnly || mode === 'ask'
   const [value, write] = useState('')
   const [failed, fail] = useState(false)
   const [decisions, decide] = useState<Record<number, boolean>>({})
-  const original = current ? source.slice(current.start, current.end) : ''
+  const original = current ? current.source.slice(current.start, current.end) : ''
   const proposal = current?.versions[current.index]
   const changes = useMemo(() => proposal === undefined ? [] : passageChanges(original, proposal), [original, proposal])
   const preview = changes.length > 0
   const pending = current?.pending
-  const busy = disabled || !!pending
+  const busy = saving || !!pending
   const ready = useSyncExternalStore(
     listener => conversation?.chat.subscribe(listener) ?? (() => {}),
     () => conversation?.chat.getSnapshot() !== undefined,
   )
   const sendDisabled = busy || !ready
 
-  function update(review?: Review) {
+  function update(review?: Review, transient = !!quoteReview) {
+    setQuoteReview(transient ? review : undefined)
+    decide({})
+    fail(false)
+    if (transient) return
     const { [identity]: _, ...others } = place.read().reviews ?? {}
     const next = review ? { ...others, [identity]: review } : others
     setReviews(next)
     place.write({ reviews: next })
-    decide({})
-    fail(false)
   }
   const close = useHandler(() => {
     update()
@@ -101,22 +108,24 @@ export function SelectionEditor({ children, identity, title, source, free, disab
     requestAnimationFrame(() => editor.current?.querySelector<HTMLElement>('[contenteditable], textarea')?.focus({ preventScroll: true }))
   })
   const select = useHandler(() => {
-    if (!editor.current || pending || preview || disabled) return
+    if (!editor.current || pending || preview) return
     const range = selectedPassage(editor.current, source, free)
-    if (!range || !source.slice(range.start, range.end).trim()) {
+    const quote = range && 'quote' in range ? range.quote : undefined
+    const selected = quote ?? source
+    if (!range || !selected.slice(range.start, range.end).trim()) {
       if (current && !current.answer && !value) update()
       return
     }
     anchor(range.rect)
-    if (range.start === current?.start && range.end === current.end) return
-    setMode('edit')
+    if (range.start === current?.start && range.end === current.end && current.source === selected) return
+    setMode(disabled || quote !== undefined ? 'ask' : 'edit')
     write('')
-    update({ key: identity, source, start: range.start, end: range.end, instruction: '', versions: [], index: 0 })
+    update({ key: identity, source: selected, start: range.start, end: range.end, instruction: '', versions: [], index: 0 }, quote !== undefined)
   })
 
   const finish = useHandler((request: Request, reply: string) => {
-    const review = place.read().reviews?.[identity]
-    if (!review || request !== review.pending || review.source !== source || review.key !== identity) return
+    const review = quoteReview ?? place.read().reviews?.[identity]
+    if (!review || request !== review.pending || (!quoteReview && review.source !== source) || review.key !== identity) return
     const next = { ...review, pending: undefined }
     if (!reply) {
       update(next)
@@ -129,7 +138,7 @@ export function SelectionEditor({ children, identity, title, source, free, disab
   })
   const sending = useRef(false)
   async function send(instruction: string, question: boolean) {
-    if (!current || busy || sending.current || !instruction.trim()) return
+    if (!current || busy || sending.current || (!question && readOnly) || !instruction.trim()) return
     const snapshot = conversation?.chat.getSnapshot()
     if (!conversation || !snapshot) return
     const prompt = selectionMessage(t, { title, original, proposal, instruction, ask: question })
@@ -148,7 +157,7 @@ export function SelectionEditor({ children, identity, title, source, free, disab
   }
 
   function resolve(choices: Record<number, boolean>) {
-    if (!current || busy) return
+    if (!current || busy || readOnly || !apply) return
     let result = source
     for (let i = changes.length - 1; i >= 0; i--) {
       const change = changes[i]
@@ -156,8 +165,13 @@ export function SelectionEditor({ children, identity, title, source, free, disab
       const start = current.start + change.beforeStart
       result = result.slice(0, start) + change.afterText + result.slice(start + change.beforeText.length)
     }
-    if (result !== source) apply(result)
-    close()
+    const saved = result !== source ? apply(result) : undefined
+    if (!saved) { close(); return }
+    setSaving(true)
+    void saved.then(ok => {
+      setSaving(false)
+      if (ok && place.read().reviews?.[identity] === current) update()
+    })
   }
   function choose(index: number, accept: boolean) {
     const next = { ...decisions, [index]: accept }
@@ -179,7 +193,7 @@ export function SelectionEditor({ children, identity, title, source, free, disab
     position()
     window.addEventListener('resize', position)
     return () => { window.removeEventListener('resize', position) }
-  }, [rect, current, preview, failed, ask])
+  }, [rect, current, preview, failed, ask, ready, readOnly])
   useLayoutEffect(() => {
     if (preview) {
       toolbar.current?.scrollIntoView({ block: 'nearest' })
@@ -214,15 +228,15 @@ export function SelectionEditor({ children, identity, title, source, free, disab
           <span>{current.index + 1} / {current.versions.length}</span>
           <Button disabled={busy || current.index + 1 === current.versions.length} aria-label={t('laterSuggestion')} onClick={nextVersion}>›</Button>
         </>}
-        <Button disabled={busy} variant="primary" onClick={accept}>{t(changes.length > 1 ? 'acceptAll' : 'acceptPassage')}</Button>
+        <Button disabled={busy || readOnly} variant="primary" onClick={accept}>{t(changes.length > 1 ? 'acceptAll' : 'acceptPassage')}</Button>
         <Button disabled={busy} onClick={close}>{t('dropPassage')}</Button>
-        <Button disabled={sendDisabled} onClick={regenerate}>{t('anotherSuggestion')}</Button>
+        <Button disabled={sendDisabled || readOnly} onClick={regenerate}>{t('anotherSuggestion')}</Button>
       </div>}
       {!preview && !ask && <div className={styles.toolbar}>{actions.map(action =>
         <Button key={action} disabled={sendDisabled} value={t(action)} onClick={quick}>{t(action)}</Button>)}</div>}
       <div className={styles.selectionInput}>
-        <SegmentedControl aria-label={t('selectionTitle')} value={mode} onChange={setMode}
-          options={[{ value: 'edit', label: t('rewriteSelection') }, { value: 'ask', label: t('discussSelection') }]} />
+        <SegmentedControl aria-label={t('selectionTitle')} value={ask ? 'ask' : 'edit'} onChange={setMode}
+          options={[{ value: 'edit', label: t('rewriteSelection'), disabled: readOnly || !ready }, { value: 'ask', label: t('discussSelection') }]} />
         <input ref={input} value={value} onChange={event => { write(event.target.value) }}
           placeholder={t(ask ? 'askHint' : 'editHint')} aria-label={t(ask ? 'askHint' : 'editHint')}
           onKeyDown={event => {
@@ -234,6 +248,8 @@ export function SelectionEditor({ children, identity, title, source, free, disab
         <Button disabled={sendDisabled || !value.trim()} onClick={submit}>{t('sendSelection')}</Button>
         <Button variant="ghost" aria-label={t('cancel')} onClick={close}>×</Button>
       </div>
+      {saving ? <span role="status">{t('selectionSaving')}</span>
+        : readOnly && <span role="status">{t(live ? 'selectionLive' : quoteReview ? 'selectionUnmapped' : 'selectionLocked')}</span>}
       {!pending && !ready && <span role="status">{t('selectionLoading')}</span>}
       {pending && <span role="status">{t('waitingSelection')}</span>}
       {pending && conversation && <Waiting conversation={conversation} request={pending} finish={finish} />}
@@ -242,6 +258,10 @@ export function SelectionEditor({ children, identity, title, source, free, disab
   )
   return <div ref={editor} className={styles.selectionEditor} onSelect={event => {
     if (!toolbar.current?.contains(event.target as Node)) select()
+  }} onMouseUp={event => {
+    if (event.button === 0 && !toolbar.current?.contains(event.target as Node)) select()
+  }} onKeyUp={event => {
+    if (event.shiftKey && !toolbar.current?.contains(event.target as Node)) select()
   }} onKeyDown={event => {
     if (event.nativeEvent.isComposing) return
     const modifier = event.ctrlKey || event.metaKey
@@ -269,8 +289,8 @@ export function SelectionEditor({ children, identity, title, source, free, disab
           {change.beforeText && <del>{change.beforeText}</del>}
           {change.afterText && <ins>{change.afterText}</ins>}
           {changes.length > 1 && <span className={styles.pair}>
-            <Button disabled={busy} value={i} onClick={acceptOne}>{t('acceptPassage')}</Button>
-            <Button disabled={busy} value={i} onClick={discardOne}>{t('dropPassage')}</Button>
+            <Button disabled={busy || readOnly} value={i} onClick={acceptOne}>{t('acceptPassage')}</Button>
+            <Button disabled={busy || readOnly} value={i} onClick={discardOne}>{t('dropPassage')}</Button>
           </span>}
         </span>
       })} />}

@@ -795,6 +795,104 @@ function sessionLogs(home: string): string {
     .filter(name => name.endsWith('.jsonl')).map(name => readFileSync(join(home, name), 'utf8')).join('\n')
 }
 
+test('跨标题选段，写作中可提问，停下后逐处修改未完成稿并接着写', async () => {
+  test.setTimeout(150_000)
+  const draft = stagedText()
+  const requests: string[] = []
+  const prompts: string[] = []
+  const opening = '# 雾港密信\n\n雨夜，渡船驶入港口。\n\n## 灯塔\n\n林岚在栈桥尽头发现一封密信。'
+  const ending = '\n\n汽笛从海面上响起。'
+  await withApp(async app => {
+    const { page } = app
+    const { open, primary, candidate } = workbench(app, scriptedModel(() => ({ scriptId: '', revision: 0 })))
+    await app.resizeWindow(1440, 900)
+    await useChinese(page)
+    await app.openCanvas()
+    await open()
+    await page.getByTestId('playbooks-new-script-card').click()
+    const form = page.getByTestId('create-script-modal')
+    await form.getByTestId('create-script-title').fill('雾港密信')
+    await form.getByTestId('create-script-story').fill(story)
+    await form.getByRole('button', { name: '新建作品', exact: true }).click()
+    const detail = page.getByTestId('playbook-script-detail')
+    const tools = page.getByRole('group', { name: '选段助手' })
+    const edit = tools.getByRole('radio', { name: '修改' })
+    const input = tools.getByRole('textbox')
+    const select = async (shortcut: string) => {
+      const body = candidate().locator('[data-manuscript-markdown]')
+      await expect(body).toContainText('一封密信')
+      const [start, end] = await body.evaluate(root => {
+        const point = (selector: string, side: 'left' | 'right') => {
+          const paragraph = root.querySelector(selector)
+          if (!paragraph) throw new Error('找不到标题两侧的段落')
+          const range = document.createRange()
+          range.selectNodeContents(paragraph)
+          const rect = range.getBoundingClientRect()
+          return { x: rect[side] + (side === 'left' ? 1 : -1), y: rect.top + rect.height / 2 }
+        }
+        return [point('p', 'left'), point('h2 + p', 'right')] as const
+      })
+      await page.mouse.move(end.x, end.y)
+      await page.mouse.down()
+      await page.mouse.move(start.x, start.y, { steps: 8 })
+      await page.mouse.up()
+      await expect(tools).toBeVisible()
+      await page.keyboard.press(shortcut)
+      await expect(input).toBeFocused()
+    }
+    await primary(/^开始写作：/).click()
+    await expect(candidate().getByText('选中文字可提问或让助手修改')).toBeVisible()
+    draft.write(opening)
+    await select('Control+j')
+    await expect(edit).toBeDisabled()
+    await expect(tools).toContainText('写完或停下后可修改')
+    await input.fill('这里的悬念是什么？')
+    draft.write(ending)
+    await expect(candidate()).toContainText('汽笛从海面上响起')
+    await input.press('Enter')
+    await expect(tools).toContainText('密信从何而来。')
+    expect(prompts[0]).toContain('灯塔')
+    expect(prompts[0]).not.toContain('汽笛')
+    await captureThemes(page, 'uf11-live')
+    await input.press('Escape')
+    await detail.getByRole('button', { name: '停止', exact: true }).click()
+    const unfinished = detail.getByTestId('unfinished-manuscript')
+    await expect(unfinished).toBeVisible()
+    draft.end()
+    await select('Meta+j')
+    await expect(edit).toBeEnabled()
+    await input.fill('调整时间和地点')
+    await captureThemes(page, 'uf11-edit')
+    await input.press('Enter')
+    await expect(unfinished.locator('ins')).toHaveCount(2)
+    expect(prompts[1]).toContain('> ## 灯塔')
+    await captureThemes(page, 'uf11-review')
+    await unfinished.getByRole('button', { name: '接受', exact: true }).first().click()
+    await unfinished.getByRole('button', { name: '放弃', exact: true }).first().click()
+    await expect(tools).toHaveCount(0)
+    await expect(unfinished).toContainText('清晨，渡船驶入港口。')
+    await expect(unfinished).toContainText('林岚在栈桥尽头')
+    await expect(candidate().getByText('未完成', { exact: true })).toBeVisible()
+    await detail.getByRole('button', { name: '接着写', exact: true }).click()
+    await expect(candidate().getByText('候选稿', { exact: true })).toBeVisible()
+    expect(requests).toHaveLength(2)
+    expect(JSON.parse(requests[1]!)).toMatchObject({ writtenText: opening.replace('雨夜', '清晨') + ending })
+    await expect(candidate()).toContainText('清晨，渡船驶入港口。')
+    await expect(candidate()).toContainText('她拆开密信。')
+  }, {
+    llm: options => createScriptedLlmServer({ apiKey: options.apiKey }, (blocks, tools) => {
+      const prompt = blocks.findLast(block => block.text?.startsWith('只讨论《') || block.text?.startsWith('请修改《'))?.text
+      if (tools.length && prompt) {
+        prompts.push(prompt)
+        return prompt.startsWith('只讨论《') ? '密信从何而来。' : '清晨，渡船驶入港口。\n\n## 灯塔\n\n林岚在码头尽头发现一封密信。'
+      }
+      if (!blocks.some(block => block.text?.includes(story))) return options.defaultReply
+      requests.push(blocks.map(block => block.text ?? '').join('\n'))
+      return requests.length === 1 ? { chunks: draft.chunks } : '她拆开密信。'
+    }),
+  }).finally(draft.end)
+})
+
 test('写作时稿件逐段显示，途中插话接着写，停下后内容仍在', async () => {
   test.setTimeout(180_000)
   const request = '节奏快一点'

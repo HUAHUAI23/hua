@@ -37,6 +37,7 @@ export interface Writing {
   readonly candidateEdited: boolean
   readonly keepEditedCandidate: () => void
   readonly applySuggestion: (text: string) => void
+  readonly applyUnfinished: (text: string) => Promise<boolean>
   readonly undoCandidate: (() => void) | undefined
   readonly redoCandidate: (() => void) | undefined
   readonly editCandidate: (text: string) => void
@@ -212,6 +213,15 @@ export function useWriting({ actions, place, sessionId, view, reload, navigate }
       })
     },
     applySuggestion: content => { editCandidate(content, 'suggestion') },
+    applyUnfinished: async text => {
+      const stopped = view?.unfinished
+      if (!view || !stopped || busy) return false
+      return submit(view.focus, async () => {
+        await actions.updateScript({ scriptId: view.id, expectedRevision: view.revision }, {
+          kind: 'replaceUnfinished', position: view.focus, runId: stopped.runId, original: stopped.text, text,
+        })
+      })
+    },
     undoCandidate: undo.length ? () => { editCandidate(undo.at(-1), 'undo') } : undefined,
     redoCandidate: redo.length ? () => { editCandidate(redo.at(-1), 'redo') } : undefined,
     resetCandidate: () => { editCandidate(undefined) },
