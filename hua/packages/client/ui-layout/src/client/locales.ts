@@ -27,7 +27,7 @@ export const en = {
   createError: 'Could not create canvas. Refresh the list to check whether it was saved.',
   workspaceError: 'Could not create canvas. Check that the default workspace is writable and try again.',
   open: 'Open canvas',
-  emptyTitle: 'Your canvases appear here',
+  emptyTitle: 'Canvases appear here',
   empty: 'Create a canvas to begin. In Settings, use Assistant models for chat and writing, and Generation models for images and video.',
   guide: 'What would you like to create?',
   scene: 'Draw a valley in the morning mist',
