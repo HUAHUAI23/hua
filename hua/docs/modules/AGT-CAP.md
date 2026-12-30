@@ -8,7 +8,7 @@
 
 - 文档可枚举历史、读指定版本、检查上游变化并按当前版本号恢复。资产可查保留引用、管理状态、修改图片说明和切换主图。准备节点不提交生成。
 - [画布工具](../../packages/agent/tool-canvas/README.md)已能断线、解组和切换历史输出。流程可运行单节点、整组、组内子集或从起点到可选下游终点。助手可查找、新建和选取画布，会话选择与页面导航互相独立。
-- 知识库、对话预设、模型价格、用量与余额、账号与会员状态都缺查询入口。上下文中偶尔出现的摘要不能代替用户主动查询。价格查询只读，生成审批按 #818，不增加单独报价工具。
+- 知识库、模型价格、用量与余额、账号与会员状态都缺查询入口。上下文中偶尔出现的摘要不能代替用户主动查询。价格查询只读，生成审批按 #818，不增加单独报价工具。
 - 能力按 `hua/packages/agent/tool-*/src` 和 `hua/packages/agent/agent-kit/src` 的定义判断，装配见 `hua/bundle/hua-base/cordis.patch.yml`。以默认通用助手为准，服务可用性、模型模态和会话权限仍需满足。只读状态快照与业务结果可由助手查询；纯显示状态只含订阅、布局、按钮提示等交互细节。
 
 ## 2. Host 方法登记
@@ -120,12 +120,6 @@
 | `knowledgeFiles.trash` | 底座工具 | `bash` | 移到 `知识库/.trash/<毫秒时间>-<层数>-<随机后缀>/<原路径>`，格式见[知识库说明](../../packages/agent/knowledge/README.md) |
 | `knowledgeFiles.listDeleted` | 底座工具 | `bash` | 列出 `知识库/.trash` |
 | `knowledgeFiles.restore` | 底座工具 | `bash` | 从 `知识库/.trash` 移回 |
-| `freeChat.getBinding` | 已有工具 | `read_chat_binding` | 会话当前预设 |
-| `freeChat.setPreset` | 已有工具 | `select_preset` | 选择或清除对话预设，返回绑定 |
-| `promptPresets.list` | 已有工具 | `list_presets` | 对话预设目录与内容 |
-| `promptPresets.create` | 已有工具 | `create_preset` | 新预设 ID |
-| `promptPresets.update` | 已有工具 | `update_preset` | 更新后的预设 |
-| `promptPresets.delete` | 已有工具 | `delete_preset` | 删除结果 |
 | `promptPacks.catalog` | 已有工具 | `prompt_pack_list` | 包目录、当前选择和切换版本 |
 | `promptPacks.readPackage` | 已有工具 | `prompt_pack_read` | 按包、链和语言读取有序模块，含停用项 |
 | `promptPacks.preview` | 已有工具 | `prompt_pack_preview` | 系统协议、启用模块和输出要求 |
@@ -307,12 +301,6 @@
 | `generate_video` | 生成 | 是 | `generate_video` | 视频任务 ID |
 | `flow_run` | 流程 | 有重叠 | `run_flow` | 按组或指定成员返回一次运行 ID，兼容已有单节点调用 |
 | `run_downstream` | 流程 | 是 | `run_downstream` | 从起点到可选终点汇总审批，返回起点运行 ID |
-| `read_chat_binding` | 对话 | 是 | `read_chat_binding` | 会话当前预设 |
-| `select_preset` | 对话 | 是 | `select_preset` | 选择或清除对话预设，返回绑定 |
-| `list_presets` | 对话预设 | 是 | `list_presets` | 对话预设目录与内容 |
-| `create_preset` | 对话预设 | 是 | `create_preset` | 新预设 ID |
-| `update_preset` | 对话预设 | 是 | `update_preset` | 更新后的预设 |
-| `delete_preset` | 对话预设 | 是 | `delete_preset` | 删除结果 |
 | `list_tasks` | 任务 | 是 | `list_tasks` | 当前画布或项目的分页任务、流程与节点状态 |
 | `list_node_attempts` | 任务 | 是 | `list_node_attempts` | 当前节点的生成尝试、时间、提示词与错误码 |
 | `retry_download` | 任务 | 是 | `retry_download` | 沿用任务恢复原产物下载 |
