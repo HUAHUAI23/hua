@@ -63,6 +63,20 @@ function trigger(): HTMLButtonElement {
 }
 
 describe('PermissionSelect', () => {
+  it('uses session wording on the trigger and menu without changing the preset id', async () => {
+    const { select, selection } = setup({ group: {
+      workspaceWrite: { label: '受限修改', detail: '仅允许指定位置' },
+      options: [], read: async () => 'ask', select: vi.fn(), failure: 'Unavailable',
+    } })
+    expect(trigger().textContent).toBe('受限修改')
+    expect(trigger().title).toBe('仅允许指定位置')
+    act(() => { selection.set({ value: { currentValue: 'read-only' } }) })
+    expect(trigger().textContent).toBe('仅可查看')
+    await act(async () => { fireEvent.click(trigger()) })
+    await act(async () => { fireEvent.click(screen.getByRole('menuitem', { name: '受限修改' })) })
+    expect(select).toHaveBeenLastCalledWith('workspace-write')
+  })
+
   it('changes an independent permission without selecting a sandbox preset', async () => {
     const write = vi.fn(async () => {})
     const { select } = setup({ group: {

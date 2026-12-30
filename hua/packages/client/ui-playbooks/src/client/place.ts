@@ -35,6 +35,8 @@ export interface Place {
   readonly panel: { readonly width: number, readonly closed: boolean }
   readonly fontSize?: number | undefined
   readonly selectionHintSeen?: boolean
+  /** 每部作品最近一次成功交接的工作区，打开选择器时从注册列表核对。 */
+  readonly handoffs?: Readonly<Record<ScriptId, string>>
   /** 已自动展开过稿件的运行，写作途中收起后不再展开。 */
   readonly openedRun?: string | undefined
   /** 链运行对应的步骤，episode 保存永久集键。 */
@@ -111,6 +113,9 @@ function parse(raw: string | null): Place {
       ? { width: clampPanelWidth(panel.width), closed: panel.closed } : EMPTY.panel,
     ...(typeof value.selectionHintSeen === 'boolean' && { selectionHintSeen: value.selectionHintSeen }),
     fontSize: typeof value.fontSize === 'number' ? value.fontSize : undefined,
+    ...(isRecord(value.handoffs) && { handoffs: Object.fromEntries(
+      Object.entries(value.handoffs).filter((entry): entry is [string, string] => typeof entry[1] === 'string'),
+    ) }),
     openedRun: typeof value.openedRun === 'string' ? value.openedRun : undefined,
     ...(isWritingSteps(value.writingSteps) ? { writingSteps: value.writingSteps } : {}),
     ...(isRecord(value.reviews) && { reviews: Object.fromEntries(

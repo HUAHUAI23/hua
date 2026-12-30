@@ -276,7 +276,7 @@ test('删集后发送旧交接要求，原定稿失效时说明原因，不改�
     await boxes.nth(1).uncheck()
     await boxes.last().uncheck()
     await dialog.getByRole('button', { name: '填入对话' }).click()
-    const input = page.getByTestId('playbooks-conversation-pane').getByRole('textbox')
+    const input = page.locator('[data-ordinary=true] [data-composer-input]')
     await expect(input).toContainText('第 1 集（v1）')
     await expect(input).not.toContainText(INTERNAL_LEAK_PATTERN)
     const db = new DatabaseSync(join(app.home, 'hua.db'), { readOnly: true })
@@ -285,6 +285,8 @@ test('删集后发送旧交接要求，原定稿失效时说明原因，不改�
     db.close()
     expect(original).toBeTruthy()
 
+    const rowKey = await page.locator('[data-row-key^="session:"][aria-selected=true]').getAttribute('data-row-key')
+    await openGlobalPanel(page, /^(Writing|文字创作)$/u)
     await page.getByRole('button', { name: '管理分集' }).click()
     const manager = page.getByTestId('manage-episodes')
     await expect(page.getByRole('dialog').filter({ has: manager })).toHaveCSS('width', '960px')
@@ -300,6 +302,8 @@ test('删集后发送旧交接要求，原定稿失效时说明原因，不改�
     const manuscript = page.getByTestId('manuscript-panel')
     await expect(manuscript).toContainText('第二集 灯塔孤舟')
     await expect(manuscript).toContainText('已采用 v1')
+    await expandSidebar(page)
+    await page.locator(`[data-row-key="${rowKey}"]`).click()
     await expect(input).toContainText('第 1 集（v1）')
     await input.press('Enter')
     await expect(page.getByText(notice, { exact: true })).toBeVisible()
@@ -325,8 +329,6 @@ test('删集后发送旧交接要求，原定稿失效时说明原因，不改�
 test('按新工作区模型走通助手协作创作主线，中途重启后任务、画布与会话接续', async () => {
   test.setTimeout(300_000)
 
-  const chooseProduction = '请打开「未命名画布 1」，接下来在它所在的「雾港灯塔」工作区制作。'
-  const productionReady = '已选中雾港灯塔的制作画布。'
   const promptStoryboard = '请阅读第 2 集剧本，沿用本工作区已有的林岚和雾港灯塔写出两镜分镜，并生成第一镜首帧图片。'
   const promptVideos = '按分镜建立两段视频，第一镜用刚生成的首帧，第二镜接续第一镜尾帧，开始生成。'
   const promptCompose = '把工作区的海浪配乐.wav 导入做配乐，加上两句字幕（0 到 2 秒「灯塔窗前展开旧信」，2 到 4 秒「浓雾深处亮起船灯」），合成成片。'
@@ -365,7 +367,6 @@ test('按新工作区模型走通助手协作创作主线，中途重启后任�
     }
 
     const turnMarkers = [
-      chooseProduction,
       promptAgreeWorkspace,
       promptNewFilm,
       promptExport,
@@ -384,16 +385,6 @@ test('按新工作区模型走通助手协作创作主线，中途重启后任�
     const calls = collectInvocations(blocks.slice(turnStart))
     const failed = calls.find(call => call.failed)
     if (failed) return `工具调用失败：${failed.name} ${failed.text}`
-
-    if (turnRequest.includes(chooseProduction)) {
-      const list = calls.find(call => call.name === 'list_canvases')
-      if (!list) return { name: 'list_canvases', input: { all: true } }
-      const directory = JSON.parse(list.text) as { title: string, canvasId: string }[]
-      const matches = directory.filter(item => item.title === '未命名画布 1')
-      if (matches.length !== 1) return '无法确定制作画布。'
-      if (!calls.some(call => call.name === 'open_canvas')) return { name: 'open_canvas', input: { canvasId: matches[0]!.canvasId } }
-      return productionReady
-    }
 
     // 1) 文字创作定稿按集拆成三张画布
     if (turnRequest.includes('请制作《雾港灯塔》')) {
@@ -626,11 +617,6 @@ test('按新工作区模型走通助手协作创作主线，中途重启后任�
       // 新建工作区「雾港灯塔」
       const wsDir = join(app.home, '雾港灯塔')
       await mkdir(wsDir, { recursive: true })
-      await switchWorkspaceByPicker(app.page, '雾港灯塔')
-      await expect(app.page.getByRole('button', { name: '选择工作区', exact: true })).toHaveText('雾港灯塔')
-      await captureWalkthroughStep(app.page, '02-new-workspace')
-      await app.openCanvas()
-
       // 在文字创作写出带三集的剧本
       await authorThreeEpisodeWork(
         app.page,
@@ -639,10 +625,6 @@ test('按新工作区模型走通助手协作创作主线，中途重启后任�
         '第一集林岚在雾港栈桥拾起旧信；第二集林岚在灯塔顶层读信望见孤舟；第三集木船破雾靠岸。',
       )
       await captureWalkthroughStep(app.page, '03-writing-three-episodes', { dark: true })
-
-      const writingInput = app.page.getByTestId('playbooks-conversation-pane').getByRole('textbox')
-      await sendMessage(writingInput, chooseProduction)
-      await expect(app.page.getByText(productionReady, { exact: true })).toBeVisible()
 
       // 交给助手按集拆成三张画布
       const detail = app.page.getByTestId('playbook-script-detail')
@@ -653,20 +635,28 @@ test('按新工作区模型走通助手协作创作主线，中途重启后任�
       for (const box of await checkboxes.all()) {
         if (!await box.isChecked()) await box.check()
       }
+      await handoffDialog.getByTestId('handoff-workspace').click()
+      await app.page.getByRole('menuitem', { name: /添加工作区/u }).click()
+      const picker = app.page.getByRole('dialog').filter({ hasText: '雾港灯塔' }).last()
+      await picker.getByText('雾港灯塔', { exact: true }).click()
+      await picker.getByRole('button', { name: '打开 雾港灯塔' }).click()
+      await expect(handoffDialog.getByTestId('handoff-workspace')).toContainText('雾港灯塔')
       await captureWalkthroughStep(app.page, '04-handoff-dialog')
       await handoffDialog.getByRole('button', { name: '填入对话', exact: true }).click()
 
-      await expect(writingInput).toContainText('请制作《雾港灯塔》')
-      for (const episode of [1, 2, 3]) await expect(writingInput).toContainText(`第 ${String(episode)} 集（v1）`)
+      const productionInput = app.page.locator('[data-ordinary=true] [data-composer-input]')
+      await expect(productionInput).toContainText('请制作《雾港灯塔》')
+      for (const episode of [1, 2, 3]) await expect(productionInput).toContainText(`第 ${String(episode)} 集（v1）`)
       await captureWalkthroughStep(app.page, '05-handoff-prefilled', { dark: true })
 
-      await writingInput.press('Enter')
+      await productionInput.press('Enter')
       await expect(app.page.getByText('已按集拆成三张画布：第 1 集、第 2 集、第 3 集。', { exact: true })).toBeVisible()
       for (const ep of [1, 2, 3]) {
         await expect(app.page.getByRole('button', { name: `打开第 ${String(ep)} 集` })).toBeVisible()
       }
       expect(new Set(sources.map(source => source.documentId)).size).toBe(3)
       expect(sources.map(source => source.version)).toEqual([1, 1, 1])
+      await expect(app.page.locator('[data-row-key^="session:"]').filter({ hasText: '制作《雾港灯塔》第 1–3 集' })).toBeVisible()
       await captureWalkthroughStep(app.page, '06-split-three-canvases', { dark: true })
 
       // 打开第 1 集画布并提取角色和场景

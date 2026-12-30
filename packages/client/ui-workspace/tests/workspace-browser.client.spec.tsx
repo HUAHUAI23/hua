@@ -175,19 +175,57 @@ function rerender(b: ReturnType<typeof mount>, overrides: Partial<WorkspaceBrows
 }
 
 describe('WorkspaceBrowser', () => {
-  it.each(['workspace', 'flat'] as const)('omits separately managed sessions from %s navigation', (mode) => {
+  it.each(['workspace', 'flat', 'workspace-tree'] as const)('omits separately managed sessions from %s navigation and search', async (mode) => {
     const preferences = createWorkspaceViewStore().create()
     preferences.actions.setGroupBy(mode)
-    preferences.actions.setGroupExpanded(UNGROUPED_KEY, true)
-    mount({
-      useSessions: hook(sessionState([summary('separate', 11), summary('ordinary', 10)])),
-      useWorkspaces: hook(workspaceState([])),
-      sessionVisible: id => id !== 'separate',
-    })
-    expect(screen.getByText('ordinary')).toBeTruthy()
-    expect(screen.queryByText('separate')).toBeNull()
+    preferences.actions.setGroupExpanded('alpha', true)
+    const hidden = summary('writing-123', 11, { displayTitle: '雨夜灯塔' })
+    const ordinary = summary('ordinary', 10)
+    const open = vi.fn()
+    const searchSessions = vi.fn(async (query: string) => ({
+      items: query === '海边' ? [
+        { sessionId: hidden.id, snippet: '海边灯塔' },
+        { sessionId: ordinary.id, snippet: '海边散步' },
+      ] : [],
+      hasMore: false,
+    }))
+    vi.useFakeTimers()
+    try {
+      mount({
+        useStore: bindSnapshotSelector(preferences),
+        actions: preferences.actions,
+        useSessions: hook(sessionState([hidden, ordinary])),
+        useWorkspaces: hook(workspaceState([workspace('alpha', [hidden.id, ordinary.id])])),
+        sessionVisible: id => id !== hidden.id,
+        searchSessions, open,
+      })
+      expect(screen.getByText('ordinary')).toBeTruthy()
+      expect(screen.queryByText(hidden.displayTitle)).toBeNull()
+      fireEvent.click(screen.getByRole('button', { name: '搜索会话' }))
+      const input = screen.getByPlaceholderText('搜索会话名称')
+      for (const [query, localCount, finalCount] of [
+        [hidden.displayTitle, 0, 0],
+        ['writing-', 0, 0],
+        [hidden.id, 0, 0],
+        ['alpha', 1, 1],
+        ['海边', 0, 1],
+      ] as const) {
+        fireEvent.change(input, { target: { value: query } })
+        const results = within(screen.getByRole('tree', { name: '搜索结果' }))
+        expect(results.queryAllByRole('treeitem')).toHaveLength(localCount)
+        await act(async () => { await vi.advanceTimersByTimeAsync(250) })
+        expect(searchSessions).toHaveBeenLastCalledWith(query, expect.any(AbortSignal))
+        expect(screen.queryByRole('status', { name: '正在搜索会话历史…' })).toBeNull()
+        expect(results.queryByText(hidden.displayTitle)).toBeNull()
+        expect(results.queryAllByRole('treeitem')).toHaveLength(finalCount)
+      }
+      expect(screen.getByText('海边散步')).toBeTruthy()
+      fireEvent.click(screen.getByRole('treeitem'))
+      expect(open).toHaveBeenCalledExactlyOnceWith(ordinary.id)
+    } finally {
+      vi.useRealTimers()
+    }
   })
-
 
   it.each(['workspace', 'flat', 'ungrouped'] as const)('passes the standard menu factory through the %s list', (mode) => {
     const preferences = createWorkspaceViewStore().create()
