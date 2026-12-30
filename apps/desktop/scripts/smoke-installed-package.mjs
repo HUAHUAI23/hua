@@ -24,6 +24,7 @@ import { verifyWindowsCuaHelper } from './verify-windows-cua-helper.ts'
 import { startCredentialAcceptance } from './smoke-cli-credentials.ts'
 import { captureCredentialFiles, smokeRenderer } from './smoke-renderer.mjs'
 import { verifyReinstallation } from './smoke-reinstall.mjs'
+import { installWindowsPackage } from './smoke-windows-install.ts'
 import { VIDEO_ACCEPTANCE_PATCH, verifyVideoWorkspace } from './smoke-video.mjs'
 
 const SCENARIO_TIMEOUT_MS = 240_000
@@ -48,8 +49,8 @@ mkdirSync(installation)
 mkdirSync(screenshotRoot, { recursive: true })
 let mounted = false
 
-function run(file, args, env = process.env) {
-  execFileSync(file, args, { env, stdio: 'inherit', timeout: 120_000, windowsHide: true })
+function run(file, args) {
+  execFileSync(file, args, { stdio: 'inherit', timeout: 120_000, windowsHide: true })
 }
 
 function verifyInstalledComputerUse(archive) {
@@ -88,7 +89,7 @@ function verifyInstalledElectronResources(target, root) {
   }
 }
 
-function installedApplication() {
+function installedApplication(replace = false) {
   if (values.target.startsWith('mac-')) {
     if (!mounted) {
       run('hdiutil', ['attach', values.artifact, '-readonly', '-nobrowse', '-mountpoint', mount])
@@ -107,8 +108,7 @@ function installedApplication() {
     }
   }
   if (values.target === 'win-x64') {
-    // The replacement uninstaller must see the same user data as the application.
-    run(values.artifact, ['/S', `/D=${installation}`], { ...process.env, HUA_HOME: reinstallHome, DSH_HOME: join(reinstallHome, 'dsh') })
+    installWindowsPackage(values.artifact, installation, reinstallHome, replace)
     verifyInstalledElectronResources(values.target, installation)
     return {
       appPath: installation,
@@ -523,7 +523,7 @@ try {
   assertHuaBaseFromApplication(fresh.hostOutput, 'fresh HOME startup')
   console.log(`desktop acceptance: ${values.target} fresh HOME reached the canvas editor without system keychain access`)
 
-  await verifyReinstallation(application.executable, reinstallHome, screenshotRoot, installedApplication)
+  await verifyReinstallation(application.executable, reinstallHome, screenshotRoot, () => installedApplication(true))
 
   const keyHome = join(temporary, 'saved-key-home')
   mkdirSync(keyHome)
