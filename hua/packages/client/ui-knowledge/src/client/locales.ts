@@ -4,6 +4,8 @@ import { kitEn, kitZh } from '@hua/ui-kit/client'
 export const en = {
   ...kitEn,
   panel: 'Knowledge',
+  startChat: 'Start a conversation with this library',
+  chatFailed: 'Could not start a conversation. Check the workspace and try again.',
   pickBooks: 'Libraries for this conversation',
   forWork: 'This work',
   onlyChat: 'This conversation only',
@@ -135,6 +137,8 @@ export type KnowledgeLocaleKey = keyof typeof en
 export const zh: Record<KnowledgeLocaleKey, string> = {
   ...kitZh,
   panel: '知识库',
+  startChat: '用它开始对话',
+  chatFailed: '无法开始对话，请检查工作区后重试。',
   pickBooks: '这个对话用哪些知识库',
   forWork: '这部作品',
   onlyChat: '只在这个对话使用',

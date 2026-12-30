@@ -15,7 +15,7 @@ function unwrap<T>(result: RemoteResult<T>): T {
   return result.value
 }
 
-/** @param ctx - 已挂载知识库的客户端。 @param actions - 页面共用的读写入口。 @param create - 新建知识库。 */
+/** @param ctx - 已挂载知识库的客户端。 @param actions - 页面共用的读写入口。 @param create - 新建知识库。 @returns 为新对话启用指定库。 */
 export function registerPicker(ctx: Context, actions: KnowledgeActions, create: () => void) {
   const books = ctx.remote.knowledge
   const listeners = new Set<() => void>()
@@ -103,6 +103,8 @@ export function registerPicker(ctx: Context, actions: KnowledgeActions, create: 
       },
     }), 'hua-knowledge: @ libraries and files')
   })
+  return (id: SessionId, library: CollectionId) => change({ kind: 'conversation', id }, library, true)
+
   async function booksForMention(libraryId: CollectionId, signal: AbortSignal) {
     const result = await ctx.remote.knowledgeFiles.list({ libraryId }, signal)
     return result.ok ? result.value.entries : []
