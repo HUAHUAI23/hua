@@ -42,6 +42,8 @@ Host 加载 `@hua/chains` 时向 `huaDb` 登记 `chains` 迁移。第 2 版增�
 
 ## 链 job 与重启
 
+工作台写作失败时，任务通知携带受控诊断键、原因和下一步。厂商返回的原始文本不进入通知。
+
 Host 安装 `jobs` 后，插件提供仅供 Host 调用的 `ctx.chainJobs`。单链 provider 每次先复核作用域和资源访问权，新请求还须冻结输入并完成估算和审批。用 `run(input, binding)` 传入已批准的 `ChainInput`、绑定的 Session ID、币种和注册表。工具可传入 Agent 和工具调用标识，编译链须带实际编译器版本。此入口不直接暴露给 Remote。执行器调用模型仍须走 `callLoggedChainModel`，流和待执行项共用执行信号。
 
 登记时 `status` 为 `running`，`stage` 为 `queued`，取得 Session job 后绑定 `jobId`。派发前中断的运行保留空 ID。执行器以 `progress(completed, usage, attempt)` 提交已完成项、累计用量和从 1 开始的尝试次数，修复时递增次数。

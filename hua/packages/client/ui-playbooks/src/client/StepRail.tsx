@@ -13,7 +13,8 @@ const SPOKEN: ReadonlySet<StepStatus> = new Set(['edited', 'redo', 'review', 'un
  * @param props - 步骤与选择回调。前置稿件未完成的步骤不可进入。
  * @returns 可横向滚动的步骤导航。
  */
-export function StepRail({ steps, onSelect, t }: {
+export function StepRail({ steps, onSelect, unfinished, t }: {
+  readonly unfinished: boolean
   readonly steps: readonly StepItem[]
   readonly onSelect: (position: Position) => void
   readonly t: TranslateFn
@@ -43,7 +44,8 @@ export function StepRail({ steps, onSelect, t }: {
               : step.status === 'writing' ? <IconLoadingOutlineRegular aria-hidden="true" className={styles.spin} size={12} /> : step.no}
           </span>
           <span className={styles.stepTitle}>{step.title}</span>
-          {SPOKEN.has(step.status) ? <span className={styles.stepStatus}>{t(STEP_LABELS[step.status])}</span>
+          {step.current && unfinished ? <span className={styles.stepStatus}>{t('unfinishedDraft')}</span>
+            : SPOKEN.has(step.status) ? <span className={styles.stepStatus}>{t(STEP_LABELS[step.status])}</span>
             : <span className={styles.srOnly}>{t(STEP_LABELS[step.status])}</span>}
         </button>
       ))}

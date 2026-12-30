@@ -1,7 +1,7 @@
 /**
  * 分集阶段的集范围与连写进度投影，移植自 mina `features/screenwriting/domain/episode-scope.ts`。
  */
-import { autoWriteAmount, type AutoWriteQuote, type Position, type ScriptView, type StageId } from '@hua/playbooks/types'
+import { autoWriteAmount, type AutoWriteQuote, type AutoWriteView, type Position, type ScriptView, type StageId } from '@hua/playbooks/types'
 import { formatMessage, type TranslateFn } from './locales.ts'
 
 /** 分集阶段整体的推进状态。 */
@@ -258,4 +258,17 @@ export function formatAutoWriteCost(quote: AutoWriteQuote, t: TranslateFn): stri
     parts.push(t('autoWriteUnpriced'))
   }
   return parts.join(' + ')
+}
+
+/**
+ * @param auto - 当前连写范围与已完成步数。
+ * @param episode - 当前集号。
+ * @param t - 界面译文。
+ * @returns 连写的集范围、当前位置与步数进度。
+ */
+export function autoWriteProgress(auto: AutoWriteView, episode: number, t: TranslateFn): string {
+  const total = Math.max(1, auto.totalSteps)
+  return formatMessage(t('autoWriteRunning'), {
+    from: auto.fromEpisode, to: auto.toEpisode, episode, completed: Math.min(auto.completedSteps + 1, total), total,
+  })
 }

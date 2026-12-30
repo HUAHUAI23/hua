@@ -77,7 +77,6 @@ export function UnfinishedManuscript({ unfinished, title, fontSize, onLeave, t, 
   const labels = useMarkdownLabels(t)
   return (
     <>
-      <p className={styles.unfinishedHint} role="note">{t('unfinishedHint')}</p>
       <div aria-label={title} className={styles.liveBody} data-testid="unfinished-manuscript" role="tabpanel" style={{ fontSize }} tabIndex={0}>
         <SelectionEditor identity={'unfinished:' + unfinished.runId} title={title} source={unfinished.text} free={false}
           place={place} conversation={conversation} t={t} disabled={disabled} apply={apply}>

@@ -4,6 +4,7 @@ import { brandString } from '@deepseek-ai/dsh-brand'
 import {
   ChainError, type ChainRun, type Chains, type DocumentReceipt, type PlaybookChains,
 } from '@hua/chains'
+import { writingReason } from '@hua/chains/types'
 import type { TaskInitiator } from '@hua/contracts'
 import type { DocumentScope } from '@hua/documents'
 import { uuidv7 } from '@hua/ids'
@@ -35,6 +36,7 @@ export interface RunOptions {
 interface Entry {
   readonly script: ScriptState
   readonly slot: Slot
+  readonly authorRequest: string | null
   readonly quote: Quote
   readonly key: string
   readonly autoOrigin: TaskInitiator | null
@@ -45,7 +47,7 @@ interface Entry {
 }
 
 type ChainIds = Pick<RunView, 'chainRunId' | 'jobId'>
-type RunUpdate = ChainIds & Pick<RunView, 'usage' | 'chainErrorCode' | 'errorCode'>
+type RunUpdate = ChainIds & Pick<RunView, 'usage' | 'chainErrorCode' | 'errorCode' | 'reason'>
 
 /**
  * @param options - 工作台独占的写入口与链查询服务。
@@ -95,6 +97,7 @@ export function createRuns(
   const activeAutos = new Map<ScriptId, AutoEntry>()
 
   function toAutoView(auto: AutoEntry): AutoWriteView & { readonly terminal?: 'completed' | 'cancelled' } {
+    const reason = auto.state === 'paused' && auto.currentRunId ? runs.get(auto.currentRunId)?.view.reason : undefined
     const writtenEpisodes = auto.writtenEpisodeKeys
       .map(key => auto.script.episodeKeys.indexOf(key) + 1)
       .filter(ep => ep > 0)
@@ -112,6 +115,7 @@ export function createRuns(
       totalSteps: auto.totalSteps,
       writtenEpisodes,
       ...(auto.currentRunId ? { currentRunId: auto.currentRunId } : {}),
+      ...(reason && { reason }),
       ...(auto.pauseReason ? { pauseReason: auto.pauseReason } : {}),
       ...(auto.missing ? { missing: auto.missing } : {}),
       ...(auto.errorCode ? { errorCode: auto.errorCode } : {}),
@@ -146,14 +150,14 @@ export function createRuns(
   }
 
   function transition(entry: Entry, state: RunState, fields: RunUpdate = {}) {
-    const { errorCode: _oldError, chainErrorCode: _oldCause, ...prior } = entry.view
+    const { errorCode: _oldError, chainErrorCode: _oldCause, reason: _oldReason, ...prior } = entry.view
     const next = { ...prior, state, ...fields }
     const changed = !isDeepStrictEqual(entry.view, next) || entry.script.active === null
     entry.view = next
     entry.script.active = isActiveRunState(state) ? {
       view: next, quote: entry.quote,
       ...(entry.notes && { notes: entry.notes }),
-      ...(entry.quote.step.authorRequest && { request: entry.quote.step.authorRequest }),
+      ...(entry.authorRequest && { request: entry.authorRequest }),
     } : null
     if (entry.quote.step.candidate && ['failed', 'cancelled', 'interrupted'].includes(state)) {
       const base = lookup(entry.quote.step.candidate.runId)
@@ -178,9 +182,16 @@ export function createRuns(
     return result
   }
 
+  function latest(script: ScriptState, position: RunView['position']) {
+    return [...runs.values()].findLast(entry => entry.script === script && samePosition(entry.view.position, position))
+  }
+
   function estimate(script: ScriptState, step: Step) {
     checkRunIds(step)
-    const prepared = quoteStep(script, step, chains)
+    const last = step.retryFrom !== undefined ? latest(script, step) : undefined
+    const prepared = quoteStep(script, step, chains, undefined, undefined, last && {
+      id: last.view.id, state: last.view.state, authorRequest: last.authorRequest, partialText: null,
+    })
     quotes.set(prepared.quote.id, prepared.quote)
     return prepared
   }
@@ -208,7 +219,10 @@ export function createRuns(
     const id = brandString<RunId>(uuidv7())
     const view: RunView = { id, scriptId: script.id, position: slot.position, quoteId, requestId, state: 'queued' }
     const autoOrigin = quote.checkpoint === 'auto_if_ready' ? options.origin() : null
-    const entry: Entry = { script, slot, quote, autoOrigin, archived: false, notes, key: runIdempotencyKey(id), view, applying: false }
+    const entry: Entry = {
+      script, slot, quote, authorRequest: request.intent.authorRequest ?? null, autoOrigin,
+      archived: false, notes, key: runIdempotencyKey(id), view, applying: false,
+    }
     runs.set(id, entry)
     requests.set(requestKey, entry)
     transition(entry, 'queued')
@@ -233,7 +247,7 @@ export function createRuns(
       return uncertain(entry, ids)
     }
     const cp = script.append(slot, receipt, quote.materials, view.id)
-    script.adopted.set(cp.id, { request: quote.step.authorRequest ?? null, notes: entry.notes })
+    script.adopted.set(cp.id, { request: entry.authorRequest, notes: entry.notes })
     const result = transition(entry, 'adopted', ids)
     committed(script, cp)
     return result
@@ -274,7 +288,7 @@ export function createRuns(
     }
     if (status !== 'succeeded') {
       const errorCode = status === 'unknown' ? 'HUA_PLY_OUTCOME_UNKNOWN' : 'HUA_PLY_CHAIN_FAILED'
-      const ended = transition(entry, status, { ...ids, usage, errorCode, chainErrorCode: outcome.errorCode })
+      const ended = transition(entry, status, { ...ids, usage, errorCode, chainErrorCode: outcome.errorCode, reason: writingReason(outcome.errorCode, outcome.diagnostics) })
       afterStepSettled(entry, cancel)
       return ended
     }
@@ -397,7 +411,7 @@ export function createRuns(
     const reqId = brandString<RequestId>(`auto:${auto.id}:${String(auto.completedSteps + 1)}:${id}`)
     const view: RunView = { id, scriptId: script.id, position: slot.position, quoteId: quote.id, requestId: reqId, state: 'queued' }
     const entry: Entry = {
-      script, slot, quote, autoOrigin: origin, archived: false, notes, key: runIdempotencyKey(id), view, applying: false,
+      script, slot, quote, authorRequest: null, autoOrigin: origin, archived: false, notes, key: runIdempotencyKey(id), view, applying: false,
     }
     runs.set(id, entry)
     requests.set(JSON.stringify([script.id, reqId]), entry)
@@ -447,6 +461,7 @@ export function createRuns(
     if (state === 'unknown') {
       pauseAuto(auto, 'outcome_unknown', entry.view.position, {
         errorCode: 'HUA_PLY_OUTCOME_UNKNOWN',
+        ...(entry.view.chainErrorCode && { chainErrorCode: entry.view.chainErrorCode }),
         currentRunId: entry.view.id,
       })
       return
@@ -463,6 +478,7 @@ export function createRuns(
     }
     if (state === 'failed' || state === 'interrupted') {
       pauseAuto(auto, state === 'interrupted' ? 'interrupted' : 'failed', entry.view.position, {
+        currentRunId: entry.view.id,
         ...(entry.view.errorCode && { errorCode: entry.view.errorCode }),
         ...(entry.view.chainErrorCode && { chainErrorCode: entry.view.chainErrorCode }),
       })
@@ -660,7 +676,11 @@ export function createRuns(
       const versions = [...runs.values()].reverse().flatMap(entry =>
         entry.archived && entry.script === script && entry.view.chainRunId && samePosition(entry.view.position, view.focus)
           ? [{ runId: entry.view.id, chainRunId: entry.view.chainRunId, revision: entry.quote.step.expectedRevision }] : [])
-      return versions.length ? { ...view, candidateVersions: versions } : view
+      const last = latest(script, view.focus)?.view
+      const state = last?.state
+      const stoppedRun: import('./types.ts').ScriptView['stoppedRun'] = last && (state === 'failed' || state === 'cancelled' || state === 'interrupted' || state === 'unknown')
+        ? { runId: last.id, state, ...(last.reason && { reason: last.reason }) } : undefined
+      return { ...view, ...(versions.length && { candidateVersions: versions }), ...(stoppedRun && { stoppedRun }) }
     },
     estimate: (script: ScriptState, step: Step) => structuredClone(estimate(script, step).quote),
     estimateAuto,
