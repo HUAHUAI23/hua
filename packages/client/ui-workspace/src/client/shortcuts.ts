@@ -103,8 +103,10 @@ export function installWorkspaceShortcuts(
       // The main view owns history opening for this target.
       void navigation.forkSession(target.id).catch((error: unknown) => {
         // Client plugin bundles do not share error-class identity.
-        const unavailable = error instanceof Error && error.name === 'SessionForkError'
-          && (error as SessionForkError).rpcError.code === 'session/fork-unavailable'
+        const code = error instanceof Error && error.name === 'SessionForkError'
+          ? (error as SessionForkError).rpcError.code : undefined
+        if (code === 'workspace/directory-unavailable') return
+        const unavailable = code === 'session/fork-unavailable'
         reportForkFailure(unavailable ? 'unavailable' : 'failed')
         if (!unavailable) console.warn('session fork rejected:', error)
       })

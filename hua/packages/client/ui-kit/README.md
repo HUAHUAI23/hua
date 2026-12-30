@@ -104,4 +104,4 @@ fireEvent.click(screen.getByRole('menuitem', { name: '剧本' }))
 
 ## 画布和作品列表
 
-`ProjectGrid` 显示最近更新的可见条目数，不计新建和示例。列表里的 `ProjectCard` 使用 16:10 封面、单行标题和一行辅助信息。`ProjectTime` 按本地日历显示更新时间。`ProjectMenu` 在悬停、键盘聚焦和触屏下提供更多操作。
+`ProjectGrid` 只在有可见项目时显示最近更新的数量，不计新建和示例。可选提示显示在卡片下方。列表里的 `ProjectCard` 使用 16:10 封面、单行标题和一行辅助信息。`ProjectTime` 按本地日历显示更新时间。`ProjectMenu` 在悬停、键盘聚焦和触屏下提供更多操作。

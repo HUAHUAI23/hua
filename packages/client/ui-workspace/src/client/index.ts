@@ -424,7 +424,7 @@ export function apply(ctx: Context, config: SyncedConfig<WorkspaceNavigationConf
   })
   const pickerInjected = (directoryFlow: HostObservable<boolean>) => (): WorkspacePickerInjected => ({
     createWorkspace: input => workspaces.create(input),
-    missingDirectories: () => workspaces.missingDirectories(),
+    missingDirectories: workspaceId => workspaces.missingDirectories(workspaceId),
     hooks: { directoryFlow },
   })
   // Each registration declares its owned children in the same call; slot

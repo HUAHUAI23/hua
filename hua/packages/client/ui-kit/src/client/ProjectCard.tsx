@@ -9,15 +9,17 @@ import css from './project-card.module.css'
  * @param props - Visible result count, excluding creation and example cards.
  * @returns Recent updates caption and responsive list.
  */
-export function ProjectGrid({ t, count, children, testId }: {
+export function ProjectGrid({ t, count, children, hint, testId }: {
   t: KitTranslate
   count: number
+  hint?: string | undefined
   children: ReactNode
   testId?: string
 }) {
   return <div className={css.section}>
-    <p>{t('kitRecent')} · {count}</p>
+    {count > 0 && <p>{t('kitRecent')} · {count}</p>}
     <ul className={css.grid} data-testid={testId}>{children}</ul>
+    {hint && <p>{hint}</p>}
   </div>
 }
 

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { newCanvasId, newMediaObjectId } from '@hua/ids'
 import { afterEach, expect, it, vi } from 'vitest'
 import { CanvasGallery } from '../src/client/Gallery.tsx'
@@ -14,7 +14,7 @@ function setup(empty = false) {
   const previewCanvas = vi.fn(async (id: string) => ({
     covers: id === first.id ? [image, newMediaObjectId()] : [], count: 1,
   }))
-  const actions = { previewCanvas, manageCanvas: vi.fn(async () => last) }
+  const actions = { watchKeyHint: vi.fn((notify: (visible: boolean) => void) => { notify(true); return vi.fn() }), previewCanvas, manageCanvas: vi.fn(async () => last) }
   const props = {
     items: empty ? [] : [first, last], actions, create: vi.fn(), open: vi.fn(), reload: vi.fn(),
     t: (key: CanvasLocaleKey) => zh[key], ready: true, creating: false,
@@ -68,7 +68,10 @@ it('asks before deleting the displayed entry and refreshes only on success', asy
 it('offers a blank canvas and three examples when the directory is empty', () => {
   const { props } = setup(true)
   expect(screen.getAllByRole('button', { name: zh.newCanvas })).toHaveLength(1)
-  expect(screen.getByText(zh.empty)).toBeTruthy()
+  expect(screen.queryByText('最近更新 · 0')).toBeNull()
+  expect(screen.getByRole('list').nextElementSibling?.textContent).toBe(zh.empty)
+  act(() => { props.actions.watchKeyHint.mock.calls[0]![0](false) })
+  expect(screen.queryByText(zh.empty)).toBeNull()
   expect(screen.getAllByText(zh.example)).toHaveLength(3)
   fireEvent.click(screen.getByText(zh.shots))
   expect(props.create).toHaveBeenCalledWith({ title: zh.shots, text: zh.shotsText })

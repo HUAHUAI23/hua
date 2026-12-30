@@ -47,7 +47,7 @@ The selected blank **New Session** retains its provisional first slot and cannot
 
 Every non-blank, unarchived Session row in the tree and the single list also drags its Session id as `application/x-dsh-session`, whether or not it can be reordered. The drag allows `copy`, plus `move` while the row can be reordered. When a drop target outside the list accepts the copy, the pending reorder is discarded.
 
-When a folder goes missing on session creation, opening a session or canvas, or sending a message, the recovery dialog offers to locate the original folder. The same path is valid once restored. Access denial shows system permission guidance.
+When a folder goes missing on session creation or fork, opening a session or canvas, or sending a message, the recovery dialog offers to locate the original folder. The same path is valid once restored. After granting access, Retry checks just that folder without repeating the original action.
 
 ### Workspace hierarchy
 

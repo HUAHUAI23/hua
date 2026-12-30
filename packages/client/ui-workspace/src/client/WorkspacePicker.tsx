@@ -224,11 +224,34 @@ export function WorkspacePickFlow({
     }
   }, [createWorkspace, onPick, t])
 
+  const [permissionDenied, setPermissionDenied] = useState(recovery?.permissionDenied ?? false)
+  const [retryError, setRetryError] = useState<string>()
+  const retrying = useRef(false)
+  useEffect(() => () => { retrying.current = false }, [])
   const closeLocate = useCallback(() => {
+    retrying.current = false
     dismissRecovery?.()
     setLocateOpen(false)
     setRelocating(undefined)
   }, [dismissRecovery])
+  const retryAccess = useCallback(() => {
+    if (!missingDirectories || !relocating || retrying.current) return
+    retrying.current = true
+    setChecking(true)
+    setRetryError(undefined)
+    void missingDirectories(relocating.workspaceId).then((ids) => {
+      if (!retrying.current) return
+      if (ids.includes(relocating.workspaceId)) setPermissionDenied(false)
+      else closeLocate()
+    }, (error: unknown) => {
+      if (!retrying.current) return
+      const denied = error instanceof Error && 'code' in error && error.code === 'workspace/directory-unavailable'
+      setRetryError(denied ? t('folder.stillDenied') : t('folder.checkFailed'))
+    }).finally(() => {
+      retrying.current = false
+      setChecking(false)
+    })
+  }, [closeLocate, missingDirectories, relocating, t])
   const closeSuggestion = useCallback(() => { setSuggestion(undefined) }, [])
   const addSeparately = useCallback(() => {
     if (suggestion) void adoptDirectory({ path: suggestion.path, separate: true })
@@ -328,15 +351,18 @@ export function WorkspacePickFlow({
         open={locateOpen}
         onClose={closeLocate}
         closeLabel={t('close')}
-        title={recovery?.permissionDenied ? t('folderError.title') : t('folder.missing')}
-        description={recovery?.permissionDenied ? t('folder.permission') : t('folder.missingDescription')}
+        title={permissionDenied ? t('folderError.title') : t('folder.missing')}
+        description={permissionDenied ? t('folder.permission') : t('folder.missingDescription')}
         className={clsx(css.folderDialog)}
         footer={<>
           <Button variant="outline" onClick={closeLocate}>{t('cancel')}</Button>
-          {!recovery?.permissionDenied && <Button variant="primary" disabled={!flowAvailable} onClick={openDirectoryFlow}>{t('folder.locate')}</Button>}
+          {permissionDenied
+            ? <Button variant="primary" disabled={!missingDirectories || checking} onClick={retryAccess}>{t('folder.retry')}</Button>
+            : <Button variant="primary" disabled={!flowAvailable} onClick={openDirectoryFlow}>{t('folder.locate')}</Button>}
         </>}
       >
         <div className={css.folderPath}>{relocating?.path}</div>
+        {retryError && <div className={css.modalError} role="alert">{retryError}</div>}
       </Modal>
       {suggestion && <Modal
         open

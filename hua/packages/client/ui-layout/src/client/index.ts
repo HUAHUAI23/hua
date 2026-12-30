@@ -10,6 +10,7 @@ import type { CanvasLocaleKey } from './locales.ts'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-api-session-controller/client'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
+import type {} from '@hua/ui-settings-models/client'
 import type {} from '@deepseek-ai/dsh-client-ui-layout/client'
 import type {} from '@deepseek-ai/dsh-client-ui-permission-presets/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
@@ -338,6 +339,21 @@ function registerCanvas(ctx: Context): void {
     onReset: refresh => {
       listeners.add(refresh)
       return () => { listeners.delete(refresh) }
+    },
+    watchKeyHint: notify => {
+      let revision = 0
+      const refresh = () => {
+        const current = ++revision
+        const result = ctx.bail('hua/models/has-key')
+        void result?.then(configured => {
+          if (current === revision) notify(!configured)
+        }, () => {
+          if (current === revision) notify(false)
+        })
+      }
+      const stop = ctx.on('hua/models/connections-changed', refresh)
+      refresh()
+      return () => { revision++; stop() }
     },
     previewCanvas: canvasId => ctx.remote.canvas.preview({ canvasId }).then(unwrap),
     manageCanvas: input => ctx.remote.canvas.manage(input).then(unwrap),

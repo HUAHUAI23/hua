@@ -31,7 +31,7 @@ it.each([false, true])('keeps creation busy across list refreshes and rejects re
   const view = render(<CanvasHome actions={actions} t={locale.bind('huaCanvas')} renderSlot={() => null}
     renderFactorySlot={() => null} SessionProvider={() => null} />)
   onTestFinished(() => { view.unmount() })
-  await view.findByText(existing ? item.title : zh.empty)
+  await view.findByText(existing ? item.title : zh.scene)
   const buttons = view.getAllByRole('button', { name: zh.newCanvas })
   expect(buttons).toHaveLength(existing ? 2 : 1)
   fireEvent.click(buttons[0]!)
@@ -79,7 +79,7 @@ it.each([
   const view = render(<CanvasHome actions={actions} t={locale.bind('huaCanvas')} renderSlot={() => null}
     renderFactorySlot={() => null} SessionProvider={() => null} />)
   onTestFinished(() => { view.unmount() })
-  await view.findByText(labels.empty)
+  await view.findByText(labels.scene)
   const title = example ? labels.scene : labels.title + ' 1'
   const start = example ? view.getByText(labels.scene) : view.getByRole('button', { name: labels.newCanvas })
   await act(async () => { fireEvent.click(start) })

@@ -1,6 +1,6 @@
 /** Home gallery, with one preview request per visible canvas. */
 import { type ReactNode, type ChangeEvent, type MouseEvent, useCallback, useEffect, useRef, useState } from 'react'
-import { IconLayersOutlineRegular, IconPlusOutlineRegular, IconSearchOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { IconHubOutlineRegular, IconPlusOutlineRegular, IconSearchOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { Button, ConfirmDeleteDialog, EmptyState, Field, FormDialog, ProjectCard, ProjectGrid, ProjectMenu, ProjectTime, TextInput } from '@hua/ui-kit/client'
 import type { CanvasManagement, CanvasMeta } from '@hua/canvas/types'
 import type { CanvasListValue, CanvasPreview } from '@hua/canvas-yjs/types'
@@ -14,7 +14,7 @@ interface GalleryProps {
   readonly children?: ReactNode
   readonly workspaces?: CanvasListValue['workspaces']
   readonly items: readonly CanvasMeta[]
-  readonly actions: Pick<CanvasPanelInjected, 'previewCanvas' | 'manageCanvas'>
+  readonly actions: Pick<CanvasPanelInjected, 'previewCanvas' | 'manageCanvas' | 'watchKeyHint'>
   readonly t: Translate
   readonly ready: boolean
   readonly creating: boolean
@@ -129,6 +129,13 @@ export function CanvasGallery({ children, workspaces, items, t, actions, open, c
   }, [create, t])
   const blank = useCallback(() => { create() }, [create])
   const clear = useCallback(() => { setQuery('') }, [])
+  const [showHint, setShowHint] = useState(false)
+  const empty = ready && items.length === 0
+  useEffect(() => {
+    if (!empty) return
+    setShowHint(false)
+    return actions.watchKeyHint?.(setShowHint)
+  }, [actions, empty])
   const match = query.trim().toLocaleLowerCase()
   const visible = items.filter(item => item.title.toLocaleLowerCase().includes(match)).sort((a, b) => b.updatedAt - a.updatedAt)
   return <>
@@ -145,11 +152,11 @@ export function CanvasGallery({ children, workspaces, items, t, actions, open, c
         </Button>
       </div>}
     </header>
-    {ready && !visible.length && <EmptyState inline
-      icon={items.length ? <IconSearchOutlineRegular /> : <IconLayersOutlineRegular />}
-      title={t(items.length ? 'noMatches' : 'emptyTitle')} description={t(items.length ? 'noMatchesHint' : 'empty')}
-      action={items.length ? <Button onClick={clear}>{t('clearSearch')}</Button> : undefined} />}
-    <ProjectGrid t={t} count={visible.length}>
+    {ready && items.length > 0 && !visible.length && <EmptyState inline
+      icon={<IconHubOutlineRegular />}
+      title={t('noMatches')} description={t('noMatchesHint')}
+      action={<Button onClick={clear}>{t('clearSearch')}</Button>} />}
+    <ProjectGrid t={t} count={visible.length} hint={empty && showHint ? t('empty') : undefined}>
       <ProjectCard name={t('newCanvas')} aria-label={t('newCanvas')} onClick={blank} disabled={!ready || creating}
         aria-busy={creating} cover={<Board blank />} meta={t('newHint')} />
       {visible.map(item => <CanvasCard workspaces={workspaces} key={item.id} item={item} actions={actions} t={t} open={open} reload={reload} />)}
