@@ -97,6 +97,7 @@ export interface CardFlowRunTarget {
 
 /** Safe per-node execution state projected for a flow run card. */
 export interface CardFlowNodeSnapshot {
+  readonly submission?: import('@hua/ui-kit').SubmittedGeneration
   readonly nodeId: NodeId
   readonly title?: string
   readonly status: NodeRunStatus

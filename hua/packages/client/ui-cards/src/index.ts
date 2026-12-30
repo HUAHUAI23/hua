@@ -277,16 +277,19 @@ export class CardTasksRemote extends TypertRemoteService {
 
   private projectFlowRun(view: FlowRunView): CardFlowRunSnapshot {
     const titles = this.readNodeTitles(view.canvasId)
-    const charges = view.status === 'succeeded' ? view.nodes.map(node =>
-      node.genTaskId ? this.ctx.genTasks.get(node.genTaskId)?.actualAmount : undefined) : []
+    const charges: (number | undefined)[] = []
     const nodes: CardFlowNodeSnapshot[] = view.nodes.map(node => {
       const title = titles.get(node.nodeId)
-      const failure = node.status === 'failed' && node.genTaskId ? this.ctx.genTasks.get(node.genTaskId)?.errorCode : undefined
+      const task = node.genTaskId ? this.ctx.genTasks.get(node.genTaskId) : undefined
+      if (view.status === 'succeeded') charges.push(task?.actualAmount)
+      const input = task ?? node.plannedInput
+      const failure = node.status === 'failed' ? task?.errorCode : undefined
       const errorCode = failure === 'HUA_GEN_INSUFFICIENT_BALANCE' || failure === 'HUA_GEN_INVALID_KEY' || failure === 'HUA_GW_AUTH_REQUIRED'
         ? failure : node.errorCode
       return {
         nodeId: node.nodeId,
         ...(title ? { title } : {}),
+        ...(input && { submission: submittedGeneration(input) }),
         status: node.status,
         ...(node.stale === undefined ? {} : { stale: node.stale }),
         ...(errorCode === undefined ? {} : { errorCode }),

@@ -2598,5 +2598,11 @@ it('restores section progress and nested member states from the single run accep
   const state = (nodeId: string) => states.find(item => item.nodeId === nodeId)
   expect(state(section)).toMatchObject({ runId: run.id, status: 'running', groupProgress: { total: 2, running: 1, queued: 1 } })
   expect(state(lead)).toMatchObject({ runId: run.id, status: 'running' })
-  expect(state(scene)).toMatchObject({ runId: run.id, status: 'queued' })
+  const queued = {
+    runId: run.id, status: 'queued',
+    submission: { planned: true, model, prompt: 'scene', references: [{ kind: 'image', role: 'reference' }] },
+  }
+  expect(state(scene)).toMatchObject(queued)
+  ctx.canvas.apply(canvasId, [{ op: 'update_node', nodeId: scene, patch: { nodeType: 'image_generation', prompt: 'later' } }], origin)
+  expect(host.nodeRunStates({ canvasId }).find(item => item.nodeId === scene)).toMatchObject(queued)
 })

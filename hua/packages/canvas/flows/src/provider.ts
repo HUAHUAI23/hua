@@ -19,7 +19,7 @@ import {
   type NodeRunState,
   type NodeTaskInput,
 } from './contract.ts'
-import { checkSelection, effectiveOutput, planNodeMediaInputs } from './media.ts'
+import { checkSelection, effectiveOutput, plannedInputs, planNodeMediaInputs } from './media.ts'
 import { dependencyLookup } from './dependencies.ts'
 import { trackFreshness } from './freshness.ts'
 import { planGroup } from './graph.ts'
@@ -370,7 +370,13 @@ export function installFlows(ctx: Context, groupConcurrency: number, recoverOnSt
   function submit(run: FlowRunView, nodeId: NodeId, initial?: PlannedInput): void {
     let input: PlannedInput
     try {
-      input = initial ?? withCloudQuote(ctx, run.origin, resolveNodeTaskInput(ctx, runSnapshot(ctx, run, nodeId), nodeId), () => store.direct(run.id, nodeId))
+      if (initial) input = initial
+      else {
+        const snapshot = runSnapshot(ctx, run, nodeId)
+        const planned = plannedInputs(snapshot, [{ nodeId, predecessors: [] }]).get(nodeId)
+        if (planned) store.updatePlannedInput(run.id, nodeId, planned)
+        input = withCloudQuote(ctx, run.origin, resolveNodeTaskInput(ctx, snapshot, nodeId), () => store.direct(run.id, nodeId))
+      }
     } catch (error) {
       finish(run, nodeId, 'failed', error instanceof FlowError ? error.code : 'HUA_FLOW_TASK_FAILED')
       return
@@ -386,6 +392,7 @@ export function installFlows(ctx: Context, groupConcurrency: number, recoverOnSt
     const key = `${run.id}:${nodeId}`
     const controller = new AbortController()
     deriving.set(key, controller)
+    if (!initial) publish(run.id)
     void input(controller.signal).then(complete, (error: unknown) => {
       complete(undefined, error instanceof FlowError && error.code === 'HUA_FLOW_TASK_FAILED' ? error.code : 'HUA_FLOW_TAIL_FRAME_FAILED')
     }).catch((error: unknown) => {
@@ -402,7 +409,8 @@ export function installFlows(ctx: Context, groupConcurrency: number, recoverOnSt
   }
 
   function createTask(run: FlowRunView, nodeId: NodeId, input: NodeTaskInput, immediate: boolean): void {
-    const reserved = store.recordInputs(run.id, nodeId, input.dependencies)
+    const firstFrame = input.continuation ? input.request.draft.media?.[0]?.mediaObjectId : undefined
+    const reserved = store.recordInputs(run.id, nodeId, input.dependencies, firstFrame)
     let task: GenTask
     try {
       const request = reserved ? reservedRequest(ctx, reserved, input, run, nodeId) : input.request
@@ -554,7 +562,7 @@ export function installFlows(ctx: Context, groupConcurrency: number, recoverOnSt
         const reservations = flow ? reserveFlowApproval(ctx, snapshot, [{ nodeId, predecessors: [] }], flow, input) : undefined
         input = withCloudQuote(ctx, origin, input, () => reservations?.get(nodeId)?.direct === true)
         prepared?.signal.throwIfAborted()
-        const id = store.start(canvasId, origin, target, reservations)
+        const id = store.start(canvasId, origin, target, reservations, plannedInputs(snapshot, [{ nodeId, predecessors: [] }]))
         submit(store.status(id), nodeId, input)
         if (typeof input === 'function') publish(id)
         return status(id)
@@ -563,7 +571,7 @@ export function installFlows(ctx: Context, groupConcurrency: number, recoverOnSt
       const plan = planGroup(snapshot, target.groupId, target.memberIds)
       validatePlanReferences(snapshot, plan.map(member => member.nodeId))
       const reservations = flow ? reserveFlowApproval(ctx, snapshot, plan, flow) : undefined
-      const id = store.start(canvasId, origin, { groupId: target.groupId, plan }, reservations)
+      const id = store.start(canvasId, origin, { groupId: target.groupId, plan }, reservations, plannedInputs(snapshot, plan))
       publish(id)
       pump(id)
       return status(id)

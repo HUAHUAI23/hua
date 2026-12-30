@@ -79,4 +79,11 @@ export const FLOW_MIGRATIONS: readonly ModuleMigration[] = [
         CHECK (estimate_json IS NULL OR json_valid(estimate_json))`)
     },
   },
+  {
+    version: 7,
+    up(db) {
+      db.exec(`ALTER TABLE flow_node_states ADD COLUMN planned_input_json TEXT
+        CHECK (planned_input_json IS NULL OR json_valid(planned_input_json))`)
+    },
+  },
 ]

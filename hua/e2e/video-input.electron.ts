@@ -255,6 +255,10 @@ test('视频拖到新的视频节点成为接续，一起运行时等待上一�
     await expect(group).toHaveCount(1)
     await expect(continuation).toHaveCount(1)
     await group.locator('[data-action="run-group"]').click()
+    await second.click({ position: { x: 32, y: 24 } })
+    const inputs = dock.locator('[data-submission]')
+    await expect(inputs).toContainText('船头灯光照亮栈桥')
+    await expect(inputs).toContainText(/Input not ready|素材未就绪/)
     await expect.poll(() => providerReplay?.videoRequests.length).toBe(1)
     expect(JSON.stringify(providerReplay?.videoRequests[0]?.body.content)).toContain('木船驶入雾中的港口')
     await expect(first.locator('[data-run-status="succeeded"]').first()).toBeVisible()
@@ -263,6 +267,7 @@ test('视频拖到新的视频节点成为接续，一起运行时等待上一�
       expect.objectContaining({ type: 'text', text: expect.stringContaining('船头灯光照亮栈桥') }),
       expect.objectContaining({ type: 'image_url', role: 'first_frame' }),
     ]))
+    await expect(inputs.locator('img')).toHaveCount(1)
     await expect(second.locator('[data-run-status="succeeded"]').first()).toBeVisible()
     await expect(second.getByTestId('video-continuation-preview')).toHaveAttribute('data-continuation-state', 'ready')
     await expect(second.getByTestId('node-stale-badge')).toHaveCount(0)

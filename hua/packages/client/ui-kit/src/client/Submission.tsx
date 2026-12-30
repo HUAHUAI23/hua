@@ -21,7 +21,8 @@ export function Submission({ value, modelName, t, collapsed }: Props) {
   const [feedback, setFeedback] = useState<'requestCopied' | 'requestCopyFailed'>()
   const { durationSeconds, references, prompt } = value
   const duration = durationSeconds === -1 ? t('requestAuto') : durationSeconds && `${durationSeconds} ${t('requestSeconds')}`
-  const settings = [modelName, value.resolution, value.ratio, duration].filter(Boolean).join(' · ')
+  const title = t(value.planned ? 'requestPlanned' : 'requestTitle')
+  const settings = [modelName || t('requestNoModel'), value.resolution, value.ratio, duration].filter(Boolean).join(' · ')
   const media = references.map(({ kind, role, url }, index) => {
     const label = role === 'first_frame' ? 'requestFirst' : role === 'last_frame' ? 'requestLast'
       : kind === 'image' ? 'requestImage' : kind === 'audio' ? 'requestAudio' : 'requestVideo'
@@ -29,7 +30,7 @@ export function Submission({ value, modelName, t, collapsed }: Props) {
   })
   async function copy() {
     try {
-      await navigator.clipboard.writeText([prompt, settings, ...media.map(item => item.label + ' ' + item.url)].join('\n'))
+      await navigator.clipboard.writeText([prompt, settings, ...media.map(item => item.label + ' ' + (item.url ?? t('requestPending')))].join('\n'))
       setFeedback('requestCopied')
     } catch {
       setFeedback('requestCopyFailed')
@@ -44,15 +45,15 @@ export function Submission({ value, modelName, t, collapsed }: Props) {
     <p>{prompt || t('requestEmpty')}</p>
     {!!media.length && <ul aria-label={t('requestMedia')}>
       {media.map(({ url, label, kind }) => <li key={label}>
-        {kind === 'audio'
+        {!url ? <span>{label} · {t('requestPending')}</span> : kind === 'audio'
           ? expanded && <AudioPlayer title={label} src={url} t={t} />
           : <><img alt="" loading="lazy" src={url + '?v=thumb'} /><span>{label}</span></>}
       </li>)}
     </ul>}
   </section>
   return collapsed ? <details className={css.details} onToggle={event => { setExpanded(event.currentTarget.open) }}>
-    <summary>{t('requestTitle')}</summary>{body}
+    <summary>{title}</summary>{body}
   </details> : <section className={css.details}>
-    <strong>{t('requestTitle')}</strong>{body}
+    <strong>{title}</strong>{body}
   </section>
 }

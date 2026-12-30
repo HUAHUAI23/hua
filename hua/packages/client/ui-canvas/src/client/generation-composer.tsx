@@ -5,7 +5,7 @@ import { downstreamNodes, extractErrorCode, RunEstimate, useNodeQuote, useRunPri
 import { useEditorDraft } from './editor-draft.ts'
 import { useAssetNames, usePromptAssets } from './asset-names.ts'
 import { ExpandEditor, insertReference } from './expanded-editor.tsx'
-import { IconChevronDownOutlineRegular, IconLoadingOutlineRegular, Menu } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { IconChevronDownOutlineRegular, Menu } from '@deepseek-ai/dsh-client-ui-primitives/client'
 
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { GenerationModelOption } from '../types.ts'
@@ -364,7 +364,8 @@ export function GenerationComposer(props: CanvasComposerProps) {
     && runStateReady && !isUnknownUnconfirmed && Boolean(flows) && (readiness?.canRun ?? false)
 
   const submission = runtime?.submission
-  const showDraft = !busy || !submission
+  // A pending draft save can still report a conflict before a run is accepted.
+  const showDraft = !busy || (!activeRunId && !submission)
   const localOnly = stoppedLocally(runtime)
   const runtimeErrorMessage = runtime?.status === 'failed' || runtime?.error || runtime?.errorCode
     ? (runtime.errorCode
@@ -643,9 +644,22 @@ export function GenerationComposer(props: CanvasComposerProps) {
         )}
 
         {busy && (
-          <p className={css.inspectorStatus} role="status" data-testid="inspector-status">
-            {t(modelPaused ?? busyStatusLabel)}
-          </p>
+          <div className={css.runStatus}>
+            <p className={css.inspectorStatus} role="status" data-testid="inspector-status">
+              {t(modelPaused ?? busyStatusLabel)}
+            </p>
+            <button
+              type="button"
+              className={css.cancelButton}
+              data-testid="node-cancel-button"
+              disabled={!activeRunId || !flows || isCancelling || modelPaused === 'modelPendingReceipt'}
+              onClick={() => {
+                void handleCancel()
+              }}
+            >
+              {t(modelPaused === 'modelAccepted' ? 'stopTracking' : 'cancel')}
+            </button>
+          </div>
         )}
 
         {showDraft && source && <div className={css.billing}>
@@ -658,71 +672,52 @@ export function GenerationComposer(props: CanvasComposerProps) {
           {price.error && <><span role="alert">{price.error}</span>
             <button type="button" onClick={price.retry}>{t('retryPrice')}</button></>}
         </div>}
-        <div className={css.composeToolbar}>
-          {showDraft && <ModelPicker models={compatibleModels} selected={selectedModel} unavailable={readiness?.modelUnavailable} disabled={controlsDisabled}
-            t={t} onSelect={handleModelChange} />}
-          {showDraft && selectedModel && <ModelControls key={selectedModel.key} ui={selectedModel.ui} values={data.params}
+        {showDraft && <div className={css.composeToolbar}>
+          <ModelPicker models={compatibleModels} selected={selectedModel} unavailable={readiness?.modelUnavailable} disabled={controlsDisabled}
+            t={t} onSelect={handleModelChange} />
+          {selectedModel && <ModelControls key={selectedModel.key} ui={selectedModel.ui} values={data.params}
             referenceImages={!!data.mediaSlots.referenceImages?.length}
             personGeneration={videoMediaRules(data.mediaSlots, selectedModel.key, continuation).personGeneration}
             disabled={controlsDisabled} t={t} onChange={handleParamsChange} onConflictChange={setParamConflict} />}
-          {props.sendToAgent && <button type="button" aria-label={t('sendToAgent')} title={t('sendToAgent')}
+          {!busy && props.sendToAgent && <button type="button" aria-label={t('sendToAgent')} title={t('sendToAgent')}
             data-action="reference-agent" onClick={props.sendToAgent}>@</button>}
           <div className={css.inspectorActions}>
-            {showDraft && price.label && <span className={css.estimate} role="status">{price.label}</span>}
-            {busy && !modelPaused && <button type="button" disabled className={css.run} aria-label={t('running')}>
-              <IconLoadingOutlineRegular size={18} />
-            </button>}
-            {busy ? (
+            {price.label && <span className={css.estimate} role="status">{price.label}</span>}
+            {!busy && isUnknownUnconfirmed && (
               <button
                 type="button"
                 className={css.cancelButton}
-                data-testid="node-cancel-button"
-                disabled={!activeRunId || !flows || isCancelling || modelPaused === 'modelPendingReceipt'}
-                onClick={() => {
-                  void handleCancel()
-                }}
+                data-testid="node-confirm-unknown-button"
+                onClick={handleConfirmUnknown}
               >
-                {t(modelPaused === 'modelAccepted' ? 'stopTracking' : 'cancel')}
+                {t('confirmUnknownRetry')}
               </button>
-            ) : (
-              <>
-                {isUnknownUnconfirmed && (
-                  <button
-                    type="button"
-                    className={css.cancelButton}
-                    data-testid="node-confirm-unknown-button"
-                    onClick={handleConfirmUnknown}
-                  >
-                    {t('confirmUnknownRetry')}
-                  </button>
-                )}
-                {!cloud && preview === null && <small>{t('nodeUnpriced')}</small>}
-                {!cloud && preview?.currency === 'UNPRICED' && <small>{t('nodePriceUnknown')}</small>}
-                {!cloud && preview && preview.currency !== 'UNPRICED' && <small>{t('nodeEstimate')} {preview.amount} {preview.currency === 'HUA_CREDIT' ? t('nodeCredits') : preview.currency}</small>}
-                <button
-                  type="submit"
-                  className={css.run}
-                  title={t('runNodeAction')}
-                  data-testid="node-run-button"
-                  disabled={!canRun}
-                >
-                  {t('generate')}
-                </button>
-                {hasDownstream && flows?.runDownstream && <>
-                  <button type="button" aria-label={t('rerunDownstream')} className={css.runOptions}
-                    disabled={!canRun} popoverTarget={`run-options-${id}`}><IconChevronDownOutlineRegular size={14} /></button>
-                  <div id={`run-options-${id}`} popover="auto" className={css.runMenu}>
-                    <RunEstimate price={downstreamPrice} t={t} />
-                    <button type="button" disabled={!canRun || !downstreamPrice.ready()} onClick={event => {
-                      event.currentTarget.parentElement?.hidePopover()
-                      void handleRun(true)
-                    }}>{t('rerunDownstream')}</button>
-                  </div>
-                </>}
-              </>
             )}
+            {!cloud && preview === null && <small>{t('nodeUnpriced')}</small>}
+            {!cloud && preview?.currency === 'UNPRICED' && <small>{t('nodePriceUnknown')}</small>}
+            {!cloud && preview && preview.currency !== 'UNPRICED' && <small>{t('nodeEstimate')} {preview.amount} {preview.currency === 'HUA_CREDIT' ? t('nodeCredits') : preview.currency}</small>}
+            <button
+              type="submit"
+              className={css.run}
+              title={t('runNodeAction')}
+              data-testid="node-run-button"
+              disabled={!canRun}
+            >
+              {t('generate')}
+            </button>
+            {hasDownstream && flows?.runDownstream && <>
+              <button type="button" aria-label={t('rerunDownstream')} className={css.runOptions}
+                disabled={!canRun} popoverTarget={`run-options-${id}`}><IconChevronDownOutlineRegular size={14} /></button>
+              <div id={`run-options-${id}`} popover="auto" className={css.runMenu}>
+                <RunEstimate price={downstreamPrice} t={t} />
+                <button type="button" disabled={!canRun || !downstreamPrice.ready()} onClick={event => {
+                  event.currentTarget.parentElement?.hidePopover()
+                  void handleRun(true)
+                }}>{t('rerunDownstream')}</button>
+              </div>
+            </>}
           </div>
-        </div>
+        </div>}
       </form>
     </section>
   )

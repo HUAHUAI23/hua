@@ -5,7 +5,7 @@ import { readFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { expect, test } from 'playwright/test'
 import { captureThemes, cutShots, dropVideo, expectShotSequence, openFirstSession, sendOrdinaryMessage, useChinese } from './helpers/creation.ts'
-import { expectDecoded, seekToMiddle } from './helpers/media.ts'
+import { checkNarrowAudio, expectDecoded, seekToMiddle } from './helpers/media.ts'
 import { withApp } from './fixtures.ts'
 import { collectInvocations, createScriptedLlmServer, resolveGenerationOutcome, type ScriptedLlmReply, type ScriptedToolCall } from './fixtures/three-shot-llm.ts'
 import { loadSampleShotMp4, SAMPLE_SHOT_MP4_PATH } from './fixtures/three-shot-media.ts'
@@ -295,6 +295,7 @@ test('新建独立画布，导入两段视频，成片后重启并另存为', as
     await dialog.getByRole('button', { name: '更换配乐' }).click()
     const sound = dialog.getByLabel('雨夜.wav', { exact: true })
     await expect(dialog.getByText('5.0 秒', { exact: true })).toBeVisible()
+    await checkNarrowAudio(dialog.locator('[data-audio-player]'), 160)
     await sound.evaluate(async (player: HTMLAudioElement) => { await player.play() })
     await expect.poll(() => sound.evaluate((player: HTMLAudioElement) => player.currentTime)).toBeGreaterThan(0)
     await sound.evaluate((player: HTMLAudioElement) => { player.pause() })
@@ -705,6 +706,11 @@ test('普通对话连续生图，重启后从结果回到画布，助手接着�
     if (!id) throw new Error('生图节点缺少 ID')
     await expect(resumed.getByRole('button', { name: '取消引用' })).toContainText('正在说：雾港')
     await sendOrdinaryMessage(resumed, follow, 'Enter', `@雾港 ${follow}`)
+    const shot = resumed.locator('.react-flow__node-image_generation')
+    const editingBadge = shot.getByLabel('助手正在改', { exact: true })
+    await expect(editingBadge).toBeVisible()
+    const version = await shot.locator('[data-node-version]').boundingBox()
+    expect(version!.x + version!.width).toBeLessThanOrEqual((await editingBadge.boundingBox())!.x)
     const message = resumed.locator('[data-message-bubble]').filter({ hasText: follow })
     await expect(message).toHaveCount(1)
     await expect(message.locator('[data-canvas-node-ref]')).toHaveAttribute('data-canvas-node-ref', id)

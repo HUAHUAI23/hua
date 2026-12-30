@@ -15,6 +15,22 @@ function setup() {
   return { database, store, canvas, node, start }
 }
 
+it('reloads each attempt independently and discards planned inputs once a task owns them', () => {
+  const { store, database, canvas, node } = setup()
+  const start = (prompt: string) => store.start(canvas, { author: 'person', clientId: 'host' }, { nodeId: node },
+    undefined, new Map([[node, { params: { prompt }, media: [] }]]))
+  const first = start('one')
+  store.finish(store.status(first), node, 'failed', 'HUA_FLOW_TAIL_FRAME_FAILED')
+  const second = start('two')
+  const reopened = new FlowStore(database)
+  expect(reopened.status(first).nodes[0]?.plannedInput?.params.prompt).toBe('one')
+  expect(reopened.latest(canvas, node)?.plannedInput?.params.prompt).toBe('two')
+  reopened.bind(second, node, newGenTaskId())
+  expect(store.status(second).nodes[0]?.plannedInput).toBeUndefined()
+  database.transaction(db => db.run("UPDATE flow_node_states SET planned_input_json = '{}' WHERE run_id = ?", [first]))
+  expect(() => store.status(first)).toThrow()
+})
+
 it('keeps the newest invocation per canvas and ignores late terminal transitions', () => {
   const { store, canvas, node, start } = setup()
   const old = start()

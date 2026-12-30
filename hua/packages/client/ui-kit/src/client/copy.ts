@@ -62,6 +62,7 @@ export type KitTranslate = (key: KitLocaleKey) => string
 
 /** Guidance shared by the task queue, generation cards and canvas. */
 export const generationEn = {
+  requestPlanned: 'Run inputs before submission', requestPending: 'Input not ready', requestNoModel: 'No model selected',
   requestTitle: 'Submitted prompt and settings', requestCopy: 'Copy details', requestCopied: 'Copied',
   requestCopyFailed: 'Could not copy. Select the text to copy it manually.', requestEmpty: 'No prompt',
   requestSeconds: 's', requestAuto: 'Auto duration', requestMedia: 'Reference media',
@@ -76,6 +77,7 @@ export const generationEn = {
 
 /** Chinese guidance for the same task states. */
 export const generationZh: Record<keyof typeof generationEn, string> = {
+  requestPlanned: '本次运行的待提交参数', requestPending: '素材未就绪', requestNoModel: '未选模型',
   requestTitle: '本次提交的提示词和参数', requestCopy: '复制详情', requestCopied: '已复制',
   requestCopyFailed: '复制失败，请选中文字手动复制', requestEmpty: '未填写提示词',
   requestSeconds: '秒', requestAuto: '自动时长', requestMedia: '参考素材',

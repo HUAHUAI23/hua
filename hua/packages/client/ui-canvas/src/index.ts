@@ -165,6 +165,7 @@ function projectNodeRunState(
     error = state.errorDetail ?? task?.errorDetail
   }
 
+  const input = task ?? state.plannedInput
   return {
     nodeId: state.nodeId,
     runId: state.runId,
@@ -175,8 +176,8 @@ function projectNodeRunState(
     updatedAt,
     ...(task?.cloudDisplay && { cloudDisplay: task.cloudDisplay }),
     ...(task?.modelDisplay && { modelDisplay: task.modelDisplay }),
-    ...(task && status !== 'succeeded' && status !== 'cancelled' && status !== 'skipped'
-      && { submission: submittedGeneration(task) }),
+    ...(input && status !== 'succeeded' && status !== 'cancelled' && status !== 'skipped'
+      && { submission: submittedGeneration(input) }),
     ...(task?.source === 'byok' && { byok: true }),
     ...(task?.source !== 'cloud' && error !== undefined ? { error } : {}),
     ...(errorCode !== undefined ? { errorCode } : {}),

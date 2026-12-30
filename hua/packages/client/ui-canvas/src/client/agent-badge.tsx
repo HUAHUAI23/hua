@@ -29,6 +29,13 @@ function summaryKey(attribution: AgentAttribution) {
   return attribution.action === 'created' ? 'agentCreated' : 'agentModified'
 }
 
+/** Shared glyph for an in-progress edit and its saved attribution. */
+export function AgentIcon() {
+  return <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
+    <path fill="currentColor" d="M8 1.5l1.65 4.35L14 7.5l-4.35 1.65L8 13.5l-1.65-4.35L2 7.5l4.35-1.65L8 1.5z" />
+  </svg>
+}
+
 /** Corner badge with hover/focus attribution summary and conversation jump action. */
 export function AgentBadge({ nodeId, attribution, highlighted = false, t, onLocateConversation }: AgentBadgeProps) {
   const [open, setOpen] = useState(false)
@@ -90,9 +97,7 @@ export function AgentBadge({ nodeId, attribution, highlighted = false, t, onLoca
     <button type="button" className={css.agentBadge} data-author={attribution.author}
       data-highlighted={highlighted} aria-label={badgeLabel} aria-describedby={open ? id : undefined}
       aria-busy={pending} onClick={event => { event.stopPropagation(); void locate() }}>
-      <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
-        <path fill="currentColor" d="M8 1.5l1.65 4.35L14 7.5l-4.35 1.65L8 13.5l-1.65-4.35L2 7.5l4.35-1.65L8 1.5z" />
-      </svg>
+      <AgentIcon />
     </button>
     {open && createPortal(<div ref={tip} id={id} role="tooltip" className={css.badgePopover}>
       {t(summaryKey(attribution))}

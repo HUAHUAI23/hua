@@ -1,6 +1,6 @@
 /** One playback owner across canvas nodes, library previews and soundtrack pickers. */
-import { useEffect, useRef, useState } from 'react'
-import { IconPauseOutlineRegular, IconPlayOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { IconPauseOutlineRegular, IconTriangleRightFillRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { KitTranslate } from './copy.ts'
 import css from './audio.module.css'
 
@@ -34,6 +34,23 @@ function Player({ src, title, t, durationMs, autoPlay, onError }: AudioProps) {
   const [time, setTime] = useState(0)
   const [duration, setDuration] = useState((durationMs ?? 0) / 1000)
   const [peaks, setPeaks] = useState<number[]>([])
+  const track = useRef<HTMLDivElement>(null)
+  const [capacity, setCapacity] = useState(96)
+  useEffect(() => {
+    if (!track.current || typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(([entry]) => {
+      // Reserve a pixel per column and a pixel between neighbors.
+      if (entry) setCapacity(Math.max(1, Math.floor((entry.contentRect.width + 1) / 2)))
+    })
+    observer.observe(track.current)
+    return () => { observer.disconnect() }
+  }, [])
+  const bars = useMemo(() => {
+    if (peaks.length <= capacity) return peaks
+    const step = peaks.length / capacity
+    return Array.from({ length: capacity }, (_, i) =>
+      Math.max(...peaks.slice(Math.floor(i * step), Math.floor((i + 1) * step))))
+  }, [capacity, peaks])
 
   useEffect(() => {
     const audio = ref.current
@@ -62,7 +79,7 @@ function Player({ src, title, t, durationMs, autoPlay, onError }: AudioProps) {
   }
 
   const progress = duration > 0 ? Math.min(1, time / duration) : 0
-  const Icon = playing ? IconPauseOutlineRegular : IconPlayOutlineRegular
+  const Icon = playing ? IconPauseOutlineRegular : IconTriangleRightFillRegular
   return <div className={css.player} data-audio-player="">
     <audio hidden aria-label={title} ref={ref} src={src} preload={durationMs ? 'none' : 'metadata'} autoPlay={autoPlay}
       onError={fail} onPlay={event => {
@@ -92,8 +109,8 @@ function Player({ src, title, t, durationMs, autoPlay, onError }: AudioProps) {
     </button>
     <div className={css.track}>
       <div className={css.name} title={title}>{title}</div>
-      <div className={`${css.seek} nodrag nopan nowheel`}>
-        {peaks.length ? peaks.map((peak, i) => <i key={i} data-played={i < peaks.length * progress}
+      <div ref={track} className={`${css.seek} nodrag nopan nowheel`}>
+        {bars.length ? bars.map((peak, i) => <i key={i} data-played={i < bars.length * progress}
           style={{ height: `${Math.max(9, peak * 100)}%` }} />)
           : <progress value={progress} aria-hidden="true" />}
         <input type="range" min={0} max={duration} step="any" value={Math.min(time, duration)}

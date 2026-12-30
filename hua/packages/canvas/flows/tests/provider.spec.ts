@@ -845,12 +845,14 @@ it.each(['derive', 'import'] as const)('fails a continuation on %s error and ski
     importStream.mockRejectedValue(error)
   }
   const run = runGroup()
+  const plannedInput = { model, params: { prompt: 'B' }, media: [{ kind: 'image', role: 'first_frame' }] }
+  expect(ctx.flows.status(run.id).nodes[1]).toMatchObject({ status: 'queued', plannedInput })
   succeed('A')
   await vi.waitFor(() => {
     expect(ctx.flows.status(run.id)).toMatchObject({
       status: 'failed', nodes: [
         { status: 'succeeded' },
-        { status: 'failed', errorCode: 'HUA_FLOW_TAIL_FRAME_FAILED' },
+        { status: 'failed', errorCode: 'HUA_FLOW_TAIL_FRAME_FAILED', plannedInput },
         { status: 'skipped', errorCode: 'HUA_FLOW_UPSTREAM_FAILED' },
       ],
     })
@@ -876,6 +878,22 @@ it('stops a downstream shot still deriving its input when its completed root is 
   expect(ctx.flows.status(next.id).status).toBe('cancelled')
   expect(importStream).not.toHaveBeenCalled()
   expect(submitted()).toEqual(['A'])
+})
+
+it('keeps the resolved tail frame when task creation fails after extraction', async () => {
+  const { ctx, runGroup, derive, importStream, create, succeed } = await shots()
+  const frame = newMediaObjectId()
+  derive.mockResolvedValue({ bytes: Buffer.from('png') })
+  importStream.mockResolvedValue({ id: frame })
+  const run = runGroup()
+  create.mockImplementationOnce(() => { throw new Error('task creation failed') })
+  succeed('A')
+  await vi.waitFor(() => {
+    expect(ctx.flows.status(run.id).nodes[1]).toMatchObject({
+      status: 'failed', errorCode: 'HUA_FLOW_TASK_FAILED',
+      plannedInput: { params: { prompt: 'B' }, media: [{ role: 'first_frame', mediaObjectId: frame }] },
+    })
+  })
 })
 
 it('cancels a pending tail frame and ignores a late result before task creation', async () => {

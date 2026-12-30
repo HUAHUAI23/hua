@@ -1579,6 +1579,7 @@ describe('hua.canvas.surface slot integration with generation bridge', () => {
         expect(harness.runNodeSpy).toHaveBeenCalledTimes(0)
 
         const submitted = inspector.querySelector('[data-submission]')
+        expect(inspector.querySelector('textarea, [data-action="reference-agent"], [data-picker], button:disabled')).toBeNull()
         expect(submitted?.textContent).toContain('Submitted lanterns')
         expect(submitted?.textContent).toContain('1080p · 8')
         expect(submitted?.textContent).not.toContain('Lanterns drifting')

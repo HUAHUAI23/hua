@@ -2,7 +2,7 @@
 import { brandString, type Branded } from '@deepseek-ai/dsh-brand'
 import { HarnessError } from '@deepseek-ai/dsh-error'
 import type { CanvasOrigin } from '@hua/canvas'
-import type { SelectedOutput } from '@hua/contracts'
+import type { ModelKey, SelectedOutput } from '@hua/contracts'
 import type { GenTask, GenTasks } from '@hua/gen-tasks'
 import { uuidv7, type CanvasId, type GenTaskId, type MediaObjectId, type NodeId } from '@hua/ids'
 import type { Dependencies } from './dependencies.ts'
@@ -77,6 +77,17 @@ export interface FlowRun {
 /** Input change since the last successful generation, prioritizing uploads over a direct continuation. */
 export type NodeStaleReason = 'upload' | 'continuation' | 'upstream'
 
+/** Inputs known before task binding. A missing media ID denotes an unresolved slot. */
+export interface PlannedGeneration {
+  readonly model?: ModelKey | undefined
+  readonly params: Readonly<Record<string, string | number>>
+  readonly media: readonly {
+    readonly kind: 'image' | 'video' | 'audio'
+    readonly role: 'reference' | 'first_frame' | 'last_frame' | 'input'
+    readonly mediaObjectId?: MediaObjectId | undefined
+  }[]
+}
+
 /** One member's state for the task idempotency key `<runId>:<nodeId>`. */
 export interface NodeRunState {
   readonly runId: FlowRunId
@@ -85,6 +96,7 @@ export interface NodeRunState {
   /** Live freshness of the node's last success, independent of this attempt's execution status. */
   readonly stale?: boolean
   readonly staleReason?: NodeStaleReason
+  readonly plannedInput?: PlannedGeneration
   readonly genTaskId?: GenTaskId
   readonly errorCode?: FlowErrorCode
   /** Safe diagnostic summary without provider payloads or credentials. */

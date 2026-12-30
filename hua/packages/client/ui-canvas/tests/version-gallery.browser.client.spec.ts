@@ -39,6 +39,7 @@ import { installIconSprite } from ${JSON.stringify(resolve(repoRoot, 'packages/c
 installIconSprite({ effect: run => { run() }, on() {} }, undefined)
 const dict = {
   prompt: '提示词', model: '模型', run: '运行', cancel: '取消', newNode: '新建节点',
+  agentEditing: innerWidth === 1440 ? '助手正在改' : 'Assistant editing',
   annotateImage: '标注', cropImage: '裁切', versions: '版本', selectVersion: '切换到', downloadMedia: '下载', planBadge: '计划',
   upload: '上传', assetPicker: '资产', imageEmpty: '未选择输出', synced: '已同步',
   image: '生成图片', addLocalUpload: '本地上传', succeeded: '已完成', viewHistory: '任务历史',
@@ -109,6 +110,11 @@ addNode(pendingId, '下一镜', 460, [])
 let seq = 1
 let sendFrame
 const actions = {
+  onAgentEdits(listener) {
+    const start = () => listener([nodeId])
+    window.addEventListener('start-edit', start)
+    return () => window.removeEventListener('start-edit', start)
+  },
   changed() {},
   snapshot: async () => ({ ok: true, value: { seq, update: Y.encodeStateAsUpdate(doc) } }),
   follow: () => ({
@@ -276,6 +282,19 @@ describe.skipIf(!chromium)('VersionGallery browser verification', () => {
           expect(state.href).toBe(state.src)
           expect(state).toMatchObject({ overlap: false, inDock: false, plans: 1, completed: false })
           const name = width === 1440 ? 'version-gallery' : 'version-gallery-1024'
+          await page.evaluate(() => window.dispatchEvent(new Event('start-edit')))
+          await page.waitForSelector('span[role="img"][data-highlighted=true]', { timeout: 5000 })
+          expect(await page.evaluate(selector => {
+            const node = document.querySelector(selector)!.closest('[data-node-id]')!
+            const badge = node.querySelector('span[role="img"][data-highlighted=true]')!
+            const bounds = badge.getBoundingClientRect()
+            const version = node.querySelector('[data-node-version]')!.getBoundingClientRect()
+            return {
+              name: badge.getAttribute('aria-label'),
+              visible: bounds.width > 0 && !badge.textContent && !!badge.querySelector('svg'),
+              fits: version.right < bounds.left && bounds.right <= node.getBoundingClientRect().right,
+            }
+          }, card)).toEqual({ name: width === 1440 ? '助手正在改' : 'Assistant editing', visible: true, fits: true })
           await page.screenshot({ path: resolve(screenshotDir, `${name}-${theme}.png`) })
           await page.click('button[aria-label="新建节点"]')
           await page.waitForSelector('[role="menu"][aria-label="新建节点"]')

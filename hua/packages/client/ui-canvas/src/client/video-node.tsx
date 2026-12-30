@@ -2,7 +2,7 @@ import { generationPause, useVideoPoster } from '@hua/ui-kit/client'
 import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import { type CanvasNode, type NodeMediaView } from '@hua/contracts'
 import type { MediaObjectId } from '@hua/ids'
-import { IconPlayOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { IconTriangleRightFillRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { resolveNodeHandles } from './connection-policy.ts'
 import { GenerationComposer, localizeGenerationError } from './generation-composer.tsx'
 import { downstreamNodes, RunEstimate, useRunPrice } from './run-price.tsx'
@@ -395,7 +395,7 @@ export const VideoGenerationCard = memo(function VideoGenerationCard({
               })
             }}
           >
-            <IconPlayOutlineRegular size={18} aria-hidden="true" />
+            <IconTriangleRightFillRegular size={18} aria-hidden="true" />
           </button>
         )}
         {durationLabel && (

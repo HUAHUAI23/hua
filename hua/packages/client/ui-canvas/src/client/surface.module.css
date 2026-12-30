@@ -213,6 +213,7 @@ button.uploadEmpty { border: 0; background: transparent; color: inherit; font: i
 .badgeAnchor ~ .versionLabel { right: 36px; max-width: calc(100% - 56px); overflow: hidden; text-overflow: ellipsis; }
 .nodeShell:has(.badgeAnchor) .textCard header { padding-right: 26px; }
 .surface .agentBadge, .agentBadge {
+  box-sizing: border-box;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -229,6 +230,7 @@ button.uploadEmpty { border: 0; background: transparent; color: inherit; font: i
 @media (hover: hover) {
   .surface .agentBadge:hover { background: var(--dsw-alias-bg-layer-1); }
 }
+.surface span.agentBadge { cursor: default; }
 .surface .agentBadge[data-highlighted=true] { background: var(--hua-reference-bg); color: var(--hua-reference-text); }
 .badgePopover {
   position: fixed;
@@ -469,7 +471,9 @@ button.nodeRefChip { cursor: pointer; }
   .inspector .run:hover, .composer .run:hover { background: color-mix(in srgb, var(--ink) 90%, transparent); }
 }
 .inspector .run:disabled, .composer .run:disabled { opacity: 1; background: var(--node-fill); color: var(--muted-ink); cursor: not-allowed; }
-.composer .run:disabled[aria-label]:not([data-testid]) svg { animation: spin 1s linear infinite; }
+.composer .runStatus { display: flex; gap: 8px; align-items: center; justify-content: space-between; }
+.composer .runStatus .inspectorStatus { margin: 0; }
+.composer .runStatus .cancelButton { width: auto; flex: none; }
 .composer .runOptions { width: 20px; color: var(--muted-ink); anchor-name: --run-options; }
 .runMenu { position: fixed; position-anchor: --run-options; margin: 0; inset: auto anchor(right) calc(100% - anchor(top) + 8px) auto; color: var(--ink); padding: 4px; }
 .viewer { position: fixed; inset: 0; display: grid; place-items: center; box-sizing: border-box; width: 100%; height: 100%; max-width: none; max-height: none; margin: 0; padding: 24px; border: 0; background: var(--dsw-alias-bg-mask-photo); z-index: 12; }

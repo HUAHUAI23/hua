@@ -63,8 +63,8 @@
 | `hmr/change` | `emit` | [`packages/boot/hmr/src/index.ts:35`](../packages/boot/hmr/src/index.ts) | [`hmr`](../packages/boot/hmr) (`emit`) | - |
 | `hmr/reload` | `emit` | [`packages/boot/hmr/src/index.ts:40`](../packages/boot/hmr/src/index.ts) | [`hmr`](../packages/boot/hmr) (`emit`) | - |
 | `hua/canvas/membership-busy` | `bail` | [`hua/packages/canvas/canvas/src/index.ts:430`](../hua/packages/canvas/canvas/src/index.ts) | `canvas-yjs` (`bail`) | `flows` |
-| `hua/canvas/run-cancel-requested` | `emit` | [`hua/packages/canvas/flows/src/contract.ts:202`](../hua/packages/canvas/flows/src/contract.ts) | `flows` (`emit`) | `tool-flows`, `ui-canvas` |
-| `hua/canvas/run-state` | `emit` | [`hua/packages/canvas/flows/src/contract.ts:208`](../hua/packages/canvas/flows/src/contract.ts) | `flows` (`emit`) | `flows`, `policy`, `tool-flows`, `ui-canvas`, `ui-cards` |
+| `hua/canvas/run-cancel-requested` | `emit` | [`hua/packages/canvas/flows/src/contract.ts:214`](../hua/packages/canvas/flows/src/contract.ts) | `flows` (`emit`) | `tool-flows`, `ui-canvas` |
+| `hua/canvas/run-state` | `emit` | [`hua/packages/canvas/flows/src/contract.ts:220`](../hua/packages/canvas/flows/src/contract.ts) | `flows` (`emit`) | `flows`, `policy`, `tool-flows`, `ui-canvas`, `ui-cards` |
 | `hua/chains/applied` | `emit` | [`hua/packages/content/chains/src/applications.ts:188`](../hua/packages/content/chains/src/applications.ts) | `chains` (`emit`) | `chains`, `playbooks` |
 | `hua/chains/plan-adjusted` | `emit` | [`hua/packages/content/chains/src/controller.ts:52`](../hua/packages/content/chains/src/controller.ts) | `chains` (`emit`) | `chains` |
 | `hua/chains/progress` | `emit` | [`hua/packages/content/chains/src/jobs.ts:69`](../hua/packages/content/chains/src/jobs.ts) | `chains` (`emit`) | `chains` |

@@ -61,6 +61,8 @@ function maxTimestamp(updatedAt: number, settledAt: number | undefined, nodes: r
 function sameNodeSnapshot(left: CardFlowNodeSnapshot, right: CardFlowNodeSnapshot): boolean {
   return left.nodeId === right.nodeId
     && left.title === right.title
+    && left.submission?.planned === right.submission?.planned
+    && !!left.submission === !!right.submission
     && left.status === right.status
     && left.stale === right.stale
     && left.errorCode === right.errorCode
@@ -88,6 +90,7 @@ function hasNodeChanges(current: readonly CardFlowNodeSnapshot[], incoming: read
     }
     const prevRank = NODE_STATUS_RANK[prev.status]
     const nextRank = NODE_STATUS_RANK[next.status]
+    if (prev.submission && !prev.submission.planned && next.submission?.planned) regressed = true
     if (nextRank < prevRank) regressed = true
     else if (nextRank > prevRank) advanced = true
     const aligned = current[index]

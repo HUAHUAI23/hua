@@ -39,6 +39,9 @@ test('竖图、30 秒视频和波形卡片并排展示，切换主题保留进�
     }
     const track = page.locator('[data-audio-player]')
     await expect(track.locator('i')).toHaveCount(96)
+    await expect(track.locator('button [data-icon*="triangle-right-fill"]')).toBeVisible()
+    await expect(page.locator('.react-flow__node-local_upload').filter({ has: page.locator('video') })
+      .locator('button [data-icon*="triangle-right-fill"]')).toBeVisible()
     await expect(page.locator('.react-flow__node video')).toHaveJSProperty('duration', 30)
     await track.getByRole('slider').click()
     await expect(track).toContainText('0:30')

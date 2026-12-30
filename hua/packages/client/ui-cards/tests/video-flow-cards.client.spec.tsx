@@ -475,6 +475,44 @@ describe('GenerateVideoCard', () => {
 })
 
 describe('FlowRunCard', () => {
+  it.each(['en', 'zh'] as const)('copies the selected member before and after binding in %s', async lang => {
+    const nodeId = newNodeId()
+    const single = lang === 'en'
+    const { props, canvasId, runId, emitSnapshot } = flowFixture(lang, single ? { nodeId, groupId: undefined, nodeCount: 1 } : {})
+    const writeText = vi.fn()
+    const clipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard')
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
+    onTestFinished(() => {
+      if (clipboard) Object.defineProperty(navigator, 'clipboard', clipboard)
+      else Reflect.deleteProperty(navigator, 'clipboard')
+    })
+    const view = render(<Card {...props as ComponentProps<typeof Card>} />)
+    const node = { nodeId, title: 'Shot', status: 'running' as const, updatedAt: 20 }
+    const other = { ...node, nodeId: newNodeId(), submission: { model: 'image', prompt: 'Other', references: [] } }
+    const planned = { model: 'video', prompt: 'Sky', durationSeconds: 8, planned: true,
+      references: [{ kind: 'image', role: 'first_frame' }] } as const
+    const bound = { model: 'video', prompt: 'Sunset', durationSeconds: 6,
+      references: [{ kind: 'image', role: 'first_frame', url: '/hua/media/frame' }] } as const
+    const send = (submission: typeof planned | typeof bound) => act(async () => {
+      emitSnapshot({ runId, canvasId, status: 'running', updatedAt: 20,
+        nodes: [...(single ? [] : [other]), { ...node, submission }] })
+    })
+    await send(planned)
+    const details = view.container.querySelector<HTMLDetailsElement>(`[data-node-id="${nodeId}"] details`)!
+    fireEvent.click(details.querySelector('summary')!)
+    expect(details.open).toBe(true)
+    const copy = () => act(async () => { fireEvent.click(details.querySelector('button')!) })
+    await copy()
+    expect(writeText).toHaveBeenCalledWith(expect.stringContaining((single ? en : zh).requestPending))
+    expect(writeText).toHaveBeenCalledWith(expect.stringContaining('Sky'))
+    await send(bound)
+    await send(planned)
+    await copy()
+    expect(writeText).toHaveBeenLastCalledWith(expect.stringContaining('Sunset'))
+    expect(writeText).toHaveBeenLastCalledWith(expect.stringContaining('/hua/media/frame'))
+    expect(details.textContent).not.toContain('Other')
+  })
+
   it.each([
     ['running', en.flowStatusRunning, zh.flowStatusRunning],
     ['succeeded', en.flowStatusSucceeded, zh.flowStatusSucceeded],
