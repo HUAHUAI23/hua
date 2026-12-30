@@ -67,10 +67,11 @@ export class WorkspaceCommands {
         return { workspace: workspaceView(workspace), created: true }
       } catch (error) {
         if (remoteErrorOf(error) !== undefined) throw error
+        const permissionDenied = error instanceof Error && 'code' in error && (error.code === 'EPERM' || error.code === 'EACCES')
         throw new RemoteError(
           'workspace/invalid-path',
           `cannot create a Workspace at "${request.path}": ${errorMessage(error)}`,
-          { path: request.path },
+          { path: request.path, ...(permissionDenied && { permissionDenied }) },
           { cause: error },
         )
       }

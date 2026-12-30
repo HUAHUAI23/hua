@@ -722,7 +722,7 @@ describe('session.create Workspace placement', () => {
       workspaceId: WORKSPACE, ...(kind === 'canvas' ? { sessionId: brandString<SessionId>('canvas-new') } : {}),
     })
     expect(existsSync(cwd)).toBe(false)
-    expect(result).toMatchObject({ ok: false, error: { code: 'gateway/bad-request' } })
+    expect(result).toMatchObject({ ok: false, error: { code: 'workspace/directory-unavailable', details: { workspaceId: WORKSPACE, reason: 'missing-dir' } } })
     expect(ctx.sessions.list()).toHaveLength(0)
   })
 

@@ -56,6 +56,18 @@ export interface UiWorkspace {
    */
   openSession(target: SessionTarget): void
   /**
+   * Show folder recovery for an opened conversation, including a canvas conversation.
+   * @param sessionId - Member whose registration to check.
+   * @param signal - Lifetime of an embedded view. Omit to follow the main selection.
+   */
+  checkSessionDirectory(sessionId: SessionId, signal?: AbortSignal): void
+  /**
+   * Show recovery for a workspace directory failure from a session operation.
+   * @param failure - Host refusal.
+   * @returns Whether a workspace dialog handles this failure.
+   */
+  reportDirectoryFailure(failure: RemoteFailure): boolean
+  /**
    * Connect a Workspace and open its Session unless a later navigation supersedes it.
    * @param workspaceId - target Workspace.
    * @param beforeOpen - optional synchronous preparation for the selected Session,
@@ -329,6 +341,45 @@ class UiWorkspaceService extends Service implements UiWorkspace {
     }
   }
 
+  reportDirectoryFailure(failure: RemoteFailure): boolean {
+    if (failure.code !== 'workspace/directory-unavailable') return false
+    const { workspaceId, reason } = failure.details
+    const workspace = this.workspaces.list.getSnapshot().items.find(item => item.workspaceId === workspaceId)
+    if (!workspace) return false
+    this.notify({ kind: 'directoryUnavailable', workspace, permissionDenied: reason === 'permission-denied' })
+    return true
+  }
+
+  checkSessionDirectory(sessionId: SessionId, signal?: AbortSignal): void {
+    const workspace = this.workspaces.list.getSnapshot().items.find(item => item.sessionIds.includes(sessionId))
+    if (!workspace) return
+    const { workspaceId } = workspace
+    const access = this.ctx.get('remoteAccess')
+    if (access && !access.source('workspace', workspaceId, 'workspace/missingDirectories').getSnapshot()) return
+    const selection = this.mainReference
+    const current = () => !this.lifetime.signal.aborted
+      && (signal ? !signal.aborted : selection === this.mainReference && selection?.sessionId === sessionId)
+      && this.workspaces.list.getSnapshot().items.some(item => item.workspaceId === workspaceId && item.path === workspace.path)
+    void this.workspaces.missingDirectories(workspaceId).then((ids) => {
+      if (current() && ids.includes(workspaceId)) {
+        this.notify({ kind: 'directoryUnavailable', workspace, permissionDenied: false })
+      }
+    }, (error: unknown) => {
+      if (!current()) return
+      if (error instanceof Error && 'code' in error && error.code === 'workspace/directory-unavailable') {
+        this.notify({ kind: 'directoryUnavailable', workspace, permissionDenied: true })
+      } else {
+        this.notify({ kind: 'createFailed', message: this.ctx.locale.bind('workspace')('folder.checkFailed') })
+      }
+    })
+  }
+
+  private reportCreationFailure(error: unknown): void {
+    const failure = sessionCreateErrorOf(error)?.rpcError
+    if (failure && this.reportDirectoryFailure(failure)) return
+    this.notify({ kind: 'createFailed', message: creationFailureMessage(error) })
+  }
+
   openSession(target: SessionTarget): void {
     this.cancelStartup()
     try {
@@ -368,9 +419,7 @@ class UiWorkspaceService extends Service implements UiWorkspace {
         sessionId = await this.connectBlank(workspaceId, reuse)
       }
     } catch (error: unknown) {
-      // Reported here, not in connectWorkspace: startup restoration calls that
-      // directly and stays console-only.
-      if (!navigation.aborted) this.notify({ kind: 'createFailed', message: creationFailureMessage(error) })
+      if (!navigation.aborted) this.reportCreationFailure(error)
       throw error
     }
     if (navigation.aborted) return
@@ -593,7 +642,10 @@ class UiWorkspaceService extends Service implements UiWorkspace {
         const action = this.takeStartupAction()
         if (action) {
           if ('panel' in action) this.ctx.layout.selectPanel(action.panel)
-          this.notify({ kind: 'createFailed', message: creationFailureMessage(reason) })
+          this.reportCreationFailure(reason)
+        } else {
+          const failure = sessionCreateErrorOf(reason)?.rpcError
+          if (failure) this.reportDirectoryFailure(failure)
         }
         console.warn('initial Session restoration failed:', reason)
       },
@@ -697,6 +749,7 @@ class UiWorkspaceService extends Service implements UiWorkspace {
     }
     const previous = this.mainReference
     this.mainReference = reference
+    if (this.sessions.list.getSnapshot().byId[reference.sessionId]) this.checkSessionDirectory(reference.sessionId)
     // Both main references are held here, so the previous Session moves to the recent views without a gap.
     this.recentViews.show(reference.sessionId)
     previous?.release()

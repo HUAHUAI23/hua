@@ -2117,7 +2117,7 @@ describe('WorkspaceBrowser', () => {
         name: 'WorkspaceCreateError', rpcError: { code: 'workspace/possible-move', details: { candidates: [alpha.workspaceId] } },
       }))
       .mockRejectedValueOnce(Object.assign(new Error(), {
-        name: 'WorkspaceCreateError', rpcError: { code: 'workspace/invalid-path' },
+        name: 'WorkspaceCreateError', rpcError: { code: 'workspace/invalid-path', details: { path: '/wrong' } },
       }))
       .mockResolvedValueOnce(workspace('other', []))
     let flow: DirectoryFlowOwnerProps

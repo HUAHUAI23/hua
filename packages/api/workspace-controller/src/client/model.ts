@@ -93,10 +93,11 @@ export class ClientWorkspaceModel implements WorkspaceFollowSink {
   }
 
   /** Check current availability without replacing the followed rows.
+   * @param workspaceId - Check one registration, reporting denied access separately.
    * @returns Missing registrations or the Host failure.
    */
-  missingDirectories(): Promise<RemoteResult<WorkspaceId[]>> {
-    return this.remote.missingDirectories()
+  missingDirectories(workspaceId?: WorkspaceId): Promise<RemoteResult<WorkspaceId[]>> {
+    return this.remote.missingDirectories(workspaceId)
   }
 
   /**

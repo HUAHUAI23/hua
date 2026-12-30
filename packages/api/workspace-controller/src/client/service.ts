@@ -49,9 +49,10 @@ export interface IWorkspaces {
   /** Host-authoritative Workspace rows, order, archive set, and follow lifecycle. */
   readonly list: WorkspaceSource
   /** Check local directory availability for the workspace picker.
-   * @returns Registrations without a usable directory.
+   * @param workspaceId - Check one registration, reporting denied access separately.
+   * @returns Registrations with a missing directory.
    */
-  missingDirectories(): Promise<readonly WorkspaceId[]>
+  missingDirectories(workspaceId?: WorkspaceId): Promise<readonly WorkspaceId[]>
   /**
    * Register an existing path as a Workspace.
    * @param input - Host create payload.
@@ -140,8 +141,8 @@ export class WorkspaceController extends Service implements IWorkspaces {
     this.list = model
   }
 
-  async missingDirectories(): Promise<readonly WorkspaceId[]> {
-    const result = await this.model.missingDirectories()
+  async missingDirectories(workspaceId?: WorkspaceId): Promise<readonly WorkspaceId[]> {
+    const result = await this.model.missingDirectories(workspaceId)
     if (!result.ok) throw result.error
     return result.value
   }

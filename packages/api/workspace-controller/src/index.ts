@@ -2,7 +2,7 @@
 
 import { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
-import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
+import { Remote, RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import type {} from '@deepseek-ai/dsh-api-remote-access'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { WorkspaceCommands } from './commands.ts'
@@ -86,10 +86,20 @@ export class WorkspaceController extends TypertRemoteService {
 
   /**
    * Check folder availability when the workspace chooser opens.
-   * @returns Registrations whose directory is currently unavailable.
+   * @param workspaceId - Limit the check to one registration and report denied access separately.
+   * @returns Registrations whose directory is missing.
    */
   @Remote('missingDirectories')
-  missingDirectories(): Promise<WorkspaceId[]> {
+  async missingDirectories(workspaceId?: WorkspaceId): Promise<WorkspaceId[]> {
+    if (workspaceId !== undefined) {
+      const workspace = this.ctx.workspaceRegistry.get(workspaceId)
+      if (!workspace) throw new RemoteError('workspace/not-found', 'Workspace not found', { workspaceId })
+      const reason = await workspace.status()
+      if (reason === 'permission-denied') {
+        throw new RemoteError('workspace/directory-unavailable', 'Workspace access denied', { workspaceId, reason })
+      }
+      return reason === 'missing-dir' ? [workspaceId] : []
+    }
     return this.ctx.workspaceRegistry.missingDirectories()
   }
 

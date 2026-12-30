@@ -22,7 +22,7 @@ kind: "package-reference"
 <a id="use-this-package"></a>
 ## 使用本包
 
-工作区选择器打开时调用 `missingDirectories` 检查目录。添加目录遇到 `workspace/possible-move` 时先展示候选，用户可取消、用 `relocate` 指定待恢复的工作区 ID，或用 `separate` 单独添加。重新指定会再次校验目录，失败时不合并数据。
+工作区选择器打开时调用 `missingDirectories` 检查目录。传入工作区 ID 时只检查该目录，拒绝访问会单独报告。添加目录遇到 `workspace/possible-move` 时先展示候选，用户可取消、用 `relocate` 指定待恢复的工作区 ID，或用 `separate` 单独添加。重新指定会再次校验目录，失败时不合并数据。
 
 Host 控制器会串行执行正确性取决于当前注册表状态的变更，并为预期失败抛出带有稳定错误码的 `RemoteError`。它的 `follow()` 流会同步订阅持久 Workspace 变更，先发出一份完整 baseline，再按顺序发出 `upsert`、`remove`、`order`、`archived` 和 `pinned` 增量。归档与置顶集合都是会话 id 数组，置顶数组把最近置顶的 id 放在前面。重连会以替换 baseline 开始新一代，因此消费方不依赖收到断线期间的每个增量。不带 `stopActivity` 的 `archiveSession` 会以 `workspace/session-active` 拒绝仍有工作在跑的会话，其 details 按族（`turn`、`subagent`、`job`、`schedule`）列出这些工作及各项的 id 与名称；带 `stopActivity: true` 时注册表的提供方先停止这些工作，归档集合持久化后即返回响应，停止在后台收敛。`archiveAllSessions` 归档某个工作区所有未归档会话并保留工作区；只要其中任一会话仍有工作在跑，就一个都不归档，并以 `workspace/sessions-active` 失败，其 details 列出每个活跃会话及其活动。响应携带完整归档集合和本次归档的 id。
 

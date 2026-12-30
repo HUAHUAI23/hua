@@ -3,7 +3,7 @@
  * @module @deepseek-ai/dsh-workspace/src/paths
  */
 
-import { realpath, stat } from 'node:fs/promises'
+import { opendir, realpath, stat } from 'node:fs/promises'
 import { posix, win32 } from 'node:path'
 
 /**
@@ -12,9 +12,23 @@ import { posix, win32 } from 'node:path'
  * @returns A rename-stable key, or undefined on filesystems without file ids.
  */
 export async function directoryKey(path: string): Promise<string | undefined> {
+  if (await realpath(path) !== path) throw new Error('Workspace path is no longer canonical')
   const info = await stat(path, { bigint: true })
   if (!info.isDirectory()) throw new Error('Workspace path must name a directory')
+  // A protected folder may allow stat but deny opening its contents.
+  const directory = await opendir(path)
+  await directory.close()
   return info.ino === 0n ? undefined : [info.dev, info.ino, info.birthtimeNs].join(':')
+}
+
+/**
+ * Compare the file id and birth time. Device numbers can change on remount.
+ * @param saved - Identity recorded at the previous location.
+ * @param current - Identity of the proposed location.
+ * @returns Whether both locations identify the same directory.
+ */
+export function sameDirectory(saved: string, current: string | undefined): boolean {
+  return current !== undefined && saved.slice(saved.indexOf(':')) === current.slice(current.indexOf(':'))
 }
 
 /**
