@@ -4,7 +4,8 @@ import { QueryClientProvider, useInfiniteQuery, useMutation, useQuery } from '@t
 import { isUuidV7, uuidv7Timestamp, type CanvasId, type ProjectId } from '@hua/ids'
 import type { LibraryMedia, MediaFilter, MediaPage } from '@hua/media-store/library-types'
 import type { AssetId, AssetScope, AssetView } from '@hua/story-assets/types'
-import { Select } from '@hua/ui-kit/client'
+import { IconLayersOutlineRegular, IconSearchOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { Button, EmptyState, Select } from '@hua/ui-kit/client'
 import { ASSET_IMAGE_UPLOAD_PATH } from '../types.ts'
 import { CopyAssetDialog } from './CopyAssetDialog.tsx'
 import type { StoryAssetsBoardProps } from './StoryAssetsBoard.tsx'
@@ -257,7 +258,7 @@ function LibraryContent({ actions, library, listMedia, openStory, queryClient, t
   const filtered = !!(term || canvas || project || source !== 'librarySources' || tab !== 'libraryAll')
   const loading = directory.isPending || (showStory && scopes.length > 0 && stories.isPending) || (tab !== 'drawerTitle' && media.isPending)
   const error = directory.isError || (showStory && stories.isError) || (tab !== 'drawerTitle' && media.isError)
-  function reset() {
+  const reset = useCallback(() => {
     setPage(0)
     setSelection([])
     setSearch('')
@@ -265,7 +266,7 @@ function LibraryContent({ actions, library, listMedia, openStory, queryClient, t
     setCanvas('')
     setTab('libraryAll')
     setSource('librarySources')
-  }
+  }, [])
   function importFiles(files: File[]) {
     if (!files.length || !currentProject || upload.isPending) return
     reset()
@@ -328,11 +329,10 @@ function LibraryContent({ actions, library, listMedia, openStory, queryClient, t
       {error && <div role="alert">{t('libraryError')} <button type="button" className={shared.secondaryButton}
         onClick={() => { void queryClient.invalidateQueries({ queryKey: storyAssetsKeys.all }) }}>{t('retry')}</button></div>}
       {loading && !entries.length && <div role="status" className={css.grid}>{tabs.map(key => <span className={css.frame} key={key} />)}</div>}
-      {!loading && !error && !entries.length && <div className={css.empty} data-testid="hua-assets-empty">
-        <h2>{t(filtered ? 'emptyFilteredTitle' : 'libraryEmpty')}</h2>
-        <p>{t(filtered ? 'emptyFilteredDescription' : 'libraryHint')}</p>
-        {filtered && <button type="button" className={shared.secondaryButton} onClick={reset}>{t('libraryReset')}</button>}
-      </div>}
+      {!loading && !error && !entries.length && <EmptyState testId="hua-assets-empty"
+        icon={filtered ? <IconSearchOutlineRegular /> : <IconLayersOutlineRegular />}
+        title={t(filtered ? 'emptyFilteredTitle' : 'libraryEmpty')} description={t(filtered ? 'emptyFilteredDescription' : 'libraryHint')}
+        action={filtered ? <Button onClick={reset}>{t('libraryReset')}</Button> : undefined} />}
       {entries.length > 0 && <div data-testid="hua-assets-list">
         {Array.from(groups, ([date, items]) => <section key={date}>
           <h2>{date === today ? t('libraryToday') : date}</h2>

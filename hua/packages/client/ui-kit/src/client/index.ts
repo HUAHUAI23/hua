@@ -6,6 +6,7 @@ export { ConfirmDeleteDialog, FormDialog, type ConfirmDeleteDialogProps, type Fo
 export { Field, SecretInput, TextArea, TextInput, useField, type FieldProps, type SecretInputProps } from './Field.tsx'
 export { PopoverPortal, type PopoverPortalProps } from './PopoverPortal.tsx'
 export { Notice, type NoticeProps } from './Notice.tsx'
+export { EmptyState, type EmptyStateProps } from './EmptyState.tsx'
 export { AdvancedSettings, Steps, type AdvancedSettingsProps, type StepsProps } from './Sections.tsx'
 export {
   RadioCards, Select, SegmentedControl, type ChoiceOption, type RadioCardOption, type RadioCardsProps, type SelectProps,

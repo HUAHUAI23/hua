@@ -30,7 +30,7 @@ test('接到另一部片子时先询问，同意后新建工作区并带上完�
     await app.resizeWindow(1440, 900)
     const { page } = app
     await page.getByRole('navigation', { name: /^(Global panels|全局面板)$/u }).getByRole('button', { name: /^(Writing|文字创作)$/u }).click()
-    await page.getByTestId('playbooks-new-script-card').click()
+    await page.getByTestId('playbooks-new-script-button').click()
     const modal = page.getByTestId('create-script-modal')
     await modal.getByTestId('create-script-title').fill('海边来信')
     await modal.getByTestId('create-script-story').fill('林岚收到了来自海边的信。')

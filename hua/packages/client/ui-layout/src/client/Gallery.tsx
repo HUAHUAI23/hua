@@ -1,7 +1,7 @@
 /** Home gallery, with one preview request per visible canvas. */
 import { type ReactNode, type ChangeEvent, type MouseEvent, useCallback, useEffect, useRef, useState } from 'react'
-import { IconPlusOutlineRegular, IconSearchOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
-import { Button, ConfirmDeleteDialog, Field, FormDialog, ProjectCard, ProjectGrid, ProjectMenu, ProjectTime, TextInput } from '@hua/ui-kit/client'
+import { IconLayersOutlineRegular, IconPlusOutlineRegular, IconSearchOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { Button, ConfirmDeleteDialog, EmptyState, Field, FormDialog, ProjectCard, ProjectGrid, ProjectMenu, ProjectTime, TextInput } from '@hua/ui-kit/client'
 import type { CanvasManagement, CanvasMeta } from '@hua/canvas/types'
 import type { CanvasListValue, CanvasPreview } from '@hua/canvas-yjs/types'
 import type { CanvasPanelInjected } from './panel.tsx'
@@ -128,6 +128,7 @@ export function CanvasGallery({ children, workspaces, items, t, actions, open, c
     if (example) create({ title: t(example), text: t(`${example}Text`) })
   }, [create, t])
   const blank = useCallback(() => { create() }, [create])
+  const clear = useCallback(() => { setQuery('') }, [])
   const match = query.trim().toLocaleLowerCase()
   const visible = items.filter(item => item.title.toLocaleLowerCase().includes(match)).sort((a, b) => b.updatedAt - a.updatedAt)
   return <>
@@ -144,7 +145,10 @@ export function CanvasGallery({ children, workspaces, items, t, actions, open, c
         </Button>
       </div>}
     </header>
-    {ready && !visible.length && <p className={css.hint}>{t(items.length ? 'noMatches' : 'empty')}</p>}
+    {ready && !visible.length && <EmptyState inline
+      icon={items.length ? <IconSearchOutlineRegular /> : <IconLayersOutlineRegular />}
+      title={t(items.length ? 'noMatches' : 'emptyTitle')} description={t(items.length ? 'noMatchesHint' : 'empty')}
+      action={items.length ? <Button onClick={clear}>{t('clearSearch')}</Button> : undefined} />}
     <ProjectGrid t={t} count={visible.length}>
       <ProjectCard name={t('newCanvas')} aria-label={t('newCanvas')} onClick={blank} disabled={!ready || creating}
         aria-busy={creating} cover={<Board blank />} meta={t('newHint')} />

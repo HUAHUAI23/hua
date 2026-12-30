@@ -39,7 +39,7 @@ test('工作区隔离，同域画布共用角色，旧资产重启后归属稳�
     const write = async (title: string) => {
       await panel(/^(Writing|文字创作)$/u)
       await expect(app.page.getByRole('button', { name: /Filter by workspace|按工作区筛选/u })).toBeVisible()
-      await app.page.getByTestId('playbooks-new-script-card').click()
+      await app.page.getByTestId('playbooks-new-script-button').click()
       const modal = app.page.getByTestId('create-script-modal')
       await modal.getByTestId('create-script-title').fill(title)
       await modal.getByTestId('create-script-story').fill('风雪将至，林岚收到了来自海边的信。')

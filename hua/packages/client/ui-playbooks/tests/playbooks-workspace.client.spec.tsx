@@ -173,9 +173,10 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
       />,
     )
 
-    // 空列表只有「新建作品」卡片，没有会话栏，也不绑定会话。
-    const grid = await screen.findByTestId('playbooks-script-grid')
-    expect(grid.children).toHaveLength(1)
+    // 空列表只有空状态和「新建作品」，没有会话栏，也不绑定会话。
+    const empty = await screen.findByTestId('playbooks-scripts-empty')
+    expect(within(empty).getByText(en.activeEmpty)).toBeTruthy()
+    expect(screen.queryByTestId('playbooks-script-grid')).toBeNull()
     expect(screen.queryByTestId('playbooks-conversation-pane')).toBeNull()
     expect(bench.retainSession).not.toHaveBeenCalled()
 
@@ -191,7 +192,7 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
     const bench = createFakeWorkbench([{ id: canvasId, title: '雾港' }])
     render(<PlaybooksWorkspace documentCopy={documentCopy} actions={bench.actions} queryClient={createPlaybooksQueryClient()} t={createTranslator('zh')} />)
 
-    fireEvent.click(await screen.findByTestId('playbooks-new-script-card'))
+    fireEvent.click(within(await screen.findByTestId('playbooks-scripts-empty')).getByRole('button'))
     const modal = within(await screen.findByTestId('create-script-modal'))
     await waitFor(() => { expect(modal.getByTestId('playbook-method-picker-trigger').textContent).toContain('短剧创作') })
     expect(modal.queryByRole('radiogroup')).toBeNull()
@@ -287,7 +288,7 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
       }],
     })
     render(<PlaybooksWorkspace documentCopy={documentCopy} actions={bench.actions} queryClient={createPlaybooksQueryClient()} t={createTranslator('zh')} />)
-    fireEvent.click(await screen.findByTestId('playbooks-new-script-card'))
+    fireEvent.click(within(await screen.findByTestId('playbooks-scripts-empty')).getByRole('button'))
     const modal = within(await screen.findByTestId('create-script-modal'))
     fireEvent.click(modal.getByTestId('playbook-method-picker-trigger'))
     fireEvent.click(await modal.findByRole('button', { name: /随笔写作/ }))
@@ -518,7 +519,7 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
     failScripts = false
     fireEvent.click(within(screen.getByTestId('playbooks-scripts-error')).getByRole('button', { name: 'Retry' }))
     await waitFor(() => {
-      expect(screen.getByTestId('playbooks-new-script-card')).toBeTruthy()
+      expect(screen.getByTestId('playbooks-scripts-empty')).toBeTruthy()
     })
 
     // 3. Create work failure -> safe localized alert, modal stays open
@@ -606,7 +607,7 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
       />,
     )
     await waitFor(() => {
-      expect(screen.getByTestId('playbooks-new-script-card')).toBeTruthy()
+      expect(screen.getByTestId('playbooks-scripts-empty')).toBeTruthy()
     })
     await act(async () => {
       bench.emitNavigate({ view: 'methods', methodId: target.id })
@@ -649,7 +650,7 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
     )
 
     await waitFor(() => {
-      expect(screen.getByTestId('playbooks-new-script-card')).toBeTruthy()
+      expect(screen.getByTestId('playbooks-scripts-empty')).toBeTruthy()
     })
 
     fireEvent.click(screen.getByTestId('playbooks-new-script-button'))
@@ -722,7 +723,7 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
     fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: en.methodDelete }))
     await waitFor(() => { expect(bench.playbooks.listMethods(scope).items).toHaveLength(1) })
     fireEvent.click(screen.getByTestId('playbooks-tab-scripts'))
-    fireEvent.click(await screen.findByTestId('playbooks-new-script-card'))
+    fireEvent.click(within(await screen.findByTestId('playbooks-scripts-empty')).getByRole('button'))
     await waitFor(() => { expect(screen.getByTestId('playbook-method-picker-trigger').textContent).toContain('Custom') })
   })
 
@@ -777,7 +778,7 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
       />,
     )
 
-    await screen.findByTestId('playbooks-new-script-card')
+    await screen.findByTestId('playbooks-scripts-empty')
     expect(screen.queryByTestId('mock-session-provider')).toBeNull()
     expect(bench.retainSession).not.toHaveBeenCalled()
 

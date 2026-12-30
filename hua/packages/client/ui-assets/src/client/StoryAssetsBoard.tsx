@@ -7,7 +7,10 @@ import type { CanvasAssetLinks } from '@hua/ui-layout/client'
 import type { CanvasMeta } from '@hua/canvas/types'
 import type { CanvasId } from '@hua/ids'
 import type { AssetId, AssetInput, AssetScope, AssetType, AssetView } from '@hua/story-assets/types'
-import { CloseButton } from '@hua/ui-kit/client'
+import {
+  IconFolderOpenOutlineRegular, IconSearchOutlineRegular, IconUsersOutlineRegular,
+} from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { Button, CloseButton, EmptyState } from '@hua/ui-kit/client'
 import { AssetCover } from './AssetCover.tsx'
 import { AssetDetailPanel } from './AssetDetailPanel.tsx'
 import { AssetFormModal, type FormTargetStatus } from './AssetFormModal.tsx'
@@ -225,7 +228,7 @@ function StoryAssetsBoardContent({
     [assets, selectedAssetId],
   )
   const formAssets = formAssetsQuery.data ?? []
-  const openCreate = (): void => {
+  const openCreate = useCallback((): void => {
     if (activeScope === null || scopeDataState !== 'ready') return
     upsertMutation.reset()
     setFormState({
@@ -236,7 +239,13 @@ function StoryAssetsBoardContent({
         canvasId: explicitScope === undefined ? (selectedCanvas?.id ?? null) : null,
       },
     })
-  }
+  }, [activeScope, scopeDataState, upsertMutation, explicitScope, selectedCanvas])
+  const extractAssets = useCallback(() => { insert(t('extractRequest')) }, [insert, t])
+  const startCanvas = useCallback(() => { createCanvas.mutate(t('firstCanvasTitle')) }, [createCanvas, t])
+  const clearFilters = useCallback(() => {
+    setTypeFilter('all')
+    setSearch('')
+  }, [])
 
   const openEdit = useCallback((asset: AssetView, targetOverride?: LockedFormTarget): void => {
     upsertMutation.reset()
@@ -415,21 +424,13 @@ function StoryAssetsBoardContent({
           ) : drawer && activeScope === null ? (
             <p className={css.errorText} role="alert">{t('targetScopeMissing')}</p>
           ) : activeScope === null ? (
-            <div className={css.stateBox} data-testid="hua-assets-no-scope">
-              <h2 className={css.stateTitle}>{t('noScopeTitle')}</h2>
-              <p className={css.stateDescription}>{t('noScopeDescription')}</p>
-              {createCanvas.isError && <p className={css.errorText} role="alert">{t('createCanvasError')}</p>}
-              {actions.createCanvas && (
-                <button
-                  className={css.primaryButton}
-                  disabled={createCanvas.isPending}
-                  onClick={() => { createCanvas.mutate(t('firstCanvasTitle')) }}
-                  type="button"
-                >
-                  {t('newCanvas')}
-                </button>
-              )}
-            </div>
+            <EmptyState testId="hua-assets-no-scope" icon={<IconFolderOpenOutlineRegular />}
+              title={t('noScopeTitle')} description={t('noScopeDescription')}
+              action={actions.createCanvas && <>
+                {createCanvas.isError && <p className={css.errorText} role="alert">{t('createCanvasError')}</p>}
+                <Button variant="primary" busy={createCanvas.isPending}
+                  onClick={startCanvas}>{t('newCanvas')}</Button>
+              </>} />
           ) : assetsQuery.isPending ? (
             <div className={css.stateBox} data-testid="hua-assets-loading" role="status">
               <p className={css.stateDescription}>{t('loadingAssets')}</p>
@@ -461,45 +462,28 @@ function StoryAssetsBoardContent({
               ) : null}
 
               {showGuide ? (
-                <div className={css.stateBox} data-testid={assets.length ? 'hua-assets-empty-filtered' : 'hua-assets-empty'}>
-                  <h2 className={css.stateTitle}>{t(typeFilter === 'all' ? 'emptyTitle' : ({
+                <EmptyState testId={assets.length ? 'hua-assets-empty-filtered' : 'hua-assets-empty'} icon={<IconUsersOutlineRegular />}
+                  title={t(typeFilter === 'all' ? 'emptyTitle' : ({
                     character: 'emptyCharacter', scene: 'emptyScene', prop: 'emptyProp',
-                  } as const)[typeFilter])}</h2>
-                  <p className={css.stateDescription}>{t('drawerEmpty')}</p>
-                  {(script.data ? ['extract', 'manualCreate'] as const : ['manualCreate', 'extract'] as const).map((action, index) =>
-                    <button key={action} type="button" className={index ? css.secondaryButton : css.primaryButton}
-                      disabled={action === 'manualCreate' && !canCreate}
-                      onClick={action === 'manualCreate' ? openCreate : () => { insert(t('extractRequest')) }}>
-                      {t(action)}
-                    </button>)}
-                  {script.isError && <p role="alert">{t('scriptCheckFailed')} <button type="button" className={css.secondaryButton}
-                    onClick={() => { void script.refetch() }}>{t('retry')}</button></p>}
-                </div>
+                  } as const)[typeFilter])}
+                  description={t('drawerEmpty')}
+                  action={<>
+                    {(script.data ? ['extract', 'manualCreate'] as const : ['manualCreate', 'extract'] as const).map((action, index) =>
+                      <Button key={action} variant={index ? 'ghost' : 'primary'} disabled={action === 'manualCreate' && !canCreate}
+                        onClick={action === 'manualCreate' ? openCreate : extractAssets}>
+                        {t(action)}
+                      </Button>)}
+                    {script.isError && <p role="alert">{t('scriptCheckFailed')} <button type="button" className={css.secondaryButton}
+                      onClick={() => { void script.refetch() }}>{t('retry')}</button></p>}
+                  </>} />
               ) : assets.length === 0 ? (
-                <div className={css.stateBox} data-testid="hua-assets-empty">
-                  <h2 className={css.stateTitle}>{t('emptyTitle')}</h2>
-                  <p className={css.stateDescription}>{t('emptyDescription')}</p>
-                  <button className={css.primaryButton} disabled={!canCreate} onClick={openCreate} type="button">
-                    {t('newAsset')}
-                  </button>
-                </div>
+                <EmptyState testId="hua-assets-empty" icon={<IconUsersOutlineRegular />}
+                  title={t('emptyTitle')} description={t('emptyDescription')}
+                  action={<Button variant="primary" disabled={!canCreate} onClick={openCreate}>{t('newAsset')}</Button>} />
               ) : filteredAssets.length === 0 ? (
-                <div className={css.stateBox} data-testid="hua-assets-empty-filtered">
-                  <h2 className={css.stateTitle}>{t('emptyFilteredTitle')}</h2>
-                  <p className={css.stateDescription}>{t('emptyFilteredDescription')}</p>
-                  {hasFilters ? (
-                    <button
-                      className={css.secondaryButton}
-                      onClick={() => {
-                        setTypeFilter('all')
-                        setSearch('')
-                      }}
-                      type="button"
-                    >
-                      {t('clearFilters')}
-                    </button>
-                  ) : null}
-                </div>
+                <EmptyState testId="hua-assets-empty-filtered" icon={<IconSearchOutlineRegular />}
+                  title={t('emptyFilteredTitle')} description={t('emptyFilteredDescription')}
+                  action={hasFilters ? <Button onClick={clearFilters}>{t('clearFilters')}</Button> : undefined} />
               ) : drawer ? (
                 <ul className={css.coverGrid} data-testid="hua-assets-list">
                   {filteredAssets.map(asset => <AssetCover key={asset.id} asset={asset} actions={actions} t={t}

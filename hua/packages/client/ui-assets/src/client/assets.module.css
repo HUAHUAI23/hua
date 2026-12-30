@@ -298,13 +298,6 @@
   color: var(--dsw-alias-label-secondary);
 }
 
-.stateTitle {
-  margin: 0;
-  font-size: 15px;
-  font-weight: 600;
-  color: var(--dsw-alias-label-primary);
-}
-
 .stateDescription {
   margin: 0;
   font-size: 13px;
@@ -1054,7 +1047,6 @@
 .drawer .content { padding: 14px; }
 .drawer .stateBox { border: 0; padding: 12px; margin: 0; height: 100%; }
 .drawer .stateDescription { max-width: 28ch; }
-.drawer .stateBox button { height: auto; min-height: 32px; padding-block: 6px; white-space: normal; }
 .drawer .detailPanel { border: 0; }
 .drawer .detailHeader { background: transparent; }
 .drawer .variantItem[data-selected='true'] {

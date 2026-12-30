@@ -1,9 +1,11 @@
 /** 知识库页面：资料与模板两个标签。资料页左侧是目录和搜索，右侧直接编辑文件。 */
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import { IconPlusOutlineRegular, Menu } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import {
+  IconDatabaseOutlineRegular, IconFolderOpenOutlineRegular, IconPlusOutlineRegular, Menu,
+} from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { ProjectId } from '@hua/ids'
 import type { KnowledgeDeleted, KnowledgeEntry, KnowledgeMatches, KnowledgeScope, KnowledgeTree } from '@hua/knowledge/types'
-import { Button, CloseButton, SegmentedControl, Select } from '@hua/ui-kit/client'
+import { Button, CloseButton, EmptyState, SegmentedControl, Select } from '@hua/ui-kit/client'
 import { ConflictDialog, DeletedDialog, displayName, EntryForm, LeaveDialog, targetPath, type FormRequest, type FormResult } from './dialogs.tsx'
 import { Templates } from './Templates.tsx'
 import { Draft } from './draft.ts'
@@ -74,7 +76,7 @@ export function KnowledgePage({ actions, t }: KnowledgePageProps) {
     {tab === 'templates' ? <Templates t={t} actions={actions} guard={guard} />
       : failed ? <div className={css.blank} role="alert"><p>{t('loadFailed')}</p><Button onClick={load}>{t('retry')}</Button></div>
         : !directory ? <div className={css.blank} role="status"><p>{t('loading')}</p></div>
-          : !selected ? <div className={css.blank}><h2>{t('noWorkspace')}</h2><p>{t('noWorkspaceHint')}</p></div>
+          : !selected ? <EmptyState icon={<IconFolderOpenOutlineRegular />} title={t('noWorkspace')} description={t('noWorkspaceHint')} />
             : <Sources key={selected} projectId={selected} actions={actions} t={t} guard={guard} />}
   </main>
 }
@@ -306,9 +308,6 @@ function Sources({ projectId, actions, t, guard: outer }: KnowledgePageProps & {
     if (id === 'importFiles') picker.current?.click()
     else if (id === 'newFile' || id === 'newFolder' || id === 'pasteText') setRequest({ type: id, folder: target })
   })
-  const addFile = useCallback(() => { add('newFile') }, [add])
-  const addImport = useCallback(() => { add('importFiles') }, [add])
-  const addText = useCallback(() => { add('pasteText') }, [add])
   const toggleAdding = useCallback(() => { setAdding(value => !value) }, [])
   const closeAdding = useCallback(() => { setAdding(false) }, [])
   const openDeleted = useCallback(() => { setShowDeleted(true) }, [])
@@ -328,6 +327,10 @@ function Sources({ projectId, actions, t, guard: outer }: KnowledgePageProps & {
   const empty = tree && !entries.length && !tree.truncated && state.path === undefined
   const deletedButton = <Button variant="ghost" onClick={openDeleted}>{t('deleted')}</Button>
   const current: KnowledgeEntry | undefined = state.path === undefined ? undefined : { path: state.path, kind: 'file' }
+  const addMenu = <Menu portal autoFocus align={empty ? 'start' : 'end'} open={adding} onClose={closeAdding} onSelect={add}
+    anchor={<Button variant="primary" busy={importing} aria-haspopup="menu" aria-expanded={adding}
+      onClick={toggleAdding}><IconPlusOutlineRegular size={16} aria-hidden="true" />{t('add')}</Button>}
+    items={(['newFile', 'newFolder', 'importFiles', 'pasteText'] as const).map(id => ({ id, label: t(id) }))} />
   return <>
     <input ref={picker} hidden multiple type="file" accept=".md,.markdown,.txt" data-testid="knowledge-import" onChange={event => {
       const files = Array.from(event.currentTarget.files ?? [])
@@ -338,25 +341,16 @@ function Sources({ projectId, actions, t, guard: outer }: KnowledgePageProps & {
       <p>{error === undefined ? t('loading') : t(errorKey(error))}</p>
       {error !== undefined && <Button onClick={refresh}>{t('retry')}</Button>}
     </div>
-      : empty ? <div className={css.blank} data-testid="knowledge-empty">
-        <h2>{t('emptyTitle')}</h2>
-        <p>{t('emptyHint')}</p>
-        <div className={css.choices}>
-          <Button variant="primary" onClick={addFile}>{t('newFile')}</Button>
-          <Button busy={importing} title={t('importHint')} onClick={addImport}>{t('importFiles')}</Button>
-          <Button onClick={addText}>{t('pasteText')}</Button>
-        </div>
-        {deletedButton}
+      : empty ? <div className={css.emptyPage} data-testid="knowledge-empty">
+        <EmptyState icon={<IconDatabaseOutlineRegular />} title={t('emptyTitle')} description={t('emptyHint')} action={addMenu} />
+        <footer>{deletedButton}</footer>
       </div>
         : <div className={css.columns}>
           <aside aria-label={t('tree')}>
             <div className={css.tools}>
               <input type="search" value={query} maxLength={200} aria-label={t('search')} placeholder={t('search')}
                 onChange={event => { setQuery(event.currentTarget.value) }} />
-              <Menu portal autoFocus align="end" open={adding} onClose={closeAdding} onSelect={add}
-                anchor={<Button variant="primary" busy={importing} aria-haspopup="menu" aria-expanded={adding}
-                  onClick={toggleAdding}><IconPlusOutlineRegular size={16} aria-hidden="true" />{t('add')}</Button>}
-                items={(['newFile', 'newFolder', 'importFiles', 'pasteText'] as const).map(id => ({ id, label: t(id) }))} />
+              {addMenu}
             </div>
             <div className={css.list}>
               {error !== undefined && <p className={css.note} role="alert">{t(errorKey(error))}</p>}

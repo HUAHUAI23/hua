@@ -254,12 +254,6 @@
   color: var(--dsw-alias-label-secondary);
 }
 
-.emptyActions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
 .scriptsSection {
   display: grid;
   gap: 12px;
