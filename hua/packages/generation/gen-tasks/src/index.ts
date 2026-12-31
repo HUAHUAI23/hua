@@ -14,7 +14,7 @@ import { ReviewError, type PreparedReview, type TaskMediaReview, type VideoRelay
 import { ConnectionRecordSchema, endpointIssue, type ConnectionRecord } from '@hua/connections'
 
 import { type ConnectionId, type GenTaskId, newGenTaskId, uuidv7 } from '@hua/ids'
-import { ConnectionIdSchema, GenTaskIdSchema, MediaObjectIdSchema, TaskInitiatorSchema, TaskOriginSchema, GenTaskStatusSchema, type TaskOrigin, type GenTaskStatus } from '@hua/contracts'
+import { CLOUD_CREDIT_CURRENCY, ConnectionIdSchema, GenTaskIdSchema, MediaObjectIdSchema, TaskInitiatorSchema, TaskOriginSchema, GenTaskStatusSchema, type TaskOrigin, type GenTaskStatus } from '@hua/contracts'
 import type { MediaObjectId } from '@hua/ids'
 import {
   ProviderCallerError,
@@ -483,7 +483,9 @@ export class GenTasksService implements GenTasks {
     const validated = this.dependencies.validate(input.draft)
     if (input.quote ? Boolean(input.quote.cloud) !== (input.source === 'cloud') || (!input.quote.cloud && !input.quote.direct)
       : input.source === 'cloud' && origin.initiator.author === 'agent') throw new GenTaskError('HUA_TASK_APPROVAL_REQUIRED')
-    const estimate = input.quote ?? this.dependencies.estimate(validated)
+    const estimate = input.quote ?? (input.source === 'cloud'
+      ? { currency: CLOUD_CREDIT_CURRENCY, amount: 0, metrics: {} }
+      : this.dependencies.estimate(validated))
     const digest = origin.initiator.author === 'agent' ? taskApprovalDigest(input.draft, validated, estimate, input.source) : null
     if (input.approvalDigest !== undefined && digest !== input.approvalDigest) throw new GenTaskError('HUA_TASK_APPROVAL_REQUIRED')
     const now = this.#now()

@@ -188,6 +188,17 @@ describe('TaskQueueRemote (Host)', () => {
     ])
   })
 
+  it('hides unquoted cloud estimates and shows the settled credits even without a quote', () => {
+    const { remote } = setup([
+      createTask({ source: 'cloud', status: 'running', createdAt: 3, updatedAt: 3 }),
+      createTask({ source: 'cloud', status: 'succeeded', actualAmount: 5, createdAt: 2, updatedAt: 2 }),
+      createTask({ estimate: { currency: 'CNY', amount: 2.5, metrics: {} }, createdAt: 1, updatedAt: 1 }),
+    ])
+    expect(remote.list().items.map(item => item.cost)).toEqual([
+      undefined, { currency: 'HUA_CREDIT', amount: 5, actual: true }, { currency: 'CNY', amount: 2.5, actual: false },
+    ])
+  })
+
   it('pages through history and keeps older unfinished tasks on the first page', () => {
     const tasks = Array.from({ length: 5 }, (_, index) => createTask({
       status: index === 0 ? 'unknown' : 'succeeded', createdAt: index + 1, updatedAt: index + 1,

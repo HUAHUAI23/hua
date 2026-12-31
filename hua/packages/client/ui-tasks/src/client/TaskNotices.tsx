@@ -4,7 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExter
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { Button, CloseButton, Dialog } from '@hua/ui-kit/client'
 import type { TaskQueueItem } from '../types.ts'
-import { taskName, taskReasonKey } from './task-queue-model.ts'
+import { formatTaskCost, taskName, taskReasonKey } from './task-queue-model.ts'
 import type { TaskListAnchor, TaskStore } from './task-store.ts'
 import { Thumbnail } from './TaskList.tsx'
 import { useDocumentHidden } from './use-document-hidden.ts'
@@ -86,7 +86,9 @@ function useExpiry(tasks: readonly TaskQueueItem[], held: boolean, expire: () =>
  * @returns Title of an in-app or system notice about this task alone.
  */
 export function noticeTitle(task: TaskQueueItem, t: TaskNoticesProps['t']): string {
-  const name = taskName(task) ?? t('unnamedModel')
+  const title = taskName(task) ?? t('unnamedModel')
+  const cost = task.source === 'cloud' && task.cost?.actual && formatTaskCost(task.cost)
+  const name = cost ? `${title} · ${t(cost.key, { amount: cost.amount })}` : title
   const phase = task.cloudDisplay?.phase
   if (phase === 'download_failed' || phase === 'expired') return t('noticeCloud', { status: t(`cloud_${phase}`), name })
   return t(task.status === 'succeeded' ? 'noticeSucceeded' : task.status === 'unknown' ? 'noticeUnknown' : 'noticeFailed', { name })

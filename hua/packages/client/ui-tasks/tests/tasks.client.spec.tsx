@@ -386,6 +386,14 @@ describe('task list', () => {
 })
 
 describe('completion notices', () => {
+  it('shows the settled credits in a cloud completion notice', async () => {
+    const task = makeItem({ source: 'cloud', cost: { currency: 'HUA_CREDIT', amount: 7, actual: false } })
+    const bench = setup([task])
+    await mount(bench)
+    bench.emit(settle(task, 'succeeded', { cost: { currency: 'HUA_CREDIT', amount: 5, actual: true } }))
+    expect(notices()[0]?.textContent).toContain('已生成：灯塔远景 · 5 额度')
+  })
+
   it('merges successes, closes them after a few seconds, and waits while hovered', async () => {
     const [first, second] = [makeItem({ title: '海边日落' }), makeItem()]
     const bench = setup([first, second])

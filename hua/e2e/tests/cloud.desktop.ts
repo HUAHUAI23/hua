@@ -77,6 +77,7 @@ async function generate(page: Page, kind: 'image' | 'video', model: string, prom
   await composer.locator(`[data-model-key="${model}"]`).click()
   await composer.getByRole('textbox', { name: '提示词' }).fill(prompt)
   await expect(composer).toContainText('云端 AI')
+  await expect(composer).toContainText(kind === 'image' ? '预计 7 额度' : '预计 5 额度')
   await composer.getByTestId('node-run-button').click()
 }
 
@@ -84,6 +85,7 @@ function tasks(home: string) {
   const db = new DatabaseSync(join(home, 'hua.db'), { readOnly: true })
   try {
     const rows = db.prepare(`SELECT t.model_key AS model, t.connection_source AS source, t.status,
+      json_extract(t.cost_estimate_json, '$.currency') AS currency, json_extract(t.cost_estimate_json, '$.amount') AS estimate,
       t.provider_task_id AS receipt, t.error_code AS error, m.mime FROM gen_tasks t
       LEFT JOIN gen_task_resources r ON r.task_id = t.id AND r.role = 'output'
       LEFT JOIN media_objects m ON m.id = r.media_id AND m.status = 'ready'
@@ -211,11 +213,11 @@ test('隔离云端逐笔核对对话和生成费用，重启取回视频，余�
     await checkBilling(page, 2)
     await openCanvas()
     await generate(page, 'image', imageModel, '湖边的木船')
-    const image = { model: imageModel, source: 'cloud', status: 'succeeded', mime: 'image/png' }
+    const image = { model: imageModel, source: 'cloud', currency: 'HUA_CREDIT', estimate: 7, status: 'succeeded', mime: 'image/png' }
     await expect.poll(() => tasks(home)).toMatchObject([image])
     await checkBilling(page, 3)
     await generate(page, 'video', videoModel, '镜头缓缓移向湖边的木船')
-    const video = { model: videoModel, source: 'cloud', status: 'running', receipt: expect.any(String), mime: null }
+    const video = { model: videoModel, source: 'cloud', currency: 'HUA_CREDIT', estimate: 5, status: 'running', receipt: expect.any(String), mime: null }
     await expect.poll(() => tasks(home)).toMatchObject([image, video])
     const receipt = tasks(home)[1]!.receipt
     await setVideoVendor(page, false)
@@ -234,11 +236,19 @@ test('隔离云端逐笔核对对话和生成费用，重启取回视频，余�
     const paused = restored.locator('[data-task-status=running]')
     await expect(paused).toContainText('重新启用模型插件后继续查询')
     await expect(paused).toContainText('已暂停')
+    await expect(paused).toContainText('预估 5 额度')
+    await expect(paused).not.toContainText('CNY')
     await expect(paused.getByRole('button', { name: '停止跟踪' })).toHaveCount(0)
     await restored.screenshot({ path: test.info().outputPath('cloud-vendor-paused.png') })
     await restored.getByRole('button', { name: '关闭任务列表' }).click()
     await setVideoVendor(restored, true)
     await expect.poll(() => tasks(home)).toMatchObject([image, { ...video, receipt, status: 'succeeded', mime: 'video/mp4' }])
+    await entry.getByRole('button', { name: '生成任务', exact: true }).click()
+    const completed = restored.locator('li[data-task-status=succeeded]')
+    await expect(completed).toHaveText([/5 额度/u, /7 额度/u])
+    await expect(completed.filter({ hasText: /预估|CNY/u })).toHaveCount(0)
+    await restored.screenshot({ path: test.info().outputPath('cloud-task-credits.png') })
+    await restored.getByRole('button', { name: '关闭任务列表' }).click()
     await checkBilling(restored, 4)
     const submissions = await fetch(process.env.HUA_E2E_FAKES + '/media/submitted')
     expect(await submissions.json()).toEqual({ image: 1, video: 1 })
