@@ -1,6 +1,6 @@
 import type { ModuleMigration } from '@hua/db'
 
-/** Local connection records, capability source selection, and user chat model pricing overrides. */
+/** Local connection records, capability source selection, chat model pricing overrides, and vendor plugin declarations. */
 export const CONNECTION_MIGRATIONS: readonly ModuleMigration[] = [{
   version: 1,
   up(db) {
@@ -31,6 +31,18 @@ export const CONNECTION_MIGRATIONS: readonly ModuleMigration[] = [{
         created_at INTEGER NOT NULL,
         updated_at INTEGER NOT NULL,
         UNIQUE (provider, model)
+      ) STRICT;
+    `)
+  },
+}, {
+  version: 3,
+  up(db) {
+    db.exec(`
+      CREATE TABLE hua_vendor_plugins (
+        module TEXT NOT NULL,
+        vendor_id TEXT NOT NULL,
+        record_json TEXT NOT NULL,
+        PRIMARY KEY (module, vendor_id)
       ) STRICT;
     `)
   },

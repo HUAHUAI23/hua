@@ -82,6 +82,7 @@
 | `taskQueue.watch` | 纯显示状态 | — | 任务入口和提示增量更新 |
 | `taskQueue.retry` | 已有工具 | `retry_task` | 重新生成须经花费策略，下载失败用 retry_download，未知结果拒绝重试 |
 | `taskQueue.cancel` | 已有工具 | `cancel_task` | 取消可访问的生成任务，含手动任务 |
+| `taskQueue.pausedByVendors` | 纯显示状态 | — | 插件页停用厂商前提示会暂停几个任务，任务明细见 `list_tasks` |
 | `documents.list` | 已有工具 | `doc_list` | 摘要和版本 |
 | `documents.read` | 已有工具 | `doc_read` | 可传 version 读历史正文 |
 | `documents.create` | 已有工具 | `doc_create` | 返回文档 ID 与第 1 版 |
@@ -197,6 +198,7 @@
 | `mediaReview.deleteRegistration` | 已有工具 | `delete_media_review` | 用户确认后清理未占用的备案 |
 | `mediaReview.settings` | 纯显示状态 | — | 视频连接可用的备案表单与检查状态，不含密钥 |
 | `mediaReview.configure` | 本人操作 | — | 填写备案凭据、确认存储费用及复查已保存的配置 |
+| `mediaReview.adapters` | 纯显示状态 | — | 插件页厂商行是否标注素材备案 |
 | `generation.models` | 已有工具 | `list_models` | M1 · 生成设置中的可用模型 |
 | `pluginManager.listPlugins` | 底座工具 | `plugin_manager` | `list_plugins` 列出生成厂商插件的条目 ID 和启停状态 |
 | `pluginManager.setPluginEnabled` | 底座工具 | `plugin_manager` | `set_plugin` 按条目 ID 启停生成厂商插件，返回生效状态。两项操作均需完全访问权限或单次批准 |
@@ -208,6 +210,7 @@
 | `mcpManager.watch` | 纯显示状态 | — | #859 · 底座 MCP 连接状态及错误 |
 | `connections.list` | 已有工具 | `list_connections` | M2 · 脱敏连接、模型、健康状态 |
 | `connections.vendors` | 已有工具 | `list_vendors` | M2 · 厂商及支持能力 |
+| `connections.vendorPlugins` | 纯显示状态 | — | 插件页厂商行的声明与连接数，助手用 `list_vendors` 与 `list_connections` |
 | `connections.customChatModels` | 纯显示状态 | — | 仅决定连接编辑器为哪些目录外模型显示“支持看图”复选框，保存见 `connections.upsert` |
 | `connections.upsert` | 已有工具 | `create_connection`、`update_connection` | M3 · 非密钥配置分开建改，填密钥及跨源重新授权仅本人 |
 | `connections.removeConnection` | 已有工具 | `remove_connection` | M3 · 按 ID 移除，连带清理密钥由 Host 处理 |

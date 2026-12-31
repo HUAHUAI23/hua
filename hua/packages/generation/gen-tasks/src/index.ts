@@ -152,6 +152,30 @@ export interface GenTaskFilter {
   readonly limit?: number
 }
 
+/** 停用一个生成厂商插件时，决定任务是否暂停所需的注册信息。 */
+export interface DisabledVendor {
+  /** 随插件一起移除的模型。 */
+  readonly modelKeys: ReadonlySet<string>
+  /** 模型与中转渠道的全部键。 */
+  readonly keys: ReadonlySet<string>
+  /** 指向该厂商的连接。 */
+  readonly connectionIds: ReadonlySet<string>
+}
+
+/**
+ * 判断停用插件是否会暂停一个进行中的任务，条件与停用时的实际处理一致。
+ * @param task - 任务快照。
+ * @param vendor - 将要停用的厂商。
+ * @returns 已暂停、已结束和只受其他渠道影响的任务返回 false。
+ */
+export function pausesWithoutVendor(task: GenTask, vendor: DisabledVendor): boolean {
+  if (task.modelDisplay?.unavailable) return false
+  const owned = vendor.modelKeys.has(task.model)
+  if (task.status === 'downloading') return owned && task.source === 'cloud'
+  if (task.status !== 'queued' && task.status !== 'submitting' && task.status !== 'running') return false
+  return owned || (task.connectionId !== undefined && vendor.keys.has(task.model) && vendor.connectionIds.has(task.connectionId))
+}
+
 /** A read-only lookup returns the original receipt or no conclusive match. It must never start a task. */
 export interface TaskCaller extends ModelCaller {
   readonly queryByToken?: (task: ProviderTask, context: ProviderCallContext & { readonly submissionToken: string }) => Promise<ProviderStart | undefined>

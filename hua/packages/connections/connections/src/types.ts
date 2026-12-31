@@ -27,6 +27,7 @@ export type {
   ResolvedChatModelRoute,
   VendorModelView,
   VendorOfferView,
+  VendorPluginView,
 } from './index.ts'
 
 /** Model identifiers can include a provider prefix and version, but never URL traversal or query syntax. */

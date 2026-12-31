@@ -22,6 +22,7 @@
     { "path": "../../../../packages/client/ui-model-selection" },
     { "path": "../ui-account" },
     { "path": "../ui-kit" },
+    { "path": "../ui-tasks/tsconfig.host.json" },
     { "path": "../../connections/connections" },
     { "path": "../../content/prompt-packs" },
     { "path": "../../generation/generation" },

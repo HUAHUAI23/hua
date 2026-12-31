@@ -6,7 +6,11 @@ import type {} from '@deepseek-ai/dsh-client-ui-layout/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
 import type {} from '@deepseek-ai/dsh-client-ui-plugin-manager/client'
-import { GenerationPlugins, type GenerationPluginActions } from './GenerationPlugins.tsx'
+import {
+  BUILT_IN_VENDOR_PREFIX, GenerationPlugins, VendorBundleSection, type GenerationPluginActions, type VendorActions,
+} from './GenerationPlugins.tsx'
+import type { VendorFocus } from './vendor-plugins-domain.ts'
+import type {} from '@hua/ui-tasks/remote'
 import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import extensionsRemote from '@hua/preset-general/remote'
 import { ExtensionSettings, type ExtensionActions } from './ExtensionSettings.tsx'
@@ -16,7 +20,7 @@ import generationRemote from '@hua/generation/remote'
 import promptPacksRemote from '@hua/prompt-packs/remote'
 import usageRemote from '@hua/usage/remote'
 import { ModelManagement, ModelsSettingsSection, type ModelsSettingsActions } from './ModelsSettingsSection.tsx'
-import { createPriceFocus } from './price-focus.ts'
+import { createPriceFocus, type PriceFocus } from './price-focus.ts'
 import { createConnectionTests, type ConnectionTests } from './connection-tests.ts'
 import { registerBilling } from './model-billing.tsx'
 import { registerSettingsChrome } from './settings-chrome.tsx'
@@ -158,6 +162,8 @@ export const HUA_MODELS_SETTINGS_SECTION_ID = 'hua-models'
 /** Settings section slot identifier registered in `settings.section` for Usage statistics. */
 export const HUA_USAGE_SETTINGS_SECTION_ID = 'hua-usage'
 
+const HUA_GENERATION_MODELS_SECTION_ID = 'hua-generation-models'
+
 const NS = 'settings.huaModels'
 
 /** Required Client services for settings slot registration, localization, and Host remotes. */
@@ -187,9 +193,12 @@ export async function apply(ctx: Context): Promise<() => Promise<void>> {
     ctx.effect(() => ctx.locale.register(NS, { en, zh }), 'hua-ui-settings-models: locales')
     registerSettingsChrome(ctx)
     const tests = createConnectionTests()
-    ctx.inject(['remote.pluginManager'], registerGenerationPlugins)
+    const vendorFocus = createPriceFocus<VendorFocus>()
+    ctx.inject(['remote.pluginManager', 'remote.connections', 'remote.mediaReview', 'remote.taskQueue'],
+      scope => { registerGenerationPlugins(scope, vendorFocus) })
     ctx.inject(['remote.connections'], scope => { registerBilling(scope, tests) })
-    ctx.inject(['remote.connections', 'remote.generation', 'remote.mediaReview'], scope => { registerModelsSection(scope, tests) })
+    ctx.inject(['remote.connections', 'remote.generation', 'remote.mediaReview'],
+      scope => { registerModelsSection(scope, tests, vendorFocus) })
     ctx.inject(['remote.huaUsage'], registerUsageSection)
     ctx.inject(['remote.promptPacks'], registerPromptModulesSection)
     ctx.inject(['remote.huaExtensions', 'remote.mcpManager'], registerExtensions)
@@ -200,18 +209,36 @@ export async function apply(ctx: Context): Promise<() => Promise<void>> {
   }
 }
 
-function registerGenerationPlugins(ctx: Context): void {
+function registerGenerationPlugins(ctx: Context, focus: PriceFocus<VendorFocus>): void {
+  const vendorActions: VendorActions = {
+    vendors: () => ctx.remote.connections.vendorPlugins().then(unwrap),
+    reviewers: () => ctx.remote.mediaReview.adapters().then(unwrap),
+    open: request => {
+      focus.request(request)
+      ctx.emit('settings/open-section', HUA_GENERATION_MODELS_SECTION_ID)
+    },
+    subscribe: refresh => {
+      const stops = [ctx.remote.$on('plugin-manager/changed', refresh), ctx.on('hua/models/connections-changed', refresh)]
+      return () => { for (const stop of stops) stop() }
+    },
+  }
   const actions: GenerationPluginActions = {
+    ...vendorActions,
     list: async () => unwrap(await ctx.remote.pluginManager.listPlugins())
-      .filter(row => row.patchId?.startsWith('hua-generation-vendor-')),
+      .filter(row => row.patchId?.startsWith(BUILT_IN_VENDOR_PREFIX)),
     change: async (id, enabled) => unwrap(await ctx.remote.pluginManager.setPluginEnabled(id, enabled)).application,
-    subscribe: refresh => ctx.remote.$on('plugin-manager/changed', refresh),
+    pausedBy: vendorIds => ctx.remote.taskQueue.pausedByVendors(vendorIds).then(unwrap),
+    resolveText: text => ctx.locale.resolveText(text),
   }
   const t = ctx.locale.bind(NS)
   ctx.slots.inject('plugins.item', () => ctx.slots.register({
     name: 'plugins.item', id: 'hua-generation-vendors', order: 10, locale: NS,
     label: () => t('generationPlugins'), inject: () => ({ actions }),
   }, GenerationPlugins))
+  ctx.slots.inject('plugins.detail.section', () => ctx.slots.register({
+    name: 'plugins.detail.section', id: 'hua-generation-vendors', locale: NS,
+    inject: () => ({ actions: vendorActions }),
+  }, VendorBundleSection))
 }
 
 function registerExtensions(ctx: Context): void {
@@ -230,7 +257,7 @@ function registerExtensions(ctx: Context): void {
   }, ExtensionSettings))
 }
 
-function registerModelsSection(ctx: Context, tests: ConnectionTests): void {
+function registerModelsSection(ctx: Context, tests: ConnectionTests, vendorFocus: PriceFocus<VendorFocus>): void {
   const t = ctx.locale.bind(NS) as (key: ModelsSettingsLocaleKey) => string
 
   ctx.on('hua/models/has-key', async () => (await actions.listConnections()).some(item => item.credentialConfigured))
@@ -297,12 +324,12 @@ function registerModelsSection(ctx: Context, tests: ConnectionTests): void {
 
   for (const [id, page, label] of [
     [HUA_MODELS_SETTINGS_SECTION_ID, 'assistant', 'nav'],
-    ['hua-generation-models', 'generation', 'generationNav'],
+    [HUA_GENERATION_MODELS_SECTION_ID, 'generation', 'generationNav'],
   ] as const) {
     ctx.slots.inject('settings.section', () => ctx.slots.register({
       name: 'settings.section', id, order: 15,
       label: () => t(label),
-      inject: () => ({ page, actions, priceFocus, modelFocus, tests, t, billing: ctx.get('huaModelBilling') }),
+      inject: () => ({ page, actions, priceFocus, modelFocus, vendorFocus, tests, t, billing: ctx.get('huaModelBilling') }),
     }, ModelsSettingsSection))
   }
 }

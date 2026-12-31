@@ -6,7 +6,8 @@ import { GenerationError, type GenerationErrorCode } from '@hua/generation'
 import type { ApiFormat } from '@hua/provider-callers'
 import { newConnectionId, type ConnectionId } from '@hua/ids'
 import { ConnectionIdSchema } from '@hua/contracts'
-import type { Context } from '@deepseek-ai/cordis'
+import { Service, type Context } from '@deepseek-ai/cordis'
+import type {} from '@deepseek-ai/cordis-plugin-loader'
 import { Remote, RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import { credentialRef } from '@deepseek-ai/dsh-credentials'
 import { LlmError, type StreamChunk } from '@deepseek-ai/dsh-llm'
@@ -43,6 +44,8 @@ import {
   type ResolvedChatModelRoute,
 } from './llm-pricing.ts'
 import { GenerationVendors, type GenerationVendor } from './generation-vendors.ts'
+import { createVendorPluginStore, type VendorPluginView } from './vendor-plugins.ts'
+export type { VendorPluginView } from './vendor-plugins.ts'
 import { allowedByokUrl, pathContainsKey, savedKey } from './byok.ts'
 export { byokTransport, savedKey } from './byok.ts'
 import { connectionValues, decodeKeys } from './auth.ts'
@@ -705,7 +708,7 @@ declare module '@deepseek-ai/dsh-typert-protocol' {
 
 /** Typert methods used by the model and connection settings page. */
 export class ConnectionsRemoteController extends TypertRemoteService {
-  static inject = ['remoteAccess', 'typert', 'typertGateway', 'connections', 'credentials', 'modelCatalog']
+  static inject = ['remoteAccess', 'typert', 'typertGateway', 'connections', 'credentials', 'modelCatalog', 'huaDb']
 
   private readonly lifetime = new AbortController()
 
@@ -734,6 +737,12 @@ export class ConnectionsRemoteController extends TypertRemoteService {
   @Remote('vendors')
   vendors(): readonly ConnectionVendorView[] {
     return connectionVendorViews(this.ctx.get('generation')?.listModels() ?? [], this.ctx.connections.selector.vendors)
+  }
+
+  /** 列出生成厂商插件声明过的厂商与指向它们的连接，停用的插件也在内。 */
+  @Remote('vendorPlugins')
+  vendorPlugins(): readonly VendorPluginView[] {
+    return createVendorPluginStore(this.ctx.huaDb).list(this.ctx.connections.list(), this.ctx.connections.selector.vendors)
   }
 
   /** Resolve catalog matches using the saved address when the editor only has its mask. */
@@ -1078,12 +1087,24 @@ export function apply(ctx: Context, config?: Config): void {
     sourceFor('llm') === 'cloud' && options.provider !== HUA_CLOUD_LLM_PROVIDER ? rejectOtherSource() : next()
   ), { global: true, prepend: true })
   const cloud = new CloudConnectionRegistry(selector)
-  const service: ConnectionsService = {
+  const vendorPlugins = createVendorPluginStore(ctx.huaDb)
+  const service: ConnectionsService & { readonly ctx: Context } = {
+    ctx,
     selector,
-    registerGenerationVendor(input) {
+    registerGenerationVendor(this: { readonly ctx: Context }, input) {
       const generation = ctx.get('generation')
       if (!generation) throw new GenerationError('注册厂商前请加载生成服务', 'HUA_GEN_INVALID_REGISTRATION')
       const remove = selector.vendors.register(input, generation, ctx.get('modelCatalog'))
+      // 调用方上下文给出注册厂商的插件模块。
+      const module = this.ctx.fiber.entry?.options.name
+      if (module !== undefined) {
+        try {
+          vendorPlugins.remember(module, input.id, selector.vendors)
+        } catch (error) {
+          remove()
+          throw error
+        }
+      }
       const keys = input.models.map(model => String(model.spec.key))
       const channels = [...new Set(input.channels?.map(caller => String(caller.key)))]
       const notify = (available: boolean) => {
@@ -1171,6 +1192,8 @@ export function apply(ctx: Context, config?: Config): void {
     },
     removeModelPrice: (provider, model) => modelPrices.remove(provider, model),
   }
+  // 让方法里的 `this.ctx` 指向使用服务的插件。
+  Object.defineProperty(service, Service.tracker, { value: { property: 'ctx' } })
   ctx.effect(() => {
     ctx.provide('connections', service)
     return () => {

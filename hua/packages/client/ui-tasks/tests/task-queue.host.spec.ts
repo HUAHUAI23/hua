@@ -33,7 +33,12 @@ function createTask(overrides: Partial<GenTask> = {}): GenTask {
   }
 }
 
-function setup(initial: readonly GenTask[] = []) {
+interface Vendors {
+  readonly registered?: Readonly<Record<string, { readonly modelKeys: ReadonlySet<string>; readonly keys: ReadonlySet<string> }>>
+  readonly connections?: readonly { readonly id: string; readonly vendor?: string }[]
+}
+
+function setup(initial: readonly GenTask[] = [], vendors: Vendors = {}) {
   const ctx = new Context()
   onTestFinished(async () => { await ctx.fiber.dispose() })
   const store = new Map<string, GenTask>(initial.map(task => [task.id, task]))
@@ -102,6 +107,10 @@ function setup(initial: readonly GenTask[] = []) {
   ctx.provide('remoteAccess', {})
   ctx.provide('typert', {})
   ctx.provide('typertGateway', { register: vi.fn(() => () => {}) })
+  ctx.provide('connections', { selector: {
+    vendors: { get: (id: string) => vendors.registered?.[id], resolve: () => undefined },
+    list: () => vendors.connections ?? [],
+  } })
 
   const remote = new TaskQueueRemote(ctx)
   return { ctx, remote, store, canvases, read, list, get, cancel, retry, urlFor }
@@ -324,8 +333,34 @@ describe('TaskQueueRemote (Host)', () => {
     ctx.provide('typert', {})
     const register = vi.fn(() => () => {})
     ctx.provide('typertGateway', { register })
+    ctx.provide('connections', {})
 
     await ctx.plugin({ apply })
     expect(ctx.get('taskQueueRemote')).toBeInstanceOf(TaskQueueRemote)
+  })
+
+  it('counts each task that disabling a vendor plugin pauses once', () => {
+    const owned = 'image/plugin/own'
+    const shared = 'image/openai/gpt-image-1'
+    const tasks = [
+      createTask({ model: owned, status: 'queued' }),
+      createTask({ model: owned, status: 'running' }),
+      createTask({ model: owned, status: 'submitting' }),
+      createTask({ model: owned, status: 'downloading', source: 'cloud' }),
+      // 自备密钥的下载、已结束和已暂停的任务不受影响。
+      createTask({ model: owned, status: 'downloading' }),
+      createTask({ model: owned, status: 'succeeded' }),
+      createTask({ model: owned, status: 'running', modelDisplay: { revision: 1, unavailable: true } }),
+      // 渠道只影响指向本厂商连接的任务。
+      createTask({ model: shared, status: 'running', connectionId: 'relay' }),
+      createTask({ model: shared, status: 'running', connectionId: 'other' }),
+    ]
+    const keys = new Set([owned, shared])
+    const { remote } = setup(tasks, {
+      registered: { plugin: { modelKeys: new Set([owned]), keys }, second: { modelKeys: new Set([owned]), keys } },
+      connections: [{ id: 'relay', vendor: 'plugin' }, { id: 'other', vendor: 'openai' }],
+    })
+    expect(remote.pausedByVendors(['plugin', 'second'])).toBe(5)
+    expect(remote.pausedByVendors(['missing'])).toBe(0)
   })
 })

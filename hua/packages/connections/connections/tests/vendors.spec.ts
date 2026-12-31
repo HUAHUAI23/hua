@@ -551,3 +551,52 @@ it('signs a copy, rechecks the binding after signing and discards signer excepti
   await expect(submit()).rejects.toThrow('连接插件已变更')
   expect(send).toHaveBeenCalledOnce()
 })
+
+/** 以一个配置条目的身份挂载厂商插件，`fiber.entry` 在产品中由配置加载器写入。 */
+async function mountVendor(ctx: Context, module: string, declarations: readonly connections.GenerationVendor[]) {
+  return ctx.plugin({
+    inject: ['connections'],
+    apply(child: Context) {
+      Object.assign(child.fiber, { entry: { options: { name: module } } })
+      for (const declaration of declarations) {
+        child.effect(() => child.connections.registerGenerationVendor(declaration), 'test.vendor')
+      }
+    },
+  })
+}
+
+it('keeps the declaration and connections of a vendor plugin after it is disabled', async () => {
+  const { ctx, controller } = await host()
+  const fiber = await mountVendor(ctx, '@local/river', [vendor])
+  const view = { module: '@local/river', id: 'river', name: 'River', icon: vendor.icon, kinds: ['image'], families: ['River'] }
+  expect(controller.vendorPlugins()).toEqual([{ ...view, connectionIds: [] }])
+  const { id } = await controller.upsert({ ...input, models: [key], secret: 'test-key' })
+  await fiber.dispose()
+  expect(controller.vendors().some(item => item.id === 'river')).toBe(false)
+  expect(controller.vendorPlugins()).toEqual([{ ...view, connectionIds: [id] }])
+})
+
+it('replaces what a plugin declared once it registers again in a new Host', async () => {
+  const database = openTestDatabase()
+  onTestFinished(() => { database.cleanup() })
+  const declared = async (declaration: connections.GenerationVendor) => {
+    const ctx = new Context()
+    ctx.provide('huaDb', database.database)
+    ctx.provide('generation', new HuaGenerationService())
+    ctx.provide('credentials', {} as never)
+    await ctx.plugin(connections)
+    await mountVendor(ctx, '@local/river', [declaration])
+    await expect.poll(() => ctx.get('connectionsRemote') as unknown).toBeInstanceOf(ConnectionsRemoteController)
+    const controller: unknown = ctx.get('connectionsRemote')
+    if (!(controller instanceof ConnectionsRemoteController)) throw new Error('Connections controller was not installed')
+    const ids = controller.vendorPlugins().map(item => item.id)
+    await ctx.fiber.dispose()
+    return ids
+  }
+  await expect(declared(vendor)).resolves.toEqual(['river'])
+  const renamed = ModelKeySchema.parse('image/brook/draw')
+  await expect(declared({
+    ...vendor, id: 'brook', name: 'Brook',
+    models: [{ spec: { ...spec, key: renamed }, callers: [{ ...caller, key: renamed }] }],
+  })).resolves.toEqual(['brook'])
+})

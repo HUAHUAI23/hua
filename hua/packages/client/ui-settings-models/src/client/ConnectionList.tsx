@@ -1,6 +1,6 @@
 /** Rows of the saved connections, with disabled ones folded below, following mina's connection list. */
 
-import { useCallback, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ConnectionSettingsView, ConnectionVendorView } from '@hua/connections/types'
 import {
   IconChevronRightOutlineRegular, IconEllipsisOutlineRegular, Menu,
@@ -34,20 +34,27 @@ export interface ConnectionListProps extends ConnectionRowHandlers {
   readonly shares: ReadonlyMap<string, number>
   /** Connection whose enable state is being saved. */
   readonly busyId: string | null
+  /** 要滚动到并聚焦的连接。 */
+  readonly focusId?: string | undefined
   readonly t: Translate
 }
 
 /** List saved connections: enabled ones first, disabled ones in a collapsed group. */
-export function ConnectionList({ connections, vendors, tests, shares, busyId, t, ...handlers }: ConnectionListProps) {
+export function ConnectionList({ connections, vendors, tests, shares, busyId, focusId, t, ...handlers }: ConnectionListProps) {
   const [showDisabled, setShowDisabled] = useState(false)
   const sorted = filterConnections(connections, 'all')
   const enabled = sorted.filter(item => item.enabled)
   const disabled = sorted.filter(item => !item.enabled)
   const toggleDisabled = useCallback((): void => { setShowDisabled(current => !current) }, [])
+  const focusedDisabled = disabled.some(item => item.id === focusId)
+  useEffect(() => {
+    if (focusedDisabled) setShowDisabled(true)
+  }, [focusedDisabled, focusId])
   const row = (connection: ConnectionSettingsView) => (
     <ConnectionRow
       busy={busyId === connection.id}
       connection={connection}
+      focused={connection.id === focusId}
       key={connection.id}
       share={shares.get(connection.id)}
       t={t}
@@ -80,10 +87,11 @@ interface RowProps extends ConnectionRowHandlers {
   readonly test: ConnectionTestState | undefined
   readonly share: number | undefined
   readonly busy: boolean
+  readonly focused: boolean
   readonly t: Translate
 }
 
-function ConnectionRow({ review, reviewRevision, connection, vendors, vendorRevision, test, share, busy, t, onTest, onManage, onToggle, onDelete }: RowProps) {
+function ConnectionRow({ review, reviewRevision, connection, vendors, vendorRevision, test, share, busy, focused, t, onTest, onManage, onToggle, onDelete }: RowProps) {
   const testing = test?.status === 'testing'
   const vendor = vendors.find(item => item.id === connection.vendor)
   const plugin = connection.kind !== 'llm' && (connection.pluginVendor || vendor?.canTest !== undefined)
@@ -107,8 +115,15 @@ function ConnectionRow({ review, reviewRevision, connection, vendors, vendorRevi
   const manage = useCallback((): void => { onManage(connection) }, [connection, onManage])
   const enable = useCallback((): void => { onToggle(connection) }, [connection, onToggle])
 
+  const element = useRef<HTMLLIElement>(null)
+  useEffect(() => {
+    if (!focused) return
+    element.current?.scrollIntoView({ block: 'center' })
+    element.current?.focus()
+  }, [focused])
+
   return (
-    <li className={styles.row} data-enabled={connection.enabled ? 'true' : 'false'} data-health={connection.health}>
+    <li ref={element} tabIndex={focused ? -1 : undefined} className={styles.row} data-enabled={connection.enabled ? 'true' : 'false'} data-health={connection.health}>
       <div className={styles.rowIdentity}>
         <div className={styles.rowTitle}>
           <h3 className={styles.rowName}>{connection.upstream}</h3>

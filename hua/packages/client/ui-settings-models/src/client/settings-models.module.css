@@ -1124,3 +1124,83 @@
 .root .chatBilling {
   font-size: 13px;
 }
+
+/* 插件页的厂商列表，宽度与设置页的内容一致。 */
+.vendors {
+  display: grid;
+  gap: 12px;
+  width: 100%;
+  max-width: 720px;
+  color: var(--dsw-alias-label-primary);
+  font-size: 14px;
+}
+
+.vendorCard {
+  margin: 0;
+  padding: 0 16px;
+  border: 0.5px solid var(--dsw-alias-border-l3);
+  border-radius: var(--dsw-radius-md);
+  background: var(--dsw-alias-bg-layer-1);
+  list-style: none;
+}
+
+.vendorRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 16px 0;
+}
+
+.vendorRow + .vendorRow {
+  border-block-start: 0.5px solid var(--dsw-alias-border-l2);
+}
+
+.vendorIcon {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  align-self: flex-start;
+  width: 36px;
+  height: 36px;
+  overflow: hidden;
+  border: 0.5px solid var(--dsw-alias-border-l3);
+  border-radius: var(--dsw-radius-sm);
+  font-weight: 600;
+}
+
+.vendorIcon img {
+  width: 24px;
+  height: 24px;
+}
+
+.vendorText {
+  display: grid;
+  flex: 1 1 200px;
+  gap: 4px;
+  min-width: 0;
+}
+
+.vendorTitle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.vendorName {
+  min-width: 0;
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+/* 停用的行只降一级文字颜色和图标不透明度，正文仍清晰。 */
+.vendorRow[data-enabled='false'] .vendorName {
+  color: var(--dsw-alias-label-secondary);
+}
+
+.vendorRow[data-enabled='false'] .vendorIcon {
+  opacity: 0.5;
+}

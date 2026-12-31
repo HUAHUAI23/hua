@@ -4497,6 +4497,9 @@ importers:
       '@hua/ui-account':
         specifier: workspace:~
         version: link:../ui-account
+      '@hua/ui-tasks':
+        specifier: workspace:~
+        version: link:../ui-tasks
       '@testing-library/react':
         specifier: ^16.3.3
         version: 16.3.3(@testing-library/dom@10.4.2)(@types/react-dom@19.3.0(@types/react@19.3.2))(@types/react@19.3.2)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -4518,6 +4521,9 @@ importers:
       '@hua/canvas':
         specifier: workspace:~
         version: link:../../canvas/canvas
+      '@hua/connections':
+        specifier: workspace:~
+        version: link:../../connections/connections
       '@hua/contracts':
         specifier: workspace:~
         version: link:../../foundation/contracts
@@ -4622,6 +4628,9 @@ importers:
         specifier: 4.6.6
         version: 4.6.6
     devDependencies:
+      '@deepseek-ai/cordis-plugin-loader':
+        specifier: workspace:~
+        version: link:../../../../vendor/loader
       '@deepseek-ai/dsh-attachment-local':
         specifier: workspace:*
         version: link:../../../../packages/attachment/attachment-local

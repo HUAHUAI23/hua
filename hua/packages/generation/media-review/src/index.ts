@@ -141,6 +141,9 @@ export class MediaReviewService implements TaskMediaReview {
     return () => { if (this.#scheduler.relay === relay) this.#scheduler.relay = undefined }
   }
 
+  /** @returns 当前已注册备案适配器的厂商 ID。 */
+  adapterIds(): readonly string[] { return [...this.#bindings.registrations.keys()] }
+
   /** @param id 连接 ID。@returns 可用声明、非密钥值和检查结果。 */
   settings(id: ConnectionId): ReviewSettings { return this.#bindings.settings(id) }
 
@@ -474,6 +477,10 @@ export class ReviewController extends TypertRemoteService {
   static inject = ['remoteAccess', 'typert', 'typertGateway', 'mediaReview']
 
   constructor(ctx: Context) { super(ctx, 'mediaReviewRemote', { namespace: 'mediaReview' }) }
+
+  /** 列出已注册备案适配器的厂商 ID。 */
+  @Remote('adapters')
+  adapters(): readonly string[] { return this.ctx.mediaReview.adapterIds() }
 
   /** @returns 本机备案、失败类别与使用中的任务。 */
   @Remote('list')
