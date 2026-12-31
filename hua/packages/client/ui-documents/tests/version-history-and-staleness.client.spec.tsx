@@ -4,7 +4,7 @@ import { LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client'
 import { SlotTestRuntime } from '@deepseek-ai/dsh-client-test-runtime'
 import type { MainPanelId } from '@deepseek-ai/dsh-client-ui-layout/client'
 import type { PropsRenderSlots } from '@deepseek-ai/dsh-client-ui-slots/client'
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import {
   createFakeDocuments,
@@ -23,8 +23,7 @@ import {
   buildVersionDiff,
   contextWindowItems,
   createDocumentsQueryClient,
-  DOCUMENTS_PANEL_ID,
-  DocumentsWorkspace,
+  DocumentEditor,
   en,
   formatVersionTimestamp,
   pickDefaultComparePair,
@@ -32,7 +31,6 @@ import {
   VersionDiffView,
   zh,
   type DocumentAgentSyncRequest,
-  type DocumentCanvasSummary,
   type DocumentsActions,
 } from '../src/client/index.ts'
 
@@ -76,7 +74,6 @@ function createTranslator(language: 'en' | 'zh' = 'en') {
 }
 
 function createFakeActions(
-  canvases: readonly DocumentCanvasSummary[],
   requestAgentSync?: (request: DocumentAgentSyncRequest) => Promise<{ readonly handled: boolean; readonly message?: string }>,
 ) {
   const store = createFakeDocuments()
@@ -85,10 +82,8 @@ function createFakeActions(
   const saveDocument = vi.fn(async (id: DocumentId, content: string, options: SaveDocumentOptions) =>
     store.save(id, content, options))
   const actions: DocumentsActions = {
-    listCanvases: vi.fn(async () => canvases),
     listDocuments: vi.fn(async (scope: DocumentScope, filter?: { readonly kind?: DocumentKind }) => store.list(scope, filter)),
     readDocument: vi.fn(async (id: DocumentId, options?: ReadDocumentOptions) => store.read(id, options)),
-    createDocument: vi.fn(async (scope: DocumentScope, input: CreateDocumentInput) => store.create(scope, input)),
     saveDocument,
     history: vi.fn(async (id: DocumentId) => store.history(id)),
     restoreVersion,
@@ -226,12 +221,12 @@ it('uses 助手 for the Chinese document author, update action and both handoff 
   })
 })
 
-describe('VersionHistoryDrawer and restore flows in DocumentsWorkspace', () => {
+describe('VersionHistoryDrawer and restore flows in DocumentEditor', () => {
   it('lists versions with author and timestamp, compares selected versions, and restores a historical version', async () => {
     const t = createTranslator('en')
     const canvas = { id: newCanvasId(), title: 'History Canvas' }
     const scope: DocumentScope = { kind: 'canvas', id: canvas.id }
-    const { store, actions, restoreVersion } = createFakeActions([canvas])
+    const { store, actions, restoreVersion } = createFakeActions()
 
     const doc = store.create(scope, {
       kind: 'script',
@@ -242,9 +237,7 @@ describe('VersionHistoryDrawer and restore flows in DocumentsWorkspace', () => {
     store.save(doc.id, 'Scene 1\nAgent rewrite', { expectedVersion: 1, author: 'agent' })
     store.save(doc.id, 'Scene 1\nFinal polish', { expectedVersion: 2, author: 'person' })
 
-    render(<DocumentsWorkspace actions={actions} queryClient={createDocumentsQueryClient()} t={t} />)
-    await waitFor(() => { expect(screen.getByText('Episode 1')).toBeTruthy() })
-    fireEvent.click(screen.getByText('Episode 1'))
+    render(<DocumentEditor documentId={doc.id} onClose={vi.fn()} actions={actions} queryClient={createDocumentsQueryClient()} t={t} />)
 
     await waitFor(() => {
       expect(screen.getByTestId('document-version-badge').textContent).toBe('v3')
@@ -291,30 +284,57 @@ describe('VersionHistoryDrawer and restore flows in DocumentsWorkspace', () => {
     expect(store.history(doc.id)).toHaveLength(4)
   })
 
-  it('opens conflict dialog when restore encounters HUA_DOC_VERSION_CONFLICT', async () => {
+  it.each([
+    { preview: false, refresh: false },
+    { preview: true, refresh: false },
+    { preview: false, refresh: true },
+    { preview: true, refresh: true },
+    { preview: true, refresh: false, concurrent: true },
+  ])('resolves a restore conflict from the selected version (preview=$preview, refresh=$refresh, concurrent=$concurrent)', async ({ preview, refresh, concurrent }) => {
     const t = createTranslator('en')
-    const canvas = { id: newCanvasId(), title: 'Restore Conflict Canvas' }
-    const scope: DocumentScope = { kind: 'canvas', id: canvas.id }
-    const { store, actions } = createFakeActions([canvas])
+    const scope: DocumentScope = { kind: 'canvas', id: newCanvasId() }
+    const { store, actions, restoreVersion, saveDocument } = createFakeActions()
+    const upstream = store.create(scope, { kind: 'text', title: 'Source', content: 'source', author: 'person' })
+    const basisRefs = [{ documentId: upstream.id, version: 1 }]
+    const doc = store.create(scope, { kind: 'text', title: 'Notes', content: 'v1 text', author: 'person', basisRefs })
+    store.save(doc.id, 'v2 text', { expectedVersion: 1, author: 'person', basisRefs: [] })
+    const previous = preview ? store.read(doc.id, { version: 1 }) : undefined
 
-    const doc = store.create(scope, { kind: 'text', title: 'Notes', content: 'v1 text', author: 'person' })
-    store.save(doc.id, 'v2 text', { expectedVersion: 1, author: 'person' })
-
-    render(<DocumentsWorkspace actions={actions} queryClient={createDocumentsQueryClient()} t={t} />)
-    await waitFor(() => { expect(screen.getByText('Notes')).toBeTruthy() })
-    fireEvent.click(screen.getByText('Notes'))
-    await waitFor(() => { expect(screen.getByTestId('document-version-badge').textContent).toBe('v2') })
-
+    render(<DocumentEditor documentId={doc.id} previous={previous} onClose={vi.fn()} actions={actions} queryClient={createDocumentsQueryClient()} t={t} />)
+    await waitFor(() => { expect(screen.getByLabelText<HTMLTextAreaElement>(en.editorAriaLabel).value).toBe(preview ? 'v1 text' : 'v2 text') })
     fireEvent.click(screen.getByTestId('document-history-button'))
-    const drawer = await screen.findByTestId('document-history-drawer')
-    await waitFor(() => { expect(within(drawer).getByTestId('restore-version-v1')).toBeTruthy() })
-
-    // Concurrent save advances remote to v3 before restore clicks
+    const restore = await screen.findByTestId(preview ? 'history-restore-selected' : 'restore-version-v1')
     store.save(doc.id, 'v3 concurrent agent edit', { expectedVersion: 2, author: 'agent' })
-
-    fireEvent.click(within(drawer).getByTestId('restore-version-v1'))
+    fireEvent.click(restore)
     const dialog = await screen.findByTestId('document-conflict-dialog')
+    expect(within(dialog).getByText('Version to restore (v1)')).toBeTruthy()
+    expect(within(dialog).getByTestId('conflict-local-content').textContent).toBe('v1 text')
     expect(within(dialog).getByTestId('conflict-remote-content').textContent).toBe('v3 concurrent agent edit')
+    expect(restoreVersion).toHaveBeenCalledWith(doc.id, 1, { expectedVersion: 2, author: 'person' })
+
+    if (concurrent) store.save(doc.id, 'v4 agent edit', { expectedVersion: 3, author: 'agent' })
+    if (refresh) {
+      fireEvent.click(within(dialog).getByRole('button', { name: en.conflictRefreshAction }))
+    } else {
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Save as new version (v4)' }))
+    }
+    if (concurrent) {
+      const retry = await within(dialog).findByRole('button', { name: 'Save as new version (v5)' })
+      expect(within(dialog).getByTestId('conflict-local-content').textContent).toBe('v1 text')
+      expect(within(dialog).getByTestId('conflict-remote-content').textContent).toBe('v4 agent edit')
+      fireEvent.click(retry)
+    }
+    await waitFor(() => { expect(screen.queryByTestId('document-conflict-dialog')).toBeNull() })
+    const latest = concurrent ? 4 : 3
+    const version = refresh ? latest : latest + 1
+    const content = refresh ? 'v3 concurrent agent edit' : 'v1 text'
+    expect(store.read(doc.id)).toMatchObject({ version, content, basisRefs: refresh ? [] : basisRefs })
+    expect(saveDocument).not.toHaveBeenCalled()
+    if (!refresh) expect(restoreVersion).toHaveBeenLastCalledWith(doc.id, 1, { expectedVersion: latest, author: 'person' })
+    expect(screen.getByTestId('document-version-badge').textContent).toBe('v' + String(version))
+    expect(screen.getByLabelText<HTMLTextAreaElement>(en.editorAriaLabel).value).toBe(content)
+    const row = await screen.findByTestId(`history-item-v${version}`)
+    expect(within(row).getByText(en.historyCurrentBadge)).toBeTruthy()
   })
 })
 
@@ -324,7 +344,7 @@ describe('StalenessBanner upstream inspection, sync, and Agent handoff', () => {
     const canvas = { id: newCanvasId(), title: '创作画布' }
     const scope: DocumentScope = { kind: 'canvas', id: canvas.id }
     const requestAgentSync = vi.fn(async (_req: DocumentAgentSyncRequest) => ({ handled: true }))
-    const { store, actions } = createFakeActions([canvas], requestAgentSync)
+    const { store, actions } = createFakeActions(requestAgentSync)
 
     const upstream = store.create(scope, {
       kind: 'script',
@@ -332,7 +352,7 @@ describe('StalenessBanner upstream inspection, sync, and Agent handoff', () => {
       content: '第一场：雨夜\n主角出场',
       author: 'person',
     })
-    const downstream = store.create(scope, {
+    const doc = store.create(scope, {
       kind: 'storyboard',
       title: '第一集分镜',
       content: '镜头一：雨夜全景',
@@ -341,9 +361,7 @@ describe('StalenessBanner upstream inspection, sync, and Agent handoff', () => {
     })
     store.save(upstream.id, '第一场：暴风雨夜\n主角与反派登场', { expectedVersion: 1, author: 'agent' })
 
-    render(<DocumentsWorkspace actions={actions} queryClient={createDocumentsQueryClient()} t={t} />)
-    await waitFor(() => { expect(screen.getByText('第一集分镜')).toBeTruthy() })
-    fireEvent.click(screen.getByText('第一集分镜'))
+    render(<DocumentEditor documentId={doc.id} onClose={vi.fn()} actions={actions} queryClient={createDocumentsQueryClient()} t={t} />)
 
     const banner = await screen.findByTestId('document-staleness-banner')
     expect(banner.textContent).toContain('总剧本（v1 → v2）')
@@ -366,7 +384,7 @@ describe('StalenessBanner upstream inspection, sync, and Agent handoff', () => {
     })
     expect(requestAgentSync).toHaveBeenCalledTimes(1)
     expect(requestAgentSync.mock.calls[0]?.[0]).toMatchObject({
-      documentId: downstream.id,
+      documentId: doc.id,
       documentTitle: '第一集分镜',
     })
 
@@ -376,8 +394,8 @@ describe('StalenessBanner upstream inspection, sync, and Agent handoff', () => {
       expect(screen.queryByTestId('document-staleness-banner')).toBeNull()
       expect(screen.getByTestId('staleness-synced-notice').textContent).toBe(zh.stalenessSyncedNotice)
     })
-    expect(store.staleness(downstream.id).stale).toBe(false)
-    expect(store.read(downstream.id).basisRefs).toEqual([{ documentId: upstream.id, version: 2 }])
+    expect(store.staleness(doc.id).stale).toBe(false)
+    expect(store.read(doc.id).basisRefs).toEqual([{ documentId: upstream.id, version: 2 }])
   })
 
   it('wires restoreVersion and hua/documents/request-agent-sync bail event in Cordis plugin', async () => {
@@ -394,7 +412,7 @@ describe('StalenessBanner upstream inspection, sync, and Agent handoff', () => {
     const scope: DocumentScope = { kind: 'canvas', id: canvasId }
     const store = createFakeDocuments()
     const upstream = store.create(scope, { kind: 'script', title: 'Master Script', content: 'v1', author: 'person' })
-    store.create(scope, {
+    const doc = store.create(scope, {
       kind: 'storyboard',
       title: 'Dependent Board',
       content: 'Shot 1',
@@ -437,19 +455,17 @@ describe('StalenessBanner upstream inspection, sync, and Agent handoff', () => {
       },
     })
 
-    function MainHost({ renderSlot }: PropsRenderSlots<'main'>) {
-      return <div data-testid="main-host">{renderSlot('main', {}, { entryKey: DOCUMENTS_PANEL_ID })}</div>
+    function MainHost({ renderSlot }: PropsRenderSlots<'shell.overlay'>) {
+      return <div data-testid="main-host">{renderSlot('shell.overlay', {})}</div>
     }
 
     await runtime.root.declare({
-      main: { kind: 'keyed', scope: 'root' },
-      'sidebar.panellist': { kind: 'list', scope: 'root' },
+      'shell.overlay': { kind: 'list', scope: 'root' },
     }, MainHost)
 
     await runtime.mount(uiDocuments)
     const view = runtime.renderRoot()
-    await waitFor(() => { expect(view.getByText('Dependent Board')).toBeTruthy() })
-    fireEvent.click(view.getByText('Dependent Board'))
+    await act(async () => { expect(await ctx.bail('hua/documents/navigate', { documentId: doc.id })).toBe(true) })
 
     const banner = await view.findByTestId('document-staleness-banner')
     fireEvent.click(within(banner).getByRole('button', { name: en.stalenessAskAgentAction }))

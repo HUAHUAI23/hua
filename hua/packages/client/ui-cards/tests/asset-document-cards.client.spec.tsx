@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { SessionId } from '@deepseek-ai/dsh-session/types'
 import { Context } from '@deepseek-ai/cordis'
 import { LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client'
 import { act, cleanup, fireEvent, render } from '@testing-library/react'
@@ -361,11 +362,11 @@ describe('DocumentChangedCard', () => {
 
     fireEvent.click(savedView.getByRole('button', { name: en.openInEditor }))
     await act(async () => {})
-    expect(actions.openDocument).toHaveBeenCalledWith(documentId, 3)
+    expect(actions.openDocument).toHaveBeenCalledWith(documentId, 3, undefined)
     fireEvent.click(savedView.getByText(en.inspectBasis))
     fireEvent.click(savedView.getByText(upstreamId, { exact: false }))
     await act(async () => {})
-    expect(actions.openDocument).toHaveBeenLastCalledWith(upstreamId, 1)
+    expect(actions.openDocument).toHaveBeenLastCalledWith(upstreamId, 1, undefined)
   })
 
   it('shows unavailable notice for deleted documents and falls back on unknown version', async () => {
@@ -416,7 +417,7 @@ describe('DocumentChangedCard', () => {
     expect(actions.getDocument).not.toHaveBeenCalled()
   })
 
-  it('verifies document existence via Host before emitting hua/documents/navigate and selecting documents panel', async () => {
+  it('retains the card on failed navigation and requests the recorded version on retry', async () => {
     const { t } = createBaseFixture('en')
     const documentId = newDocumentId()
     const scope = { kind: 'project' as const, id: newProjectId() }
@@ -429,9 +430,11 @@ describe('DocumentChangedCard', () => {
     }
     const getDocument = vi.fn()
       .mockResolvedValueOnce({ ok: true, value: snapshot }) // mount
-      .mockResolvedValueOnce({ ok: true, value: null }) // open while deleted
-      .mockResolvedValueOnce({ ok: true, value: snapshot }) // open success
-    const emit = vi.fn()
+    const sessionId = SessionId('main')
+    const original = newCanvasId()
+    const selected = newCanvasId()
+    const navigate = vi.fn<(target: object) => Promise<boolean>>().mockResolvedValueOnce(false).mockResolvedValue(true)
+    const bail = vi.fn((event: string, target: object) => event === 'hua/canvas/selected-target' ? selected : navigate(target))
     const selectPanel = vi.fn()
     type Slot = { key: string; inject(): Pick<ComponentProps<typeof Card>, 'actions'> }
     const register = vi.fn<(slot: Slot) => void>()
@@ -439,7 +442,7 @@ describe('DocumentChangedCard', () => {
     onTestFinished(async () => { await ctx.fiber.dispose() })
     ctx.provide('layout', { selectPanel } as never)
     Object.assign(ctx, {
-      emit,
+      bail,
       on: vi.fn(),
       inject: (_names: readonly string[], run: (scope: Context) => void) => { run(ctx) },
       remote: { $mount: async () => async () => {}, canvas: {}, chains: {}, cardTasks: { getDocument } },
@@ -450,7 +453,7 @@ describe('DocumentChangedCard', () => {
     const slot = register.mock.calls.find(([entry]) => entry.key === 'doc_save')![0]
     const props = {
       ...slot.inject(),
-      callId: 'doc-nav',
+      callId: 'doc-nav', sessionId,
       toolName: 'doc_save',
       phase: 'result',
       block: {
@@ -473,17 +476,15 @@ describe('DocumentChangedCard', () => {
 
     await act(async () => { fireEvent.click(button) })
     expect(view.getByText(en.documentUnavailable)).toBeTruthy()
-    expect(emit).not.toHaveBeenCalled()
     expect(selectPanel).not.toHaveBeenCalled()
 
     await act(async () => { fireEvent.click(button) })
     expect(view.queryByText(en.documentUnavailable)).toBeNull()
-    expect(emit).toHaveBeenCalledExactlyOnceWith('hua/documents/navigate', {
-      documentId,
-      scope,
-      version: 2,
-    })
-    expect(selectPanel).toHaveBeenCalledExactlyOnceWith('hua-documents')
+    expect(bail).toHaveBeenLastCalledWith('hua/documents/navigate', { documentId, version: 2, sessionId })
+    await props.actions.openDocument(documentId, 2, { sessionId, canvasId: original })
+    expect(bail).toHaveBeenLastCalledWith('hua/documents/navigate', { documentId, version: 2, sessionId, canvasId: original })
+    expect(bail).toHaveBeenCalledTimes(3)
+    expect(selectPanel).not.toHaveBeenCalled()
   })
 })
 
@@ -506,6 +507,6 @@ it('opens only the recorded playbook handoff version on click and retains it if 
   expect(actions.openDocument).not.toHaveBeenCalled()
   fireEvent.click(view.getByRole('button', { name: zh.openInEditor }))
   expect(await view.findByText(zh.documentUnavailable)).toBeTruthy()
-  expect(actions.openDocument).toHaveBeenCalledWith(documentId, 3)
+  expect(actions.openDocument).toHaveBeenCalledWith(documentId, 3, { scriptId: props.block.meta.scriptId })
   expect(view.getByText('第 3 版 · ' + documentId)).toBeTruthy()
 })

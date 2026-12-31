@@ -22,9 +22,7 @@ import {
   expectAssetVisible,
   listNodeVersions,
   openAssetsBoard,
-  openDocumentsPanel,
   rejectSpend,
-  selectDocument,
   selectNodeVersion,
   waitForApprovalPrompt,
   type ApproveSpendOptions,
@@ -325,12 +323,6 @@ function workspace(
     },
     expectAssetVisible(nameOrRef: string | RegExp) {
       return expectAssetVisible(handle.page, nameOrRef)
-    },
-    openDocumentsPanel() {
-      return openDocumentsPanel(handle.page)
-    },
-    selectDocument(title: string | RegExp) {
-      return selectDocument(handle.page, title)
     },
     editDocument(options: EditDocumentOptions) {
       return editDocument(handle.page, options)

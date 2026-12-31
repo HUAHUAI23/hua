@@ -349,6 +349,7 @@ export const EVENT_WALK_EXEMPTIONS: Record<string, string> = {
   'hua/canvas/reference-nodes': 'client-face canvas-to-conversation node reference insertion request — hua/packages/client/ui-layout/README.md owns the API',
   'hua/canvas/selected-target': 'client-face selected canvas lookup by session ID — hua/packages/client/ui-layout/README.md owns the API',
   'hua/documents/client-updated': 'client-face document save/restore refresh signal — hua/packages/client/ui-documents/README.md owns the API',
+  'hua/documents/locate-writing': 'client-face work and manuscript lookup — hua/packages/client/ui-documents/README.md owns the API',
   'hua/documents/navigate': 'client-face document editor navigation signal — hua/packages/client/ui-cards/README.md owns the API',
   'hua/documents/request-agent-sync': 'client-face stale document Agent sync request — hua/packages/client/ui-documents/README.md owns the API',
   'hua/media/close': 'client-face media viewer close signal — hua/packages/client/ui-media/README.md owns the API',

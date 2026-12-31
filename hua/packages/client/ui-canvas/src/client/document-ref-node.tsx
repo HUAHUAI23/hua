@@ -88,6 +88,7 @@ export const DocumentRefNodeCard = memo(function DocumentRefNodeCard({
 }: CanvasNodeUiProps) {
   const data = node.data.nodeType === 'document_ref' ? node.data : null
   const documentId = data?.documentId
+  const [unavailable, setUnavailable] = useState<DocumentId>()
   const [refreshTick, setRefreshTick] = useState(0)
   const [state, setState] = useState<CardLoadState>(() => (
     documents ? { status: 'loading' } : { status: 'error' }
@@ -145,10 +146,10 @@ export const DocumentRefNodeCard = memo(function DocumentRefNodeCard({
 
   const handleOpen = () => {
     if (!documents?.openDocument || state.status === 'deleted') return
-    void documents.openDocument({
+    void Promise.resolve(documents.openDocument({
       documentId,
       ...(canvasId ? { canvasId } : {}),
-    })
+    })).then(ok => { setUnavailable(ok ? undefined : documentId) }, () => { setUnavailable(documentId) })
   }
 
   return (
@@ -225,6 +226,7 @@ export const DocumentRefNodeCard = memo(function DocumentRefNodeCard({
       </div>
 
       <footer className={css.docRefFooter}>
+        {unavailable === documentId && <span role="alert">{t('docRefUnavailable')}</span>}
         <button
           type="button"
           className={`${css.docRefOpenButton} nodrag nopan`}

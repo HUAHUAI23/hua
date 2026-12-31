@@ -1,17 +1,14 @@
 // @vitest-environment jsdom
-import { useState } from 'react'
-import { Context } from '@deepseek-ai/cordis'
 import type {} from '@hua/documents/remote'
+import { SessionId } from '@deepseek-ai/dsh-session/types'
 import { LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client'
 import { SlotTestRuntime } from '@deepseek-ai/dsh-client-test-runtime'
-import type { MainPanelId } from '@deepseek-ai/dsh-client-ui-layout/client'
 import type { PropsRenderSlots } from '@deepseek-ai/dsh-client-ui-slots/client'
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import type { CanvasNode } from '@hua/contracts'
 import {
   createFakeDocuments,
-  DocumentError,
   newDocumentId,
   type CreateDocumentInput,
   type DocumentId,
@@ -20,7 +17,7 @@ import {
   type DocumentWriteOptions,
   type SaveDocumentOptions,
 } from '@hua/documents'
-import { newCanvasId, newNodeId } from '@hua/ids'
+import { newCanvasId, newNodeId, newProjectId } from '@hua/ids'
 import {
   DocumentRefNodeCard,
   defaultMediaUrlFor,
@@ -30,13 +27,7 @@ import {
 } from '@hua/ui-canvas/client'
 import * as uiDocuments from '../src/client/index.ts'
 import {
-  createDocumentsQueryClient,
-  DOCUMENTS_PANEL_ID,
-  DocumentsWorkspace,
   en,
-  zh,
-  type DocumentCanvasSummary,
-  type DocumentsActions,
 } from '../src/client/index.ts'
 
 afterEach(cleanup)
@@ -87,15 +78,6 @@ const CANVAS_EN: Record<string, string> = {
 
 const canvasT = ((key: string) => CANVAS_EN[key] ?? key) as unknown as CanvasTranslate
 
-function createDocTranslator(language: 'en' | 'zh' = 'en') {
-  const ctx = new Context()
-  onTestFinished(async () => { await ctx.fiber.dispose() })
-  const locale = new LocaleRuntime(ctx)
-  ctx.effect(() => locale.register('huaDocuments', { en, zh }), 'test: documents dictionaries')
-  locale.setLocale(language)
-  return locale.bind('huaDocuments')
-}
-
 function makeDocumentRefNode(documentId: DocumentId, title: string): CanvasNode {
   return {
     id: newNodeId(),
@@ -121,7 +103,10 @@ describe('Canvas document_ref <-> @hua/ui-documents linkage', () => {
     runtime.slots.installLocale(locale)
 
     const canvasId = newCanvasId()
-    const scope: DocumentScope = { kind: 'canvas', id: canvasId }
+    const otherCanvasId = newCanvasId()
+    const available = [canvasId, otherCanvasId]
+    const projectId = newProjectId()
+    const scope: DocumentScope = { kind: 'project', id: projectId }
     const store = createFakeDocuments()
 
     const upstream = store.create(scope, {
@@ -141,10 +126,8 @@ describe('Canvas document_ref <-> @hua/ui-documents linkage', () => {
     store.save(upstream.id, 'Scene 1: Stormy dawn', { expectedVersion: 1, author: 'agent' })
 
     const deletedIds = new Set<DocumentId>()
-    let selectedPanel: MainPanelId | null = null
-    ctx.provide('layout', {
-      selectPanel(id: MainPanelId | null) { selectedPanel = id },
-    } as never)
+    const navigate = vi.fn()
+    ctx.on('hua/canvas/navigate', navigate)
 
     vi.spyOn(runtime.remote, '$mount').mockResolvedValue(async () => {})
     const remoteDocuments = {
@@ -192,7 +175,7 @@ describe('Canvas document_ref <-> @hua/ui-documents linkage', () => {
         list: vi.fn(async () => ({
           ok: true as const,
           value: {
-            items: [{ id: canvasId, title: 'Episode Canvas', createdAt: 1, updatedAt: 1 }],
+            items: available.map(id => ({ id, projectId, sessionId: SessionId(`canvas-${id}`), title: 'Episode Canvas', createdAt: 1, updatedAt: 1 })),
             views: [],
           },
         })),
@@ -226,13 +209,7 @@ describe('Canvas document_ref <-> @hua/ui-documents linkage', () => {
           },
         }
       },
-      openDocument: ({ documentId, canvasId: targetCanvasId }) => {
-        ctx.emit('hua/documents/navigate', {
-          documentId,
-          ...(targetCanvasId ? { scope: { kind: 'canvas', id: targetCanvasId } } : {}),
-        })
-        return true
-      },
+      openDocument: async target => await ctx.bail('hua/documents/navigate', target) ?? false,
       subscribeUpdated: listener => {
         updateListeners.add(listener)
         return () => { updateListeners.delete(listener) }
@@ -241,7 +218,7 @@ describe('Canvas document_ref <-> @hua/ui-documents linkage', () => {
 
     const docRefNode = makeDocumentRefNode(storyboard.id, 'Opening Storyboard')
 
-    function CombinedHost({ renderSlot }: PropsRenderSlots<'main'>) {
+    function CombinedHost({ renderSlot }: PropsRenderSlots<'shell.overlay'>) {
       return (
         <div>
           <section data-testid="canvas-host">
@@ -256,15 +233,14 @@ describe('Canvas document_ref <-> @hua/ui-documents linkage', () => {
             />
           </section>
           <section data-testid="documents-host">
-            {renderSlot('main', {}, { entryKey: DOCUMENTS_PANEL_ID })}
+            {renderSlot('shell.overlay', {})}
           </section>
         </div>
       )
     }
 
     await runtime.root.declare({
-      main: { kind: 'keyed', scope: 'root' },
-      'sidebar.panellist': { kind: 'list', scope: 'root' },
+      'shell.overlay': { kind: 'list', scope: 'root' },
     }, CombinedHost)
 
     await runtime.mount(uiDocuments)
@@ -279,9 +255,20 @@ describe('Canvas document_ref <-> @hua/ui-documents linkage', () => {
       expect(screen.getByTestId('doc-ref-summary').textContent).toBe('Shot 1 Wide shot over the harbor.')
     })
 
-    // 2. Clicking "Open document" switches panel to hua-documents and opens Opening Storyboard in the editor
+    expect(await ctx.bail('hua/documents/navigate', { documentId: newDocumentId() })).toBe(false)
+    expect(await ctx.bail('hua/documents/navigate', { documentId: storyboard.id })).toBe(false)
+    expect(await ctx.bail('hua/documents/navigate', { documentId: storyboard.id, canvasId: newCanvasId() })).toBe(false)
+    const invalidVersionTarget: uiDocuments.DocumentNavigateTarget = { documentId: storyboard.id, canvasId, version: 0 }
+    expect(await ctx.bail('hua/documents/navigate', invalidVersionTarget)).toBe(false)
+    available.pop()
+    const deleted: uiDocuments.DocumentNavigateTarget = { documentId: storyboard.id, sessionId: SessionId(`canvas-${otherCanvasId}`) }
+    expect(await ctx.bail('hua/documents/navigate', deleted)).toBe(false)
+    expect(await ctx.bail('hua/documents/navigate', { ...deleted, canvasId: otherCanvasId })).toBe(false)
+    available.push(otherCanvasId)
+    expect(navigate).not.toHaveBeenCalled()
+    expect(screen.queryByRole('dialog')).toBeNull()
     fireEvent.click(screen.getByTestId('doc-ref-open-button'))
-    expect(selectedPanel).toBe(DOCUMENTS_PANEL_ID)
+    await waitFor(() => { expect(navigate).toHaveBeenCalledWith({ canvasId }) })
 
     await waitFor(() => {
       const editor = screen.getByLabelText<HTMLTextAreaElement>(en.editorAriaLabel)
@@ -313,159 +300,4 @@ describe('Canvas document_ref <-> @hua/ui-documents linkage', () => {
     })
   })
 
-  it('queues navigation before DocumentsWorkspace mounts and shows graceful error when navigated document was deleted', async () => {
-    const runtime = await SlotTestRuntime.create()
-    onTestFinished(() => runtime.dispose())
-    const { ctx } = runtime
-
-    const locale = new LocaleRuntime(ctx)
-    locale.setLocale('zh')
-    ctx.provide('locale', locale)
-    runtime.slots.installLocale(locale)
-
-    const canvasId = newCanvasId()
-    const missingDocId = newDocumentId()
-    const scope: DocumentScope = { kind: 'canvas', id: canvasId }
-    const store = createFakeDocuments()
-    store.create(scope, { kind: 'text', title: '现有笔记', content: '内容', author: 'person' })
-
-    let selectedPanel: MainPanelId | null = null
-    ctx.provide('layout', {
-      selectPanel(id: MainPanelId | null) { selectedPanel = id },
-    } as never)
-
-    vi.spyOn(runtime.remote, '$mount').mockResolvedValue(async () => {})
-    runtime.remote.provideNamespaces({
-      storyAssets: { list: async () => ({ ok: true, value: [] }) },
-      documents: {
-        list: vi.fn(async (s: DocumentScope, filter?: { readonly kind?: DocumentKind }) => ({
-          ok: true as const,
-          value: store.list(s, filter),
-        })),
-        read: vi.fn(async (id: DocumentId) => {
-          if (id === missingDocId) {
-            return { ok: false as const, error: { code: 'HUA_DOC_NOT_FOUND', message: 'HUA_DOC_NOT_FOUND' } }
-          }
-          return { ok: true as const, value: store.read(id) }
-        }),
-        create: vi.fn(async (s: DocumentScope, input: CreateDocumentInput) => ({
-          ok: true as const,
-          value: store.create(s, input),
-        })),
-        save: vi.fn(async (id: DocumentId, content: string, options: SaveDocumentOptions) => ({
-          ok: true as const,
-          value: store.save(id, content, options),
-        })),
-        staleness: vi.fn(async () => ({
-          ok: false as const,
-          error: { code: 'HUA_DOC_NOT_FOUND', message: 'HUA_DOC_NOT_FOUND' },
-        })),
-      },
-      canvas: {
-        list: vi.fn(async () => ({
-          ok: true as const,
-          value: {
-            items: [{ id: canvasId, title: '画布一', createdAt: 1, updatedAt: 1 }],
-            views: [],
-          },
-        })),
-      },
-    })
-
-    let openDeferredPanel: (() => void) | undefined
-
-    function DeferredMainHost({ renderSlot }: PropsRenderSlots<'main'>) {
-      const [mounted, setMounted] = useState(false)
-      openDeferredPanel = () => { setMounted(true) }
-      return (
-        <div>
-          {mounted ? renderSlot('main', {}, { entryKey: DOCUMENTS_PANEL_ID }) : null}
-        </div>
-      )
-    }
-
-    await runtime.root.declare({
-      main: { kind: 'keyed', scope: 'root' },
-      'sidebar.panellist': { kind: 'list', scope: 'root' },
-    }, DeferredMainHost)
-
-    await runtime.mount(uiDocuments)
-    runtime.renderRoot()
-
-    // Emit navigation BEFORE DocumentsWorkspace is mounted
-    ctx.emit('hua/documents/navigate', { documentId: missingDocId, scope })
-    expect(selectedPanel).toBe(DOCUMENTS_PANEL_ID)
-
-    // Mount DocumentsWorkspace now; queued navigation should keep missingDocId selected and display HUA_DOC_NOT_FOUND
-    act(() => { openDeferredPanel?.() })
-
-    await waitFor(() => {
-      expect(screen.getByTestId('documents-editor-error')).toBeTruthy()
-      expect(screen.getByText(zh.errorNotFound)).toBeTruthy()
-    })
-  })
-})
-
-describe('DocumentsWorkspace empty, loading, and error state acceptance', () => {
-  it('covers editor loading, editor error + retry, filtered empty, and zh/en copy', async () => {
-    const t = createDocTranslator('zh')
-    const canvas: DocumentCanvasSummary = { id: newCanvasId(), title: '主画布' }
-    const scope: DocumentScope = { kind: 'canvas', id: canvas.id }
-    const store = createFakeDocuments()
-    const doc = store.create(scope, { kind: 'script', title: '第一集剧本', content: '场次一', author: 'person' })
-
-    let resolveRead: (() => void) | undefined
-    let failRead = true
-    const actions: DocumentsActions = {
-      listCanvases: vi.fn(async () => [canvas]),
-      listDocuments: vi.fn(async (s: DocumentScope, filter?: { readonly kind?: DocumentKind }) => store.list(s, filter)),
-      readDocument: vi.fn(async (id: DocumentId) => {
-        if (resolveRead === undefined && failRead) {
-          await new Promise<void>(resolve => { resolveRead = resolve })
-        }
-        if (failRead) throw new DocumentError('HUA_DOC_STORAGE_FAILED')
-        return store.read(id)
-      }),
-      createDocument: vi.fn(async (s: DocumentScope, input: CreateDocumentInput) => store.create(s, input)),
-      saveDocument: vi.fn(async (id: DocumentId, content: string, options: SaveDocumentOptions) => store.save(id, content, options)),
-      staleness: vi.fn(async (id: DocumentId) => store.staleness(id)),
-    }
-
-    render(<DocumentsWorkspace actions={actions} queryClient={createDocumentsQueryClient()} t={t} />)
-
-    await waitFor(() => {
-      expect(screen.getByText('第一集剧本')).toBeTruthy()
-      expect(screen.getByTestId('documents-empty-selection')).toBeTruthy()
-    })
-
-    // Filtered empty state
-    fireEvent.change(screen.getByPlaceholderText(zh.searchPlaceholder), { target: { value: '不存在的关键词' } })
-    await waitFor(() => {
-      expect(screen.getByTestId('documents-list-empty')).toBeTruthy()
-      expect(screen.getByText(zh.emptyFilteredTitle)).toBeTruthy()
-    })
-    fireEvent.change(screen.getByPlaceholderText(zh.searchPlaceholder), { target: { value: '' } })
-
-    // Editor loading state
-    fireEvent.click(screen.getByText('第一集剧本'))
-    await waitFor(() => {
-      expect(screen.getByTestId('documents-editor-loading')).toBeTruthy()
-      expect(screen.getByText(zh.loadingDocument)).toBeTruthy()
-    })
-
-    // Editor error state + retry recovery
-    await act(async () => { resolveRead?.() })
-    await waitFor(() => {
-      expect(screen.getByTestId('documents-editor-error')).toBeTruthy()
-      expect(screen.getByText(zh.errorStorage)).toBeTruthy()
-    })
-
-    failRead = false
-    fireEvent.click(screen.getByRole('button', { name: zh.retry }))
-    await waitFor(() => {
-      expect(screen.getByLabelText<HTMLTextAreaElement>(zh.editorAriaLabel).value).toBe('场次一')
-      expect(screen.getByTestId('document-version-badge').textContent).toBe('v1')
-    })
-    expect(doc.id).toBeTruthy()
-  })
 })
