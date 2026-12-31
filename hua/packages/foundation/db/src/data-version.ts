@@ -2,7 +2,7 @@ import { lstatSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 
 /** 开发期直接修改已发布的表结构或移除持久化字段时递增。无标记的测试库属于初始版本。 */
-export const DATA_VERSION = 3
+export const DATA_VERSION = 4
 
 /**
  * 调用方持有数据目录锁。只有数据库文件不存在时才允许初始化版本号。

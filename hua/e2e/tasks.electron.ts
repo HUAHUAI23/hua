@@ -96,7 +96,7 @@ async function startVendor() {
   }
 }
 
-async function generate(page: Page, kind: 'image' | 'video', title: string, prompt: string): Promise<Locator> {
+async function generate(page: Page, kind: 'image' | 'video', title: string, prompt: string, switchService?: (name: string) => void): Promise<Locator> {
   await page.locator('.react-flow__pane').click({ position: { x: 24, y: 24 } })
   await page.getByRole('button', { name: '新建节点' }).click()
   await page.getByRole('menuitem', { name: kind === 'image' ? '生成图片' : '生成视频' }).click()
@@ -107,6 +107,21 @@ async function generate(page: Page, kind: 'image' | 'video', title: string, prom
   await composer.getByRole('button', { name: '模型', exact: true }).click()
   await composer.locator(`[data-model-key="${kind}/river/${kind === 'image' ? 'still' : 'motion'}"]`).click()
   await composer.getByRole('textbox', { name: '提示词' }).fill(`${title}，${prompt}`)
+  if (switchService) {
+    const service = composer.getByRole('button', { name: '服务', exact: true })
+    await service.click()
+    const other = composer.locator('[data-picker=service] [popover] button[aria-pressed=false]').first()
+    const chosen = await other.innerText()
+    await other.focus()
+    await page.keyboard.press('Enter')
+    await expect(service).toBeFocused()
+    await expect(service).toHaveText(chosen)
+    await expect(composer.getByTestId('node-run-button')).toBeEnabled()
+    await expect(composer.getByText('备案 · 无需备案')).toHaveCount(0)
+    await expect(composer.getByText('我的连接')).toHaveCount(0)
+    await captureThemes(page, 'generation-service')
+    switchService(chosen)
+  }
   await composer.getByTestId('node-run-button').click()
   await expect(page.locator(`.react-flow__node[data-id="${id}"] [data-run-status]`).first()).toBeVisible()
   return page.locator(`.react-flow__node[data-id="${id}"]`)
@@ -154,7 +169,8 @@ test('侧栏任务入口显示进行中的任务，完成、失败和定位都�
 
       const coast = await generate(page, 'image', '海岸', '黄昏的礁石海岸，竖幅')
       await generate(page, 'image', '窗前', '花窗前的长裙背影，竖幅')
-      const rain = await generate(page, 'video', '雨夜', '镜头沿着雨夜街道缓慢推近')
+      let chosen = ''
+      const rain = await generate(page, 'video', '雨夜', '镜头沿着雨夜街道缓慢推近', name => { chosen = name })
       await expect(entry('leading')).toHaveAccessibleName('生成中 3')
 
       // 只用键盘打开、关闭，焦点回到入口。
@@ -163,6 +179,8 @@ test('侧栏任务入口显示进行中的任务，完成、失败和定位都�
       await expect(list.getByRole('listitem')).toHaveCount(3)
       await page.keyboard.press('Tab')
       await expect(list.locator(':focus')).toHaveCount(1)
+      expect(chosen).toBeTruthy()
+      await expect(list.getByRole('listitem').filter({ hasText: 'Motion' })).toContainText(`· ${chosen} ·`)
       await captureThemes(page, 'running-canvas')
       await page.keyboard.press('Escape')
       await expect(list).toHaveCount(0)

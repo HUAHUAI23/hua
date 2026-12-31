@@ -21,6 +21,7 @@
 | [08-tech-stack](08-tech-stack.md) | 技术选型：已对齐 / 冲突待拍板 / 待 spike 验证 | 全员 |
 | [09-data-placement](09-data-placement.md) | **数据归属（定稿）**：本地是事实来源（画布存储方式、SQLite 与文件的分工）；付费云空间做持续备份；云端账户只存身份与钱 | 全员 |
 | [10-cloud-architecture](10-cloud-architecture.md) | **云端技术架构（定稿）**：服务拓扑、技术栈、数据库设计（按 schema 分）、关键流程、API、安全、环境与容量 | B8、B3、负责人 |
+| [design/mina-integration](design/mina-integration.md) | 与 mina 的生态整合：已定事项、接口边界、会员规则、实施顺序；本地产品达到发布水平后开工 | 产品负责人、B0 |
 | [11-decisions](11-decisions.md) | **决策清单与决策指南**：已定事项；D2 上游（已定：硬分叉）、D3 标识、D4 证书、D5 会员档位、D6 云厂商 | 产品负责人、B0 |
 | [12-github-conventions](12-github-conventions.md) | **GitHub 协作规范**：共用账号下的工程师 ID、签名提交、任务 ID、分支、提交信息、PR、审查、完成事项登记 | 全员（入职必读） |
 | [13-team-and-handover](13-team-and-handover.md) | **团队安排与交接**：B0 + 4 人分工、B0 的工作方式、知识放在哪里、更换 B0 / 工程师 / 整个团队的接手流程 | 全员；接手者第一份读 |

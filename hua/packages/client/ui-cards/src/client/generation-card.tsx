@@ -340,7 +340,9 @@ export function GenerationCard({ session, meta, callId, t, actions }: Generation
   const hint = cloud?.pause ?? (phase === 'succeeded' || phase === 'cancelled' || phase === 'failed' || phase === 'unknown' ? undefined : phase)
   const modelPaused = generationPause(task)
   const statusKey = modelPaused ? 'statusPaused' : STATUS_KEYS[task.status]
-  const sourceText = task.source === 'cloud' ? t('sourceCloud') : task.source === 'byok' ? t('sourceByok') : ''
+  const sourceText = task.submission?.serviceName
+    ? task.source === 'cloud' ? t('requestCloud') : task.submission.serviceName
+    : task.source === 'cloud' ? t('sourceCloud') : task.source === 'byok' ? t('sourceByok') : ''
   const detailText = sourceText ? `${estimateText} · ${sourceText}` : estimateText
   const errorKey = (task.errorCode && ERROR_KEYS[task.errorCode]) || 'errorGeneric'
   const activeStage = stageIndex(task.status)

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { submittedGeneration } from '@hua/ui-kit'
 import { ReadableStream } from 'node:stream/web'
 import { isDeepStrictEqual } from 'node:util'
@@ -11,6 +12,7 @@ import type {} from '@hua/canvas-yjs'
 import { listVisionChatModels } from '@hua/connections'
 import {
   CanvasIdSchema,
+  ConnectionIdSchema,
   EdgeIdSchema,
   EdgeInitSchema,
   LocalUploadMediaSchema,
@@ -20,7 +22,7 @@ import {
   SelectedOutputSchema,
   type NodePatch,
 } from '@hua/contracts'
-import { FlowError, resolveNodeQuoteInput, resolveNodeTaskInput, validatePlanReferences, type FlowErrorCode, type FlowRunId, type FlowRunView, type Flows, type NodeRunState } from '@hua/flows'
+import { FlowError, resolveNodeQuoteInput, validatePlanReferences, type FlowErrorCode, type FlowRunId, type FlowRunView, type Flows, type NodeRunState } from '@hua/flows'
 import { GenTaskError, type GenTask } from '@hua/gen-tasks'
 import { GenerationError, modelParamsUi } from '@hua/generation'
 import type { CanvasId, GenTaskId, NodeId } from '@hua/ids'
@@ -34,6 +36,7 @@ import type {
   ReplaceUploadRequest,
   ChangeVideoInputRequest,
   NodeHistoryItem,
+  NodeEstimate,
   CancelCanvasRunRequest,
   CanvasFlowRunHandle,
   CanvasNodeRunStateUpdate,
@@ -482,6 +485,7 @@ export class CanvasImages extends TypertRemoteService {
     }
     return [...tasks.values()].sort((a, b) => b.createdAt - a.createdAt).map(task => ({
       taskId: task.id, status: task.status, createdAt: task.createdAt,
+      ...(task.serviceName && { serviceName: task.serviceName, cloudService: task.source === 'cloud' }),
       ...(typeof task.draft.params?.prompt === 'string' && { prompt: task.draft.params.prompt }),
       ...(task.errorDetail && { error: task.errorDetail }),
     }))
@@ -543,20 +547,35 @@ export class CanvasImages extends TypertRemoteService {
     return this.ctx.canvas.apply(canvasId, ops, origin).seq
   }
 
-  /** Preview one saved node without submitting a task or deriving new media. */
+  private previewService(canvasId: RunCanvasNodeRequest['canvasId'], nodeId: RunCanvasNodeRequest['nodeId'], serviceId?: string) {
+    const snapshot = this.ctx.canvas.read(canvasId)
+    const input = resolveNodeQuoteInput(this.ctx, snapshot, nodeId, [])
+    const { draft, source } = input
+    const task = this.ctx.generation.validate(draft)
+    const request = { kind: task.kind, model: task.model, source }
+    const { connections } = this.ctx
+    const choice = connections.preview({ ...request, ...(serviceId !== undefined && { selectedServiceId: ConnectionIdSchema.parse(serviceId) }) })
+    const candidates = connections.selector.candidates(request)
+    const services = source === 'cloud' ? [] : candidates.map(item => ({
+      id: item.serviceId ?? item.id,
+      name: candidates.some(other => other.id !== item.id && other.upstream === item.upstream)
+        ? `${item.upstream} · ${item.id.slice(-8)}` : item.upstream,
+    }))
+    const review = draft.realPersonMode
+      ? new Set(task.media.filter(item => item.kind === 'image').map(item => item.mediaObjectId)).size + (input.continuation ? 1 : 0) : 0
+    const reviewMissing = review > 0 && this.ctx.get('mediaReview')?.imageStatus(task.model,
+      candidates.filter(item => item.id === choice.connectionId)) !== 'ready'
+    const autoReviewMissing = reviewMissing && this.ctx.get('mediaReview')?.imageStatus(task.model, candidates) !== 'ready'
+    const fingerprint = createHash('sha256').update(JSON.stringify({ input, choice, review, reviewMissing, price: source === 'byok' ? this.ctx.generation.estimate(task) : undefined })).digest('hex')
+    return { task, source, services, review, reviewMissing, autoReviewMissing, confirmation: { serviceId: choice.serviceId, fingerprint } }
+  }
+
+  /** 预览已保存的节点。每次临时换用服务都重新查询参考价和备案，不占用分流权重。 */
   @Remote('estimateNode')
-  async estimateNode(request: RunCanvasNodeRequest, signal: AbortSignal): Promise<{ amount: number; currency: string }> {
-    const snapshot = this.ctx.canvas.read(CanvasIdSchema.parse(request.canvasId))
-    const nodeId = NodeIdSchema.parse(request.nodeId)
-    const input = resolveNodeTaskInput(this.ctx, snapshot, nodeId)
-    const data = snapshot.nodes.find(node => node.id === nodeId)?.data
-    if (!data || !('mediaView' in data) || !data.model) throw new FlowError('HUA_FLOW_TARGET_INVALID')
-    const { draft, source } = typeof input === 'function' ? {
-      draft: { model: data.model, params: { ...data.params, prompt: data.prompt } },
-      source: this.ctx.connections.resolveSource('video', data.model),
-    } : input.request
-    const { amount, currency } = await this.ctx.generation.quote(this.ctx.generation.validate(draft), source, signal)
-    return { amount, currency }
+  async estimateNode(request: RunCanvasNodeRequest & { serviceId?: string }, signal: AbortSignal): Promise<NodeEstimate> {
+    const { task, source, ...details } = this.previewService(CanvasIdSchema.parse(request.canvasId), NodeIdSchema.parse(request.nodeId), request.serviceId)
+    const { amount, currency, cloud } = await this.ctx.generation.quote(task, source, signal)
+    return { amount, currency, ...(cloud && { expiresAt: cloud.expiresAt }), ...details }
   }
 
   /**
@@ -622,8 +641,16 @@ export class CanvasImages extends TypertRemoteService {
       if (this.reviewStatus(node.data.model) !== 'ready') throw new GenerationError('Review unavailable', 'HUA_GEN_CONNECTION_MISSING')
       this.ctx.canvas.apply(canvasId, [{ op: 'set_real_person_mode', enabled: true }], origin)
     }
-    const run = flows.run(canvasId, { nodeId }, origin)
+    const run = flows.run(canvasId, this.confirmedTarget(canvasId, nodeId, request.confirmation), origin)
     return { id: run.id, createdAt: run.createdAt }
+  }
+
+  private confirmedTarget(canvasId: RunCanvasNodeRequest['canvasId'], nodeId: RunCanvasNodeRequest['nodeId'], confirmation: RunCanvasNodeRequest['confirmation']) {
+    if (confirmation === undefined) return { nodeId }
+    const selectedServiceId = ConnectionIdSchema.parse(confirmation.serviceId)
+    const latest = this.previewService(canvasId, nodeId, selectedServiceId)
+    if (latest.reviewMissing || !isDeepStrictEqual(confirmation, latest.confirmation)) throw new FlowError('HUA_FLOW_INPUT_CHANGED')
+    return { nodeId, selectedServiceId }
   }
 
   /** Start a node and sequentially rerun its reachable downstream DAG, or only the part leading to `until`. */
@@ -668,7 +695,7 @@ export class CanvasImages extends TypertRemoteService {
     const active = activePersonRun(flows, canvasId, { nodeId })
     if (active && plan.order.length > 1) throw new FlowError('HUA_FLOW_TARGET_INVALID')
     if (active) return active
-    const firstRun = flows.run(canvasId, { nodeId }, origin)
+    const firstRun = flows.run(canvasId, this.confirmedTarget(canvasId, nodeId, request.confirmation), origin)
     if (plan.order.length <= 1) {
       return { id: firstRun.id, createdAt: firstRun.createdAt }
     }

@@ -68,3 +68,7 @@ Session 的 `tool/result` 保存 `hua.generate-image.v1` 或 `hua.generate-video
 图片、视频与重试审批显示原画布和目标节点。续接视频显示已提取的尾帧。重试沿用原任务编号和草稿中的媒体，修改画布上的首帧不会改变重试预览。
 
 连接工具的 `settings` 只接受厂商声明的普通配置。用户在设置页输入密钥，不通过工具传递。
+
+check_task 和 list_tasks 在生成任务已提交时返回实际服务名。generate_image 和 generate_video 在已有服务记录时也将它写入同步和重放摘要。
+
+助手单节点生成在审批前预览服务，执行前按同一服务重新核对，直接生成保留自动分流。仅当用户指定时，通过 generate_image 或 generate_video 的 serviceId 传入 list_connections 中的服务标识。

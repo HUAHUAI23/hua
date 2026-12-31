@@ -125,6 +125,20 @@ describe('GenerateImageCard', () => {
     }
   })
 
+  it.each(['byok', 'cloud'] as const)('shows the actual %s service before expanding the request', async source => {
+    const { props, taskId, actions } = fixture('en')
+    actions.getTask.mockResolvedValueOnce({
+      taskId, source, status: 'running', statusVersion: 2, media: [], submission: {
+        model: 'image/openai/gpt-image-1', prompt: 'Lake', references: [],
+        serviceName: source === 'cloud' ? '云端 AI' : 'Backup', cloudService: source === 'cloud',
+      },
+    })
+    const view = render(<Card {...props as ComponentProps<typeof Card>} />)
+    expect((await view.findByText(en.requestTitle)).closest('details')?.open).toBe(false)
+    expect(view.container.querySelector('[data-task-id] > div > span > small')?.textContent)
+      .toContain(source === 'cloud' ? en.requestCloud : 'Backup')
+  })
+
   it.each(['queued', 'submitting', 'running', 'downloading', 'failed'] as const)('shows expandable submitted inputs while %s', async status => {
     const { props, taskId, actions } = fixture('zh')
     const url = '/hua/media/' + newMediaObjectId()

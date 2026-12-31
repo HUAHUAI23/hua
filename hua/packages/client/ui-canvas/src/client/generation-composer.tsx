@@ -8,12 +8,12 @@ import { ExpandEditor, insertReference } from './expanded-editor.tsx'
 import { IconChevronDownOutlineRegular, Menu } from '@deepseek-ai/dsh-client-ui-primitives/client'
 
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import type { GenerationModelOption } from '../types.ts'
+import type { GenerationModelOption, NodeEstimate } from '../types.ts'
 import type { CanvasNode } from '@hua/contracts'
 import type { CanvasComposerProps, CanvasTranslate } from './node-registry.ts'
 import { isSettledNodeRunStatus, stoppedLocally } from './node-runtime.ts'
 import { videoMediaRules } from '../model-media.ts'
-import { ModelControls, ModelPicker } from './model-toolbar.tsx'
+import { ModelControls, ModelPicker, ServicePicker } from './model-toolbar.tsx'
 import type { GenerationNodeParams } from './model-params-form.tsx'
 import { generationReadiness, paramsForMedia, supportsNodeMedia } from './generation-readiness.ts'
 import { reconcileModelParams, type ModelParamValidationResult } from './model-params.ts'
@@ -304,21 +304,32 @@ export function GenerationComposer(props: CanvasComposerProps) {
   const downstream = useMemo(() => hasDownstream && flows?.runDownstream && props.nodes && props.edges
     ? downstreamNodes(id, props.nodes, props.edges) : [], [hasDownstream, flows, id, props.nodes, props.edges])
   const downstreamPrice = useRunPrice(props, downstream, t, props.edges)
-  const [preview, setPreview] = useState<{ amount: number; currency: string } | null>()
+  const [selection, setSelection] = useState<{ key: string; id: string }>()
+  const [attempt, setAttempt] = useState(0)
+  const [result, setResult] = useState<{ key: string; inputKey: string; value: NodeEstimate | null }>()
   const estimate = flows?.estimate
   const readyToPrice = !cloud && !blocked && !!data?.prompt.trim() && !!selectedModel && !busy
+  const inputKey = JSON.stringify([id, schemaValidationKey, data?.prompt, data?.mediaSlots, continuation, props.realPersonMode,
+    view?.vendorRevision, view?.reviewRevision, source])
+  const selectService = useCallback((id: string) => {
+    setSelection({ key: inputKey, id })
+    setAttempt(value => value + 1)
+  }, [inputKey])
+  const serviceId = selection?.key === inputKey ? selection.id : undefined
+  const estimateKey = JSON.stringify([inputKey, serviceId, attempt])
+  const preview = readyToPrice && result?.key === estimateKey ? result.value : undefined
   useEffect(() => {
-    setPreview(undefined)
+    if (!readyToPrice) { setSelection(undefined); setResult(undefined) }
     if (!estimate || !readyToPrice) return
     const controller = new AbortController()
     const timer = setTimeout(() => {
-      void estimate(id, controller.signal).then(
-        value => { if (!controller.signal.aborted) setPreview(value) },
-        () => { if (!controller.signal.aborted) setPreview(null) },
+      void estimate(id, controller.signal, serviceId).then(
+        value => { if (!controller.signal.aborted) setResult({ key: estimateKey, inputKey, value }) },
+        () => { if (!controller.signal.aborted) setResult({ key: estimateKey, inputKey, value: null }) },
       )
     }, 300)
     return () => { clearTimeout(timer); controller.abort() }
-  }, [estimate, id, readyToPrice, schemaValidationKey, data?.prompt])
+  }, [estimate, id, readyToPrice, estimateKey, inputKey, serviceId])
 
   const changePrompt = useCallback((shown: string) => {
     if (!data) return
@@ -363,7 +374,12 @@ export function GenerationComposer(props: CanvasComposerProps) {
   )
   const mediaError = media.error ?? (readiness?.mediaIssue && t(readiness.mediaIssue)
     .replace('{seconds}', String(selectedModel?.capabilities?.referenceDurationSeconds)))
-  const canRun = !conflict && !paramConflict && !choices.length && !controlsDisabled && !blocked && (!cloud || Boolean(price.quote))
+  const menu = readyToPrice && result?.inputKey === inputKey ? result.value : undefined
+  const automatic = preview?.direct && !serviceId
+  const reviewMissing = automatic ? preview.autoReviewMissing ?? preview.reviewMissing : preview?.reviewMissing
+  const serviceReady = !estimate || source !== 'byok' || (!!preview && !reviewMissing)
+  const confirmation = cloud ? price.quote?.confirmation : automatic ? undefined : preview?.confirmation
+  const canRun = serviceReady && !conflict && !paramConflict && !choices.length && !controlsDisabled && !blocked && (!cloud || Boolean(price.quote))
     && runStateReady && !isUnknownUnconfirmed && Boolean(flows) && (readiness?.canRun ?? false)
 
   const submission = runtime?.submission
@@ -407,8 +423,8 @@ export function GenerationComposer(props: CanvasComposerProps) {
       }
       if (downstream && !downstreamPrice.ready()) return
       const runHandle = downstream && flows.runDownstream
-        ? await flows.runDownstream({ nodeId: targetId })
-        : await flows.run({ nodeId: targetId })
+        ? await flows.runDownstream({ nodeId: targetId, ...(confirmation && { confirmation }) })
+        : await flows.run({ nodeId: targetId, ...(confirmation && { confirmation }) })
       if (activeNodeIdRef.current === targetId) {
         const latest = runtimeRef.current
         const supersededByLatest = Boolean(
@@ -429,7 +445,8 @@ export function GenerationComposer(props: CanvasComposerProps) {
       }
     } catch (error) {
       if (activeNodeIdRef.current === targetId) {
-        setActionError(localizeGenerationError(error, t, isVideo))
+        const changed = confirmation && ['HUA_FLOW_INPUT_CHANGED', 'HUA_GEN_CONNECTION_MISSING'].includes(extractErrorCode(error) ?? '')
+        setActionError(changed ? t('serviceChanged') : localizeGenerationError(error, t, isVideo))
       }
     } finally {
       if (activeNodeIdRef.current === targetId) {
@@ -666,9 +683,17 @@ export function GenerationComposer(props: CanvasComposerProps) {
         )}
 
         {showDraft && source && <div className={css.billing}>
-          <span>{view?.failed ? t('sourceFailed') : cloud
+          {(view?.failed || cloud || !menu?.services?.length) && <span>{view?.failed ? t('sourceFailed') : cloud
             ? [t('sourceCloud'), view?.cloud.summary].filter(Boolean).join(' · ')
-            : t('sourceOwn')}</span>
+            : t('sourceOwn')}</span>}
+          {menu?.confirmation && menu.services && (menu.services.length > 1
+            ? <ServicePicker t={t} services={menu.services} direct={!!menu.direct}
+                selected={serviceId || (menu.direct ? '' : menu.confirmation.serviceId)}
+                onSelect={selectService} />
+            : <span>{t('generationService')} {menu.services[0]?.name}</span>)}
+          {(reviewMissing || (preview?.review ?? 0) > 0) && <span>{t('reviewLabel')} · {reviewMissing ? t('reviewSetup')
+            : t('reviewImages', { count: preview?.review ?? 0 })}</span>}
+          {preview === null && <button type="button" onClick={() => { setSelection(undefined); setAttempt(value => value + 1) }}>{t('retryPrice')}</button>}
           {cloud && !blocked && <span>{t('sendsMedia')}</span>}
           {cloud && view?.cloud.blocked && <button type="button" onClick={billing?.openAccount}>{t('accountSettings')}</button>}
           {billing && <button type="button" onClick={billing.openModels}>{t('switchSource')}</button>}

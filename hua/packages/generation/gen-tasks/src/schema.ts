@@ -145,6 +145,7 @@ export const GEN_TASK_MIGRATIONS: readonly ModuleMigration[] = [{
   version: 12,
   up(db) {
     db.exec('ALTER TABLE gen_tasks ADD COLUMN selected_service_id TEXT')
+    db.exec('ALTER TABLE gen_tasks ADD COLUMN service_name TEXT')
   },
 }]
 

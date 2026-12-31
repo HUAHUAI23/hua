@@ -55,3 +55,5 @@ Web 插件在 `tool.call.toolview` 注册 `canvas_add_nodes`、`canvas_update_no
 画布图片标注卡展示新版本的缩略图和图片尺寸。
 
 拼图结果卡显示本地化的拼图字段与缩略图，沿用图片预览、定位和撤销。
+
+图片和视频审批规格显示本次选定的服务。

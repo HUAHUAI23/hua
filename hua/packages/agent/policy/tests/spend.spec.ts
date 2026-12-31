@@ -105,7 +105,7 @@ it.each(['allowed-once', 'rejected'] as const)('restores the complete %s audit w
     {
       type: 'hua/approval',
       data: {
-        stage: 'request', callId: 'call-1', target: nodeId, quotaSource: 'byok',
+        stage: 'request', callId: 'call-1', target: nodeId, quotaSource: 'byok', spec: { service: 'fake' },
         estimate: { amount: 0.167, currency: 'USD' }, sessionSpent: { amount: 0, currency: 'USD' },
       },
     },
