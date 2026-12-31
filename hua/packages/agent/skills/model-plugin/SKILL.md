@@ -91,7 +91,7 @@ authHeaders: { 'X-Client': 'client', 'Api-Key': 'token', 'X-Region': 'region' },
 
 1. 用 `appliesTo` 匹配不含密钥的连接，`supports` 列出视频模型键，`reviews` 与 `limits` 按素材类型一一对应。可在限制中用 `width`、`height`、`aspectRatio`、`durationMs` 声明最小值和最大值组成的数组。
 2. `credential: 'connection'` 由 Host 加认证，`settings` 不含密钥项。`credential: 'own'` 至少声明一个 secret，用上面的双语字段声明表单，在本次请求中读取 `context.settings` 完成认证。只用 `context.transport.request`。用 `setup` 做免费检查，返回稳定且不含密钥的空间标识，不把不同账号的素材混用。
-3. `submit` 只发一次，返回素材编号。模板用 `source: 'file'` 读取 `upload.stream`。厂商只收地址时改用 `source: 'url'` 和 `upload.url`，须有可用中转。若需专属中转，在注册的第二个参数提供 `setup(context)`、`put(context, key, file)`（返回临时 HTTPS 地址）和 `remove(context, key)`。不要自行公开文件。
+3. `submit` 只发一次，返回素材编号。模板用 `source: 'file'` 读取 `upload.stream`。厂商只收地址时改用 `source: 'url'` 和 `upload.url`，Host 自动使用用户检查过的共享 S3 兼容存储。直接收文件时不要要求配置存储。中转未配置时请用户在服务的素材备案设置中自行检查并保存私有桶。不要在对话中索要密钥，也不要记录或回传签名地址。若需专属中转，在注册的第二个参数提供 `setup(context)`、`put(context, key, file)`（返回临时 HTTPS 地址）和 `remove(context, key)`。用户选择共享存储时 Host 跳过专属中转。不要自行公开文件。
 4. `find` 用提交时相同的名称规则找回编号。仅确定不存在时返回 undefined，结果不明、重名或页未查完时抛错。`inspect` 每次查询一次，返回 processing、ready 和 ref，或 rejected 和可选的 failure。只有明确错误码才分类，整句说明按 rejected 处理。支持删除才实现 `remove`，删除指定编号，成功后无需返回值。
 5. Hua 生成表单、保管密钥、校验素材、安排中转、保存占用和进度、调度查询与重试、处理暂停和重启、在生成前替换引用并安排清理。插件不保存任务、不自行轮询或重传。
 

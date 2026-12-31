@@ -312,7 +312,7 @@ describe('@hua/gen-tasks', () => {
       }
       const holds = () => env.database.read(db => genTasksPlugin.readTaskReservations(db, original.origin.initiator.sessionId))
       const close = cleanup
-      cleanup = async () => { tasks.dispose(); review.dispose(); await ctx.fiber.dispose(); await close?.() }
+      cleanup = async () => { tasks.dispose(); await review.dispose(); await ctx.fiber.dispose(); await close?.() }
       return { tasks, open, input, inspect, gate, upload, review, connections, submit, poll, payloads, select, holds, foreign, disable, enable, adapter, store, preflight, queryByToken }
     }
 
@@ -505,7 +505,7 @@ describe('@hua/gen-tasks', () => {
     })
 
     it.each(['running', 'submitting'])('recovers a %s Seedance video without a relay or a second charge', async status => {
-      const { tasks, input, put, submit, open, disable, preflight, poll, queryByToken } = await withVideo('async')
+      const { tasks, input, put, submit, open, disable, preflight, poll, queryByToken, review, enable, remove } = await withVideo('async')
       const { id } = tasks.create(input)
       await vi.waitFor(() => { expect(tasks.get(id)?.status).toBe('running') })
       const token = submit.mock.calls[0]![1].submissionToken
@@ -527,6 +527,10 @@ describe('@hua/gen-tasks', () => {
         if (status === 'submitting') expect(queryByToken).toHaveBeenCalledExactlyOnceWith(expect.anything(), expect.objectContaining({ submissionToken: token }))
         else expect(queryByToken).not.toHaveBeenCalled()
         expect(poll).toHaveBeenCalledOnce()
+        expect(remove).not.toHaveBeenCalled()
+        enable()
+        await review.cleanup()
+        expect(remove).toHaveBeenCalledExactlyOnceWith(expect.anything(), put.mock.calls[0]![1])
         expect(put).toHaveBeenCalledOnce()
         expect(submit).toHaveBeenCalledOnce()
       } finally {
@@ -816,7 +820,7 @@ describe('@hua/gen-tasks', () => {
       const { tasks, input, inspect, holds, review, submit } = await reviewHost()
       const { id } = tasks.create(input)
       await vi.waitFor(() => { expect(inspect).toHaveBeenCalledOnce() })
-      review.dispose()
+      await review.dispose()
       await new Promise(resolve => setImmediate(resolve))
       expect(tasks.get(id)?.status).toBe('queued')
       expect(holds()).toHaveLength(1)
@@ -2113,7 +2117,7 @@ describe('@hua/gen-tasks', () => {
           read: (): never => { throw new Error('Unexpected standalone canvas') },
         }),
         mediaReview: {
-          lifetime, videoRelay: () => undefined, waitForVideoRelay: async () => {}, routes: () => [], release: vi.fn(),
+          lifetime, videoRelay: () => undefined, removeVideoRelay: vi.fn(), waitForVideoRelay: async () => {}, routes: () => [], release: vi.fn(),
           prepare: async () => ({ references: new Map([[media.id, 'asset://verified']]), signal: lifetime, allows: () => allowed }),
         },
       })

@@ -1,0 +1,8 @@
+[
+  { "id": "oss", "endpoint": "https://oss-{region}.aliyuncs.com", "region": "cn-hangzhou", "style": "virtual" },
+  { "id": "cos", "endpoint": "https://cos.{region}.myqcloud.com", "region": "ap-guangzhou", "style": "virtual" },
+  { "id": "r2", "endpoint": "https://{account}.r2.cloudflarestorage.com", "region": "auto", "style": "path" },
+  { "id": "tos", "endpoint": "https://tos-s3-{region}.volces.com", "region": "cn-beijing", "style": "virtual" },
+  { "id": "minio", "endpoint": "https://{host}:9000", "region": "us-east-1", "style": "path" },
+  { "id": "custom", "endpoint": "", "region": "", "style": "virtual" }
+]
