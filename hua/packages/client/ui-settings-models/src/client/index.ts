@@ -282,6 +282,36 @@ function registerExtensions(ctx: Context): void {
   }, ExtensionSettings))
 }
 
+/** 只在本窗口等待对应厂商注册，不保留探测地址、密钥或文档。 */
+function registerRelayAssistant(ctx: Context, vendorFocus: PriceFocus<VendorFocus>) {
+  const pending = new Set<string>()
+  ctx.effect(() => {
+    const openInstalled = async () => {
+      // 安装通知也可能来自别的对话。查询失败时仍可在生成服务页手动选择插件。
+      const result = await ctx.remote.connections.vendors().catch(() => undefined)
+      if (!result?.ok) return
+      const vendor = result.value.find(item => item.service?.group === 'relay' && pending.has(item.id))
+      if (!vendor) return
+      pending.delete(vendor.id)
+      vendorFocus.request({ vendorId: vendor.id })
+      ctx.emit('settings/open-section', HUA_GENERATION_MODELS_SECTION_ID)
+    }
+    const stop = ctx.remote.$on('plugin-manager/changed', ({ reason }) => {
+      if (reason === 'install' && pending.size) void openInstalled()
+    })
+    return () => { pending.clear(); stop() }
+  }, 'hua-ui-settings-models: relay installation')
+  return (docsUrl: string) => {
+    const workspace = ctx.get('uiWorkspace')
+    if (!workspace) return false
+    const vendorId = 'relay' + Array.from(crypto.getRandomValues(new Uint8Array(6)), byte => byte.toString(16).padStart(2, '0')).join('')
+    const prompt = ctx.locale.bind(NS)('relayPrompt').replace('{vendorId}', vendorId) + docsUrl
+    workspace.startSession(undefined, { prompt, whenDraftExists: 'append' })
+    pending.add(vendorId)
+    return true
+  }
+}
+
 function registerModelsSection(ctx: Context, tests: ConnectionTests, vendorFocus: PriceFocus<VendorFocus>): void {
   const t = ctx.locale.bind(NS) as (key: ModelsSettingsLocaleKey) => string
 
@@ -301,12 +331,7 @@ function registerModelsSection(ctx: Context, tests: ConnectionTests, vendorFocus
     listModels: () => ctx.remote.generation.models(undefined).then(unwrap),
     listConnections: () => ctx.remote.connections.list(undefined).then(unwrap),
     probeChat: input => ctx.remote.connections.probeChat(input).then(unwrap),
-    assist: prompt => {
-      const workspace = ctx.get('uiWorkspace')
-      if (!workspace) return false
-      workspace.startSession(undefined, { prompt, whenDraftExists: 'append' })
-      return true
-    },
+    assist: registerRelayAssistant(ctx, vendorFocus),
     probeRelay: input => ctx.remote.connections.probeRelay(input).then(unwrap),
     customChatModels: input => ctx.remote.connections.customChatModels(input).then(unwrap),
     listVendors: () => ctx.remote.connections.vendors().then(unwrap),

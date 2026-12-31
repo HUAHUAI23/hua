@@ -24,8 +24,11 @@ it('keeps the versioned identity and plugin list stable across locales', () => {
   expect(zh).toMatchObject({ id: 'hua-general', name: 'Hua 助手' })
   expect(en.name).toBe('Hua assistant')
   expect(en.description).not.toBe(zh.description)
-  expect(personaVersion).toBe('hua-general/v8')
-  expect(createHash('sha256').update(persona).digest('hex')).toBe('4949e1030bd9ff5ae84a2f3e243b8e90316be2f51c763c9d4e46938b31cd6c55')
+  expect(personaVersion).toBe('hua-general/v9')
+  expect(createHash('sha256').update(persona).digest('hex')).toBe('c64604e8fa0c51a02b4cede8b0037d5636fc30547aad9cb343c4cb3b2e56e849')
+  expect(persona).toContain('接入生成服务或修改生成插件先读 model-plugin')
+  expect(persona).toContain('用户要改内置插件时，说明更新会覆盖修改，另建独立用户插件，不改安装目录')
+  expect(persona).toContain('密钥仅由用户在设置中填写')
   expect(persona).not.toMatch(/\{\{|\d{4}|canvas_|generate_image|media_view|nodeId|schema|任务状态/)
   expect(zh.plugins[0]).toEqual({ id: 'persona', name: '@deepseek-ai/dsh-persona', config: { prefix: persona } })
   expect(en.plugins).toStrictEqual(zh.plugins)
@@ -94,8 +97,10 @@ it('shows the guide catalog without loading a body for ordinary questions', asyn
   expect(run.tools).toEqual([])
   expect(get).not.toHaveBeenCalled()
   const input = JSON.stringify(direct.requests[0]?.messages)
-  expect(input).toContain('director-board')
-  expect(input).not.toContain('# director-board/v')
+  for (const guide of ['director-board', 'hua-plugin', 'model-plugin']) {
+    expect(input).toContain(guide)
+    expect(input).not.toContain(`# ${guide}/v`)
+  }
   expect(input).toContain('普通问题直接回答，不套用制片流程')
 })
 

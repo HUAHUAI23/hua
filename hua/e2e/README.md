@@ -85,6 +85,8 @@ Linux 使用工作区的 Electron 二进制和已构建的主进程、Host、Web
 
 `plugins.electron.ts` 安装助手指南中的示例插件（`hua/packages/agent/skills/hua-plugin/example`），分别使用示例原有 ID 和与内置插件相同的 `hua-hello`，检查安装、停用、启用和卸载后当前页面标记与新会话工具表是否立即更新，并覆盖两个创建入口、回答中的官方插件推荐不显示卡片、后台创建的撤销与恢复、坏插件的原因提示，以及插件生图时的询问与直接生成。
 
+`relay-assistant.electron.ts` 从「其他中转站」进入对话，用模拟文档源和模型执行读文档、写插件、模拟测试、确认安装、返回表单与保存服务，检查模型输入、插件文件和桌面日志均不含密钥。
+
 `model-plugin.electron.ts` 与 `tests/web.browser.ts` 的接入用例共用 `helpers/model-plugin.ts`。脚本化的助手收到接口文档后加载 `model-plugin` 指南，写入三个文件并安装。用例随后在设置中填密钥、测试连接，由助手生图，在画布上生视频，厂商完成前重启应用，再停用、启用和卸载。`fixtures/river-vendor.ts` 是本机模拟厂商，密钥不对返回 401，并记录每次提交，用来核对没有重复提交，助手收到的内容中没有密钥。`withApp` 与 `configureByok` 的 `vendorOrigin` 选项挂载 `vendor-route-plugin.mjs`，对话仍用回放，生成改走产品的密钥读取和路由，只放行该地址。完整应用截图见 [ext-5](ext-5/README.md)。
 
 `model-plugin.electron.ts` 也用虚构中转站验证已有模型接入新渠道。两种入口、多密钥配置、停用后继续查询和蘑菇云备案夹具的验证记录见 [UPA-2](upa-2/README.md)。[MRV-5](mrv-5/README.md) 记录素材备案、暂停恢复及卸载后清理的验证结果。

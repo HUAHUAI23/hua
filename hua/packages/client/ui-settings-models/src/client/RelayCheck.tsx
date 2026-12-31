@@ -61,7 +61,7 @@ export function documentationLink(value: string, secret: string): string | undef
   return url.href
 }
 
-function RelayDocs({ secret, assist, t }: { secret: string; assist: (prompt: string) => boolean; t: Translate }) {
+function RelayDocs({ secret, assist, t }: { secret: string; assist: (docsUrl: string) => boolean; t: Translate }) {
   const [docs, setDocs] = useState('')
   const [error, setError] = useState<ModelsSettingsLocaleKey>()
   const change = useCallback((event: ChangeEvent<HTMLInputElement>) => {
@@ -71,7 +71,7 @@ function RelayDocs({ secret, assist, t }: { secret: string; assist: (prompt: str
   const open = useCallback(() => {
     const url = documentationLink(docs, secret)
     if (!url) setError('relayDocsError')
-    else if (!assist(t('relayPrompt') + url)) setError('relayAssistError')
+    else if (!assist(url)) setError('relayAssistError')
   }, [assist, docs, secret, t])
   return <div className={styles.relayDocs}>
     <strong>{t('relayMismatch')}</strong>
@@ -89,7 +89,7 @@ function RelayDocs({ secret, assist, t }: { secret: string; assist: (prompt: str
 export function RelayCheck({ check, match, vendors, choose, secret, assist, language, t }: {
   language: 'zh' | 'en'
   check: ReturnType<typeof useRelayCheck>; match: RelayMatch | undefined; vendors: readonly ConnectionVendorView[]
-  choose: (id: string) => void; secret: string; assist: (prompt: string) => boolean; t: Translate
+  choose: (id: string) => void; secret: string; assist: (docsUrl: string) => boolean; t: Translate
 }) {
   const { result, invalid, ready, retry } = check
   if (invalid) return <Notice tone="error">{t(invalid)}</Notice>

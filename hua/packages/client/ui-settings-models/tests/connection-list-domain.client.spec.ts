@@ -70,6 +70,8 @@ describe('connection-list-domain', () => {
   it('names the provider and channel, leaving out what is unknown', () => {
     const names = { official: 'Official', relay: 'Relay' }
     expect(providerLine({ ...base, vendor: 'openai', channel: 'relay' }, vendors, names)).toBe('OpenAI · Relay')
+    const relay = { ...vendors[0]!, service: { group: 'relay' as const } }
+    expect(providerLine({ ...base, vendor: 'openai', channel: 'official' }, [relay], names)).toBe('OpenAI · Relay')
     expect(providerLine(base, vendors, names)).toBe('')
   })
 
