@@ -14,7 +14,7 @@ SQLite integers are returned as JavaScript numbers. `node:sqlite` rejects intege
 
 同一时间只有一个进程可以打开 `hua.db`。画布和任务把序号与运行状态留在内存，两个 Host 共用目录会损坏数据。锁是对同目录 `hua.db.lock` 的 SQLite 独占事务，由系统持有，进程退出或崩溃时立即释放，不需要清理锁文件。`hua.db.lock.json` 记录占用者的程序名和进程号，只用于提示。
 
-- 在恢复、升级数据库和启动插件之前调用 `claimDataDirectory(path, program, waitMs)`，持有到进程退出。桌面版和命令行都这样做。
+- 在恢复、升级数据库和启动插件之前调用 `claimDataDirectory(path, program, waitMs)`，持有到进程退出。桌面版、浏览器版和命令行都这样做。
 - `hua-db` 插件在打开数据库之前也会取锁，同一进程内共用已持有的锁。打开数据库或注册插件失败时，只关闭本次连接并释放本次引用。`dsh hua` 浏览器界面只经过这一步。
 - 被其他进程占用时抛出 `HuaDataInUseError`（`HUA_DB_IN_USE`），`holder` 为占用者，此时没有读写数据库。
 - 桌面版异常退出后，它的 Host 最多还要 10 秒才退出。重新打开时最多等待 20 秒，收到关停请求或与桌面进程断连会中断等待，不再恢复或升级数据库。占用者是命令行时不等待。恢复窗口在已知时指出命令行任务、浏览器服务或桌面版，提供重试和退出。
@@ -24,6 +24,8 @@ SQLite integers are returned as JavaScript numbers. `node:sqlite` rejects intege
 ## 开发期数据版本
 
 首次创建数据库时在 `hua_meta` 的 `data_version` 中记录 `src/data-version.ts` 的 `DATA_VERSION`。直接修改已合并的迁移或移除已存字段时递增，单纯追加迁移不用递增。启动前在目录锁内检查，已有库缺少版本或版本不匹配时拒绝加载，处理办法见 [PLT-PKG §3.5](../../../docs/modules/PLT-PKG.md#35-数据升级)。
+
+桌面主进程用 `@hua/db/recovery` 的 `planDataRestart(home)` 显示旧目录将保留的位置。用户确认后才执行 `run()`，此时再次独占目录和核对数据版本。返回 `preserved` 时旧数据已改名，不能重新执行改名。
 
 ## Migrations and backups
 

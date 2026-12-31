@@ -8,6 +8,7 @@
     "src"
   ],
   "references": [
+    { "path": "../../hua/packages/foundation/db" },
     {
       "path": "../desktop-host"
     },

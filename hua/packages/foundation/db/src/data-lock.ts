@@ -27,16 +27,18 @@ const SQLITE_BUSY = 5
  * 立即尝试取得数据库的独占锁。锁由系统持有，进程退出或崩溃时释放，不会留下需要清理的状态。
  * @param databasePath - `hua.db` 的完整路径，锁文件是同目录的 `hua.db.lock`。
  * @param program - 当前程序，供被拒绝的一方显示。
- * @returns 成功时返回可重复调用的释放函数。被其他进程占用时返回占用者，信息缺失或无效时 `holder` 为空。
+ * @param shared - 改名要求独占，不能与同进程已打开的数据库共享。
+ * @returns 成功时返回可重复调用的释放函数。目录已改名时传入 true，避免清理新目录的占用提示。被其他进程占用时返回占用者，信息缺失或无效时 `holder` 为空。
  * @throws 目录或锁文件无法打开时抛出原始错误。
  */
-export function tryDataLock(databasePath: string, program: DataProgram):
-  { readonly release: () => void } | { readonly release?: undefined; readonly holder: DataHolder | undefined } {
+export function tryDataLock(databasePath: string, program: DataProgram, shared = true):
+  { readonly release: (moved?: boolean) => void } | { readonly release?: undefined; readonly holder: DataHolder | undefined } {
   mkdirSync(dirname(databasePath), { recursive: true })
   // 同一目录可能经符号链接传入，进程内按真实路径识别。
   const path = join(realpathSync(dirname(databasePath)), `${basename(databasePath)}.lock`)
   const infoPath = `${path}.json`
   let held = heldByProcess.get(path)
+  if (held && !shared) return { holder: readHolder(infoPath) }
   if (held === undefined) {
     const connection = new DatabaseSync(path)
     try {
@@ -57,14 +59,14 @@ export function tryDataLock(databasePath: string, program: DataProgram):
   lock.users += 1
   let released = false
   return {
-    release() {
+    release(moved = false) {
       if (released) return
       released = true
       lock.users -= 1
       if (lock.users > 0) return
       heldByProcess.delete(path)
       try {
-        rmSync(infoPath, { force: true })
+        if (!moved) rmSync(infoPath, { force: true })
       } finally {
         lock.connection.close()
       }

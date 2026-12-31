@@ -1,10 +1,11 @@
 /** Main-owned recovery choices. The renderer only receives localized text and button indices. */
-import type { MessageBoxOptions } from 'electron'
+import { planDataRestart } from '@hua/db/recovery'
+import type { MessageBoxOptions, MessageBoxReturnValue } from 'electron'
 import type { HuaDataFailure } from '@deepseek-ai/dsh-desktop-host/types'
 import { formatDesktopMessage, type DesktopMessages } from './locale.ts'
 import type { InstallationStartup } from './update-state.ts'
 
-type Action = 'retry' | 'check' | 'page' | 'restore' | 'previous' | 'folder' | 'export' | 'exit' | 'continue' | number
+type Action = 'startOver' | 'retry' | 'check' | 'page' | 'restore' | 'previous' | 'folder' | 'export' | 'exit' | 'continue' | number
 
 interface RecoveryDialog {
   options: MessageBoxOptions
@@ -13,6 +14,7 @@ interface RecoveryDialog {
 
 function choices(messages: DesktopMessages, message: string, actions: Action[], original?: MessageBoxOptions): RecoveryDialog {
   const labels = {
+    startOver: messages.recoveryStartOver,
     retry: messages.recoveryRetry, check: messages.updateCheckTitle, page: messages.mandatoryViewDownload,
     restore: messages.recoveryRestore, previous: messages.recoveryPrevious, folder: messages.recoveryFolder,
     export: messages.recoveryExport, exit: messages.exitApplication, continue: messages.updateAcknowledge,
@@ -20,6 +22,36 @@ function choices(messages: DesktopMessages, message: string, actions: Action[], 
   const buttons = actions.map(action => typeof action === 'number' ? original?.buttons?.[action] ?? '' : labels[action])
   const cancelId = actions.findIndex(action => action === 'exit' || action === 'continue' || action === 0)
   return { actions, options: { ...original, title: original?.title ?? messages.startupFailed, message, buttons, cancelId, defaultId: 0 } }
+}
+
+/**
+ * @param messages - Current shell dictionary.
+ * @param home - Main-owned data directory after the failed Host has stopped.
+ * @param show - Existing startup dialog surface.
+ * @returns Native fatal recovery response, restart only after the new directory exists.
+ */
+export async function recoverTestData(messages: DesktopMessages, home: string,
+  show: (options: MessageBoxOptions) => Promise<MessageBoxReturnValue>): Promise<MessageBoxReturnValue> {
+  let failure = ''
+  let canRetry = true
+  for (;;) {
+    const plan = planDataRestart(home)
+    const detail = canRetry ? [failure, formatDesktopMessage(messages.recoveryKeepData, { path: plan.archive })].filter(Boolean).join('\n\n') : failure
+    const { actions, options } = choices(messages, messages.recoveryOldData, canRetry ? ['startOver', 'exit'] : ['exit'])
+    const result = await show({ ...options, detail, defaultId: actions.indexOf('exit') })
+    if (actions[result.response] !== 'startOver') return { ...result, response: 0 }
+    const outcome = plan.run()
+    switch (outcome.status) {
+      case 'ready': return { ...result, response: 1 }
+      case 'busy': failure = messages.recoveryInUse; break
+      case 'changed': failure = messages.recoveryDirectoryChanged; canRetry = false; break
+      case 'failed': failure = formatDesktopMessage(messages.recoveryRenameFailed, { reason: outcome.reason }); break
+      case 'preserved':
+        failure = formatDesktopMessage(messages.recoveryPreserved, { path: plan.archive, reason: outcome.reason })
+        canRetry = false
+        break
+    }
+  }
 }
 
 /**

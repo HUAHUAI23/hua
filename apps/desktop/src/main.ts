@@ -44,7 +44,7 @@ import { desktopUpdateReadyConfirmation, formatDesktopMessage, resolveDesktopLoc
 import type { DesktopMessages } from './locale.ts'
 import { claimDesktopSingleInstance } from './single-instance.ts'
 import { DesktopUpdateTiming, describeUpdateTasks } from './update-timing.ts'
-import { installationNotice, isDesktopBackup, recoveryDialog } from './startup-recovery.ts'
+import { installationNotice, isDesktopBackup, recoverTestData, recoveryDialog } from './startup-recovery.ts'
 import { StartupConfirmation } from './startup-confirmation.ts'
 import { UpdateState, type InstallationStartup } from './update-state.ts'
 import { DesktopUpdateCoordinator } from './update-coordinator.ts'
@@ -1924,6 +1924,17 @@ async function main(): Promise<void> {
   showRecovery = async (original, error) => {
     const parent = currentDialogWindow()
     const repeated = launch.kind === 'pending' && launch.launches >= 2
+    if (error instanceof DesktopHostFatalError && error.dataFailure?.code === 'HUA_DB_DATA_INCOMPATIBLE') {
+      await backend.stop()
+      if (!parent || parent.isDestroyed()) {
+        return recoverTestData(locale.messages, resolveHuaHome(), options => dialog.showMessageBox(options))
+      }
+      parent.show()
+      noteApplicationWindowShown()
+      parent.focus()
+      timing.sync(false, false)
+      return recoverTestData(locale.messages, resolveHuaHome(), options => ordinaryMessageBox(options, parent))
+    }
     if (!parent || parent.isDestroyed()) return dialog.showMessageBox(original)
     if (startupComplete && backendReady && !repeated) {
       const buttons = original.buttons ?? []

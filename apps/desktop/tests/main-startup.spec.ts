@@ -3032,6 +3032,30 @@ describe('desktop main startup', () => {
     expect(harness.dialog.showMessageBox).toHaveBeenCalledTimes(2)
   })
 
+  it.each([0, 1])('only relaunches for a confirmed new data directory (choice %s)', async (response) => {
+    const home = join(harness.app.getPath('userData'), 'data')
+    harness.app.getPath.mockImplementation(name => name === 'userData' ? home : join(home, name))
+    mkdirSync(home)
+    const file = join(home, 'hua.db')
+    writeFileSync(file, '')
+    harness.dialog.showMessageBox.mockResolvedValueOnce({ response, checkboxChecked: false })
+    await import('../src/main.ts')
+    await harness.preparing.promise
+    harness.prepared.resolve()
+    await harness.hostStarted.promise
+    const host = harness.hosts[0]!
+    const failure = new DesktopHostFatalError('version', undefined, { failureKind: 'hua-data', code: 'HUA_DB_DATA_INCOMPATIBLE' })
+    host.options.onFailure!(failure)
+    host.ready.reject(failure)
+    await host.stopping.promise
+    expect(existsSync(file)).toBe(true)
+    host.exited.resolve()
+    await harness.quitCompleted.promise
+    expect(harness.dialog.showMessageBox.mock.calls[0]![0]).toMatchObject({ buttons: [en.recoveryStartOver, en.exitApplication] })
+    expect(harness.app.relaunch).toHaveBeenCalledTimes(response === 0 ? 1 : 0)
+    expect(existsSync(file)).toBe(response === 1)
+  })
+
   it('passes the backup only to the replacement Host and answers its keychain request before ready', async () => {
     const backups = join(harness.app.getPath('userData'), 'backups')
     const file = join(backups, 'pre-update-1-2.db')

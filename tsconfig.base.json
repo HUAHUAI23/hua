@@ -553,6 +553,7 @@
       "@hua/chains/migrations": ["./hua/packages/content/chains/src/migrations.ts"],
       "@hua/compose/migrations": ["./hua/packages/media/compose/src/schema.ts"],
       "@hua/connections/migrations": ["./hua/packages/connections/connections/src/migrations.ts"],
+      "@hua/db/recovery": ["./hua/packages/foundation/db/src/recovery.ts"],
       "@hua/documents/migrations": ["./hua/packages/content/documents/src/migrations.ts"],
       "@hua/entitlement/migrations": ["./hua/packages/account/entitlement/src/migrations.ts"],
       "@hua/cli-run/credentials": ["./hua/packages/agent/cli-run/src/credentials.ts"],
