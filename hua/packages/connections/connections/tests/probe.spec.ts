@@ -303,8 +303,8 @@ it('checks both custom Google operations without starting a task and reports onl
 })
 
 const relay = { baseUrl: 'https://relay.example.test', secret }
-const image = ark.VOLCENGINE_SEEDREAM_SPECS[0].key
-const video = ark.VOLCENGINE_SEEDANCE_SPECS[0].key
+const image = ark.VOLCENGINE_SEEDREAM_SPECS[0]!.key
+const video = ark.VOLCENGINE_SEEDANCE_SPECS[0]!.key
 
 it.each([
   { models: [image, video], status: 200, review: 'available' },
@@ -319,7 +319,7 @@ it.each([
     if (new Request(url).url.endsWith('/api/v3/models')) return Response.json({ data: models.map(key => ({ id: key.split('/')[2] })) })
     return new Response(null, { status: 404 })
   })
-  const capability = (key: string) => models.includes(key) ? { status: 'available', models: [key] } : { status: 'first_generation' }
+  const capability = (key: typeof image) => models.includes(key) ? { status: 'available', models: [key] } : { status: 'first_generation' }
   expect(await remote.probeRelay(relay)).toEqual({ outcome: 'compatible', matches: [{
     vendor: 'volcengine', format: 'volcengine-ark', image: capability(image), video: capability(video), review,
   }] })
@@ -340,7 +340,7 @@ it.each([
 it('keeps the separate key on the custom review path and ignores unrelated or echoed model names', async () => {
   const { remote, network } = await host()
   const reviewSecret = 'separate-test-only'
-  network.mockImplementation(async (url, init) => init?.method === 'POST'
+  network.mockImplementation(async (_url, init) => init?.method === 'POST'
     ? Response.json({ Result: { Items: [] } })
     : Response.json({ data: [{ id: 'gpt-image-1' }, { id: reviewSecret }, { id: secret }, null, { id: 'seedance' }] }))
   const result = await remote.probeRelay({ ...relay, baseUrl: relay.baseUrl + '/api/', reviewSecret, reviewPath: '/review' })

@@ -48,6 +48,7 @@
     "zod": "4.6.6"
   },
   "devDependencies": {
-    "@deepseek-ai/cordis": "workspace:~"
+    "@deepseek-ai/cordis": "workspace:~",
+    "@hua/media-review-volcengine": "workspace:~"
   }
 }

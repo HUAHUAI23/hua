@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { newConnectionId } from '@hua/ids'
 import type { ReviewOperation } from '@hua/media-review'
 import { VOLCENGINE_ARK_OFFICIAL_BASE_URL, VOLCENGINE_SEEDANCE_2_0_KEY, VOLCENGINE_SEEDANCE_1_5_PRO_KEY } from '@hua/provider-callers'
-import { adapter } from '../src/index.ts'
+import { adapter, relayAdapters } from '../src/index.ts'
 import { signVolcengineRequest } from '../src/signer.ts'
 
 const signed = 'https://private.invalid/file?signature=confidential'
@@ -128,4 +128,62 @@ it('spaces concurrent calls by key and action and includes the payload in the si
     method: 'POST', path: '/', query: { Action: 'GetAsset', Version: '2024-01-01' }, body: '{"Id":"a"}',
   }
   expect(signVolcengineRequest(input).Authorization).not.toBe(signVolcengineRequest({ ...input, body: '{"Id":"b"}' }).Authorization)
+})
+
+it.each(relayAdapters)('uses $credential authentication for the entire relay review lifecycle', async relay => {
+  const { ctx, calls, connection } = mock(action => {
+    switch (action) {
+      case 'ListAssetGroups': return ok({ Items: [{ Id: 'group-1', Name: 'hua-assets' }] })
+      case 'CreateAsset': return ok({ Id: 'asset-1' })
+      case 'ListAssets': return ok({ Items: [{ Id: 'asset-1', Name: upload.name }] })
+      case 'GetAsset': return ok({ Id: 'asset-1', GroupId: 'group-1', Status: 'Active' })
+      default: return ok({})
+    }
+  })
+  const own = relay.credential === 'own'
+  const baseUrl = 'https://proxy.example.org/api/'
+  const service = { ...connection, baseUrl }
+  expect(adapter.appliesTo(service)).toBe(false)
+  expect(relay.appliesTo(connection)).toBe(false)
+  expect(relay.appliesTo(service)).toBe(true)
+  expect(relay.appliesTo({ ...service, format: 'other' })).toBe(false)
+  expect(relay.settings.filter(field => field.type === 'secret').map(field => field.key)).toEqual(own ? ['reviewSecret'] : [])
+  const settings = { projectName: 'default', groupId: 'auto', reviewPath: '/custom', ...(own && { reviewSecret: 'review-token' }) }
+  const input = { ...ctx, connection: service, settings }
+  const space = await relay.setup(input)
+  expect(space).not.toContain('review-token')
+  expect(space).not.toBe(ctx.space)
+  const operation = { ...input, space }
+  expect(await relay.submit(operation, upload)).toBe('asset-1')
+  expect(await relay.find(operation, upload.name)).toBe('asset-1')
+  expect(await relay.inspect(operation, 'asset-1')).toEqual({ state: 'ready', ref: 'asset://asset-1' })
+  await relay.remove?.(operation, 'asset-1')
+  expect(calls.map(item => item.action)).toEqual(['ListAssetGroups', 'ListAssetGroups', 'CreateAsset', 'ListAssets', 'GetAsset', 'DeleteAsset'])
+  for (const { action, url, headers, body } of calls) {
+    expect(url).toBe(baseUrl + 'custom?Action=' + action + '&Version=2024-01-01')
+    expect(headers.get('authorization')).toBe(own ? 'Bearer review-token' : null)
+    expect(body.ProjectName).toBe('default')
+    expect(JSON.stringify(body)).not.toContain('review-token')
+  }
+  for (const patch of [
+    { settings: { ...settings, reviewPath: '/other' } },
+    { connection: { ...service, baseUrl: 'https://another.example.org/api/' } },
+  ]) await expect(relay.submit({ ...operation, ...patch }, upload)).rejects.toMatchObject({ failure: 'space_unavailable' })
+  expect(calls).toHaveLength(6)
+})
+
+it('rejects malformed relay paths, bad keys and ambiguous group names before submission', async () => {
+  const { ctx, calls } = mock(() => fail(401, 'Unauthorized'))
+  const settings = { reviewSecret: 'standalone', reviewPath: '/', projectName: 'default', groupId: 'auto' }
+  const input = { ...ctx, connection: { ...ctx.connection, baseUrl: 'https://relay.example.org' }, settings }
+  const relay = relayAdapters[1]
+  for (const patch of [{ reviewPath: '//other.test' }, { reviewPath: '/standalone' }, { reviewSecret: 'bad key' }]) {
+    await expect(relay.setup({ ...input, settings: { ...settings, ...patch } })).rejects.toThrow()
+  }
+  expect(calls).toHaveLength(0)
+  await expect(relay.setup(input)).rejects.toMatchObject({ failure: 'auth_failed' })
+  expect(calls[0]?.url).toBe('https://relay.example.org/?Action=ListAssetGroups&Version=2024-01-01')
+  const duplicate = mock(() => ok({ Items: ['a', 'b'].map(Id => ({ Id, Name: 'hua-assets' })) }))
+  await expect(relay.setup({ ...input, transport: duplicate.ctx.transport })).rejects.toMatchObject({ failure: 'space_unavailable' })
+  expect(duplicate.calls.map(item => item.action)).toEqual(['ListAssetGroups', 'ListAssetGroups'])
 })

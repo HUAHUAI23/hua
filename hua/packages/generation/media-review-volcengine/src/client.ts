@@ -1,7 +1,7 @@
 /** 方舟素材管理 OpenAPI。调度器负责重试，客户端丢弃原始响应和传输错误。 */
 import { createHash } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
-import { ReviewError, type ReviewContext } from '@hua/media-review'
+import { relayReviewUrl, ReviewError, type ReviewContext } from '@hua/media-review'
 import { z } from 'zod'
 import { signVolcengineRequest } from './signer.ts'
 
@@ -36,6 +36,23 @@ export function account(context: ReviewContext) {
   return parsed.data
 }
 
+/** 素材组 ID 只在当前备案地址与项目内有效。中转站不能复用同名的官方空间。 */
+export function target(context: ReviewContext) {
+  const { reviewPath, reviewSecret, ...settings } = context.settings
+  const { projectName } = settings
+  if (reviewPath === undefined) {
+    const { region, projectName } = account(context)
+    return { namespace: region, projectName }
+  }
+  const url = relayReviewUrl(context.connection.baseUrl, reviewPath)
+  if (!url || !projectName || !/^[\w.-]{1,64}$/u.test(projectName)) throw new ReviewError('space_unavailable')
+  if (reviewSecret !== undefined && (!/^[!-~]+$/u.test(reviewSecret)
+    || Object.values(settings).some(value => value.includes(reviewSecret))
+    || url.href.includes(reviewSecret))) throw new ReviewError('auth_failed')
+  const namespace = 'relay-' + createHash('sha256').update(url.href).digest('hex')
+  return { namespace, projectName, url }
+}
+
 /** @param status HTTP 状态。@param code 厂商错误标识。@returns 不含厂商原文的备案错误。 */
 export function classifyFailure(code: string, status?: number): ReviewError {
   if (!/^[A-Za-z][A-Za-z0-9_.-]*$/u.test(code)) code = ''
@@ -62,16 +79,29 @@ const envelope = z.object({
  * @returns 经过校验的结果，查询或删除的对象不存在时按操作语义处理。
  */
 export async function call<T>(context: ReviewContext, action: Action, body: Record<string, unknown>, schema: z.ZodType<T>): Promise<T> {
-  const { accessKeyId, secretAccessKey, region, projectName } = account(context)
+  const destination = target(context)
   try {
-    await pace(accessKeyId, action, context.signal)
-    const host = 'ark.' + region + '.volcengineapi.com'
     const query = { Action: action, Version: '2024-01-01' }
-    const payload = JSON.stringify({ ...body, ProjectName: projectName })
-    const headers = signVolcengineRequest({
-      accessKeyId, secretAccessKey, region, service: 'ark', host, method: 'POST', path: '/', query, body: payload,
-    })
-    const response = await context.transport.request('https://' + host + '/?' + new URLSearchParams(query).toString(), {
+    const payload = JSON.stringify({ ...body, ProjectName: destination.projectName })
+    let url: URL
+    let headers: HeadersInit
+    if (destination.url) {
+      // 沿用服务密钥时仅由 Host 注入，独立密钥不发往官方 OpenAPI。
+      const token = context.settings.reviewSecret
+      url = destination.url
+      await pace(token ?? context.connection.id, action, context.signal)
+      headers = { 'content-type': 'application/json', ...(token && { authorization: 'Bearer ' + token }) }
+    } else {
+      const { accessKeyId, secretAccessKey, region } = account(context)
+      await pace(accessKeyId, action, context.signal)
+      const host = 'ark.' + region + '.volcengineapi.com'
+      url = new URL('https://' + host)
+      headers = signVolcengineRequest({
+        accessKeyId, secretAccessKey, region, service: 'ark', host, method: 'POST', path: '/', query, body: payload,
+      })
+    }
+    url.search = new URLSearchParams(query).toString()
+    const response = await context.transport.request(url, {
       method: 'POST', headers, body: payload, signal: context.signal, redirect: 'error',
     })
     const data = envelope.safeParse(await response.json().catch(() => null))
