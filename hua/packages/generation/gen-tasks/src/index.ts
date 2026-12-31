@@ -152,28 +152,13 @@ export interface GenTaskFilter {
   readonly limit?: number
 }
 
-/** 停用一个生成厂商插件时，决定任务是否暂停所需的注册信息。 */
-export interface DisabledVendor {
+/** 一个将要停用的生成厂商注册的内容。 */
+export interface RemovedVendor {
+  readonly id: string
   /** 随插件一起移除的模型。 */
   readonly modelKeys: ReadonlySet<string>
   /** 模型与中转渠道的全部键。 */
   readonly keys: ReadonlySet<string>
-  /** 指向该厂商的连接。 */
-  readonly connectionIds: ReadonlySet<string>
-}
-
-/**
- * 判断停用插件是否会暂停一个进行中的任务，条件与停用时的实际处理一致。
- * @param task - 任务快照。
- * @param vendor - 将要停用的厂商。
- * @returns 已暂停、已结束和只受其他渠道影响的任务返回 false。
- */
-export function pausesWithoutVendor(task: GenTask, vendor: DisabledVendor): boolean {
-  if (task.modelDisplay?.unavailable) return false
-  const owned = vendor.modelKeys.has(task.model)
-  if (task.status === 'downloading') return owned && task.source === 'cloud'
-  if (task.status !== 'queued' && task.status !== 'submitting' && task.status !== 'running') return false
-  return owned || (task.connectionId !== undefined && vendor.keys.has(task.model) && vendor.connectionIds.has(task.connectionId))
 }
 
 /** A read-only lookup returns the original receipt or no conclusive match. It must never start a task. */
@@ -283,6 +268,13 @@ export interface GenTasks {
   cancel(id: GenTaskId): Promise<void>
   /** Monitor a task for its initiating Session. Only an explicit kill requests task cancellation. */
   attachJob(id: GenTaskId, owner: SessionId): JobId
+  /**
+   * 判断停用厂商插件是否会新暂停一个任务，依据任务实际走的连接、备案占用和其他可用渠道。
+   * @param task - 任务快照。
+   * @param vendors - 同时停用的厂商。
+   * @returns 已暂停、已结束和还有其他渠道可走的任务返回 false。
+   */
+  pausedByRemoval(task: GenTask, vendors: readonly RemovedVendor[]): boolean
 }
 
 const delayMs = Schema.natural().min(1).max(2_147_483_647)
@@ -351,8 +343,16 @@ class PollSlots {
 type ReviewDraft = GenerationTaskDraft | ReturnType<typeof GenerationTaskDraftSchema.parse>
 
 function needsVideoRelay(task: GenTask, validated: ValidatedGeneration) {
-  return process.env.HUA_MODEL_MODE === 'real' && task.source === 'byok' && validated.kind === 'video'
-    && validated.media.some(input => input.kind === 'video')
+  return validated.kind === 'video' && validated.media.some(input => input.kind === 'video') && relaySource(task)
+}
+
+/** 排队任务没有校验结果时，按提交内容判断是否需要中转。 */
+function needsDraftVideoRelay(task: GenTask) {
+  return task.model.startsWith('video/') && !!task.draft.media?.some(input => input.kind === 'video') && relaySource(task)
+}
+
+function relaySource(task: GenTask) {
+  return process.env.HUA_MODEL_MODE === 'real' && task.source === 'byok'
 }
 
 interface Attempt {
@@ -634,6 +634,29 @@ export class GenTasksService implements GenTasks {
       if (row) void this.#recover(id, integer(row.status_version), row.submission_token)
         .catch((error: unknown) => { this.#backgroundFailure(id, error) })
     }
+  }
+
+  pausedByRemoval(task: GenTask, vendors: readonly RemovedVendor[]): boolean {
+    if (task.modelDisplay?.unavailable || task.cloudDisplay?.pause) return false
+    const owned = vendors.some(vendor => vendor.modelKeys.has(task.model))
+    if (task.status === 'downloading') return owned && task.source === 'cloud'
+    if (task.status !== 'queued' && task.status !== 'submitting' && task.status !== 'running') return false
+    if (owned) return true
+    const kind = task.model.split('/')[0]
+    if (task.source !== 'byok' || (kind !== 'image' && kind !== 'video')) return false
+    const removed = (connection: ConnectionRecord) => vendors.some(vendor => connection.vendor === vendor.id && vendor.keys.has(task.model))
+    if (task.status !== 'queued') {
+      const connection = this.#active.get(task.id)?.connection
+        ?? this.dependencies.listConnections(kind).find(entry => entry.id === task.connectionId)
+      return !!connection && removed(connection)
+    }
+    // 排队任务尚未选定连接，备案和中转限定了可走的渠道。
+    let routes = this.dependencies.candidates?.({ kind, model: task.model, source: task.source })
+      ?? this.dependencies.listConnections(kind)
+    const { mediaReview } = this.dependencies
+    if (this.#needsReview(task.draft)) routes = mediaReview?.routes(task.id, routes) ?? []
+    if (needsDraftVideoRelay(task)) routes = routes.filter(connection => mediaReview?.videoRelay(connection, task.model))
+    return routes.length > 0 && routes.every(removed)
   }
 
   #pauseForVendor(task: GenTask, previous: GenTaskStatus = task.status): void {

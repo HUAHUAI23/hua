@@ -4,7 +4,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import { CanvasError } from '@hua/canvas'
 import { CLOUD_CREDIT_CURRENCY, GenTaskIdSchema, GenTaskStatusSchema, ModelKeySchema, type GenTaskStatus } from '@hua/contracts'
-import { GenTaskError, pausesWithoutVendor, type GenTask, type GenTaskFilter } from '@hua/gen-tasks'
+import { GenTaskError, type GenTask, type GenTaskFilter } from '@hua/gen-tasks'
 import type {} from '@hua/connections'
 import type {} from '@hua/generation'
 import type {} from '@hua/media-store'
@@ -105,7 +105,7 @@ export class TaskQueueRemote extends TypertRemoteService {
 
   /**
    * 统计停用这些厂商会暂停多少个进行中的任务。
-   * @param vendorIds - 同一插件注册的厂商 ID。
+   * @param vendorIds - 这次停用涉及的厂商 ID。
    * @returns 不重复的任务数。
    */
   @Remote('pausedByVendors')
@@ -113,13 +113,11 @@ export class TaskQueueRemote extends TypertRemoteService {
     const { selector } = this.ctx.connections
     const vendors = vendorIds.flatMap(id => {
       const registration = selector.vendors.get(id)
-      if (!registration) return []
-      const connectionIds = new Set<string>(selector.list().filter(record => record.vendor === id).map(record => record.id))
-      return [{ modelKeys: registration.modelKeys, keys: registration.keys, connectionIds }]
+      return registration ? [{ id, modelKeys: registration.modelKeys, keys: registration.keys }] : []
     })
     if (!vendors.length) return 0
     return [...this.listAll({ statuses: ['queued', 'submitting', 'running', 'downloading'] })]
-      .filter(task => vendors.some(vendor => pausesWithoutVendor(task, vendor))).length
+      .filter(task => this.ctx.genTasks.pausedByRemoval(task, vendors)).length
   }
 
   /**

@@ -83,6 +83,7 @@ export interface TaskMediaReview {
   readonly lifetime: AbortSignal
   waitForVideoRelay(request: RelayRequest): Promise<void>
   videoRelay(connection: ConnectionRecord, model: string): VideoRelay | undefined
+  routes(taskId: GenTaskId, connections: readonly ConnectionRecord[]): ConnectionRecord[]
   prepare(request: ReviewRequest): Promise<PreparedReview>
   release(db: SqliteSession, taskId: GenTaskId): void
 }
@@ -342,6 +343,18 @@ export class MediaReviewService implements TaskMediaReview {
   /** @param id 已确认删除的备案。@param remoteDeletion 确认时是否包含厂商副本。@returns 清理完成，不删除本机原件。 */
   remove(id: string, remoteDeletion: boolean): Promise<void> {
     return this.#scheduler.remove(this.#records.get(id), remoteDeletion)
+  }
+
+  /**
+   * @param taskId 任务；已占用备案空间时只认该空间。
+   * @param connections 目标生成连接。
+   * @returns 绑定了已注册适配器、能继续处理任务的连接。
+   */
+  routes(taskId: GenTaskId, connections: readonly ConnectionRecord[]): ConnectionRecord[] {
+    const { choices } = this.#space(taskId)
+    const bindings = this.#bindings
+    return connections.filter(connection => choices.some(row =>
+      bindings.registrations.has(row.adapter) && bindings.matches(row, connection)))
   }
 
   async prepare(request: ReviewRequest): Promise<PreparedReview> {

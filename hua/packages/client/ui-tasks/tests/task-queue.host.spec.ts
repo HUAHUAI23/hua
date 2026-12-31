@@ -35,7 +35,7 @@ function createTask(overrides: Partial<GenTask> = {}): GenTask {
 
 interface Vendors {
   readonly registered?: Readonly<Record<string, { readonly modelKeys: ReadonlySet<string>; readonly keys: ReadonlySet<string> }>>
-  readonly connections?: readonly { readonly id: string; readonly vendor?: string }[]
+  readonly pausedByRemoval?: (task: GenTask) => boolean
 }
 
 function setup(initial: readonly GenTask[] = [], vendors: Vendors = {}) {
@@ -94,7 +94,7 @@ function setup(initial: readonly GenTask[] = [], vendors: Vendors = {}) {
     ['image/plugin/raw', 'raw'],
   ])
   ctx.provide('generation', { models: { has: (key: string) => names.has(key), get: (key: string) => ({ displayName: names.get(key), kind: key.includes('video/') ? 'video' : 'image' }) } })
-  ctx.provide('genTasks', { list, get, cancel, retry })
+  ctx.provide('genTasks', { list, get, cancel, retry, pausedByRemoval: vendors.pausedByRemoval })
   const canvases = new Map<CanvasId, { title: string; nodes: { id: NodeId; data: { title?: string } }[] }>()
   const canvas = (id: CanvasId) => {
     const found = canvases.get(id)
@@ -108,8 +108,7 @@ function setup(initial: readonly GenTask[] = [], vendors: Vendors = {}) {
   ctx.provide('typert', {})
   ctx.provide('typertGateway', { register: vi.fn(() => () => {}) })
   ctx.provide('connections', { selector: {
-    vendors: { get: (id: string) => vendors.registered?.[id], resolve: () => undefined },
-    list: () => vendors.connections ?? [],
+    vendors: { get: (id: string) => vendors.registered?.[id] },
   } })
 
   const remote = new TaskQueueRemote(ctx)
@@ -339,28 +338,16 @@ describe('TaskQueueRemote (Host)', () => {
     expect(ctx.get('taskQueueRemote')).toBeInstanceOf(TaskQueueRemote)
   })
 
-  it('counts each task that disabling a vendor plugin pauses once', () => {
-    const owned = 'image/plugin/own'
-    const shared = 'image/openai/gpt-image-1'
-    const tasks = [
-      createTask({ model: owned, status: 'queued' }),
-      createTask({ model: owned, status: 'running' }),
-      createTask({ model: owned, status: 'submitting' }),
-      createTask({ model: owned, status: 'downloading', source: 'cloud' }),
-      // 自备密钥的下载、已结束和已暂停的任务不受影响。
-      createTask({ model: owned, status: 'downloading' }),
-      createTask({ model: owned, status: 'succeeded' }),
-      createTask({ model: owned, status: 'running', modelDisplay: { revision: 1, unavailable: true } }),
-      // 渠道只影响指向本厂商连接的任务。
-      createTask({ model: shared, status: 'running', connectionId: 'relay' }),
-      createTask({ model: shared, status: 'running', connectionId: 'other' }),
-    ]
-    const keys = new Set([owned, shared])
-    const { remote } = setup(tasks, {
-      registered: { plugin: { modelKeys: new Set([owned]), keys }, second: { modelKeys: new Set([owned]), keys } },
-      connections: [{ id: 'relay', vendor: 'plugin' }, { id: 'other', vendor: 'openai' }],
-    })
-    expect(remote.pausedByVendors(['plugin', 'second'])).toBe(5)
+  it('counts each task that disabling vendor plugins pauses once', () => {
+    const tasks = [createTask({ status: 'queued' }), createTask({ status: 'running' }), createTask({ status: 'succeeded' })]
+    const registered = { modelKeys: new Set(['image/plugin/own']), keys: new Set(['image/plugin/own']) }
+    const pausedByRemoval = vi.fn((task: GenTask) => task.status === 'running')
+    const { remote, list } = setup(tasks, { registered: { plugin: registered, second: registered }, pausedByRemoval })
+    expect(remote.pausedByVendors(['plugin', 'second', 'missing'])).toBe(1)
+    expect(list).toHaveBeenCalledWith(expect.objectContaining({ statuses: ['queued', 'submitting', 'running', 'downloading'] }))
+    expect(pausedByRemoval).toHaveBeenCalledWith(expect.anything(), [
+      { id: 'plugin', ...registered }, { id: 'second', ...registered },
+    ])
     expect(remote.pausedByVendors(['missing'])).toBe(0)
   })
 })
