@@ -255,7 +255,8 @@ describe('Canvas document_ref <-> @hua/ui-documents linkage', () => {
     expect(await ctx.bail('hua/documents/navigate', { documentId: newDocumentId() })).toBe(false)
     expect(await ctx.bail('hua/documents/navigate', { documentId: storyboard.id })).toBe(false)
     expect(await ctx.bail('hua/documents/navigate', { documentId: storyboard.id, canvasId: newCanvasId() })).toBe(false)
-    expect(await ctx.bail('hua/documents/navigate', { documentId: storyboard.id, version: 0 })).toBe(false)
+    const invalidVersionTarget: uiDocuments.DocumentNavigateTarget = { documentId: storyboard.id, canvasId, version: 0 }
+    expect(await ctx.bail('hua/documents/navigate', invalidVersionTarget)).toBe(false)
     expect(navigate).not.toHaveBeenCalled()
     expect(screen.queryByRole('dialog')).toBeNull()
     fireEvent.click(screen.getByTestId('doc-ref-open-button'))
