@@ -351,6 +351,10 @@
 | MRV-5 | 用插件适配其他厂商的素材备案 [#1255](https://github.com/HUAHUAI23/hua/issues/1255) | 3 | UPA-2 |
 | MRV-6 | 厂商拒绝删除备案时停止重试，允许仅清理本机记录 [#1290](https://github.com/HUAHUAI23/hua/issues/1290) | 1 | MRV-5 |
 | CLD-UI-11 | 云端生成任务按额度显示费用 [#1294](https://github.com/HUAHUAI23/hua/issues/1294) | 1.5 | TST-FIX-18 |
+| DATA-VER | 旧测试数据不兼容时在启动时说明，并可保留旧数据重新开始 [#1296](https://github.com/HUAHUAI23/hua/issues/1296) | 3 | — |
+| AST-FIX-1 | 一张画布读不出时资产页仍显示其他资产 [#1297](https://github.com/HUAHUAI23/hua/issues/1297) | 2 | — |
+| DOC-UI-2 | 去掉独立的文档页，稿件和分镜在作品与画布中打开 [#1298](https://github.com/HUAHUAI23/hua/issues/1298) | 4 | — |
+| PLG-UI-1 | 重做图片和视频厂商的插件详情页 [#1299](https://github.com/HUAHUAI23/hua/issues/1299) | 2 | — |
 | IMG-1 | 图片裁切 [#1162](https://github.com/HUAHUAI23/hua/issues/1162) | 3 | REL-2、UF-2 |
 | IMG-2 | 图片标注 [#1180](https://github.com/HUAHUAI23/hua/issues/1180) | 3.5 | IMG-1 |
 | IMG-3 | 多图拼图 [#1181](https://github.com/HUAHUAI23/hua/issues/1181) | 2.5 | IMG-1 |
