@@ -167,7 +167,7 @@ function submit(ctx: Context, approved: Quote, item: Item, index: number, nodeId
 }
 
 function describe(ctx: Context, task: GenTask, ref: string) {
-  const item = { ref, nodeId: task.origin.nodeId, status: task.status }
+  const item = { ref, nodeId: task.origin.nodeId, status: task.status, ...(task.serviceName && { serviceName: task.serviceName }) }
   if (task.status === 'succeeded') {
     try {
       const image = bindImage(ctx, task)

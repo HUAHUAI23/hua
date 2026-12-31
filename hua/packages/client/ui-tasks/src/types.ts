@@ -25,6 +25,7 @@ export interface TaskQueueCost {
 /** Safe persistent generation task projection delivered to the Client task queue. */
 export interface TaskQueueItem {
   readonly taskId: GenTaskId
+  readonly serviceName?: string
   readonly modelName: string | null
   /** Unknown when the model was removed and its key names no media kind. */
   readonly kind?: 'image' | 'video' | 'audio'

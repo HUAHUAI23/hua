@@ -897,7 +897,7 @@ for (const language of ['zh', 'en'] as const) {
           await dock.locator('[data-slot="referenceImages"]').click()
         }
         const prompt = dock.getByLabel(/^(Prompt|提示词)$/)
-        const estimate = dock.getByText(/^(Est\.|预计) /)
+        const estimate = dock.getByText(language === 'zh' ? /^参考价 / : /^Reference price /)
         for (const hasImage of [false, true]) {
           if (hasImage) {
             const slot = dock.locator(kind === 'image' ? '[data-media-slot="inputImages"]' : '[data-media-slot="referenceImages"]')
@@ -1695,6 +1695,18 @@ test('生成工具条打开全屏与任务历史，切换版本恢复提示词�
     const node = page.locator('.react-flow__node-image_generation')
     for (const [index, text] of ['画一只猫', '画一只狗'].entries()) {
       await prompt.fill(text)
+      if (index === 0) {
+        const composer = page.getByTestId('generation-composer')
+        await expect(composer.getByText(/^服务 /)).toBeVisible()
+        await expect(composer.getByRole('button', { name: '服务', exact: true })).toHaveCount(0)
+        await expect(composer.getByText('我的连接')).toHaveCount(0)
+        await expect(composer.getByText(/^参考价 /)).toBeVisible()
+        for (const colorScheme of ['dark', 'light'] as const) {
+          await page.emulateMedia({ colorScheme })
+          await expect(page.locator('html')).toHaveCSS('color-scheme', colorScheme)
+          await page.screenshot({ animations: 'disabled', path: test.info().outputPath(`image-service-${colorScheme}.png`) })
+        }
+      }
       await page.getByTestId('node-run-button').click()
       if (index === 0) await expect(node.getByRole('img')).toBeVisible()
       else await expect(node.getByTestId(/^version-select-/)).toHaveCount(index + 1)
@@ -1710,6 +1722,7 @@ test('生成工具条打开全屏与任务历史，切换版本恢复提示词�
     await toolbar.getByRole('button', { name: /history|历史/i }).click()
     const tasks = history.locator('[data-history-task]')
     await expect(tasks).toHaveCount(2)
+    await expect(tasks.locator('[data-history-service]')).toHaveCount(2)
     const previews = tasks.locator('img')
     await expect(previews).toHaveCount(2)
     await previews.evaluateAll(images => Promise.all(images.map(image => (image as HTMLImageElement).decode())))

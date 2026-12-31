@@ -10,6 +10,7 @@ import type { ContinuationPreviewInfo } from './continuation.ts'
 import type { CanvasDocumentBridge } from './document-ref-node.tsx'
 import type {
   CanvasFlowActions,
+  ServiceConfirmation,
   CanvasGroupRunProgress,
   CanvasNodeRunStatus,
   CanvasNodeRunStateUpdate,
@@ -108,8 +109,9 @@ export type MediaChoice = { id: MediaObjectId; title: string; annotated?: boolea
 
 /** Props passed to an optional bottom composer when the node is selected. */
 export interface CanvasComposerProps {
+  realPersonMode?: boolean
   billing?: Context['huaModelBilling'] | undefined
-  quoteNode?: ((id: NodeId, signal: AbortSignal, predecessors?: readonly NodeId[]) => Promise<{ amount: number; expiresAt: number }>) | undefined
+  quoteNode?: ((id: NodeId, signal: AbortSignal, predecessors?: readonly NodeId[]) => Promise<{ amount: number; expiresAt: number; confirmation?: ServiceConfirmation }>) | undefined
   setMediaUploading?: (nodeId: NodeId, uploading: boolean) => void
   nodes?: readonly CanvasNode[] | undefined
   edges?: readonly CanvasEdge[] | undefined

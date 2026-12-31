@@ -426,7 +426,9 @@ export function installFlows(ctx: Context, groupConcurrency: number, recoverOnSt
       }
       const owner = taskOrigin(run.canvasId, nodeId, run.origin)
       const upstreamTaskIds = store.upstreamTasks(run, nodeId)
+      const selectedServiceId = run.nodes.find(node => node.nodeId === nodeId)?.plannedInput?.selectedServiceId
       task = ctx.genTasks.create({
+        ...(selectedServiceId && { selectedServiceId }),
         ...request, origin: owner, idempotencyKey: `${run.id}:${nodeId}`,
         ...(upstreamTaskIds.length && { upstreamTaskIds }),
       })
@@ -567,8 +569,15 @@ export function installFlows(ctx: Context, groupConcurrency: number, recoverOnSt
         }
         const reservations = flow ? reserveFlowApproval(ctx, snapshot, [{ nodeId, predecessors: [] }], flow, input) : undefined
         input = withCloudQuote(ctx, input, () => reservations?.get(nodeId)?.direct === true)
+        const { selectedServiceId } = target
         prepared?.signal.throwIfAborted()
-        const id = store.start(canvasId, origin, target, reservations, plannedInputs(snapshot, [{ nodeId, predecessors: [] }]))
+        const planned = plannedInputs(snapshot, [{ nodeId, predecessors: [] }])
+        if (selectedServiceId) {
+          const details = planned.get(nodeId)
+          if (!details) throw new FlowError('HUA_FLOW_TARGET_INVALID')
+          planned.set(nodeId, { ...details, selectedServiceId })
+        }
+        const id = store.start(canvasId, origin, target, reservations, planned)
         submit(store.status(id), nodeId, input)
         if (typeof input === 'function') publish(id)
         return status(id)
@@ -652,6 +661,10 @@ export function installFlows(ctx: Context, groupConcurrency: number, recoverOnSt
       if (!genTaskId && !task) {
         if (store.cancellationRequested(run.id)) {
           finish(run, nodeId, 'cancelled')
+          continue
+        }
+        if (member.plannedInput?.selectedServiceId) {
+          finish(run, nodeId, 'failed', 'HUA_FLOW_INPUT_CHANGED', APPROVAL_CHANGED_DETAIL)
           continue
         }
         // A single Agent call cannot renew its in-memory approval against a new canvas snapshot.

@@ -230,7 +230,10 @@ it.each(['before', 'after'])('delivers one settlement for a job attached %s plug
         const sources = async () => (await handle.agent.session.readEvents())
           .flatMap(event => event.type === 'user/message' ? [event.data.source] : [])
           .filter(source => source.kind === 'hua-task-notice' || source.kind === 'tool-jobs')
-        expect(await sources()).toEqual([{ kind: 'hua-task-notice', notices: [{ taskId: id, statusVersion: timing === 'before' ? 3 : 2 }] }])
+        expect(await sources()).toEqual([{ kind: 'hua-task-notice', notices: [{
+          taskId: id, statusVersion: timing === 'before' ? 3 : 2,
+          ...(timing === 'before' && { result: { serviceName: binding.upstream } }),
+        }] }])
 
         const ordinary = ctx.jobs.start({
           kind: 'bash', owner: session, label: 'ordinary',

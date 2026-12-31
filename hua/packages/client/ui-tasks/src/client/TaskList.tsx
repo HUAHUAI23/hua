@@ -183,6 +183,7 @@ function TaskRow({ task, t, busy, store }: {
   const cost = task.cost && formatTaskCost(task.cost)
   const details = [
     model === name ? null : model,
+    task.serviceName && task.source === 'cloud' ? t('requestCloud') : task.serviceName ?? null,
     task.initiatorAuthor === 'agent' ? t('initiatorAgent') : null,
     cost ? t(cost.key, { amount: cost.amount }) : null,
     formatTaskTime(task.settledAt ?? task.createdAt),

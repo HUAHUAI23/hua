@@ -2043,7 +2043,7 @@ textarea.editorText {
   flex-basis: 100%;
 }
 
-.canvasDock .billing button {
+.canvasDock .billing > button {
   padding: 0;
   height: auto;
   font: inherit;

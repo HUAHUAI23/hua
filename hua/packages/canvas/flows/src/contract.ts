@@ -53,7 +53,7 @@ export type FlowTarget = { readonly nodeId: NodeId } | { readonly groupId: NodeI
 
 /** 向下重跑传入本次调度的直接前驱运行。单独运行节点时省略，组内依赖由组计划确定。 */
 export type FlowRunRequest =
-  | { readonly nodeId: NodeId; readonly predecessorRuns?: readonly FlowRunId[] }
+  | { readonly nodeId: NodeId; readonly selectedServiceId?: GenTask['selectedServiceId']; readonly predecessorRuns?: readonly FlowRunId[] }
   | { readonly groupId: NodeId; readonly memberIds?: readonly NodeId[] }
 
 /** An unknown generation outcome requires confirmation before retrying. */
@@ -79,6 +79,7 @@ export type NodeStaleReason = 'upload' | 'continuation' | 'upstream'
 
 /** Inputs known before task binding. A missing media ID denotes an unresolved slot. */
 export interface PlannedGeneration {
+  readonly selectedServiceId?: GenTask['selectedServiceId']
   readonly model?: ModelKey | undefined
   readonly params: Readonly<Record<string, string | number>>
   readonly media: readonly {

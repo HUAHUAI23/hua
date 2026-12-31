@@ -664,7 +664,9 @@ const en = {
   uploadUpdated: 'Media updated',
   staleBadge: 'Stale',
   staleUpstreamUpdated: 'Upstream version updated',
-  nodeEstimate: 'Est.', nodeCredits: 'credits', nodeUnpriced: 'Estimate unavailable', nodePriceUnknown: 'Price unknown',
+  generationService: 'Service', autoService: 'Automatic', reviewLabel: 'Registration',
+  reviewImages: '{count} images', reviewSetup: 'Setup required', serviceChanged: 'Service or inputs changed. Confirm again.',
+  nodeEstimate: 'Reference price', nodeCredits: 'credits', nodeUnpriced: 'Estimate unavailable', nodePriceUnknown: 'Price unknown',
   rerunNode: 'Rerun',
   rerunDownstream: 'Rerun downstream',
 }
@@ -989,7 +991,9 @@ const zh: Record<keyof typeof en, string> = {
   uploadUpdated: '素材已更新',
   staleBadge: '已过期',
   staleUpstreamUpdated: '上游版本已更新',
-  nodeEstimate: '预计', nodeCredits: '额度', nodeUnpriced: '暂无估价', nodePriceUnknown: '价格未知',
+  generationService: '服务', autoService: '自动分流', reviewLabel: '备案',
+  reviewImages: '{count} 张图片', reviewSetup: '待配置', serviceChanged: '服务或输入已变化，请重新确认。',
+  nodeEstimate: '参考价', nodeCredits: '额度', nodeUnpriced: '暂无估价', nodePriceUnknown: '价格未知',
   rerunNode: '重新运行',
   rerunDownstream: '从此处向下重跑',
 }
@@ -1385,9 +1389,12 @@ function register(ctx: Context) {
       })))
     },
     models: () => ctx.remote.canvasImages.generationModels().then(unwrap),
-    quoteNode: (canvasId, nodeId, signal, predecessors) => ctx.remote.canvasImages.quoteNode({
-      canvasId, nodeId, ...(predecessors && { predecessors }),
-    }, signal).then(unwrap),
+    async quoteNode(canvasId, nodeId, signal, predecessors) {
+      if (predecessors) return ctx.remote.canvasImages.quoteNode({ canvasId, nodeId, predecessors }, signal).then(unwrap)
+      const { amount, expiresAt, confirmation } = unwrap(await ctx.remote.canvasImages.estimateNode({ canvasId, nodeId }, signal))
+      if (!expiresAt || !confirmation) throw new Error('HUA_GEN_CONNECTION_MISSING')
+      return { amount, expiresAt, confirmation }
+    },
     reconcileParams: (model, params) => ctx.remote.canvasImages.reconcileParams({
       model,
       params: cloneJsonParams(params),
@@ -1470,10 +1477,16 @@ function register(ctx: Context) {
     connectEdge: (canvasId, edge) => ctx.remote.canvasImages.connectEdge({ canvasId, edge }).then(unwrap),
     changeVideoInput: (canvasId, nodeId, change) => ctx.remote.canvasImages.changeVideoInput({ canvasId, nodeId, change }).then(unwrap),
     disconnectEdge: (canvasId, edgeId) => ctx.remote.canvasImages.disconnectEdge({ canvasId, edgeId }).then(unwrap),
-    estimateNode: async (canvasId, nodeId, signal) => ctx.remote.canvasImages.estimateNode({ canvasId, nodeId }, signal).then(unwrap),
-    runNode: (canvasId, nodeId, reviewRetry) => ctx.remote.canvasImages.runNode({ canvasId, nodeId, ...(reviewRetry && { reviewRetry }) }).then(unwrap),
-    runDownstream: (canvasId, nodeId, until) => ctx.remote.canvasImages.runDownstream({
-      canvasId, nodeId, ...(until !== undefined ? { until } : {}),
+    estimateNode: async (canvasId, nodeId, signal, serviceId) => {
+      const estimate = await ctx.remote.canvasImages.estimateNode({ canvasId, nodeId, ...(serviceId && { serviceId }) }, signal).then(unwrap)
+      const sessionId = ctx.get('uiWorkspace')?.mainSession.getSnapshot()
+      if (!sessionId || !estimate.confirmation) return estimate
+      const direct = await ctx.get('permissionMenuGroup')?.(sessionId).read() === 'hua-generate-direct'
+      return { ...estimate, direct }
+    },
+    runNode: (canvasId, nodeId, reviewRetry, confirmation) => ctx.remote.canvasImages.runNode({ canvasId, nodeId, ...(confirmation && { confirmation }), ...(reviewRetry && { reviewRetry }) }).then(unwrap),
+    runDownstream: (canvasId, nodeId, until, confirmation) => ctx.remote.canvasImages.runDownstream({
+      canvasId, nodeId, ...(confirmation && { confirmation }), ...(until !== undefined ? { until } : {}),
     }).then(unwrap),
     runGroup: (canvasId, groupId, memberIds) => ctx.remote.canvasImages.runGroup({ canvasId, groupId, ...(memberIds ? { memberIds } : {}) }).then(unwrap),
     retryNodeDownload: (canvasId, nodeId, runId) => ctx.remote.canvasImages.retryDownload({

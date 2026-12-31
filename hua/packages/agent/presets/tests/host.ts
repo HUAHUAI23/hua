@@ -47,6 +47,7 @@ import * as toolReference from '@hua/tool-reference'
 import * as toolMedia from '@hua/tool-media'
 import * as toolPlaybooks from '@hua/tool-playbooks'
 import * as usage from '@hua/usage'
+import { binding } from '../../../generation/gen-tasks/tests/fixture.ts'
 import * as policy from '../../policy/src/index.ts'
 import { onTestFinished, vi } from 'vitest'
 import * as mediaAccess from '../src/media-access.ts'
@@ -100,7 +101,7 @@ export const registry = entries.find(row => row.id === 'agent-preset-registry')!
 export const registryConfig = registry.config as { default: string; aliases: Record<string, string> }
 export const route = { provider: 'mock', model: 'recorded' }
 
-type TaskConnections = Pick<Context['connections'], 'resolveSource' | 'select' | 'list'> & {
+type TaskConnections = Pick<Context['connections'], 'resolveSource' | 'preview' | 'select' | 'list'> & {
   selector: Pick<Context['connections']['selector'], 'candidates' | 'reportSuccess' | 'reportFailure' | 'release'>
 }
 type TaskConnection = ReturnType<TaskConnections['select']>
@@ -110,12 +111,18 @@ export function taskConnections(routes: readonly [TaskConnection, ...TaskConnect
   const candidates: TaskConnections['selector']['candidates'] = ({ kind, model, source, excludedConnectionIds }) =>
     routes.filter(route => route.enabled && route.kind === kind && route.source === source
       && route.models.includes(model) && !excludedConnectionIds?.includes(route.id))
+  const select: TaskConnections['select'] = request => {
+    const route = candidates(request).find(item => request.selectedServiceId === undefined
+      || (item.serviceId ?? item.id) === request.selectedServiceId)
+    if (!route) throw new generation.GenerationError('No matching connection', 'HUA_GEN_CONNECTION_MISSING')
+    return route
+  }
   return {
     resolveSource: () => routes[0].source, list: () => routes,
-    select(request) {
-      const route = candidates(request)[0]
-      if (!route) throw new generation.GenerationError('No matching connection', 'HUA_GEN_CONNECTION_MISSING')
-      return route
+    select,
+    preview(request) {
+      const { id, serviceId, upstream, source } = select(request)
+      return { serviceId: serviceId ?? id, connectionId: id, upstream, source }
     },
     selector: { candidates, reportSuccess: vi.fn(), reportFailure: vi.fn(), release: vi.fn() },
   }
@@ -192,7 +199,8 @@ export async function host({ missing, sessionBudget, filmServices, autoThreshold
   } else {
     ctx.provide('connections', {
       resolveSource: () => 'byok',
-    } satisfies Pick<Context['connections'], 'resolveSource'>)
+      preview: ({ source }) => ({ serviceId: binding.id, connectionId: binding.id, upstream: binding.upstream, source }),
+    } satisfies Pick<Context['connections'], 'resolveSource' | 'preview'>)
     ctx.provide('genTasks', {
       create, attachJob, list: () => [],
       get(id: string) {

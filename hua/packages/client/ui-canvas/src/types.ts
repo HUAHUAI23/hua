@@ -98,6 +98,25 @@ export interface GenerationModelOption {
   readonly reviewStatus?: 'ready' | 'missing' | 'unsupported'
 }
 
+/** 本次服务与素材指纹，仅供用户复核，不包含地址和凭据。 */
+export interface ServiceConfirmation {
+  readonly serviceId: string
+  readonly fingerprint: string
+}
+
+/** 单节点计费和备案预览。 */
+export interface NodeEstimate {
+  readonly expiresAt?: number
+  readonly amount: number
+  readonly currency: string
+  readonly confirmation?: ServiceConfirmation
+  readonly services?: readonly { id: string; name: string }[]
+  readonly review?: number
+  readonly reviewMissing?: boolean
+  readonly autoReviewMissing?: boolean
+  readonly direct?: boolean
+}
+
 /** Handle returned when a canvas flow run is accepted by ctx.flows.run. */
 export interface CanvasFlowRunHandle {
   readonly id: string
@@ -106,9 +125,9 @@ export interface CanvasFlowRunHandle {
 
 /** Flow execution bridge delegating to Host ctx.flows.run({ nodeId } | { groupId }), downstream reruns, download/save recovery, ctx.flows.cancel(runId), and selectOutput. */
 export interface CanvasFlowActions {
-  estimate?(this: void, nodeId: NodeId, signal: AbortSignal): Promise<{ amount: number; currency: string }>
-  run(target: { readonly nodeId: NodeId; readonly reviewRetry?: string }): Promise<CanvasFlowRunHandle> | CanvasFlowRunHandle
-  runDownstream?(target: { readonly nodeId: NodeId; readonly until?: NodeId }): Promise<CanvasFlowRunHandle> | CanvasFlowRunHandle
+  estimate?(this: void, nodeId: NodeId, signal: AbortSignal, serviceId?: string): Promise<NodeEstimate>
+  run(target: { readonly nodeId: NodeId; readonly confirmation?: ServiceConfirmation; readonly reviewRetry?: string }): Promise<CanvasFlowRunHandle> | CanvasFlowRunHandle
+  runDownstream?(target: { readonly nodeId: NodeId; readonly confirmation?: ServiceConfirmation; readonly until?: NodeId }): Promise<CanvasFlowRunHandle> | CanvasFlowRunHandle
   runGroup?(target: CanvasGroupRunTarget): Promise<CanvasFlowRunHandle> | CanvasFlowRunHandle
   retryDownload?(target: { readonly nodeId: NodeId; readonly runId?: string }): Promise<CanvasFlowRunHandle> | CanvasFlowRunHandle
   retrySave?(target: { readonly nodeId: NodeId; readonly runId?: string }): Promise<CanvasNodeRunStateUpdate> | CanvasNodeRunStateUpdate
@@ -187,6 +206,7 @@ export interface UpdateCanvasNodeRequest {
 
 /** Request payload for triggering a Host flow run for a single canvas node. */
 export interface RunCanvasNodeRequest {
+  readonly confirmation?: ServiceConfirmation
   /** Retry only this failed run, after enabling registration on this canvas. */
   readonly reviewRetry?: string
   readonly canvasId: CanvasId
@@ -200,6 +220,7 @@ export interface QuoteCanvasNodeRequest extends RunCanvasNodeRequest {
 
 /** Request payload for triggering a Host downstream flow rerun starting from a canvas node. */
 export interface RunCanvasDownstreamRequest {
+  readonly confirmation?: ServiceConfirmation
   readonly canvasId: CanvasId
   readonly nodeId: NodeId
   /** Run only the nodes on the way to this one, instead of everything downstream. */
@@ -315,6 +336,8 @@ export type ReplaceUploadRequest = RunCanvasNodeRequest & (
 
 /** Display metadata for a node task. Output references come from the canvas mirror. */
 export interface NodeHistoryItem {
+  readonly serviceName?: string
+  readonly cloudService?: boolean
   readonly taskId: GenTaskId
   readonly status: GenTaskStatus
   readonly createdAt: number
