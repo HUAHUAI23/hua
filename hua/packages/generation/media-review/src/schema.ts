@@ -44,11 +44,16 @@ export const MEDIA_REVIEW_MIGRATIONS: readonly ModuleMigration[] = [{
   up(db) {
     db.exec(`
       ALTER TABLE media_review_bindings ADD COLUMN shared INTEGER NOT NULL DEFAULT 0 CHECK(shared IN (0,1));
+      ALTER TABLE media_review_bindings ADD COLUMN revision INTEGER NOT NULL DEFAULT 0;
       CREATE TABLE media_review_storage (
         ref TEXT PRIMARY KEY NOT NULL, settings TEXT NOT NULL, namespace TEXT NOT NULL, local INTEGER NOT NULL,
         expiration INTEGER NOT NULL, active INTEGER NOT NULL
       ) STRICT;
       CREATE UNIQUE INDEX media_review_active_storage ON media_review_storage(active) WHERE active=1;
+      CREATE TABLE media_review_routes (
+        name TEXT PRIMARY KEY NOT NULL, binding TEXT NOT NULL, ref TEXT REFERENCES media_review_storage(ref),
+        fallback INTEGER NOT NULL, cleanup INTEGER NOT NULL DEFAULT 0
+      ) STRICT;
       CREATE TABLE media_review_objects (
         name TEXT PRIMARY KEY NOT NULL, ref TEXT NOT NULL REFERENCES media_review_storage(ref),
         object_id TEXT NOT NULL UNIQUE, cleanup INTEGER NOT NULL DEFAULT 0

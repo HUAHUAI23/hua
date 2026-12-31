@@ -94,6 +94,7 @@ export interface TaskMediaReview {
   readonly lifetime: AbortSignal
   waitForVideoRelay(request: RelayRequest): Promise<void>
   videoRelay(connection: ConnectionRecord, model: string): VideoRelay | undefined
+  removeVideoRelay(key: string): Promise<void>
   routes(taskId: GenTaskId, connections: readonly ConnectionRecord[]): ConnectionRecord[]
   prepare(request: ReviewRequest): Promise<PreparedReview>
   release(db: SqliteSession, taskId: GenTaskId): void
@@ -108,11 +109,12 @@ export class MediaReviewService implements TaskMediaReview {
   readonly #timer: ReturnType<typeof setInterval>
   readonly #lifetime = new AbortController()
   readonly lifetime: AbortSignal = this.#lifetime.signal
+  #cleanup: Promise<void> | undefined
   readonly #waiting = new Set<() => void>()
 
   constructor(host: ReviewHost, config: Config = {}) {
     const options = Config.parse(config)
-    this.#bindings = new Bindings(host, options.requestTimeoutMs)
+    this.#bindings = new Bindings(host, options.requestTimeoutMs, this.lifetime)
     this.#records = new Records(host.database)
     this.#scheduler = new Scheduler(this.#bindings, this.#records, options)
     this.#timer = setInterval(() => {
@@ -323,17 +325,27 @@ export class MediaReviewService implements TaskMediaReview {
         const file = await bindings.host.mediaStore.open(mediaId, undefined, context.signal)
         try {
           checkMedium(adapter, 'video', file.object)
+          context.signal.throwIfAborted()
+          const pinned = bindings.pin(key, entry, binding)
+          if (!pinned || pinned.binding.connection_id !== binding.connection_id || pinned.binding.revision !== binding.revision) {
+            throw new ReviewError('space_unavailable')
+          }
           return publicUrl(await upload(() => relay.put(context, key, file)))
         } finally {
           if (!file.stream.locked) await file.stream.cancel()
         }
       }),
-      remove: key => this.#scheduler.timed(lifetime.signal, async signal => {
-        if (!await bindings.storage.remove(key, signal) && !binding.shared) {
-          await execute(signal, context => relay.remove(context, key))
-        }
-      }),
+      remove: async key => {
+        if (!current() && !bindings.route(key)) throw new ReviewError('space_unavailable')
+        await this.removeVideoRelay(key)
+      },
     }
+  }
+
+  /** @param key 本次生成尝试的中转键。@returns 按原配置回收，插件停用时保留待清理记录。 */
+  removeVideoRelay(key: string): Promise<void> {
+    const signal = AbortSignal.any([this.lifetime, AbortSignal.timeout(this.#bindings.timeoutMs)])
+    return this.#bindings.removeSource(key, signal)
   }
 
   /** @returns 备案所属连接、状态、失败类别、占用与清理计划。 */
@@ -499,15 +511,19 @@ export class MediaReviewService implements TaskMediaReview {
   release(db: SqliteSession, taskId: GenTaskId): void { this.#records.release(db, taskId) }
 
   /** @returns 本批到期记录处理完成。 */
-  cleanup(): Promise<void> { return this.#scheduler.cleanup() }
+  cleanup(): Promise<void> {
+    if (this.lifetime.aborted) return Promise.resolve()
+    return this.#cleanup ??= this.#scheduler.cleanup(this.lifetime).finally(() => { this.#cleanup = undefined })
+  }
 
-  /** 停止请求和清理计时器，保留全部持久状态。 */
-  dispose(): void {
+  /** @returns 停止调度并等待在途清理结束，未完成的对象留待重启重试。 */
+  async dispose(): Promise<void> {
     clearInterval(this.#timer)
     clearInterval(this.#manualTimer)
     this.#lifetime.abort()
     for (const entry of this.#bindings.registrations.values()) entry.lifetime.abort()
     this.#bindings.registrations.clear()
+    await Promise.allSettled([this.#cleanup, this.#bindings.drain()])
   }
 }
 
@@ -529,7 +545,7 @@ export function apply(ctx: Context, config: Config = {}) {
     database: ctx.huaDb, mediaStore: ctx.mediaStore, connections: ctx.connections, credentials: ctx.credentials,
     transport: createHttpTransport(process.env.HUA_MODEL_MODE === 'real' ? fetch : () => Promise.reject(new ReviewError('source_unreachable'))),
   }, config)
-  ctx.effect(() => () => { service.dispose() }, 'hua-media-review.lifecycle')
+  ctx.effect(() => () => service.dispose(), 'hua-media-review.lifecycle')
   ctx.provide('mediaReview', service)
   ctx.on('hua/connections/vendor-changed', () => {
     service.recheckWaiting()

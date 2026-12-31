@@ -12,7 +12,7 @@ const parser = new XMLParser({
 const owner = z.object({ ID: z.string().min(1) })
 const acl = z.object({ AccessControlPolicy: z.object({
   Owner: owner, AccessControlList: z.object({ Grant: z.array(z.object({
-    Grantee: z.object({ ID: z.string(), URI: z.never().optional() }), Permission: z.literal('FULL_CONTROL'),
+    Grantee: z.object({ ID: z.string().optional(), URI: z.string().optional() }), Permission: z.string(),
   })).min(1) }),
 }) })
 const lifecycle = z.object({ LifecycleConfiguration: z.object({
@@ -118,14 +118,17 @@ export class S3Client {
     if (grants !== undefined) {
       const policy = acl.parse(parseXml(grants)).AccessControlPolicy
       if ((ownerId !== undefined && ownerId !== policy.Owner.ID)
-        || policy.AccessControlList.Grant.some(grant => grant.Grantee.ID !== policy.Owner.ID)) {
+        || policy.AccessControlList.Grant.some(({ Grantee, Permission }) =>
+          Grantee.ID !== policy.Owner.ID || Grantee.URI !== undefined || Permission !== 'FULL_CONTROL')) {
         throw new ReviewError('permission_denied')
       }
     }
     if (await read('policy', 'NoSuchBucketPolicy')) throw new ReviewError('permission_denied')
     const versioning = await read('versioning')
-    if (versioning !== undefined && !z.object({ VersioningConfiguration: z.literal('') }).safeParse(parseXml(versioning)).success) {
-      throw new ReviewError('space_unavailable')
+    if (versioning !== undefined) {
+      const result = z.object({ VersioningConfiguration: z.union([z.literal(''), z.object({ Status: z.string() })]) })
+        .parse(parseXml(versioning))
+      if (result.VersioningConfiguration !== '') throw new StorageError('bucket')
     }
     return incomplete
   }

@@ -116,7 +116,7 @@ M1 的 `canvases.session_id` 是可空的单个主会话引用，首次发送消
 | 画布视图状态 | hua.db `canvas_view_state` | ✅（体积很小，恢复后保持原来的视口） |
 | 流程运行与节点运行态 | hua.db `flow_runs`、`flow_node_states` | — 只属于这台电脑 |
 | 资产图节点用途与任务关联回执 | hua.db `story_asset_image_nodes`、`asset_image_requests` | — 用于本机节点再次生成、任务恢复和去重。关联后的图片及候选状态随资产备份 |
-| 素材备案设置、记录与任务占用 | hua.db `media_review_bindings`、`media_review_records`、`media_review_uses`，支持备案的插件厂商在 `media_review_vendors`，共享中转设置及临时对象定位在 `media_review_storage`、`media_review_objects`，密钥在本机凭据服务 | — 随本机连接，不进入云空间备份 |
+| 素材备案设置、记录与任务占用 | hua.db `media_review_bindings`、`media_review_records`、`media_review_uses`，支持备案的插件厂商在 `media_review_vendors`，首次中转绑定、共享存储和临时对象定位在 `media_review_routes`、`media_review_storage`、`media_review_objects`，密钥在本机凭据服务 | — 随本机连接，不进入云空间备份 |
 | 生成任务（含 BYOK 与云端来源） | hua.db `gen_tasks`、`gen_task_resources`、`gen_task_attempts`、`gen_task_deliveries` | — 只属于这台电脑（结果媒体会备份） |
 | 模型连接与生成服务（不含密钥） | hua.db `hua_connections` | ✅ 只备份配置，恢复后需要重新填写密钥 |
 | 对话模型自定义价格 | hua.db `hua_llm_model_prices` | — 仅本机计价配置 |

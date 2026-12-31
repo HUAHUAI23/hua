@@ -109,7 +109,7 @@ export class RelayStorage {
         await this.#forget(ref)
         return { ok: false, failure: 'save' }
       }
-      await this.prune()
+      await this.prune(signal)
       return { ok: true, settings: this.settings() }
     } catch (error) {
       return failure(error)
@@ -128,12 +128,16 @@ export class RelayStorage {
     }
   }
 
-  async prune() {
+  async prune(signal: AbortSignal) {
     const obsolete = this.host.database.read(db => db.all(`SELECT * FROM media_review_storage WHERE active=0
-      AND ref NOT IN (SELECT ref FROM media_review_objects)`))
+      AND ref NOT IN (SELECT ref FROM media_review_objects)
+      AND ref NOT IN (SELECT ref FROM media_review_routes WHERE ref IS NOT NULL)`))
     for (const row of obsolete) {
       const { ref } = stored.parse(row)
-      if (await this.#forget(ref)) this.host.database.transaction(db => db.run('DELETE FROM media_review_storage WHERE ref=?', [ref]))
+      if (signal.aborted) return
+      if (!await this.#forget(ref)) continue
+      signal.throwIfAborted()
+      this.host.database.transaction(db => db.run('DELETE FROM media_review_storage WHERE ref=?', [ref]))
     }
   }
 
@@ -159,7 +163,10 @@ export class RelayStorage {
     put: async ({ signal }, key, file) => {
       // 仅在厂商按名称确认未受理后才会再次上传。
       if (this.#object(key)) await this.remove(key, signal)
-      const row = this.current()
+      signal.throwIfAborted()
+      const pinned = this.host.database.read(db => db.get(`SELECT s.* FROM media_review_routes r
+        JOIN media_review_storage s ON s.ref=r.ref WHERE r.name=? AND r.cleanup=0`, [key]))
+      const row = pinned && stored.parse(pinned)
       if (!row) throw new ReviewError('source_unreachable')
       const id = randomUUID()
       this.host.database.transaction(db => db.run('INSERT INTO media_review_objects(name,ref,object_id) VALUES(?,?,?)', [key, row.ref, id]))
@@ -189,26 +196,38 @@ export class RelayStorage {
     this.host.database.transaction(db => db.run('UPDATE media_review_objects SET cleanup=1 WHERE object_id=?', [id]))
   }
 
-  async cleanup() {
-    const rows = this.host.database.read(db => db.all('SELECT name,object_id FROM media_review_objects WHERE cleanup=1'))
+  async cleanup(lifetime: AbortSignal) {
+    const rows = this.host.database.read(db => db.all(`SELECT name,object_id FROM media_review_objects WHERE cleanup=1
+      AND name NOT IN (SELECT name FROM media_review_routes WHERE cleanup=1)`))
     for (const row of rows) {
+      if (lifetime.aborted) return
       const key = z.string().parse(row.name)
       if (this.#object(key)?.id !== row.object_id) continue
-      await this.remove(key, AbortSignal.timeout(this.timeoutMs)).catch(() => {
+      await this.remove(key, AbortSignal.any([lifetime, AbortSignal.timeout(this.timeoutMs)])).catch(() => {
+        if (lifetime.aborted) return
         process.emitWarning('素材中转副本暂未清理，将在下个周期重试。', { code: 'HUA_MEDIA_REVIEW_RELAY' })
       })
     }
-    await this.prune()
+    if (!lifetime.aborted) await this.prune(lifetime)
   }
+
+  readonly #deletions = new Map<string, Promise<boolean>>()
 
   async remove(key: string, signal: AbortSignal) {
     const row = this.#object(key)
     if (!row) return false
+    const pending = this.#deletions.get(row.id)
+    if (pending) return pending
     this.#markCleanup(row.id)
-    const s3 = await this.#client(row.ref, row.settings.region, signal)
-    await s3.remove(base(row.settings) + prefix(row.namespace), row.id)
-    this.#release(row.id)
-    await this.prune()
-    return true
+    const work = (async () => {
+      const s3 = await this.#client(row.ref, row.settings.region, signal)
+      signal.throwIfAborted()
+      await s3.remove(base(row.settings) + prefix(row.namespace), row.id)
+      signal.throwIfAborted()
+      this.#release(row.id)
+      return true
+    })().finally(() => { this.#deletions.delete(row.id) })
+    this.#deletions.set(row.id, work)
+    return work
   }
 }

@@ -57,12 +57,17 @@ export async function localS3(host: ReviewHost) {
       if (state.error === 'bucket') return fail(404, 'NoSuchBucket')
       if (state.error === 'permission') return fail(403, 'AccessDenied')
       if (query.has('acl')) {
+        if (state.error === 'wrong-endpoint') return res.end('<html>Not an S3 service</html>')
         if (state.error === 'unsupported') return fail(501, 'NotImplemented')
         return res.end('<AccessControlPolicy><Owner><ID>me</ID></Owner><AccessControlList><Grant><Grantee><ID>me</ID></Grantee>'
-          + '<Permission>FULL_CONTROL</Permission></Grant></AccessControlList></AccessControlPolicy>')
+          + '<Permission>FULL_CONTROL</Permission></Grant>'
+          + (state.error === 'public-acl'
+            ? '<Grant><Grantee><URI>http://acs.amazonaws.com/groups/global/AllUsers</URI></Grantee><Permission>READ</Permission></Grant>' : '')
+          + '</AccessControlList></AccessControlPolicy>')
       }
       if (query.has('policy')) return fail(404, 'NoSuchBucketPolicy')
-      if (query.has('versioning')) return res.end('<VersioningConfiguration/>')
+      if (query.has('versioning')) return res.end(state.error === 'versioning'
+        ? '<VersioningConfiguration><Status>Enabled</Status></VersioningConfiguration>' : '<VersioningConfiguration/>')
       if (query.has('lifecycle')) {
         if (req.method === 'GET') return fail(404, 'NoSuchLifecycleConfiguration')
         if (state.error === 'lifecycle') return fail(403, 'AccessDenied')

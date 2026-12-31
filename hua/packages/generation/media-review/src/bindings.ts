@@ -27,7 +27,7 @@ export interface ReviewHost {
 const pendingKey = 'key_replaced'
 const values = z.record(z.string(), z.string())
 const bindingSchema = z.object({
-  connection_id: ConnectionIdSchema, shared: z.number(), adapter: z.string(), identity: z.string(), space: z.string().min(1),
+  connection_id: ConnectionIdSchema, revision: z.int(), shared: z.union([z.literal(0), z.literal(1)]), adapter: z.string(), identity: z.string(), space: z.string().min(1),
   settings: z.string(), secrets: z.string().regex(/^(HUA_REVIEW_[A-F0-9_]+)?$/), failure: z.string().nullable(),
 })
 export type Binding = z.infer<typeof bindingSchema>
@@ -111,7 +111,7 @@ export class Bindings {
   readonly #saving = new Map<ConnectionId, AbortController>()
   readonly storage: RelayStorage
   fallback: ReviewRelay | undefined
-  constructor(readonly host: ReviewHost, readonly timeoutMs: number) {
+  constructor(readonly host: ReviewHost, readonly timeoutMs: number, readonly lifetime: AbortSignal) {
     this.storage = new RelayStorage(host, timeoutMs)
   }
 
@@ -119,6 +119,76 @@ export class Bindings {
     if (entry.adapter.source === 'file') return
     if (binding.shared) return this.storage.relay
     return entry.relay
+  }
+
+  route(name: string) {
+    const row = this.host.database.read(db => db.get('SELECT binding,fallback,cleanup FROM media_review_routes WHERE name=?', [name]))
+    if (!row) return
+    return { binding: bindingSchema.parse(JSON.parse(z.string().parse(row.binding))), fallback: row.fallback === 1, cleanup: row.cleanup === 1 }
+  }
+
+  // 提交前固定连接与存储代次。即使按名称核对后需要重新上传，也不重新选择桶。
+  pin(name: string, entry: Registration, binding: Binding) {
+    const route = this.route(name)
+    if (route) {
+      if (route.cleanup || route.binding.adapter !== binding.adapter || route.binding.space !== binding.space) {
+        throw new ReviewError('space_unavailable')
+      }
+      return route
+    }
+    if (entry.adapter.source === 'file') return
+    const ref = binding.shared ? this.storage.current()?.ref : null
+    if (ref === undefined) throw new ReviewError('source_unreachable')
+    const fallback = !binding.shared && !entry.relay
+    this.host.database.transaction(db => db.run('INSERT INTO media_review_routes(name,binding,ref,fallback) VALUES (?,?,?,?)',
+      [name, JSON.stringify(binding), ref, Number(fallback)]))
+    return { binding, fallback, cleanup: false }
+  }
+
+  readonly #removing = new Map<string, Promise<void>>()
+
+  removeSource(name: string, signal: AbortSignal) {
+    const pending = this.#removing.get(name)
+    if (pending) return pending
+    const work = this.#removeSource(name, signal).finally(() => { this.#removing.delete(name) })
+    this.#removing.set(name, work)
+    return work
+  }
+
+  async #removeSource(name: string, signal: AbortSignal) {
+    const route = this.route(name)
+    if (!route) return
+    this.host.database.transaction(db => db.run('UPDATE media_review_routes SET cleanup=1 WHERE name=?', [name]))
+    const { binding } = route
+    if (binding.shared) {
+      await this.storage.remove(name, signal)
+    } else if (!route.fallback) {
+      const entry = this.registrations.get(binding.adapter)
+      if (!entry?.relay) return
+      const bounded = AbortSignal.any([signal, entry.lifetime.signal])
+      const { context } = await this.open(binding, entry.adapter, bounded)
+      await entry.relay.remove(context, name)
+      bounded.throwIfAborted()
+    }
+    signal.throwIfAborted()
+    this.host.database.transaction(db => db.run('DELETE FROM media_review_routes WHERE name=?', [name]))
+    if (binding.secrets) await this.#forget(binding.secrets)
+    if (binding.shared && !signal.aborted) await this.storage.prune(signal)
+  }
+
+  async cleanup(signal: AbortSignal) {
+    const rows = this.host.database.read(db => db.all('SELECT name FROM media_review_routes WHERE cleanup=1'))
+    for (const row of rows) {
+      if (signal.aborted) return
+      await this.removeSource(z.string().parse(row.name), AbortSignal.any([signal, AbortSignal.timeout(this.timeoutMs)])).catch(() => {
+        if (!signal.aborted) process.emitWarning('素材中转副本暂未清理，将在下个周期重试。', { code: 'HUA_MEDIA_REVIEW_RELAY' })
+      })
+    }
+    if (!signal.aborted) await this.storage.cleanup(signal)
+  }
+
+  async drain() {
+    await Promise.allSettled(this.#removing.values())
   }
 
   register(input: ReviewAdapter, relay?: MediaRelay) {
@@ -242,7 +312,7 @@ export class Bindings {
       this.host.database.transaction(db => {
         db.run(`INSERT INTO media_review_bindings(connection_id,adapter,identity,settings,secrets,space,shared,created_at,updated_at)
           VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(connection_id) DO UPDATE SET adapter=excluded.adapter,identity=excluded.identity,
-          shared=excluded.shared,settings=excluded.settings,secrets=excluded.secrets,space=excluded.space,failure=NULL,updated_at=excluded.updated_at`,
+          revision=revision+1,shared=excluded.shared,settings=excluded.settings,secrets=excluded.secrets,space=excluded.space,failure=NULL,updated_at=excluded.updated_at`,
         [id, adapterId, identity(record), JSON.stringify(settings), ref, space, Number(useShared), now, now])
       })
     } catch (error) {
@@ -268,6 +338,8 @@ export class Bindings {
   }
 
   async #forget(ref: string) {
+    if (this.host.database.read(db => db.get(`SELECT 1 FROM media_review_routes WHERE json_extract(binding,'$.secrets')=?
+      UNION ALL SELECT 1 FROM media_review_bindings WHERE secrets=?`, [ref, ref]))) return
     try {
       await this.host.credentials.unset(credentialRef(ref))
     } catch {
