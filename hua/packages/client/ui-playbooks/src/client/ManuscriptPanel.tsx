@@ -88,7 +88,7 @@ function CandidateHistory({ view, writing, onTab, t }: Pick<Parameters<typeof Ma
  * @returns 稿件面板。正在写时显示逐段出现的正文，停在半途时显示未完成的内容。手改候选随本轮修改意见提交。
  */
 export function ManuscriptPanel({
-  place, view, step, conversation, actions, manuscript, writing, source, status, tab, expanded, locked, documentCopy, navigate, onTab, onOpenDocument, onToggleExpanded, onClose, t,
+  place, view, step, conversation, actions, manuscript, writing, source, status, tab, expanded, locked, documentCopy, navigate, onTab, openMaterial, onOpenDocument, onToggleExpanded, onClose, t,
 }: {
   readonly source: LiveWritingSource
   /** 会话被遮住时，进度卡显示在稿件上方。 */
@@ -107,6 +107,7 @@ export function ManuscriptPanel({
   readonly documentCopy: DocumentCopy
   readonly navigate: (position: Position | null) => void
   readonly onTab: (tab: ManuscriptTab) => void
+  readonly openMaterial: (id: ScriptView['source']['documentId'], version?: number) => void
   readonly onOpenDocument: () => void
   readonly onToggleExpanded: () => void
   readonly onClose: () => void
@@ -134,7 +135,6 @@ export function ManuscriptPanel({
       return actions.readDraft(saved.documentId, saved.version)
     },
   })
-  const openMaterial = useHandler((id: ScriptView['source']['documentId']) => { actions.openDocuments?.(view.scope, id) })
   const retryAdopted = useHandler(() => { void adopted.refetch() })
   const save = useHandler(() => { void manuscript.save() })
   const toggleComparing = useCallback(() => { setComparing(value => !value) }, [])

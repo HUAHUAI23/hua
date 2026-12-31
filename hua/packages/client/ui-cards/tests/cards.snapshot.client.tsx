@@ -425,6 +425,12 @@ it('cold-recovers asset and document change cards from Session events without wr
       'save-script',
       'save-deleted-doc',
     ])
+    const open = vi.fn(async () => true)
+    runtime.ctx.on('hua/documents/navigate', open)
+    await act(async () => {
+      fireEvent.click(within(cardsRendered[3] as HTMLElement).getByText('Open in editor'))
+    })
+    expect(open).toHaveBeenCalledWith({ documentId: docId, version: 1, sessionId: `asset-doc-cards-${boot}` })
     const texts = cardsRendered.map(el => el.textContent)
     if (boot === 0) firstTexts = texts
     else expect(texts).toEqual(firstTexts)

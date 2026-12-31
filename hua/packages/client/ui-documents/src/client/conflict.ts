@@ -1,10 +1,12 @@
 /** Conflict comparison state and line-diff helpers for optimistic document saves. */
 import type { DocumentAuthor, DocumentContent, DocumentId } from '@hua/documents/types'
 
-/** State captured when `documents.save(expectedVersion)` fails with `HUA_DOC_VERSION_CONFLICT`. */
+/** Comparison shown after a save or restore encounters a version conflict. */
 export interface DocumentConflictState {
   readonly documentId: DocumentId
   readonly expectedVersion: number
+  /** Retry with restoreVersion so the Host copies the original basis references. */
+  readonly restoreVersion?: number
   readonly localContent: string
   readonly remoteVersion: number
   readonly remoteAuthor: DocumentAuthor

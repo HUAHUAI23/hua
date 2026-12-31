@@ -20,6 +20,7 @@ export interface VersionHistoryDrawerProps {
   readonly documentTitle: string
   readonly currentVersion: number
   readonly actions: DocumentsActions
+  readonly dirty?: boolean
   readonly isRestoring: boolean
   readonly restoreError?: string | undefined
   readonly restoreNotice?: string | undefined
@@ -45,6 +46,7 @@ export function VersionHistoryDrawer({
   documentTitle,
   currentVersion,
   actions,
+  dirty,
   isRestoring,
   restoreError,
   restoreNotice,
@@ -194,7 +196,7 @@ export function VersionHistoryDrawer({
                     <button
                       type="button"
                       className={styles.secondaryButton}
-                      disabled={isRestoring}
+                      disabled={dirty || isRestoring}
                       data-testid={`restore-version-v${item.version}`}
                       onClick={() => { onRestore(item.version) }}
                     >
@@ -251,7 +253,7 @@ export function VersionHistoryDrawer({
               <button
                 type="button"
                 className={styles.primaryButton}
-                disabled={isRestoring}
+                disabled={dirty || isRestoring}
                 data-testid="history-restore-selected"
                 onClick={() => { onRestore(baseVersion) }}
               >

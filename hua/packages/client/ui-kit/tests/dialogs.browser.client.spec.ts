@@ -27,9 +27,9 @@ interface BrowserInstance {
   close(): Promise<void>
 }
 
-type Scene = 'asset' | 'document' | 'staleness'
+type Scene = 'asset' | 'staleness'
 
-const SCENES: readonly Scene[] = ['asset', 'document', 'staleness']
+const SCENES: readonly Scene[] = ['asset', 'staleness']
 const ROOT = process.cwd()
 const CLIENT = resolve(ROOT, 'hua/packages/client')
 const ENTRY = '/@hua-ui-kit-dialogs-fixture.tsx'
@@ -47,7 +47,6 @@ import ${source('ui-brand/src/client/theme.css')}
 import { installIconSprite } from ${JSON.stringify(resolve(ROOT, 'packages/client/ui-theme/src/client/icon-sprite.ts'))}
 import { AssetFormModal } from ${source('ui-assets/src/client/AssetFormModal.tsx')}
 import { zh as assetsZh } from ${source('ui-assets/src/client/locales.ts')}
-import { CreateDocumentModal } from ${source('ui-documents/src/client/CreateDocumentModal.tsx')}
 import { StalenessBanner } from ${source('ui-documents/src/client/StalenessBanner.tsx')}
 import { createDocumentsQueryClient } from ${source('ui-documents/src/client/queries.ts')}
 import { QueryClientProvider } from '@tanstack/react-query'
@@ -67,12 +66,6 @@ function Asset() {
     onSubmit={noop} scopeDataState="ready" submitting={false} t={translate(assetsZh)} takenRefKeys={new Set()} /> : null
 }
 
-function CreateDocument() {
-  const [open, setOpen] = useState(true)
-  return open ? <CreateDocumentModal defaultKind="script" isSubmitting={false} onCancel={() => setOpen(false)}
-    onSubmit={noop} t={translate(documentsZh)} /> : null
-}
-
 const actions = {
   readDocument: async (documentId, { version }) => ({
     document: { id: documentId, title: '总剧本' }, version, content: script(version === 1 ? '雨夜，主角独自出场' : '暴风雨夜，主角与反派同时出场'),
@@ -84,7 +77,7 @@ function Staleness() {
     staleness={{ stale: true, changes: [{ documentId: 'a', version: 1, currentVersion: 2 }, { documentId: 'b', version: 1, currentVersion: 3 }] }} />
 }
 
-const scene = { asset: Asset, document: CreateDocument, staleness: Staleness }[params.get('scene')]
+const scene = { asset: Asset, staleness: Staleness }[params.get('scene')]
 createRoot(document.getElementById('root')).render(
   <QueryClientProvider client={createDocumentsQueryClient()}>{React.createElement(scene)}</QueryClientProvider>,
 )

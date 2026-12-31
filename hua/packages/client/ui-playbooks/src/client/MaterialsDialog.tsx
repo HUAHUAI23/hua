@@ -32,7 +32,6 @@ interface MaterialsProps {
   readonly actions: PlaybooksActions
   readonly locked: boolean
   readonly reload: () => void
-  readonly onOpenSource: () => void
   readonly onOpenMethod: () => void
   readonly onClose: () => void
   readonly t: TranslateFn
@@ -198,7 +197,7 @@ function EpisodeRow({ item, stages, view, actions, navigate, t, onClose }: Pick<
   </li>
 }
 
-function MaterialsDialog({ view, actions, locked, reload, onOpenSource, onOpenMethod, onClose, t }: MaterialsProps) {
+function MaterialsDialog({ view, actions, locked, reload, onOpenMethod, onClose, t }: MaterialsProps) {
   const steps = view.method.stages.flatMap(stage => stage.steps)
   const step = steps.find(s => s.id === view.focus.stepId)
   const items = view.supplements ?? []
@@ -206,6 +205,12 @@ function MaterialsDialog({ view, actions, locked, reload, onOpenSource, onOpenMe
   const [draft, setDraft] = useState<Draft>(empty)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const onOpenSource = useHandler(() => {
+    setError('')
+    void actions.openDocuments?.(view.id, view.source.documentId, undefined).then(ok => {
+      if (!ok) setError(t('contentUnavailable'))
+    }, () => { setError(t('contentUnavailable')) })
+  })
   const [removing, setRemoving] = useState(false)
   const { item, title, text, original, fileName } = draft
   const renamed = title !== (item?.title ?? '')

@@ -136,22 +136,10 @@ function workbench(app: App, model: ReturnType<typeof scriptedModel>) {
     await conversation.getByRole('button', { name: /^(Called tools|已调用工具)$/ }).click()
     return conversation
   }
-  /** 原文由作者在文档面板创建，方法由 Agent 发布，作品在工作台新建。 */
+  /** 助手发布方法，作者在工作台粘贴原文或选取上部作品的原文。 */
   const createScript = async (episodes = 2) => {
     await app.resizeWindow(1440, 900)
     await app.openCanvas()
-    await app.openDocumentsPanel()
-    await app.page.getByRole('button', { name: /^(New document|新建文档)$/ }).click()
-    const documentForm = app.page.getByTestId('create-document-modal')
-    await documentForm.getByLabel(/^(Title|标题)$/).fill('雨夜灯塔原文')
-    await documentForm.getByLabel(/Document type|文档类型/).click()
-    await app.page.getByRole('menuitem', { name: /^(Text|文本)$/ }).click()
-    await documentForm.getByLabel(/Initial content|初始正文/).fill('第一集林岚抵达雾港接下密信。第二集渡船失联。')
-    await documentForm.getByRole('button', { name: /^(Create|创建)$/ }).click()
-    await expect(documentForm).toHaveCount(0)
-
-    // Agent 用工作台工具发布方法，界面从同一服务读到它。
-    await app.reopenCanvas()
     await app.chat(prompts.publish)
     await expect.poll(() => model.tools.get('publish')?.text ?? '').not.toBe('')
     const published = model.tools.get('publish')!
@@ -170,8 +158,14 @@ function workbench(app: App, model: ReturnType<typeof scriptedModel>) {
     await app.page.getByTestId('playbooks-new-script-button').click()
     const form = app.page.getByTestId('create-script-modal')
     await form.getByTestId('create-script-title').fill(name)
-    await form.getByRole('radio', { name: /^(Existing document|已有文档)$/ }).click()
-    await expect(form.getByTestId('create-script-document')).toContainText('雨夜灯塔原文')
+    const choose = form.getByRole('radio', { name: /^(Choose from Writing|从文字创作中选取)$/ })
+    if (name === title) {
+      await expect(choose).toHaveCount(0)
+      await form.getByTestId('create-script-story').fill(story)
+    } else {
+      await choose.click()
+      await expect(form.getByTestId('create-script-document')).toContainText(title)
+    }
     const picker = form.getByTestId('playbook-method-picker-trigger')
     await expect(picker).toContainText(/短剧创作|Short drama/)
     await picker.click()
@@ -1610,7 +1604,8 @@ test('产品 profile 中新建作品、写作并采用，助手可用工作台�
     await chooseEpisode(1)
     await expect(primary(/^(Go to: |查看：)/)).toBeVisible()
     await page.getByTestId('script-detail-back').click()
-    await expect(page.getByTestId('writing-documents')).toBeVisible()
+    await expect(page.getByTestId('playbooks-new-script-button')).toBeVisible()
+    await expect(page.getByTestId('writing-documents')).toHaveCount(0)
     await expect(page.getByTestId('writing-episodes')).toHaveCount(0)
   }, {
     llm: options => createScriptedLlmServer({ apiKey: options.apiKey }, blocks => model.reply(blocks, options.defaultReply)),

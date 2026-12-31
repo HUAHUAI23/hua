@@ -1,7 +1,8 @@
+import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { DocumentId, DocumentKind } from '@hua/documents'
 import { useEffect, useRef, useState } from 'react'
-import type { CardDocumentSnapshot } from '../types.ts'
+import type { CardDocumentSnapshot, DocumentNavigateTarget } from '../types.ts'
 import type { CanvasCardsLocaleKey } from './locales.ts'
 import type { DocumentChangedPresentation } from './router.ts'
 import css from './cards.module.css'
@@ -9,11 +10,12 @@ import css from './cards.module.css'
 /** Document-card actions injected by the client plugin. */
 export interface DocumentCardActions {
   getDocument(documentId: DocumentId): Promise<CardDocumentSnapshot | null>
-  openDocument(documentId: DocumentId, version?: number): Promise<boolean>
+  openDocument(documentId: DocumentId, version?: number, owner?: Pick<DocumentNavigateTarget, 'sessionId' | 'scriptId' | 'canvasId'>): Promise<boolean>
   onReset(refresh: () => void): () => void
 }
 
 interface DocumentChangedCardProps {
+  readonly sessionId?: SessionId
   readonly meta: DocumentChangedPresentation
   readonly initialTitle?: string | undefined
   readonly initialKind?: DocumentKind | undefined
@@ -36,6 +38,7 @@ const DOCUMENT_KIND_KEYS: Readonly<Record<DocumentKind, CanvasCardsLocaleKey>> =
  */
 export function DocumentChangedCard({
   meta,
+  sessionId,
   initialTitle,
   initialKind,
   previousVersion,
@@ -73,7 +76,7 @@ export function DocumentChangedCard({
     setOpening(true)
     setUnavailable(false)
     try {
-      const ok = await actions.openDocument(id, version)
+      const ok = await actions.openDocument(id, version, sessionId ? { sessionId } : undefined)
       setUnavailable(!ok)
     } catch {
       setUnavailable(true)

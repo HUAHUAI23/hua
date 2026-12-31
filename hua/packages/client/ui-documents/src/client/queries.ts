@@ -2,10 +2,9 @@
 import type { CanvasListValue } from '@hua/canvas-yjs/types'
 import type { AssetView } from '@hua/story-assets/types'
 import { QueryClient, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import type { CanvasId, ProjectId } from '@hua/ids'
+import type { CanvasId } from '@hua/ids'
 import type {
   BasisStaleness,
-  CreateDocumentInput,
   DocumentContent,
   DocumentErrorCode,
   DocumentId,
@@ -19,13 +18,6 @@ import type {
   SaveDocumentOptions,
 } from '@hua/documents'
 import type { DocumentsLocaleKey } from './locales.ts'
-
-/** Minimal canvas summary needed for document scope selection. */
-export interface DocumentCanvasSummary {
-  readonly id: CanvasId
-  readonly projectId?: ProjectId
-  readonly title: string
-}
 
 /** Request payload when asking the Agent to synchronize a stale document with updated upstream basis documents. */
 export interface DocumentAgentSyncRequest {
@@ -41,10 +33,16 @@ export interface DocumentAgentSyncResult {
   readonly message?: string
 }
 
-/** Open a specific document or browse the writing workspace's document list. */
-export type DocumentNavigateTarget =
-  | { readonly documentId: DocumentId; readonly scope?: DocumentScope }
-  | { readonly scope: DocumentScope; readonly documentId?: never }
+/** Resolve a version in its owning work or canvas before navigating. */
+export interface DocumentNavigateTarget {
+  readonly documentId: DocumentId
+  readonly version?: number
+  readonly canvasId?: CanvasId
+  readonly sessionId?: CanvasListValue['items'][number]['sessionId']
+  readonly scriptId?: string
+  /** Preserve the current work and its open dialogs for links inside it. */
+  readonly fromWork?: boolean
+}
 
 /** Client-side notification emitted after a document is saved or restored in the editor. */
 export interface DocumentClientUpdatePayload {
@@ -52,21 +50,16 @@ export interface DocumentClientUpdatePayload {
   readonly version: number
 }
 
-/** Remote document and canvas-scope operations consumed by the Documents workspace. */
+/** Remote operations for one open editor. */
 export interface DocumentsActions {
   listPromptAssets?(this: void, scope: DocumentScope): Promise<readonly Pick<AssetView, 'name' | 'refKey' | 'type'>[]>
-  deferLeave?(prompt: (resume: () => void) => void): () => void
-  directory?(): Promise<CanvasListValue>
-  listCanvases(): Promise<readonly DocumentCanvasSummary[]>
   listDocuments(scope: DocumentScope, filter?: { readonly kind?: DocumentKind }): Promise<readonly DocumentView[]>
   readDocument(id: DocumentId, options?: ReadDocumentOptions): Promise<DocumentContent>
-  createDocument(scope: DocumentScope, input: CreateDocumentInput): Promise<DocumentView>
   saveDocument(id: DocumentId, content: string, options: SaveDocumentOptions): Promise<DocumentVersion>
   history?(id: DocumentId): Promise<readonly DocumentVersionMeta[]>
   restoreVersion?(id: DocumentId, version: number, options: DocumentWriteOptions): Promise<DocumentVersion>
   staleness?(id: DocumentId): Promise<BasisStaleness>
   requestAgentSync?(request: DocumentAgentSyncRequest): Promise<DocumentAgentSyncResult>
-  onNavigate?(listener: (target: DocumentNavigateTarget) => void): () => void
 }
 
 /** Variables for restoring a historical document version as a new version. */
@@ -74,12 +67,6 @@ export interface RestoreDocumentVersionVariables {
   readonly id: DocumentId
   readonly version: number
   readonly options: DocumentWriteOptions
-}
-
-/** Variables for creating a new document. */
-export interface CreateDocumentVariables {
-  readonly scope: DocumentScope
-  readonly input: CreateDocumentInput
 }
 
 /** Variables for saving an edited document with optimistic concurrency version check. */
@@ -146,26 +133,6 @@ export function mapDocumentErrorKey(error: unknown): DocumentsLocaleKey {
 }
 
 /**
- * Use the same default document scope as the writing workspace.
- * @param canvas - Canvas summary returned by `canvas.list`.
- * @returns The owning project or the standalone canvas.
- */
-export function resolveCanvasDocumentScope(canvas: Pick<DocumentCanvasSummary, 'id' | 'projectId'>): DocumentScope {
-  return canvas.projectId ? { kind: 'project', id: canvas.projectId } : { kind: 'canvas', id: canvas.id }
-}
-
-/**
- * Compare two document scopes for structural equality.
- * @param a - First scope.
- * @param b - Second scope.
- * @returns True when kind and id match.
- */
-export function isSameDocumentScope(a: DocumentScope | undefined, b: DocumentScope | undefined): boolean {
-  if (!a || !b) return false
-  return a.kind === b.kind && a.id === b.id
-}
-
-/**
  * Create a TanStack Query client tuned for `@hua/ui-documents`.
  * @returns Fresh `QueryClient` with retries disabled for deterministic remote error handling.
  */
@@ -186,7 +153,6 @@ export function createDocumentsQueryClient(): QueryClient {
 /** Query keys for `@hua/ui-documents`. */
 export const documentsKeys = {
   all: ['hua', 'documents'] as const,
-  canvases: () => ['hua', 'documents', 'canvases'] as const,
   lists: () => ['hua', 'documents', 'list'] as const,
   list: (scope: DocumentScope, kind?: DocumentKind) =>
     ['hua', 'documents', 'list', scope.kind, scope.id, kind ?? 'all'] as const,
@@ -195,19 +161,6 @@ export const documentsKeys = {
   version: (id: DocumentId, version: number) => ['hua', 'documents', 'version', id, version] as const,
   history: (id: DocumentId) => ['hua', 'documents', 'history', id] as const,
   staleness: (id: DocumentId) => ['hua', 'documents', 'staleness', id] as const,
-}
-
-/**
- * Query available canvas workspaces for scope selection.
- * @param actions - Remote document actions.
- * @returns TanStack Query result with canvas summaries.
- */
-export function useCanvasScopesQuery(actions: DocumentsActions) {
-  return useQuery({
-    queryKey: documentsKeys.canvases(),
-    queryFn: async (): Promise<Pick<CanvasListValue, 'workspaces' | 'currentProjectId'> & { items: readonly DocumentCanvasSummary[] }> =>
-      actions.directory ? actions.directory() : { items: await actions.listCanvases() },
-  })
 }
 
 /**
@@ -312,21 +265,6 @@ export function useDocumentStalenessQuery(actions: DocumentsActions, id: Documen
     queryFn: () => {
       if (!id || !actions.staleness) return Promise.resolve({ stale: false, changes: [] })
       return actions.staleness(id)
-    },
-  })
-}
-
-/**
- * Mutation creating a new document and refreshing list queries.
- * @param actions - Remote document actions.
- * @returns TanStack Mutation handle.
- */
-export function useCreateDocumentMutation(actions: DocumentsActions) {
-  const queryClient = useQueryClient()
-  return useMutation({
-    mutationFn: ({ scope, input }: CreateDocumentVariables) => actions.createDocument(scope, input),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: documentsKeys.lists() })
     },
   })
 }

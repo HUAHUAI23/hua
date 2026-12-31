@@ -566,7 +566,7 @@ export function resolveThreeShotReply(
     if (!latestDocCreate.ok) {
       return '正在等待分镜文档创建结果。'
     }
-    return '已创建分镜文档「雨夜老港口三镜头分镜」，你可以在文档面板中直接编辑并保存。'
+    return '已创建分镜文档「雨夜老港口三镜头分镜」，你可以从卡片打开分镜，在画布中编辑并保存。'
   }
 
   // Step 2–3: extract character & scene assets, add asset image nodes, generate with approval, and attach actual media IDs.

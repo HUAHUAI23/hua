@@ -198,7 +198,7 @@ export function createFakeWorkbench(canvases: readonly PlaybookCanvasSummary[]) 
   })
 
   const openCanvas = vi.fn<PlaybooksActions['openCanvas']>()
-  const openDocuments = vi.fn<NonNullable<PlaybooksActions['openDocuments']>>()
+  const openDocuments = vi.fn<NonNullable<PlaybooksActions['openDocuments']>>().mockResolvedValue(true)
   const retainSession = vi.fn((sessionId: SessionId) => createFakeSessionRef(sessionId).ref)
   const ensureWritingSession = vi.fn(async (scriptId: ScriptId) => ({
     sessionId: writingSessionId(scriptId),

@@ -10,8 +10,6 @@ export {
 } from './assets.ts'
 export {
   editDocument,
-  openDocumentsPanel,
-  selectDocument,
   type EditDocumentOptions,
 } from './documents.ts'
 export { expectDecoded, seekToMiddle, type SeekReport } from './media.ts'

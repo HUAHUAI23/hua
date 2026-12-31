@@ -102,11 +102,6 @@ const CHROME_ROWS: readonly ChromeRow[] = [
     markup: '../hua/packages/client/ui-playbooks/src/client/ScriptDetailShell.tsx',
   },
   {
-    file: '../hua/packages/client/ui-documents/src/client/documents.module.css',
-    selector: '.header',
-    markup: '../hua/packages/client/ui-documents/src/client/DocumentsWorkspace.tsx',
-  },
-  {
     file: '../hua/packages/client/ui-layout/src/client/panel.module.css',
     selector: '.editorStrip',
     markup: '../hua/packages/client/ui-layout/src/client/panel.tsx',
