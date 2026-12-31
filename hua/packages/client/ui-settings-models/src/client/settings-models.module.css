@@ -1416,7 +1416,7 @@
   flex-wrap: wrap;
 }
 .capability + .capability,
-.capability + details {
+.capability + .registration {
   border-block-start: 0.5px solid var(--dsw-alias-border-l2);
 }
 .capability strong {
@@ -1430,3 +1430,25 @@
   color: var(--dsw-alias-label-secondary);
 }
 .capability > svg { color: var(--dsw-alias-state-success-primary); }
+
+.registration {
+  display: grid;
+  gap: 12px;
+  padding: 16px;
+  overflow-wrap: anywhere;
+}
+.registration summary { cursor: pointer; }
+.registration .connectionForm { margin-block-start: 12px; }
+.storage {
+  display: grid;
+  gap: 10px;
+  grid-template-columns: minmax(0, 1fr);
+  color: var(--dsw-alias-label-secondary);
+  font-size: 13px;
+}
+.storage .reviewFields > span,
+.storage .reviewFields > .rowActions { grid-column: 1 / -1; }
+.storage [role='radiogroup'] {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 224px), 1fr));
+}

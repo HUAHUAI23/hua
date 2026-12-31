@@ -318,6 +318,45 @@ describe('ModelsSettingsSection', () => {
     }
   })
 
+  it('checks shared storage separately, then binds it without resending either key', async () => {
+    const video = { ...sampleConnections[1]!, kind: 'video' as const, format: 'volcengine-ark', vendor: 'volcengine' }
+    const adapter: import('@hua/media-review/types').ReviewSettings['adapters'][number] = {
+      id: 'studio', name: 'Studio', source: 'url', dedicated: true, credential: 'connection',
+      reviews: ['image'], supports: ['video/test/demo'], helpUrl: 'https://example.invalid/guide', limits: {}, settings: [],
+    }
+    const view = { adapters: [adapter], adapterId: adapter.id, available: true, canRecheck: true,
+      storage: { presets: [], warnings: [] } }
+    const saved = { endpoint: 'https://s3.example.org', region: 'eu-test', bucket: 'images', style: 'virtual' }
+    const configured = { ...view, storage: { ...view.storage, saved, warnings: ['no_expiration'] } }
+    const configure = vi.fn().mockResolvedValueOnce({ ...view, storageFailure: 'bucket' })
+      .mockResolvedValueOnce(configured).mockResolvedValueOnce({ ...configured, shared: true }).mockResolvedValueOnce(configured)
+    renderSection('generation', createActions({ listConnections: async () => [video], review: {
+      language: () => 'en', settings: async () => view, configure,
+    } }))
+    fireEvent.click(await screen.findByText(video.upstream))
+    fireEvent.click(await screen.findByText(en.storageOther))
+    fireEvent.click(screen.getByText(/Media registration ·/))
+    expect(screen.getByText(en.reviewSave).closest('button')?.disabled).toBe(true)
+    for (const [label, value] of [[en.storageRegion, saved.region], [en.storageEndpoint, saved.endpoint],
+      [en.storageBucket, saved.bucket], [en.storageId, 'test-id'], [en.storageSecret, 'test-key']] as const) {
+      type(screen.getByLabelText(label), value)
+    }
+    fireEvent.click(screen.getByText(en.storageSave))
+    await screen.findByText(en.storageBucketError)
+    expect(screen.getByLabelText<HTMLInputElement>(en.storageSecret).value).toBe('test-key')
+    fireEvent.click(screen.getByText(en.storageSave))
+    await screen.findByText(en.storageExpiration)
+    expect(configure).toHaveBeenLastCalledWith({ id: video.id, adapterId: adapter.id,
+      relay: { ...saved, accessKeyId: 'test-id', secretAccessKey: 'test-key' } })
+    fireEvent.click(screen.getByText(en.reviewSave))
+    await screen.findByText(en.reviewAgain)
+    expect(configure).toHaveBeenLastCalledWith({ id: video.id, adapterId: adapter.id, shared: true })
+    fireEvent.click(screen.getByText(en.storageDedicated))
+    fireEvent.click(screen.getByText(en.reviewSave))
+    await screen.findByText(en.reviewAgain)
+    expect(configure).toHaveBeenLastCalledWith({ id: video.id, adapterId: adapter.id, shared: false })
+  })
+
   it('renders an added review adapter from its bilingual fields and rechecks without sending secrets', async () => {
     const video = { ...sampleConnections[1]!, kind: 'video' as const, format: 'volcengine-ark', vendor: 'volcengine' }
     const adapter: import('@hua/media-review/types').ReviewSettings['adapters'][number] = {
@@ -339,6 +378,7 @@ describe('ModelsSettingsSection', () => {
     } }))
     await row(video.upstream)
     fireEvent.click(await screen.findByText(/Media registration ·/))
+    expect(screen.queryByText(en.storageNote)).toBeNull()
     expect(screen.getByText('Enable screening first')).toBeTruthy()
     const more = screen.getByText(en.reviewMore)
     expect(more.closest('details')?.open).toBe(false)
