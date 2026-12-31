@@ -234,24 +234,31 @@ export function ModelsSettingsSection({ page, actions, priceFocus, modelFocus, v
   // Chat prices can also belong to models supplied by the profile.
   const showLists = assistant || saved.length > 0
 
-  const handleSaveConnection = useCallback(async (payload: ConnectionUpsertPayload): Promise<ConnectionSettingsView> => {
+  const saveConnection = useCallback(async (payload: ConnectionUpsertPayload, toggle = false): Promise<ConnectionSettingsView> => {
     const next = await actions.upsertConnection(payload)
-    tests.clear(next.id)
-    setConnections(prev => {
-      const exists = prev.some(item => item.id === next.id)
-      return exists ? prev.map(item => (item.id === next.id ? next : item)) : [...prev, next]
-    })
+    const peers = connections.filter(item => next.serviceId && item.id !== next.id && item.serviceId === next.serviceId)
+    if (!toggle) {
+      tests.clear(next.id)
+      for (const peer of peers) tests.clear(peer.id)
+    }
+    if (peers.length > 0) {
+      await loadData(true)
+    } else {
+      setConnections(prev => {
+        const exists = prev.some(item => item.id === next.id)
+        return exists ? prev.map(item => (item.id === next.id ? next : item)) : [...prev, next]
+      })
+    }
     return next
-  }, [actions, tests])
+  }, [actions, connections, loadData, tests])
 
   const handleToggle = useCallback((connection: ConnectionSettingsView): void => {
     setBusyConnectionId(connection.id)
     setToggleFailed(false)
-    void actions.upsertConnection(toggleConnectionPayload(connection, !connection.enabled)).then(
-      next => { setConnections(prev => prev.map(item => (item.id === next.id ? next : item))) },
-      () => { setToggleFailed(true) },
-    ).finally(() => { setBusyConnectionId(null) })
-  }, [actions])
+    void saveConnection(toggleConnectionPayload(connection, !connection.enabled), true)
+      .catch(() => { setToggleFailed(true) })
+      .finally(() => { setBusyConnectionId(null) })
+  }, [saveConnection])
 
   const handleDeleteConnection = useCallback(async (id: string): Promise<void> => {
     await actions.removeConnection(id)
@@ -402,7 +409,7 @@ export function ModelsSettingsSection({ page, actions, priceFocus, modelFocus, v
           connections={connections}
           defaultKind={assistant ? 'llm' : 'image'}
           onClose={closeFormModal}
-          onSave={handleSaveConnection}
+          onSave={saveConnection}
           onTest={handleTestConnection}
           onUseOwn={handleUseOwn}
           sources={sources}

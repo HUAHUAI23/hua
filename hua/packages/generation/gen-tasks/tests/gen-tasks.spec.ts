@@ -648,8 +648,19 @@ describe('@hua/gen-tasks', () => {
       expect(submit).not.toHaveBeenCalled()
     })
 
-    it('registers media in the confirmed service space and never switches on rejection', async () => {
-      const { tasks, input, gate, select, submit, foreign, review } = await reviewHost('retry')
+    it.each([false, true])('never resends a confirmed rejection when the review adapter reloads (%s)', async reload => {
+      const { tasks, input, gate, select, submit, foreign, review, disable, enable } = await reviewHost('retry')
+      if (reload) {
+        const send = submit.getMockImplementation()!
+        submit.mockImplementationOnce(async (...args) => {
+          try {
+            return await send(...args)
+          } finally {
+            disable()
+            enable()
+          }
+        })
+      }
       const { id } = tasks.create({ ...input, selectedServiceId: foreign.id })
       gate.resolve({ state: 'ready', ref: 'asset://verified' })
       await vi.waitFor(() => { expect(tasks.get(id)?.status).toBe('failed') })
@@ -770,14 +781,14 @@ describe('@hua/gen-tasks', () => {
       }
     })
 
-    it('pauses on plugin removal after preparation but before dispatch', async () => {
-      const { tasks, input, inspect, gate, review, disable, submit, upload, adapter } = await reviewHost()
+    it.each([false, true])('pauses before dispatch on plugin removal (confirmed service %s)', async confirmed => {
+      const { tasks, input, inspect, gate, review, disable, submit, upload, adapter, foreign } = await reviewHost()
       const resolve = tasks.dependencies.resolveRoute
       const route = vi.spyOn(tasks.dependencies, 'resolveRoute').mockImplementationOnce((...args) => {
         disable()
         return resolve(...args)
       })
-      const { id, deadlineAt } = tasks.create(input)
+      const { id, deadlineAt } = tasks.create(confirmed ? { ...input, selectedServiceId: foreign.id } : input)
       await vi.waitFor(() => { expect(inspect).toHaveBeenCalledOnce() })
       gate.resolve({ state: 'ready', ref: 'asset://ok' })
       await vi.waitFor(() => { expect(route).toHaveBeenCalledOnce() })
@@ -785,6 +796,7 @@ describe('@hua/gen-tasks', () => {
       expect(submit).not.toHaveBeenCalled()
       review.register(adapter)
       await vi.waitFor(() => { expect(tasks.get(id)?.status).toBe('succeeded') })
+      if (confirmed) expect(tasks.get(id)?.connectionId).toBe(foreign.id)
       expect(upload).toHaveBeenCalledOnce()
       expect(submit).toHaveBeenCalledOnce()
     })

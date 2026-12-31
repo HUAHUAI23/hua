@@ -1447,7 +1447,9 @@ export class GenTasksService implements GenTasks {
       } catch (error) {
         if (this.#active.get(id) !== attempt) return
         if (this.#pauseIfUnbound(submitting)) return
-        if (review?.signal.aborted && (attempt.submission === 'unsent' || error instanceof RetryableSubmissionRejection)) {
+        const rejected = isSubmissionRejection(error)
+        if (review?.signal.aborted && !(task.selectedServiceId && rejected)
+          && (attempt.submission === 'unsent' || error instanceof RetryableSubmissionRejection)) {
           this.#requeueUnsent(submitting, attempt)
           this.#stop(id)
           const queued = this.requireTask(id)
@@ -1460,7 +1462,6 @@ export class GenTasksService implements GenTasks {
           this.#transition(submitting, 'failed', { errorCode: error.code, ...(error instanceof InputMediaError && { errorDetail: error.message }) })
           return
         }
-        const rejected = isSubmissionRejection(error)
         const rejection = rejected ? { providerFailureConfirmed: 1 as const } : {}
         if (attempt.submission === 'unsent' || error instanceof RetryableSubmissionRejection) {
           if (task.source === 'cloud') {

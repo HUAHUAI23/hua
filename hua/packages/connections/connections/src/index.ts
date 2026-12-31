@@ -735,12 +735,14 @@ function generationRecords(selector: ConnectionSelector, candidate: ConnectionRe
     const id = sibling?.id ?? newConnectionId()
     const { kind, format, models, weight, enabled, endpoints, modelAliases } = other
     const { upstream, baseUrl, vendor, settings, secretRef } = candidate
-    const bound = bindVendor({
+    const input: ConnectionInput = {
       id, kind, source: 'byok', serviceId, upstream, baseUrl, vendor, settings, secretRef,
       format, models: [...models], weight, enabled, endpoints, modelAliases,
       health: rotated ? 'healthy' : sibling?.health ?? 'healthy', healthScore: sibling?.healthScore ?? 1,
-    }, selector.vendors)
-    validateEndpoints(bound, selector.vendors)
+    }
+    // 插件更新可能暂时移除另一项能力，保留其配置，选线时仍由当前插件判断是否支持。
+    const bound = companion ? bindVendor(input, selector.vendors) : normalizeConnection(ConnectionRecordSchema.parse(input))
+    validateEndpoints(bound, selector.vendors, !companion)
     records.push({ ...bound, serviceId })
   }
   return records

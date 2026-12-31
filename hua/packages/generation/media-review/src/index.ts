@@ -169,17 +169,8 @@ export class MediaReviewService implements TaskMediaReview {
   }
 
   /** @param previous 换密钥前的连接。仅复查绑定过该连接、沿用服务凭据的备案空间。 */
-  async recheckKey(previous: ConnectionRecord): Promise<void> {
-    const binding = this.#bindings.all().find(row => row.connection_id === previous.id)
-    if (!binding || !this.#bindings.sameIdentity(binding, previous)) return
-    const { adapters, values } = this.settings(previous.id)
-    if (!adapters.some(item => item.id === binding.adapter && item.credential === 'connection')) return
-    try {
-      await this.configure(previous.id, binding.adapter, values)
-    } catch (error) {
-      // 原绑定与新凭据不匹配时不可用，保留设置供用户重查。
-      if (!(error instanceof ReviewError)) throw error
-    }
+  recheckKey(previous: ConnectionRecord): Promise<void> {
+    return this.#bindings.replaceKey(previous)
   }
 
   /** @param id 连接 ID。@returns 可用声明、非密钥值和检查结果。 */
@@ -221,6 +212,9 @@ export class MediaReviewService implements TaskMediaReview {
 
   /** 连接或插件变化后，等待中的任务重新核对各自的备案空间。 */
   recheckWaiting(): void {
+    void this.#bindings.resumeKeyChecks().catch(() => {
+      if (!this.lifetime.aborted) process.emitWarning('换密钥后未能复查备案空间，请重新检查备案配置。', { code: 'HUA_MEDIA_REVIEW_RETRY' })
+    })
     for (const wake of this.#waiting) wake()
   }
 

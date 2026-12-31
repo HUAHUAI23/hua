@@ -194,6 +194,41 @@ const vendor: connections.GenerationVendor = {
 }
 const input = { ...official, vendor: vendor.id, format, baseUrl: offer.baseUrl }
 
+it.each(['image', 'video'] as const)('edits %s and rotates the key without rebinding an unavailable sibling', async kind => {
+  const { ctx, controller, set } = await host()
+  const video = ModelKeySchema.parse('video/river/draw')
+  const videoModel = {
+    spec: { ...spec, key: video, kind: 'video' as const, capabilities: { outputKind: 'video' as const } },
+    callers: [{ ...caller, key: video }],
+  }
+  const both = { ...vendor, offers: { image: offer, video: offer }, models: [...vendor.models, videoModel] }
+  const other = kind === 'image' ? 'video' : 'image'
+  const active = { ...input, kind, models: [kind === 'image' ? key : video] }
+  const companion = { kind: other, format, models: [other === 'image' ? key : video], weight: 2 } satisfies NonNullable<typeof official.companion>
+  for (const enabled of [true, false]) {
+    const remove = ctx.connections.registerGenerationVendor(both)
+    const { id, serviceId } = await controller.upsert({ ...active, companion: { ...companion, enabled } })
+    const sibling = ctx.connections.list(other).find(item => item.serviceId === serviceId)!
+    remove()
+    const stop = ctx.connections.registerGenerationVendor(kind === 'image' ? vendor
+      : { ...vendor, offers: { video: offer }, models: [videoModel] })
+    const edit = { ...active, id, secret: undefined }
+    await controller.upsert({ ...edit, enabled: false })
+    expect(ctx.connections.list(other)).toContainEqual(sibling)
+    set.mockClear()
+    await expect(controller.upsert({ ...active, id, companion })).rejects.toMatchObject({ code: 'HUA_GEN_INVALID_CONFIG' })
+    await expect(controller.upsert({ ...active, id, baseUrl: offer.baseUrl + '/top-secret-value' })).rejects.toThrow()
+    expect(set).not.toHaveBeenCalled()
+    await controller.upsert({ ...edit, secret: 'replacement-token', enabled: true })
+    const current = ctx.connections.list(kind).find(item => item.id === id)!
+    expect(current.secretRef).not.toBe(sibling.secretRef)
+    expect(ctx.connections.list(other)).toContainEqual({ ...sibling, secretRef: current.secretRef })
+    expect(ctx.connections.preview({ kind, model: active.models[0]!, source: 'byok', selectedServiceId: current.serviceId! }).connectionId).toBe(id)
+    expect(() => ctx.connections.preview({ kind: other, model: companion.models[0]!, source: 'byok' })).toThrow()
+    stop()
+  }
+})
+
 it.each(['image', 'video'] as const)('binds %s by key across shared formats, edits and plugin reloads', async kind => {
   const { ctx, controller, set } = await host()
   const model = ModelKeySchema.parse(`${kind}/river/draw`)

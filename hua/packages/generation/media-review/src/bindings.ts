@@ -22,6 +22,8 @@ export interface ReviewHost {
   transport: HttpTransport
 }
 
+// 与新身份一起持久化，停用中的连接或适配器恢复后才能确认空间。
+const pendingKey = 'key_replaced'
 const values = z.record(z.string(), z.string())
 const bindingSchema = z.object({
   connection_id: ConnectionIdSchema, adapter: z.string(), identity: z.string(), space: z.string().min(1),
@@ -105,7 +107,7 @@ export function checkedId(value: unknown, secrets: Record<string, string>): stri
 
 export class Bindings {
   readonly registrations = new Map<string, Registration>()
-  readonly #saving = new Set<ConnectionId>()
+  readonly #saving = new Map<ConnectionId, AbortController>()
   constructor(readonly host: ReviewHost, readonly timeoutMs: number) {}
 
   register(input: ReviewAdapter, relay?: MediaRelay) {
@@ -136,19 +138,44 @@ export class Bindings {
     return {
       adapters,
       ...(saved && {
-        adapterId: saved.adapter, canRecheck: !!connection && saved.identity === identity(connection), values: values.parse(JSON.parse(saved.settings)), failure: saved.failure,
+        adapterId: saved.adapter, canRecheck: !!connection && saved.identity === identity(connection), values: values.parse(JSON.parse(saved.settings)),
+        failure: saved.failure === pendingKey ? null : saved.failure,
         available: !!connection && this.matches(saved, connection) && adapters.some(item => item.id === saved.adapter),
       }),
     }
   }
 
-  sameIdentity(binding: Binding, connection: ConnectionRecord) {
-    return binding.identity === identity(connection)
+  async replaceKey(previous: ConnectionRecord) {
+    const id = previous.id
+    const current = this.host.connections.list('video').find(item => item.id === id)
+    const saved = this.all().find(item => item.connection_id === id)
+    if (!current || !saved || saved.secrets || saved.identity !== identity(previous)
+      || !current.secretRef || current.secretRef === previous.secretRef) return
+    this.host.database.transaction(db => db.run(
+      'UPDATE media_review_bindings SET identity=?,failure=?,updated_at=? WHERE connection_id=?',
+      [identity(current), pendingKey, Date.now(), id]))
+    this.#saving.get(id)?.abort()
+    this.#saving.delete(id)
+    await this.#checkKey(id, saved.adapter)
+  }
+
+  async resumeKeyChecks() {
+    const pending = this.all().filter(row => row.failure === pendingKey && !this.#saving.has(row.connection_id))
+    await Promise.all(pending.map(row => this.#checkKey(row.connection_id, row.adapter)))
+  }
+
+  async #checkKey(id: ConnectionId, adapterId: string) {
+    if (this.registrations.get(adapterId)?.adapter.credential !== 'connection') return
+    try {
+      await this.configure(id, adapterId)
+    } catch (error) {
+      if (!(error instanceof ReviewError)) throw error
+    }
   }
 
   matches(binding: Binding, connection: ConnectionRecord) {
     const adapter = this.registrations.get(binding.adapter)?.adapter
-    return !binding.failure && connection.enabled && this.sameIdentity(binding, connection)
+    return !binding.failure && connection.enabled && binding.identity === identity(connection)
       && (!adapter || applicable(adapter, connection))
   }
 
@@ -159,9 +186,10 @@ export class Bindings {
     const old = this.all().find(item => item.connection_id === id)
     const { adapter, lifetime } = entry
     if (!input && (!old || old.adapter !== adapterId || old.identity !== identity(record))) throw new ReviewError('space_unavailable')
-    const signal = AbortSignal.any([lifetime.signal, AbortSignal.timeout(this.timeoutMs)])
+    const saving = new AbortController()
+    const signal = AbortSignal.any([lifetime.signal, saving.signal, AbortSignal.timeout(this.timeoutMs)])
     let ref = ''
-    this.#saving.add(id)
+    this.#saving.set(id, saving)
     let stored = false
     try {
       const saved = !input && old ? { ...values.parse(JSON.parse(old.settings)), ...await this.#secrets(old) } : {}
@@ -177,6 +205,7 @@ export class Bindings {
         const transport = await this.#transport(record, adapter, signal)
         const context = { connection: view(record), settings: { ...settings, ...secrets }, signal, transport }
         const result = await adapter.setup(context)
+        signal.throwIfAborted()
         await entry.relay?.setup(context)
         return result
       }), secrets)
@@ -202,7 +231,8 @@ export class Bindings {
     } catch (error) {
       if (stored) await this.#forget(ref)
       const failure = safeFailure(error)
-      if (!input && old) {
+      if (!input && old && !saving.signal.aborted && !lifetime.signal.aborted
+        && this.host.connections.list('video').some(item => item.enabled && identity(item) === identity(record))) {
         this.host.database.transaction(db => db.run(
           'UPDATE media_review_bindings SET failure=?,updated_at=? WHERE connection_id=? AND adapter=? AND identity=? AND secrets=?',
           [failure.failure, Date.now(), id, adapterId, old.identity, old.secrets]))
@@ -210,7 +240,10 @@ export class Bindings {
       }
       throw failure
     } finally {
-      this.#saving.delete(id)
+      if (this.#saving.get(id) === saving) {
+        this.#saving.delete(id)
+        if (lifetime.signal.aborted && this.registrations.has(adapterId)) this.host.changed?.()
+      }
     }
     this.host.changed?.()
     if (old?.secrets && old.secrets !== ref) await this.#forget(old.secrets)

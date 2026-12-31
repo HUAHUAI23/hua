@@ -63,7 +63,7 @@ BYOK 和 cloud 是互斥来源。任务记录的来源为 BYOK 时，所有候�
 
 ## 4. 数据
 
-生成服务由 `@hua/connections` 存入 `hua_connections`，每个自备密钥的图片或视频服务一行。服务持有 `serviceId`、名称、厂商、地址、插件设置和一个钥匙串引用。能力列表分别记录稳定连接 ID、格式、模型、别名、路径、权重、启用和健康状态。通过 `upsert` 的 `companion` 可同时保存另一项能力。素材备案按视频连接 ID 独立检查和记录状态，详见 [MRV](MRV.md)。`models` 为空表示 `vendor` 的全部模型；`modelAliases` 记录中转站使用的模型名。厂商、官方地址、API 格式和获取密钥的页面登记在 `@hua/model-catalog` 的 `CONNECTION_VENDORS`，设置页通过 `connections.vendors` 读取。
+生成服务由 `@hua/connections` 存入 `hua_connections`，每个自备密钥的图片或视频服务一行。服务持有 `serviceId`、名称、厂商、地址、插件设置和一个钥匙串引用。能力列表分别记录稳定连接 ID、格式、模型、别名、路径、权重、启用和健康状态。通过 `upsert` 的 `companion` 可同时保存另一项能力。省略时保留另一项的配置，即使插件暂时不支持该能力，也能编辑当前能力和更换密钥。选线始终按插件当前提供的能力筛选。素材备案按视频连接 ID 独立检查和记录状态，详见 [MRV](MRV.md)。`models` 为空表示 `vendor` 的全部模型；`modelAliases` 记录中转站使用的模型名。厂商、官方地址、API 格式和获取密钥的页面登记在 `@hua/model-catalog` 的 `CONNECTION_VENDORS`，设置页通过 `connections.vendors` 读取。
 
 模型目录以内置 JSON 发布，M4 起可合并 B8 下发的带版本目录。目录只包含公开模型 key、展示信息、能力、参数 UI 描述和价格，不包含密钥或提示词正文。
 
