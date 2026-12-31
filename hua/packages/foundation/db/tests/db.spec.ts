@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { DATA_VERSION } from '../src/data-version.ts'
 import { compileQuery, HuaDatabase, type ModuleMigration } from '../src/index.js'
 
 interface TestSchema {
@@ -30,6 +31,21 @@ describe('@hua/db', () => {
   afterEach(async () => {
     database.close()
     await rm(directory, { recursive: true, force: true })
+  })
+
+  it('stores the development version separately from module migrations and reopens the same data', () => {
+    const id = database.deviceId
+    database.close()
+    database = HuaDatabase.open(config(join(directory, 'hua.db'), join(directory, 'backups')))
+    expect(database.deviceId).toBe(id)
+    expect(database.read(db => db.get("SELECT value FROM hua_meta WHERE key='data_version'")?.value)).toBe(String(DATA_VERSION))
+  })
+
+  it.each(['', 'bad', '0', String(DATA_VERSION + 1)])('refuses a mismatched version %j without updating it', value => {
+    database.transaction(db => { db.run("UPDATE hua_meta SET value=? WHERE key='data_version'", [value]) })
+    expect(() => HuaDatabase.open(config(join(directory, 'hua.db'), join(directory, 'backups'))))
+      .toThrow(expect.objectContaining({ code: Number(value) > DATA_VERSION ? 'HUA_DB_MODULE_TOO_NEW' : 'HUA_DB_DATA_INCOMPATIBLE' }))
+    expect(database.read(db => db.get("SELECT value FROM hua_meta WHERE key='data_version'")?.value)).toBe(value)
   })
 
   it('compiles Kysely builders using SQLite syntax without executing them', () => {

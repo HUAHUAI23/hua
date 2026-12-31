@@ -563,6 +563,7 @@
       "@hua/media-review/migrations": ["./hua/packages/generation/media-review/src/schema.ts"],
       "@hua/gen-tasks/migrations": ["./hua/packages/generation/gen-tasks/src/schema.ts"],
       "@hua/hua-web": ["./hua/bundle/hua-web/src/index.ts"],
+      "@hua/hua-web/prepare": ["./hua/bundle/hua-web/src/prepare.ts"],
       "@hua/hua-web/reset": ["./hua/bundle/hua-web/src/reset.ts"],
       "@hua/hua-base/migrations": ["./hua/bundle/hua-base/src/migrations.ts"],
       "@hua/knowledge/migrations": ["./hua/packages/agent/knowledge/src/migrations.ts"],

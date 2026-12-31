@@ -9,6 +9,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import { Service } from '@deepseek-ai/cordis'
 import Schema from '@deepseek-ai/schemastery'
 import { DummyDriver, Kysely, SqliteAdapter, SqliteIntrospector, SqliteQueryCompiler, type CompiledQuery, type QueryCreator } from 'kysely'
+import { DATA_VERSION, dataVersionStatus } from './data-version.ts'
 import { tryDataLock, type DataHolder, type DataProgram } from './data-lock.ts'
 
 export { DATA_PROGRAMS, type DataHolder, type DataProgram } from './data-lock.ts'
@@ -16,6 +17,7 @@ export { DATA_PROGRAMS, type DataHolder, type DataProgram } from './data-lock.ts
 /** Stable failures raised by `@hua/db`. */
 export const HUA_DB_ERROR_CODES = [
   'HUA_DB_CORRUPT',
+  'HUA_DB_DATA_INCOMPATIBLE',
   'HUA_DB_MODULE_TOO_NEW',
   'HUA_DB_MIGRATION_INVALID',
   'HUA_DB_MIGRATION_FAILED',
@@ -223,6 +225,21 @@ export function resolveConfig(config: Config, env: NodeJS.ProcessEnv = process.e
   }
 }
 
+/**
+ * 在独占目录后检查开发期数据版本，不创建数据库，不执行迁移。
+ * @param path - 数据库文件。
+ * @returns 是否需要初始化新库。
+ * @throws HuaDbError 旧测试数据或来自新版的数据不能由当前程序打开。
+ */
+export function checkDataVersion(path: string): boolean {
+  const status = dataVersionStatus(path)
+  if (status === 'newer') throw new HuaDbError('这份数据来自更新的版本，请先更新应用。', 'HUA_DB_MODULE_TOO_NEW')
+  if (status === 'incompatible') {
+    throw new HuaDbError(`这份测试数据来自旧版本，无法继续使用。请先退出所有使用这份数据的程序，将整个数据目录「${dirname(path)}」改名保留，再重新启动。需要重新填写模型连接和密钥。工作区文件夹中的用户文件不受影响。`, 'HUA_DB_DATA_INCOMPATIBLE')
+  }
+  return status === 'new'
+}
+
 const LOCK_RETRY_MS = 200
 
 /**
@@ -311,6 +328,7 @@ export class HuaDatabase implements HuaDb {
   /** Opens SQLite, creates internal tables and checks database integrity. */
   static open(config: ResolvedConfig): HuaDatabase {
     validateConfig(config)
+    const fresh = checkDataVersion(config.path)
     mkdirSync(dirname(config.path), { recursive: true })
     mkdirSync(config.backupDirectory, { recursive: true })
 
@@ -326,7 +344,10 @@ export class HuaDatabase implements HuaDb {
         reader.exec('PRAGMA query_only = ON')
         assertIntegrity(reader, config)
         const database = new HuaDatabase(writer, reader, config)
+        writer.exec('BEGIN IMMEDIATE')
         database.#createMetadataTables()
+        if (fresh) writer.prepare("INSERT INTO hua_meta (key, value) VALUES ('data_version', ?)").run(String(DATA_VERSION))
+        writer.exec('COMMIT')
         return database
       } catch (error) {
         reader.close()
@@ -675,6 +696,7 @@ function prepareRestore(candidate: string, config: ResolvedConfig): void {
       throw new Error('Missing Hua database identity')
     }
     copy.prepare('SELECT module, version FROM hua_migrations LIMIT 1').get()
+    if (dataVersionStatus(candidate) !== 'current') throw new Error('Incompatible Hua backup')
     // 标记必须随主文件一起换名，不能留在临时目录中的 WAL 里。
     copy.exec('PRAGMA journal_mode = DELETE')
     const mark = copy.prepare("INSERT OR REPLACE INTO hua_meta(key, value) VALUES (?, '1')")

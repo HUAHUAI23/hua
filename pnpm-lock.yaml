@@ -1735,6 +1735,9 @@ importers:
       '@deepseek-ai/schemastery':
         specifier: link:../../../vendor/schemastery
         version: link:../../../vendor/schemastery
+      '@hua/db':
+        specifier: workspace:^
+        version: link:../../packages/foundation/db
       semver:
         specifier: ^7.8.5
         version: 7.8.5

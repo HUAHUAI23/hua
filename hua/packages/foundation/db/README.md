@@ -21,6 +21,10 @@ SQLite integers are returned as JavaScript numbers. `node:sqlite` rejects intege
 
 加入这把锁之前的版本不会检查占用，命令行和桌面版需使用同一版本。
 
+## 开发期数据版本
+
+首次创建数据库时在 `hua_meta` 的 `data_version` 中记录 `src/data-version.ts` 的 `DATA_VERSION`。直接修改已合并的迁移或移除已存字段时递增，单纯追加迁移不用递增。启动前在目录锁内检查，已有库缺少版本或版本不匹配时拒绝加载，处理办法见 [PLT-PKG §3.5](../../../docs/modules/PLT-PKG.md#35-数据升级)。
+
 ## Migrations and backups
 
 桌面 hua profile 的迁移清单由 `@hua/hua-base/migrations` 导出。新增模块时导出独立的 `./migrations` 入口，在 `HUA_MIGRATIONS` 中按依赖顺序登记，并在插件的 `registerMigrations` 中复用同一组迁移。迁移只能使用传入的 SQLite 会话，不能依赖插件已启动。首次创建助手会话时才加载的模块也要登记。
