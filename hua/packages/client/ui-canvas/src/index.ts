@@ -485,7 +485,7 @@ export class CanvasImages extends TypertRemoteService {
     }
     return [...tasks.values()].sort((a, b) => b.createdAt - a.createdAt).map(task => ({
       taskId: task.id, status: task.status, createdAt: task.createdAt,
-      ...(task.serviceName && { serviceName: task.serviceName }),
+      ...(task.serviceName && { serviceName: task.serviceName, cloudService: task.source === 'cloud' }),
       ...(typeof task.draft.params?.prompt === 'string' && { prompt: task.draft.params.prompt }),
       ...(task.errorDetail && { error: task.errorDetail }),
     }))
@@ -556,7 +556,7 @@ export class CanvasImages extends TypertRemoteService {
     const { connections } = this.ctx
     const choice = connections.preview({ ...request, ...(serviceId !== undefined && { selectedServiceId: ConnectionIdSchema.parse(serviceId) }) })
     const candidates = connections.selector.candidates(request)
-    const services = candidates.map(item => ({
+    const services = source === 'cloud' ? [] : candidates.map(item => ({
       id: item.serviceId ?? item.id,
       name: candidates.some(other => other.id !== item.id && other.upstream === item.upstream)
         ? `${item.upstream} · ${item.id.slice(-8)}` : item.upstream,
@@ -565,8 +565,9 @@ export class CanvasImages extends TypertRemoteService {
       ? new Set(task.media.filter(item => item.kind === 'image').map(item => item.mediaObjectId)).size + (input.continuation ? 1 : 0) : 0
     const reviewMissing = review > 0 && this.ctx.get('mediaReview')?.imageStatus(task.model,
       candidates.filter(item => item.id === choice.connectionId)) !== 'ready'
+    const autoReviewMissing = reviewMissing && this.ctx.get('mediaReview')?.imageStatus(task.model, candidates) !== 'ready'
     const fingerprint = createHash('sha256').update(JSON.stringify({ input, choice, review, reviewMissing, price: source === 'byok' ? this.ctx.generation.estimate(task) : undefined })).digest('hex')
-    return { task, source, services, review, reviewMissing, confirmation: { serviceId: choice.serviceId, fingerprint } }
+    return { task, source, services, review, reviewMissing, autoReviewMissing, confirmation: { serviceId: choice.serviceId, fingerprint } }
   }
 
   /** 预览已保存的节点。每次临时换用服务都重新查询参考价和备案，不占用分流权重。 */

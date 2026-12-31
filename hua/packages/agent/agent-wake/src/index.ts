@@ -73,14 +73,21 @@ function describe(ctx: Context, agentCtx: Context, session: SessionId, notice: N
   const receipt = agentCtx.bail('hua/task/describe-result', task)
   const kind = task.model.split('/')[0]
   const completed: 'image' | 'video' | undefined = task.status === 'succeeded' && (kind === 'image' || kind === 'video') ? kind : undefined
-  if (receipt) return { ...receipt, completed } as const
+  function delivery(summary: string) {
+    if (!task?.serviceName) return { ...receipt, summary, completed }
+    return {
+      summary: `服务：${task.serviceName}。${summary}`, completed,
+      result: { ...receipt?.result, serviceName: task.serviceName },
+    }
+  }
+  if (receipt) return delivery(receipt.summary)
   switch (task.status) {
-    case 'unknown': return '生成请求的提交结果未决，需用户确认，请勿自动重试。'
-    case 'failed': return `生成失败${task.errorCode ? `（${task.errorCode}）` : ''}。`
-    case 'cancelled': return '生成已取消。'
+    case 'unknown': return delivery('生成请求的提交结果未决，需用户确认，请勿自动重试。')
+    case 'failed': return delivery(`生成失败${task.errorCode ? `（${task.errorCode}）` : ''}。`)
+    case 'cancelled': return delivery('生成已取消。')
     case 'succeeded': {
       const outputs = task.resources.filter(resource => resource.role === 'output')
-      return { summary: `生成成功。媒体 ID：${outputs.map(resource => resource.mediaId).join('、')}`, completed } as const
+      return delivery(`生成成功。媒体 ID：${outputs.map(resource => resource.mediaId).join('、')}`)
     }
     default: throw new Error('Task delivery has no settled result')
   }

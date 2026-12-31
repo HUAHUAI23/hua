@@ -23,7 +23,7 @@ export function Submission({ value, modelName, t, collapsed }: Props) {
   const duration = durationSeconds === -1 ? t('requestAuto') : durationSeconds && `${durationSeconds} ${t('requestSeconds')}`
   const title = t(value.planned ? 'requestPlanned' : 'requestTitle')
   const settings = [modelName || t('requestNoModel'), value.resolution, value.ratio, duration,
-    value.serviceName && `${t('requestService')} ${value.serviceName}`].filter(Boolean).join(' · ')
+    value.serviceName && `${t('requestService')} ${value.cloudService ? t('requestCloud') : value.serviceName}`].filter(Boolean).join(' · ')
   const media = references.map(({ kind, role, url }, index) => {
     const label = role === 'first_frame' ? 'requestFirst' : role === 'last_frame' ? 'requestLast'
       : kind === 'image' ? 'requestImage' : kind === 'audio' ? 'requestAudio' : 'requestVideo'

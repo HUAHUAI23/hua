@@ -36,6 +36,10 @@ function settings(kind: unknown): string {
 }
 
 function connection({ maskedSecret: _mask, ...view }: ConnectionSettingsView) {
+  if (view.source === 'cloud') {
+    const { id, kind, source, models, enabled } = view
+    return { id, kind, source, models, enabled, upstream: '云端 AI' }
+  }
   return { ...view, baseUrl: `${new URL(view.baseUrl).protocol}//••••` }
 }
 

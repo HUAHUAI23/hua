@@ -39,10 +39,10 @@ async function fixture(status: 'running' | 'idle', config: { liveOnly?: boolean;
   ctx.provide('localTasks', local)
   ctx.effect(() => () => { local.dispose() }, 'test.local-tasks')
   await ctx.plugin(wake, wake.Config({ liveOnly: config.liveOnly ?? false }))
-  function publish(status: 'unknown' | 'succeeded') {
+  function publish(status: 'unknown' | 'succeeded', serviceName?: string) {
     const notice = settle(env.database, status)
     const task: GenTask = {
-      id: notice.taskId, statusVersion: notice.statusVersion, status,
+      id: notice.taskId, statusVersion: notice.statusVersion, status, ...(serviceName && { serviceName }),
       origin: TaskOriginSchema.parse({ ...origin, initiator: { author: 'agent', sessionId: session, callId: 'call' } }),
       resources: status === 'succeeded' ? [{ role: 'output', mediaId, slot: 'default', ordinal: 0 }] : [],
       source: 'byok', attempt: 1, deadlineAt: 10, createdAt: 1, updatedAt: 2,
@@ -85,17 +85,26 @@ it.each(['idle', 'running'] as const)('combines same-session receipts for a %s a
   expect(body).not.toContain('statusVersion')
 })
 
+it.each(['unknown', 'succeeded'] as const)('reports the actual service for a %s background task', async status => {
+  const { agent, publish, states } = await fixture('idle')
+  const notice = publish(status, 'Backup')
+  await vi.waitFor(() => { expect(states()).toEqual(['delivered']) })
+  const message = agent.followup.mock.calls[0]![0]
+  expect(message.source).toMatchObject({ notices: [{ ...notice, result: { serviceName: 'Backup' } }] })
+  expect(JSON.stringify(message.content)).toContain('服务：Backup')
+})
+
 it('delivers tool results with their own receipt and keeps unclaimed notices generic', async () => {
   const { agent, publish, states } = await fixture('idle')
   const result = { ref: 'char_lin', imageRef: 'img_abc', status: 'succeeded' }
   agent.ctx.on('hua/task/describe-result', task => task.status === 'succeeded'
     ? { summary: '林花已关联 img_abc', result } : undefined)
-  const success = publish('succeeded')
+  const success = publish('succeeded', 'River')
   const unknown = publish('unknown')
   await vi.waitFor(() => { expect(states()).toEqual(['delivered', 'delivered']) })
   const message = agent.followup.mock.calls[0]![0]
   if (message.source.kind !== 'hua-task-notice') throw new Error('Missing task notice source')
-  expect(message.source.notices).toEqual(expect.arrayContaining([{ ...success, result }, unknown]))
+  expect(message.source.notices).toEqual(expect.arrayContaining([{ ...success, result: { ...result, serviceName: 'River' } }, unknown]))
   expect(JSON.stringify(message.content)).toContain('林花已关联 img_abc')
   expect(JSON.stringify(message.content)).toContain('未决')
 })

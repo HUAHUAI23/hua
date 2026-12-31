@@ -19,7 +19,7 @@ function Popup({ label, trigger, children, disabled, variant }: {
   trigger: ReactNode
   children: ReactNode
   disabled: boolean
-  variant: 'models' | 'frame' | 'count' | 'advanced'
+  variant: 'models' | 'service' | 'frame' | 'count' | 'advanced'
 }) {
   const id = useId()
   return <div className={css.popup} data-picker={variant}>
@@ -36,6 +36,28 @@ function Popup({ label, trigger, children, disabled, variant }: {
 function closePicker(element: HTMLElement) {
   const panel = element.closest<HTMLElement>('[popover]')
   if (panel && typeof panel.hidePopover === 'function') panel.hidePopover()
+}
+
+/** Keep the same trigger mounted while a temporary service choice is priced. */
+export function ServicePicker({ t, services, direct, selected, onSelect }: {
+  t: CanvasTranslate
+  services: readonly { id: string; name: string }[]
+  direct: boolean
+  selected: string
+  onSelect: (id: string) => void
+}) {
+  const options = direct ? [{ id: '', name: t('autoService') }, ...services] : services
+  return <Popup variant="service" label={t('generationService')} disabled={false}
+    trigger={<span>{options.find(item => item.id === selected)?.name}</span>}>
+    {options.map(item => <button type="button" key={item.id} aria-pressed={item.id === selected}
+      onClick={event => {
+        closePicker(event.currentTarget)
+        if (item.id !== selected) onSelect(item.id)
+      }}>
+      {item.name}
+      {item.id === selected && <IconCheckOutlineRegular size={14} />}
+    </button>)}
+  </Popup>
 }
 
 function modelName(model: GenerationModelOption) {

@@ -664,7 +664,7 @@ const en = {
   uploadUpdated: 'Media updated',
   staleBadge: 'Stale',
   staleUpstreamUpdated: 'Upstream version updated',
-  generationService: 'Service', autoService: 'Automatic', noReview: 'Not required', reviewLabel: 'Registration',
+  generationService: 'Service', autoService: 'Automatic', reviewLabel: 'Registration',
   reviewImages: '{count} images', reviewSetup: 'Setup required', serviceChanged: 'Service or inputs changed. Confirm again.',
   nodeEstimate: 'Reference price', nodeCredits: 'credits', nodeUnpriced: 'Estimate unavailable', nodePriceUnknown: 'Price unknown',
   rerunNode: 'Rerun',
@@ -991,7 +991,7 @@ const zh: Record<keyof typeof en, string> = {
   uploadUpdated: '素材已更新',
   staleBadge: '已过期',
   staleUpstreamUpdated: '上游版本已更新',
-  generationService: '服务', autoService: '自动分流', noReview: '无需备案', reviewLabel: '备案',
+  generationService: '服务', autoService: '自动分流', reviewLabel: '备案',
   reviewImages: '{count} 张图片', reviewSetup: '待配置', serviceChanged: '服务或输入已变化，请重新确认。',
   nodeEstimate: '参考价', nodeCredits: '额度', nodeUnpriced: '暂无估价', nodePriceUnknown: '价格未知',
   rerunNode: '重新运行',
@@ -1480,7 +1480,7 @@ function register(ctx: Context) {
     estimateNode: async (canvasId, nodeId, signal, serviceId) => {
       const estimate = await ctx.remote.canvasImages.estimateNode({ canvasId, nodeId, ...(serviceId && { serviceId }) }, signal).then(unwrap)
       const sessionId = ctx.get('uiWorkspace')?.mainSession.getSnapshot()
-      if (!sessionId || serviceId || !estimate.confirmation) return estimate
+      if (!sessionId || !estimate.confirmation) return estimate
       const direct = await ctx.get('permissionMenuGroup')?.(sessionId).read() === 'hua-generate-direct'
       return { ...estimate, direct }
     },

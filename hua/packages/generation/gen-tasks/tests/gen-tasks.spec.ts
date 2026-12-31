@@ -1808,7 +1808,7 @@ describe('@hua/gen-tasks', () => {
       const quoteCloud = vi.fn<GenTaskDependencies['quoteCloud']>(async () => ({
         ...quote, cloud: { ...quote.cloud!, expiresAt: clock.now + 60_000 },
       }))
-      const cloud = { ...binding, source: 'cloud' as const }
+      const cloud = { ...binding, source: 'cloud' as const, upstream: 'hua-cloud' }
       const identity = { accountId: route.cloudAccountId, environment: route.cloudEnvironment }
       const select = vi.fn(() => cloud)
       let routeGate: Promise<undefined> | undefined
@@ -1897,9 +1897,11 @@ describe('@hua/gen-tasks', () => {
       quoteCloud.mockReturnValueOnce(pending.promise)
       const { id } = service.create({ ...input, quote })
       await vi.waitFor(() => { expect(quoteCloud).toHaveBeenCalledOnce() })
+      expect(service.get(id)?.serviceName).toBe('云端 AI')
       identity.accountId = 'other'
       pending.resolve(quote)
       await vi.waitFor(() => { expect(service.get(id)?.status).toBe('queued') })
+      expect(service.get(id)?.serviceName).toBeUndefined()
       expect(submit).not.toHaveBeenCalled()
       identity.accountId = 'account-1'
       service.resumeCloudTasks()
@@ -2852,12 +2854,16 @@ describe('@hua/gen-tasks', () => {
     const cancel = vi.fn<NonNullable<ModelCaller['cancel']>>().mockResolvedValue()
     const poll = vi.fn<NonNullable<ModelCaller['poll']>>().mockResolvedValue({ status: 'running', providerTaskId: 'remote' })
     const callFinished = vi.fn<NonNullable<GenTaskDependencies['callFinished']>>()
+    const emit = vi.fn()
     const { service, id, env } = await remote({ cancel, poll }, {
-      selectConnection, resolveRoute, submit, callFinished,
+      selectConnection, resolveRoute, submit, callFinished, emit,
       reportConnectionFailure: selection => { selections.push(String(selection.id)) },
       reportConnectionSuccess: selection => { selections.push(`success:${String(selection.id)}`) },
       listConnections: () => [binding, second],
     })
+    expect(emit).toHaveBeenCalledWith('hua/task/updated', expect.objectContaining({
+      status: 'submitting', connectionId: second.id, serviceName: 'Backup', attempt: 2,
+    }), 'submitting')
     expect(service.get(id)).toMatchObject({ status: 'running', connectionId: second.id, serviceName: 'Backup', attempt: 2 })
     expect(selections).toEqual([String(binding.id), `success:${String(second.id)}`])
     expect(submit).toHaveBeenCalledTimes(2)

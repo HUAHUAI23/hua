@@ -73,11 +73,11 @@ async function price(
     ...selection, ...(selectedServiceId && { selectedServiceId }),
   }) : undefined
   const images = request?.realPersonMode && validated.media.some(item => item.kind === 'image')
-  if (service && images && ctx.get('mediaReview')?.imageStatus(validated.model,
-    ctx.connections.selector.candidates(selection).filter(item => item.id === service.connectionId)) !== 'ready') {
+  if (images && ctx.get('mediaReview')?.imageStatus(validated.model,
+    ctx.connections.selector.candidates(selection).filter(item => !service || item.id === service.connectionId)) !== 'ready') {
     throw new NodeInputError('HUA_GEN_CONNECTION_MISSING', '本次服务未配置图片备案，请用户先配置或更换服务。')
   }
-  const spec = service ? { ...params, service: service.upstream, ...(images && { registration: 'image' }) } : params
+  const spec = service ? { ...params, ...(source === 'byok' && { service: service.upstream }), ...(images && { registration: 'image' }) } : params
   return { ...(service && { selectedServiceId: service.serviceId }), estimate, source, modelName: ctx.generation.spec(validated.model).displayName, ...(spec && { spec }) }
 }
 
@@ -129,32 +129,16 @@ async function quote(ctx: Context, args: GenerateArgs, exec: ToolExecution, appr
   }
 }
 
-function summary(task: GenTask): string {
+function summary(task: GenTask, kind: 'image' | 'video'): string {
+  const service = task.serviceName ? `服务：${task.serviceName}。` : ''
   const guidance = taskGuidance(task)
-  if (guidance) return guidance
+  if (guidance) return service + guidance
   switch (task.status) {
-    case 'unknown':
-      return '无法确认厂商是否已受理，请用户在任务界面核实，切勿自动重试。'
-    case 'failed':
-      return `生成失败（${task.errorCode ?? 'HUA_TASK_FAILED'}），请在任务界面检查失败原因。`
-    case 'cancelled':
-      return '任务已取消。'
-    case 'succeeded':
-      return '图片已生成。'
-    default:
-      return '已提交后台生图任务。'
-  }
-}
-
-function videoSummary(task: GenTask): string {
-  const guidance = taskGuidance(task)
-  if (guidance) return guidance
-  switch (task.status) {
-    case 'unknown': return '无法确认厂商是否已受理，请用户在任务界面核实，切勿自动重试。'
-    case 'failed': return `生成失败（${task.errorCode ?? 'HUA_TASK_FAILED'}），请在任务界面检查失败原因。`
-    case 'cancelled': return '任务已取消。'
-    case 'succeeded': return '视频已生成。'
-    default: return '已提交后台视频生成任务。'
+    case 'unknown': return service + '无法确认厂商是否已受理，请用户在任务界面核实，切勿自动重试。'
+    case 'failed': return service + `生成失败（${task.errorCode ?? 'HUA_TASK_FAILED'}），请在任务界面检查失败原因。`
+    case 'cancelled': return service + '任务已取消。'
+    case 'succeeded': return service + (kind === 'image' ? '图片已生成。' : '视频已生成。')
+    default: return service + (kind === 'image' ? '已提交后台生图任务。' : '已提交后台视频生成任务。')
   }
 }
 
@@ -255,7 +239,7 @@ function replayGeneration(ctx: Context, kind: 'image' | 'video', cards: WeakMap<
       const modelName = ctx.generation.models.has(model) ? ctx.generation.spec(model).displayName : task.model
       cards.set(input, kind === 'image' ? card(task, modelName) : videoCard(task, modelName))
       run.concludeTurn()
-      return Promise.resolve({ taskId: task.id, jobId, status: task.status, summary: kind === 'image' ? summary(task) : videoSummary(task) })
+      return Promise.resolve({ taskId: task.id, jobId, status: task.status, summary: summary(task, kind) })
     }
   }
 }
@@ -344,7 +328,7 @@ export function apply(ctx: Context): void {
         const jobId = ctx.genTasks.attachJob(task.id, sessionId)
         cards.set(args, card(task, modelName))
         exec.concludeTurn()
-        return { taskId: task.id, jobId, status: task.status, summary: [summary(task), ...current.differences].join(' ') }
+        return { taskId: task.id, jobId, status: task.status, summary: [summary(task, 'image'), ...current.differences].join(' ') }
       } catch (error) {
         if (error instanceof FlowError && error.code === 'HUA_FLOW_TARGET_INVALID') throw approvalChanged()
         const code = error instanceof HarnessError ? error.code : 'HUA_TASK_SUBMISSION_UNKNOWN'
@@ -415,7 +399,7 @@ export function apply(ctx: Context): void {
         const jobId = ctx.genTasks.attachJob(task.id, sessionId)
         videoCards.set(args, videoCard(task, modelName))
         exec.concludeTurn()
-        return { taskId: task.id, jobId, status: task.status, summary: [videoSummary(task), ...current.differences].join(' ') }
+        return { taskId: task.id, jobId, status: task.status, summary: [summary(task, 'video'), ...current.differences].join(' ') }
       } catch (error) {
         if (exec.signal.aborted && error === exec.signal.reason) throw error
         if (error instanceof FlowError && error.code === 'HUA_FLOW_INPUT_CHANGED') {

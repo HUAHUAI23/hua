@@ -1698,6 +1698,8 @@ test('生成工具条打开全屏与任务历史，切换版本恢复提示词�
       if (index === 0) {
         const composer = page.getByTestId('generation-composer')
         await expect(composer.getByText(/^服务 /)).toBeVisible()
+        await expect(composer.getByRole('button', { name: '服务', exact: true })).toHaveCount(0)
+        await expect(composer.getByText('我的连接')).toHaveCount(0)
         await expect(composer.getByText(/^参考价 /)).toBeVisible()
         for (const colorScheme of ['dark', 'light'] as const) {
           await page.emulateMedia({ colorScheme })

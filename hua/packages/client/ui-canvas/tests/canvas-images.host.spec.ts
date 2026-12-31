@@ -515,7 +515,7 @@ describe('Host CanvasImages dynamic params and flow orchestration', () => {
     ctx.connections.setSourceFor(kind, 'cloud')
     quote.mockClear()
     await expect(host.estimateNode({ canvasId, nodeId }, new AbortController().signal))
-      .resolves.toMatchObject({ amount: 24, currency: 'HUA_CREDIT' })
+      .resolves.toMatchObject({ amount: 24, currency: 'HUA_CREDIT', services: [] })
     expect(create).not.toHaveBeenCalled()
     const run = host.runNode({ canvasId, nodeId })
     expect(host.runNode({ canvasId, nodeId })).toEqual(run)

@@ -77,6 +77,7 @@ test.describe('「画一只猫」演示脚本（第 1–8 步）', () => {
         await expect(submitted).toContainText(/服务 openai|Service openai/i)
         await submitted.getByRole('button').click()
         await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toContain(orange)
+        await expect(page.locator('[data-card-kind="image"] > div > span > small').first()).toContainText(/openai/i)
         const details = page.locator('[data-card-kind="image"] details').filter({ has: page.locator('[data-submission]') })
         await details.locator('summary').click()
         await expect(details.locator('[data-submission]')).toContainText(orange)

@@ -35,6 +35,10 @@
 }
 .popup :focus-visible, .choice select:focus-visible { outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary)); outline-offset: -2px; }
 .popup svg, .choice svg { color: var(--muted-ink); flex: none; }
+.popup[data-picker=service] { min-width: 0; max-width: min(32ch, 100%); }
+.popup[data-picker=service] > button { max-width: 100%; }
+.popup[data-picker=service] > button span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+[data-picker=service] .panel button { width: 100%; overflow-wrap: anywhere; text-align: start; }
 .popup[data-picker=models] { min-width: 0; max-width: 35%; }
 .popup[data-picker=models] > button { padding: 8px 12px; max-width: 100%; }
 .popup[data-picker=models] > button span { text-overflow: ellipsis; overflow: hidden; }

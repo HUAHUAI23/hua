@@ -113,6 +113,7 @@ export interface NodeEstimate {
   readonly services?: readonly { id: string; name: string }[]
   readonly review?: number
   readonly reviewMissing?: boolean
+  readonly autoReviewMissing?: boolean
   readonly direct?: boolean
 }
 
@@ -336,6 +337,7 @@ export type ReplaceUploadRequest = RunCanvasNodeRequest & (
 /** Display metadata for a node task. Output references come from the canvas mirror. */
 export interface NodeHistoryItem {
   readonly serviceName?: string
+  readonly cloudService?: boolean
   readonly taskId: GenTaskId
   readonly status: GenTaskStatus
   readonly createdAt: number

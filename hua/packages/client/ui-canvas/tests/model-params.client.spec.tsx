@@ -505,6 +505,37 @@ describe('GenerationComposer & video run/cancel', () => {
     expect(screen.queryByTestId('video-card-run-button')).toBeNull()
   }
 
+  it.each(['missing', 'pinned', 'automatic'])('checks registration and preserves the service picker in direct mode (%s)', async mode => {
+    const model = { ...seedreamImageModel, source: 'byok' as const }
+    const node = makeImageNode({ model: model.key, prompt: 'Kite' })
+    const run = vi.fn(() => ({ id: 'generated' }))
+    const services = [{ id: 'a', name: 'River' }, { id: 'b', name: 'Backup' }]
+    const estimate = vi.fn(async (_id: string, _signal: AbortSignal, selected?: string) => ({
+      amount: 1, currency: 'USD', direct: true, services, review: 1,
+      reviewMissing: mode === 'missing' || selected !== 'b', autoReviewMissing: mode === 'missing',
+      confirmation: { serviceId: selected || 'a', fingerprint: 'current' },
+    }))
+    render(<GenerationComposer id={node.id} node={node} models={[model]} flows={{ run, cancel: vi.fn(), estimate }}
+      urlFor={defaultMediaUrlFor} t={translate} />)
+    const button = screen.getByTestId<HTMLButtonElement>('node-run-button')
+    const trigger = await screen.findByRole('button', { name: 'generationService' })
+    expect(button.disabled).toBe(mode === 'missing')
+    if (mode === 'missing') expect(screen.getByText(/reviewSetup/)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Backup', hidden: true }))
+    expect(button.disabled).toBe(true)
+    expect(screen.getByRole('button', { name: 'generationService' })).toBe(trigger)
+    await waitFor(() => { expect(estimate).toHaveBeenCalledTimes(2) })
+    expect(button.disabled).toBe(mode === 'missing')
+    if (mode === 'missing') return
+    if (mode === 'automatic') {
+      fireEvent.click(screen.getByRole('button', { name: 'autoService', hidden: true }))
+      await waitFor(() => { expect(button.disabled).toBe(false) })
+    }
+    fireEvent.click(button)
+    expect(run).toHaveBeenCalledExactlyOnceWith({ nodeId: node.id,
+      ...(mode === 'pinned' && { confirmation: { serviceId: 'b', fingerprint: 'current' } }) })
+  })
+
   it('discards stale prices, retries failure and runs the current cloud estimate with one click', async () => {
     const model = { ...seedreamImageModel, source: 'cloud' as const }
     const node = makeImageNode({ model: model.key, prompt: 'Kite' })

@@ -85,7 +85,7 @@ async function setup(status: GenTaskStatus = 'queued', kind: 'image' | 'video' =
   const create = vi.fn<GenTasks['create']>(input => {
     const validated = ctx.generation.validate(input.draft)
     submitted = {
-      ...input, id: taskId, status, config: validated.config, model: validated.model,
+      ...input, ...(status === 'succeeded' && { serviceName: 'Backup' }), id: taskId, status, config: validated.config, model: validated.model,
       estimate: input.quote ?? ctx.generation.estimate(validated), statusVersion: 1, attempt: 0,
       createdAt: 1, updatedAt: 1, deadlineAt: 999, connectionId: 'private-connection',
       errorDetail: 'https://provider.invalid/private', providerTaskId: 'private-provider-id',
@@ -116,7 +116,7 @@ async function setup(status: GenTaskStatus = 'queued', kind: 'image' | 'video' =
   } else {
     const connections = new FakeConnectionsService()
     connections.resolveSource = resolveSource
-    connections.preview = ({ source }) => ({ serviceId, connectionId: serviceId, source, upstream: 'River' })
+    connections.preview = ({ source }) => ({ serviceId, connectionId: serviceId, source, upstream: source === 'cloud' ? 'hua-cloud' : 'River' })
     ctx.provide('connections', connections)
   }
   ctx.provide('genTasks', { create, attachJob, retry, cancel, get: () => submitted, list: () => submitted ? [submitted] : [] })
@@ -311,6 +311,15 @@ describe.each(['image', 'video'] as const)('确认 %s 服务', kind => {
     expect((await invokeTool(`generate_${kind}`, { nodeId, serviceId })).isError).toBe(false)
     expect(preview.mock.calls[0]?.[0].selectedServiceId).toBe(serviceId)
     expect(create.mock.calls[0]?.[0].selectedServiceId).toBe(serviceId)
+  })
+
+  it('同步结果和同一调用重放都返回换用后的服务', async () => {
+    const { invokeTool, create } = await setup('succeeded', kind)
+    for (let i = 0; i < 2; i++) {
+      const response = await invokeTool(`generate_${kind}`, { nodeId })
+      expect(JSON.stringify(response.content)).toContain('服务：Backup')
+    }
+    expect(create).toHaveBeenCalledOnce()
   })
 
   it('直接生成不锁定服务', async () => {
@@ -697,9 +706,10 @@ describe.each(['image', 'video'] as const)('cloud %s generation', kind => {
     const spec = kind === 'image' ? { size: '1536x1024', quality: 'high' } : { resolution: '720p' }
     expect(quoter.mock.calls[0]?.[0]).toMatchObject({ kind, spec })
     expect(details).toMatchObject({
-      target: nodeId, quotaSource: 'cloud', spec: { ...spec, service: 'River' },
+      target: nodeId, quotaSource: 'cloud', spec,
       targets: { canvasId, title: '画布', nodes: [{ nodeId, name: kind === 'image' ? image.title : video.title, video: kind === 'video' }] },
     })
+    expect(details).not.toHaveProperty('spec.service')
     expect(JSON.stringify(quoter.mock.calls)).not.toContain('private')
     expect(create).toHaveBeenCalledOnce()
     const input = create.mock.calls[0]![0]
@@ -1065,6 +1075,16 @@ it('lists the same public parameters and selectable routes as the Host without e
   expect(await invokeTool('list_models', { kind: 'image' })).toMatchObject({ value: [{ key: image.model, available: false }] })
   expect(approve).not.toHaveBeenCalled()
   expect(create).not.toHaveBeenCalled()
+})
+
+it('lists the cloud service without its internal connection format', async () => {
+  const { ctx, invokeTool } = await setup('queued', 'image', true)
+  ctx.connections.registerCloudConnection({
+    kind: 'image', gatewayBaseUrl: 'https://gw.example.test', models: [image.model],
+  })
+  const result = await invokeTool('list_connections', { kind: 'image' })
+  expect(result.value).toMatchObject([{ source: 'cloud', upstream: '云端 AI' }])
+  expect(JSON.stringify(result)).not.toContain('hua-cloud')
 })
 
 it('selects only the requested source and leaves the generation policy in control', async () => {

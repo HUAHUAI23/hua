@@ -1351,7 +1351,7 @@ export class GenTasksService implements GenTasks {
       const attempt = Number(current.attempt) + 1
       const result = db.run(`UPDATE gen_tasks SET status='submitting',status_version=status_version+1,attempt=?,
         submission_token=?,connection_id=?,service_name=?,cloud_inputs_json=NULL,deadline_at=?,updated_at=? WHERE id=? AND status='queued' AND status_version=?`,
-      [attempt, submissionToken, connection.id, connection.upstream, deadlineAt, now, id, task.statusVersion])
+      [attempt, submissionToken, connection.id, task.source === 'cloud' ? '云端 AI' : connection.upstream, deadlineAt, now, id, task.statusVersion])
       if (Number(result.changes) !== 1) return false
       recordSubmission(db, id, now, connection)
       return { approvalDigest: current.approval_digest }
@@ -1512,6 +1512,7 @@ export class GenTasksService implements GenTasks {
             clearTimeout(attempt.deadline)
             submitting = switched.task
             attempt = this.#activate(switched.task, switched.token, next, validated, task, next)
+            this.#notify(submitting, 'submitting')
             continue
           } catch (switchError) {
             this.dependencies.releaseConnection(next)
@@ -1619,7 +1620,7 @@ export class GenTasksService implements GenTasks {
         [now, error instanceof GenerationError ? error.code : 'HUA_GEN_CONNECTION_MISSING', task.id, task.attempt])
       const changed = db.run(`UPDATE gen_tasks SET connection_id=?,service_name=?,submission_token=?,attempt=attempt+1,
         status_version=status_version+1,deadline_at=?,updated_at=? WHERE id=? AND status='submitting' AND attempt=? AND status_version=?`,
-      [connection.id, connection.upstream, token, deadlineAt, now, task.id, task.attempt, task.statusVersion])
+      [connection.id, task.source === 'cloud' ? '云端 AI' : connection.upstream, token, deadlineAt, now, task.id, task.attempt, task.statusVersion])
       if (Number(changed.changes) !== 1) throw new GenTaskError('HUA_TASK_STATE_CONFLICT')
       recordSubmission(db, task.id, now, connection)
     })
@@ -2644,6 +2645,7 @@ function updateTaskState(store: MediaStoreHost, db: SqliteSession, task: GenTask
   const { id, status, statusVersion } = task
   const set: string[] = ['status=?', 'status_version=status_version+1', 'updated_at=?']
   const values: (string | number | null)[] = [to, now]
+  if (to === 'queued') set.push('service_name=NULL')
   for (const [key, value] of Object.entries(fields)) {
     const column = ({ submissionToken: 'submission_token', nextPollAt: 'next_poll_at', errorCode: 'error_code', errorDetail: 'error_detail', providerTaskId: 'provider_task_id',
       deadlineAt: 'deadline_at', providerFailureConfirmed: 'provider_failure_confirmed', providerResultJson: 'provider_result_json',

@@ -4,6 +4,7 @@ export function apply(): void {}
 /** Only these fields from the submitted task may reach the inspector and the conversation card. */
 export interface SubmittedGeneration {
   readonly planned?: boolean
+  readonly cloudService?: boolean
   readonly serviceName?: string
   readonly model: string
   readonly prompt: string
@@ -35,6 +36,7 @@ interface GenerationInput {
  */
 export function submittedGeneration(task: GenerationInput | {
   readonly serviceName?: string
+  readonly source?: 'cloud' | 'byok'
   readonly model: string
   readonly draft: GenerationInput
   readonly config: ParametersRecord
@@ -60,6 +62,7 @@ export function submittedGeneration(task: GenerationInput | {
   return {
     ...(planned && { planned }),
     ...(!planned && task.serviceName && { serviceName: task.serviceName }),
+    ...(!planned && task.serviceName && task.source === 'cloud' && { cloudService: true }),
     model: task.model ?? '',
     prompt: typeof params?.prompt === 'string' ? params.prompt : '',
     ...(resolution && { resolution }),
