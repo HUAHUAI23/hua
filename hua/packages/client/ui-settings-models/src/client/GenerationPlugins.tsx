@@ -204,6 +204,7 @@ function BundleVendors({ rows, enabled, actions, t }: {
   })
   if (!data || !listed?.length) return null
   return <section className={styles.vendors} aria-label={t('vendorSection')}>
+    <h4 className={styles.sectionTitle}>{t('vendorSection')}</h4>
     <ul className={styles.vendorCard}>
       {listed.map(item => <VendorRow
         key={`${item.vendor.module}/${item.vendor.id}`}

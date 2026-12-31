@@ -1125,12 +1125,12 @@
   font-size: 13px;
 }
 
-/* 插件页的厂商列表，宽度与设置页的内容一致。 */
+/* 插件页的厂商列表，宽度与整页设置的内容列一致。 */
 .vendors {
   display: grid;
   gap: 12px;
   width: 100%;
-  max-width: 720px;
+  max-width: 800px;
   color: var(--dsw-alias-label-primary);
   font-size: 14px;
 }

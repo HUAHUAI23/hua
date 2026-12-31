@@ -44,7 +44,7 @@ import {
   type ResolvedChatModelRoute,
 } from './llm-pricing.ts'
 import { GenerationVendors, type GenerationVendor } from './generation-vendors.ts'
-import { createVendorPluginStore, type VendorPluginView } from './vendor-plugins.ts'
+import { listVendorPlugins, rememberVendorPlugin, type VendorPluginView } from './vendor-plugins.ts'
 export type { VendorPluginView } from './vendor-plugins.ts'
 import { allowedByokUrl, pathContainsKey, savedKey } from './byok.ts'
 export { byokTransport, savedKey } from './byok.ts'
@@ -742,7 +742,7 @@ export class ConnectionsRemoteController extends TypertRemoteService {
   /** 列出生成厂商插件声明过的厂商与指向它们的连接，停用的插件也在内。 */
   @Remote('vendorPlugins')
   vendorPlugins(): readonly VendorPluginView[] {
-    return createVendorPluginStore(this.ctx.huaDb).list(this.ctx.connections.list(), this.ctx.connections.selector.vendors)
+    return listVendorPlugins(this.ctx.huaDb, this.ctx.connections.list(), this.ctx.connections.selector.vendors)
   }
 
   /** Resolve catalog matches using the saved address when the editor only has its mask. */
@@ -1087,7 +1087,6 @@ export function apply(ctx: Context, config?: Config): void {
     sourceFor('llm') === 'cloud' && options.provider !== HUA_CLOUD_LLM_PROVIDER ? rejectOtherSource() : next()
   ), { global: true, prepend: true })
   const cloud = new CloudConnectionRegistry(selector)
-  const vendorPlugins = createVendorPluginStore(ctx.huaDb)
   const service: ConnectionsService & { readonly ctx: Context } = {
     ctx,
     selector,
@@ -1099,7 +1098,7 @@ export function apply(ctx: Context, config?: Config): void {
       const module = this.ctx.fiber.entry?.options.name
       if (module !== undefined) {
         try {
-          vendorPlugins.remember(module, input.id, selector.vendors)
+          rememberVendorPlugin(ctx.huaDb, module, input.id, selector.vendors)
         } catch (error) {
           remove()
           throw error

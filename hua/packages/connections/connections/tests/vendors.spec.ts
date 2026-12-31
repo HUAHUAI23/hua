@@ -576,7 +576,7 @@ it('keeps the declaration and connections of a vendor plugin after it is disable
   expect(controller.vendorPlugins()).toEqual([{ ...view, connectionIds: [id] }])
 })
 
-it('replaces what a plugin declared once it registers again in a new Host', async () => {
+it('replaces what a plugin declared when it registers a different vendor', async () => {
   const database = openTestDatabase()
   onTestFinished(() => { database.cleanup() })
   const declared = async (declaration: connections.GenerationVendor) => {
