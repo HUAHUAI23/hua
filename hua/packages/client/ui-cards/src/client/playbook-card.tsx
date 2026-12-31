@@ -44,7 +44,7 @@ export function PlaybookCard({ meta, t, callId, actions }: Props) {
     setOpening(true)
     setFailed(false)
     try {
-      setFailed(!await actions.openDocument(brandString<DocumentId>(document.documentId), document.version))
+      setFailed(!await actions.openDocument(brandString<DocumentId>(document.documentId), document.version, scriptId ? { scriptId } : undefined))
     } catch {
       setFailed(true)
     } finally {

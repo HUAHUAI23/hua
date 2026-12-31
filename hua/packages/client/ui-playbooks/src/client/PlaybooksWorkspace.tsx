@@ -288,10 +288,6 @@ function PlaybooksWorkspaceInner({
 
           {view !== 'script' ? (
             <div className={styles.headerActions}>
-              {actions.openDocuments ? (
-                <button className={styles.secondaryButton} data-testid="writing-documents"
-                  onClick={() => { actions.openDocuments?.(activeScope) }} type="button">{documentCopy('panel')}</button>
-              ) : null}
               <input
                 aria-label={view === 'methods' ? t('searchMethodsLabel') : t('searchScriptsLabel')}
                 className={styles.searchInput}

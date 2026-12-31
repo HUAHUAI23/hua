@@ -23,7 +23,7 @@ const VIRTUAL_ENTRY_ID = '/@hua-documents-states-fixture.tsx'
 const RESOLVED_VIRTUAL_ENTRY_ID = '\0hua-documents-states-fixture.tsx'
 
 function fixturePlugin(repoRoot: string): Plugin {
-  const workspacePath = resolve(repoRoot, 'hua/packages/client/ui-documents/src/client/DocumentsWorkspace.tsx')
+  const editorPath = resolve(repoRoot, 'hua/packages/client/ui-documents/src/client/DocumentEditor.tsx')
   const queriesPath = resolve(repoRoot, 'hua/packages/client/ui-documents/src/client/queries.ts')
   const localesPath = resolve(repoRoot, 'hua/packages/client/ui-documents/src/client/locales.ts')
   const docRefPath = resolve(repoRoot, 'hua/packages/client/ui-canvas/src/client/document-ref-node.tsx')
@@ -33,17 +33,19 @@ function fixturePlugin(repoRoot: string): Plugin {
 
   const entrySource = `
 import React from 'react'
+import { installIconSprite } from ${JSON.stringify(resolve(repoRoot, 'packages/client/ui-theme/src/client/icon-sprite.ts'))}
 import { createRoot } from 'react-dom/client'
 import { newCanvasId, newNodeId, uuidv7 } from '@hua/ids'
 import ${JSON.stringify(themeCssPath)}
 import ${JSON.stringify(baseCssPath)}
 import ${JSON.stringify(resolve(repoRoot, 'hua/packages/client/ui-brand/src/client/theme.css'))}
-import { DocumentsWorkspace } from ${JSON.stringify(workspacePath)}
+import { DocumentEditor } from ${JSON.stringify(editorPath)}
 import { createDocumentsQueryClient } from ${JSON.stringify(queriesPath)}
 import { zh as docZh } from ${JSON.stringify(localesPath)}
 import { DocumentRefNodeCard } from ${JSON.stringify(docRefPath)}
 import { defaultMediaUrlFor } from ${JSON.stringify(registryPath)}
 
+installIconSprite({ effect: run => { run() }, on: () => {} }, undefined)
 const canvasDict = {
   agentBadge: 'Agent',
   retrySync: '重试',
@@ -115,31 +117,22 @@ const docBridge = {
     if (id === deletedDocId) return { status: 'deleted' }
     return { status: 'error', message: 'IPC unavailable' }
   },
-  openDocument() { return true },
 }
 
-const emptyActions = {
-  async listCanvases() { return [{ id: canvasId, title: '主画布 · 第一集' }] },
+const actions = {
   async listDocuments() { return [] },
-  async readDocument() { throw new Error('HUA_DOC_NOT_FOUND') },
-  async createDocument() { throw new Error('unused') },
-  async saveDocument() { throw new Error('unused') },
-}
-
-const loadingActions = {
-  listCanvases() { return new Promise(() => {}) },
-  async listDocuments() { return [] },
-  async readDocument() { throw new Error('unused') },
-  async createDocument() { throw new Error('unused') },
-  async saveDocument() { throw new Error('unused') },
-}
-
-const errorActions = {
-  async listCanvases() { return [{ id: canvasId, title: '主画布 · 第一集' }] },
-  async listDocuments() { throw new Error('HUA_DOC_STORAGE_FAILED') },
-  async readDocument() { throw new Error('HUA_DOC_STORAGE_FAILED') },
-  async createDocument() { throw new Error('unused') },
-  async saveDocument() { throw new Error('unused') },
+  async readDocument(id, options) {
+    if (id === errorDocId) throw new Error('HUA_DOC_STORAGE_FAILED')
+    const version = options?.version ?? 2
+    return {
+      document: { id, kind: 'storyboard', title: '第一集分镜稿', currentVersion: 2, scope: { kind: 'canvas', id: canvasId } },
+      documentId: id, version, author: 'person', content: version === 1 ? '主角停步在十字路口。' : '主角撑伞停步在十字路口。',
+    }
+  },
+  async restoreVersion() { throw new Error('unused') },
+  async history(documentId) {
+    return [2, 1].map(version => ({ id: uuidv7(), documentId, version, author: 'person', createdAt: Date.UTC(2026, 11, 29, 9, version) }))
+  },
 }
 
 const theme = new URLSearchParams(window.location.search).get('theme') === 'dark' ? 'dark' : 'light'
@@ -150,7 +143,10 @@ if (theme === 'dark') {
   document.body.removeAttribute('data-ds-dark-theme')
 }
 
+const queryClient = createDocumentsQueryClient()
 function Showcase() {
+  const [opened, setOpened] = React.useState(errorDocId)
+  const bridge = { ...docBridge, openDocument: ({ documentId }) => { setOpened(documentId); return true } }
   return React.createElement(
     'div',
     { className: 'showcase', 'data-testid': 'showcase-root', 'data-theme': theme },
@@ -167,7 +163,7 @@ function Showcase() {
           selected: true,
           urlFor: defaultMediaUrlFor,
           t: canvasT,
-          documents: docBridge,
+          documents: bridge,
           canvasId,
         }),
         React.createElement(DocumentRefNodeCard, {
@@ -176,7 +172,7 @@ function Showcase() {
           selected: false,
           urlFor: defaultMediaUrlFor,
           t: canvasT,
-          documents: docBridge,
+          documents: bridge,
           canvasId,
         }),
         React.createElement(DocumentRefNodeCard, {
@@ -185,47 +181,14 @@ function Showcase() {
           selected: false,
           urlFor: defaultMediaUrlFor,
           t: canvasT,
-          documents: docBridge,
+          documents: bridge,
           canvasId,
         }),
       ),
     ),
-    React.createElement(
-      'section',
-      { className: 'section' },
-      React.createElement('h2', { className: 'section-title' }, '文档编辑器三态：空态 / 加载态 / 出错态'),
-      React.createElement(
-        'div',
-        { className: 'states-grid' },
-        React.createElement(
-          'div',
-          { className: 'state-panel', 'data-testid': 'panel-empty' },
-          React.createElement(DocumentsWorkspace, {
-            actions: emptyActions,
-            queryClient: createDocumentsQueryClient(),
-            t: docT,
-          }),
-        ),
-        React.createElement(
-          'div',
-          { className: 'state-panel', 'data-testid': 'panel-loading' },
-          React.createElement(DocumentsWorkspace, {
-            actions: loadingActions,
-            queryClient: createDocumentsQueryClient(),
-            t: docT,
-          }),
-        ),
-        React.createElement(
-          'div',
-          { className: 'state-panel', 'data-testid': 'panel-error' },
-          React.createElement(DocumentsWorkspace, {
-            actions: errorActions,
-            queryClient: createDocumentsQueryClient(),
-            t: docT,
-          }),
-        ),
-      ),
-    ),
+    opened && React.createElement(DocumentEditor, {
+      documentId: opened, actions, onClose: () => setOpened(undefined), queryClient, t: docT,
+    }),
   )
 }
 
@@ -238,7 +201,7 @@ createRoot(document.getElementById('root')).render(React.createElement(Showcase)
     config() {
       return {
         optimizeDeps: {
-          entries: [workspacePath, queriesPath, localesPath, docRefPath, registryPath],
+          entries: [editorPath, queriesPath, localesPath, docRefPath, registryPath],
           include: ['react', 'react-dom/client', 'react/jsx-dev-runtime'],
         },
       }
@@ -286,18 +249,10 @@ createRoot(document.getElementById('root')).render(React.createElement(Showcase)
         font-weight: 600;
         color: var(--dsw-alias-label-primary);
       }
-      .cards-row,
-      .states-grid {
+      .cards-row {
         display: grid;
         grid-template-columns: repeat(3, minmax(0, 1fr));
         gap: 14px;
-      }
-      .state-panel {
-        height: 460px;
-        border: 1px solid var(--dsw-alias-border-l3);
-        border-radius: 10px;
-        overflow: hidden;
-        background: var(--dsw-alias-bg-base);
       }
     </style>
   </head>
@@ -321,7 +276,7 @@ createRoot(document.getElementById('root')).render(React.createElement(Showcase)
 const chromium = loadChromium<BrowserInstance>()
 
 describe.skipIf(!chromium)('Documents & document_ref light/dark theme browser acceptance', () => {
-  it('renders document_ref cards and editor empty/loading/error states cleanly in light and dark themes', async () => {
+  it('renders document_ref cards and editor error state cleanly in light and dark themes', async () => {
     const repoRoot = process.cwd()
     const pkgRoot = resolve(repoRoot, 'hua/packages/client/ui-documents')
     const server = await createServer({
@@ -364,9 +319,7 @@ describe.skipIf(!chromium)('Documents & document_ref light/dark theme browser ac
           await page.waitForSelector('[data-testid="doc-ref-stale-badge"]', { timeout: 10_000 })
           await page.waitForSelector('[data-testid="doc-ref-deleted"]', { timeout: 10_000 })
           await page.waitForSelector('[data-testid="doc-ref-error"]', { timeout: 10_000 })
-          await page.waitForSelector('[data-testid="panel-empty"] [data-testid="documents-list-empty"]', { timeout: 10_000 })
-          await page.waitForSelector('[data-testid="panel-loading"] [data-testid="documents-loading-scopes"]', { timeout: 10_000 })
-          await page.waitForSelector('[data-testid="panel-error"] [data-testid="documents-list-error"]', { timeout: 10_000 })
+          await page.waitForSelector('[data-testid="documents-editor-error"]', { timeout: 10_000 })
         } catch (error) {
           const diag = await page.evaluate(() => {
             const overlay = document.querySelector('vite-error-overlay')
@@ -382,9 +335,7 @@ describe.skipIf(!chromium)('Documents & document_ref light/dark theme browser ac
             '[data-testid="doc-ref-stale-badge"]',
             '[data-testid="doc-ref-deleted"]',
             '[data-testid="doc-ref-error"]',
-            '[data-testid="panel-empty"] [data-testid="documents-list-empty"]',
-            '[data-testid="panel-loading"] [data-testid="documents-loading-scopes"]',
-            '[data-testid="panel-error"] [data-testid="documents-list-error"]',
+            '[data-testid="documents-editor-error"]',
           ]
           const boxes = selectors.map(selector => {
             const el = document.querySelector(selector)
@@ -403,6 +354,14 @@ describe.skipIf(!chromium)('Documents & document_ref light/dark theme browser ac
         }
         themeColors[theme] = { bg: metrics.bg, fg: metrics.fg }
 
+        await page.evaluate(() => { document.querySelector<HTMLButtonElement>('[data-testid="document-editor-dialog"] button')?.click() })
+        await page.waitForSelector('[data-testid="doc-ref-summary"]')
+        await page.evaluate(() => { document.querySelector<HTMLButtonElement>('[data-testid="doc-ref-open-button"]')?.click() })
+        await page.waitForSelector('[data-testid="document-history-button"]')
+        await page.evaluate(() => { document.querySelector<HTMLButtonElement>('[data-testid="document-history-button"]')?.click() })
+        await page.waitForSelector('[data-testid="version-diff-content"]')
+        await page.waitForSelector('[data-testid="history-restore-selected"]')
+        expect(await page.evaluate(() => document.querySelector('[data-testid="version-diff-content"]')?.textContent)).toContain('撑伞')
         if (process.env.CAPTURE_SCREENSHOTS === '1') {
           await page.screenshot({
             path: resolve(screenshotDir, `documents-states-${theme}.png`),

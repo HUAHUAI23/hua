@@ -109,16 +109,20 @@ test.describe('「三镜头短片」M2 主流程端到端自动化（不登录�
           containsEdit: true,
         })
         await app.page.screenshot({ path: test.info().outputPath('three-shot-step4-document.png') })
-        await app.openDocumentsPanel()
-        const scope = app.page.getByRole('combobox', { name: /^(Workspace|文档范围)$/ })
-        const defaultOption = scope.getByRole('option', { name: /^(Default workspace|默认工作区)$/ })
-        await scope.selectOption({ label: await defaultOption.innerText() })
-        const reopened = await app.selectDocument(/雨夜老港口三镜头分镜/)
-        await expect(reopened).toContainText(manualEditText)
-        await expect(app.page.getByTestId('document-version-badge')).toContainText(/v2/i)
+        const editor = app.page.getByTestId('document-editor-dialog')
+        await app.page.keyboard.press('Escape')
+        await expect(editor).toHaveCount(0)
+        await expect(app.page.locator('[data-canvas-surface="true"]')).toBeVisible()
+        await result.getByRole('button', { name: /^(Open in editor|在编辑器打开)$/ }).click()
+        await expect(editor.getByTestId('document-version-badge')).toContainText('v1')
+        await expect(editor.getByTestId('document-plate-editor')).not.toContainText(manualEditText)
+        await editor.getByRole('button', { name: /^(Open latest version|打开最新版)$/ }).click()
+        await expect(editor.getByTestId('document-plate-editor')).toContainText(manualEditText)
+        await expect(editor.getByTestId('document-version-badge')).toContainText('v2')
+        await app.page.keyboard.press('Escape')
+        await expect(editor).toHaveCount(0)
 
         // ── 步骤 5：生成三个镜头的首帧图片 ──
-        await returnToCanvas(app.page)
         await sendFollowUp(app.page, THREE_SHOT_PROMPTS.generateShotImages)
 
         const shot1ImageNode = await app.waitForNode('镜头一首帧')
@@ -325,16 +329,6 @@ async function selectByPicture(node: Locator, inspector: Locator, title: string)
   if (!box) throw new Error(`节点「${title}」不在画面上`)
   await card.click({ position: { x: box.width / 4, y: box.height / 2 } })
   await expect(inspector).toHaveAttribute('aria-label', title)
-}
-
-async function returnToCanvas(page: Page): Promise<void> {
-  await page.getByRole('navigation', { name: /^(Global panels|全局面板)$/ }).getByRole('button', { name: /^(Canvas|画布)$/ }).click()
-  const surface = page.locator('[data-canvas-surface="true"]')
-  const canvasButton = page.getByRole('button', { name: /Untitled canvas 1|未命名画布 1/ }).first()
-  // 画布列表异步加载：等到画布已打开或列表项出现，再决定是否点击。
-  await expect(surface.or(canvasButton).first()).toBeVisible()
-  if (await canvasButton.isVisible()) await canvasButton.click()
-  await expect(surface).toBeVisible()
 }
 
 async function expectAssetDetailHasLoadedImage(assetsBoard: Locator, assetItem: Locator): Promise<void> {

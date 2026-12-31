@@ -933,7 +933,7 @@ describe('ui-playbooks Cordis client plugin registration', () => {
   })
 
   it('mounts playbooks remote, registers main panel + sidebar entry + conversation slot, and handles canvas round-trip', async () => {
-    const { runtime, ctx, mountRemote, selectedPanels, scope, sessionId, waitForSession, listed } = await mountPlugin()
+    const { runtime, ctx, mountRemote, selectedPanels, sessionId, waitForSession, listed } = await mountPlugin()
 
     // Mount playbooks and compose (never re-mounting canvasRemote or documentsRemote)
     expect(mountRemote).toHaveBeenCalledTimes(3)
@@ -950,17 +950,14 @@ describe('ui-playbooks Cordis client plugin registration', () => {
     await waitFor(() => { expect(view.getByText('Plugin Seeded Script')).toBeTruthy() })
     expect(runtime.sessions.retainInfo(sessionId).getSnapshot().referenceCount).toBe(0)
 
-    const browse = vi.fn()
-    ctx.on('hua/documents/navigate', browse)
-    fireEvent.click(view.getByTestId('writing-documents'))
-    expect(browse).toHaveBeenCalledExactlyOnceWith({ scope })
+    expect(view.queryByTestId('writing-documents')).toBeNull()
 
     // 新建作品的原文来自 DOC Remote，粘贴的内容经它存为文档。
     const updated = vi.fn()
     ctx.on('hua/documents/client-updated', updated)
     fireEvent.click(view.getByTestId('playbooks-new-script-button'))
     const form = within(await view.findByTestId('create-script-modal'))
-    fireEvent.click(await form.findByRole('radio', { name: 'Existing document' }))
+    fireEvent.click(await form.findByRole('radio', { name: en.sourceExisting }))
     expect(form.getByTestId('create-script-document').textContent).toContain('Plugin Source')
     fireEvent.click(form.getByRole('radio', { name: 'Paste text' }))
     fireEvent.change(form.getByLabelText('Title'), { target: { value: 'Pasted' } })

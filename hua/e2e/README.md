@@ -31,7 +31,7 @@ source hua/scripts/engineer-env.sh E2 >/dev/null && pnpm --filter @hua/e2e test 
 - 普通对话从图片卡发起修改和重新生成，重启后从最近会话定位节点。确认助手读到刚刚手改的提示词，撤销助手修改后保留手改内容和三张结果。
 - 文字创作采用改稿，重启后点「交给助手制作」，发送预填要求。助手在所选工作区的新会话中读取采用稿、创建分镜，通过 `split_text_to_canvases` 将定稿全文放入新画布，再用 `open_canvas` 选中并编译分镜。用户逐镜生成视频，回到画布主会话请助手按清单顺剪，下载成片并逐帧比对两段样片。
 
-在测试命令末尾加 `creation-mainline.electron.ts` 可单独走查三集作品。删集交接、助手协作和手动创作都等作品会话输入框取得焦点后再填写总集数，提交前核对数值，写作前检查选集菜单中有三集。删集交接检查分集管理和删除确认的宽度分别为 960 和 440 像素，手动创作检查角色新建表单宽 640 像素。助手协作时在交接弹窗中添加目标工作区，在新会话发送定稿。手动新建或重新打开分镜时，从文字创作的文档页选择分镜所属的工作区。两条主线固定使用页内目录选择器，避免导出用的 zenity 替身触发原生目录窗口。合成字幕要求 FFmpeg 目录中有经校验的 `fonts/NotoSansCJK-Regular.ttc`。上面的准备脚本会复制校验通过的系统字体，缺少时下载固定版本。两条路径都在第二镜生成中重启，核对尾帧接续和两次视频提交。导出后检查时长与音视频轨，并在每镜中点抽帧验证镜头顺序。每步在 `.results/` 保存 1440×900 完整窗口截图，关键页补暗色。
+在测试命令末尾加 `creation-mainline.electron.ts` 可单独走查三集作品。删集交接、助手协作和手动创作都等作品会话输入框取得焦点后再填写总集数，提交前核对数值，写作前检查选集菜单中有三集。删集交接检查分集管理和删除确认的宽度分别为 960 和 440 像素，手动创作检查角色新建表单宽 640 像素。助手协作时在交接弹窗中添加目标工作区，在新会话发送定稿。手动创作时直接在第 2 集画布的文本节点写分镜。两条主线固定使用页内目录选择器，避免导出用的 zenity 替身触发原生目录窗口。合成字幕要求 FFmpeg 目录中有经校验的 `fonts/NotoSansCJK-Regular.ttc`。上面的准备脚本会复制校验通过的系统字体，缺少时下载固定版本。两条路径都在第二镜生成中重启，核对尾帧接续和两次视频提交。导出后检查时长与音视频轨，并在每镜中点抽帧验证镜头顺序。每步在 `.results/` 保存 1440×900 完整窗口截图，关键页补暗色。
 
 - 助手路径从文字创作交接三集定稿，逐集建画布，从第一集提取角色与场景，第二集沿用资产写分镜、生图、生成两镜视频。原会话恢复后加配乐和字幕，导出 MP4，并按任务清单导出剪辑素材，核对编号视频、配乐音量、清单、SRT 和接入提示。未接入剪映 MCP 时没有可编辑的剪映草稿。新片请求由脚本模型先读取当前工作区，再询问并按用户选择建立新工作区。
 - 手动路径只用工作台按钮写稿，允许写作链完成时自动通知会话。用户自己建三张画布、建角色和场景、写分镜文档，在第二集选择第一集的角色图。回环厂商核对收到的参考图原件。用户拖线接续视频，按默认顺序勾选两个同名镜头，核对缩略图与时间线序号，编辑配乐与字幕、从草稿导出剪辑素材并核对清单、另存成片，再手动选择空工作区。
@@ -79,7 +79,7 @@ Linux 使用工作区的 Electron 二进制和已构建的主进程、Host、Web
 
 启动后立即新建画布的用例设置 `immediateStartup: true`，跳过回放夹具等待首个会话选中的步骤，进入编辑器后核对画布数量和工作区路径。
 
-新用例使用 `*.electron.ts` 文件。用 `withApp(async ({ openCanvas, reopenCanvas, chat, waitForNode, approveSpend, rejectSpend, openAssetsBoard, openDocumentsPanel, editDocument, selectNodeVersion, restart }) => { ... })` 启动独立应用。`openCanvas()` 从侧栏进入并新建画布，`reopenCanvas()` 重启后从画布列表重新打开已有画布，`chat(text)` 发送画布首条消息，`waitForNode(title)` 按卡片的无障碍名称查找唯一可见的生成节点，字符串精确匹配，默认标题可用正则匹配中英文，`approveSpend()` / `rejectSpend()` 处理费用审批条，`openAssetsBoard()` 打开故事资产板，`openDocumentsPanel()` / `selectDocument()` / `editDocument()` 打开并编辑保存文档，`listNodeVersions()` / `selectNodeVersion()` 切换生成节点的生效版本，`restart()` 关闭当前 Electron 实例并用同一 `home` 与本地回环 mock 服务重新启动应用。回调还可读取 `page`、临时目录 `home` 和图片请求数组 `requests`。退出时关闭应用与服务器并清理目录。
+新用例使用 `*.electron.ts` 文件。用 `withApp(async ({ openCanvas, reopenCanvas, chat, waitForNode, approveSpend, rejectSpend, openAssetsBoard, editDocument, selectNodeVersion, restart }) => { ... })` 启动独立应用。`openCanvas()` 从侧栏进入并新建画布，`reopenCanvas()` 重启后从画布列表重新打开已有画布，`chat(text)` 发送画布首条消息，`waitForNode(title)` 按卡片的无障碍名称查找唯一可见的生成节点，字符串精确匹配，默认标题可用正则匹配中英文，`approveSpend()` / `rejectSpend()` 处理费用审批条，`openAssetsBoard()` 打开故事资产板，`editDocument()` 在作品或画布中已打开的编辑器里修改和保存正文，`listNodeVersions()` / `selectNodeVersion()` 切换生成节点的生效版本，`restart()` 关闭当前 Electron 实例并用同一 `home` 与本地回环 mock 服务重新启动应用。回调还可读取 `page`、临时目录 `home` 和图片请求数组 `requests`。退出时关闭应用与服务器并清理目录。
 
 `plugins.electron.ts` 安装助手指南中的示例插件（`hua/packages/agent/skills/hua-plugin/example`），分别使用示例原有 ID 和与内置插件相同的 `hua-hello`，检查安装、停用、启用和卸载后当前页面标记与新会话工具表是否立即更新，并覆盖两个创建入口、回答中的官方插件推荐不显示卡片、后台创建的撤销与恢复、坏插件的原因提示，以及插件生图时的询问与直接生成。
 

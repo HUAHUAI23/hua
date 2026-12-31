@@ -1,15 +1,15 @@
-/** Client plugin registering the Hua Documents main panel. */
+/** Client plugin for editing a document in its owning work or canvas. */
 import type {} from '@hua/canvas-yjs/remote'
+import type {} from '@deepseek-ai/dsh-client-ui-layout/client'
 import type {} from '@hua/ui-layout/client'
 import type {} from '@hua/story-assets/remote'
 import documentsRemote from '@hua/documents/remote'
 import type { Context } from '@deepseek-ai/cordis'
 import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
-import type { MainPanelId } from '@deepseek-ai/dsh-client-ui-layout/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-slots/client'
-import type {} from '@hua/documents/types'
+import { WRITING_SCOPE, type DocumentContent } from '@hua/documents/types'
 import {
   buildDocumentConflict,
   computeLineDiff,
@@ -17,12 +17,7 @@ import {
   type DocumentConflictState,
 } from './conflict.ts'
 import { ConflictDialog, type ConflictDialogProps, type TranslateFn } from './ConflictDialog.tsx'
-import {
-  CreateDocumentModal,
-  type CreateDocumentFormValues,
-  type CreateDocumentModalProps,
-} from './CreateDocumentModal.tsx'
-import { DocumentsWorkspace, type DocumentsWorkspaceProps } from './DocumentsWorkspace.tsx'
+import { DocumentEditor, DocumentOverlay, type DocumentEditorProps, type EditorStore } from './DocumentEditor.tsx'
 import {
   DocumentPlateEditor,
   type DocumentEditorLabels,
@@ -48,11 +43,7 @@ import {
   documentsKeys,
   extractDocumentErrorCode,
   isDocumentVersionConflict,
-  isSameDocumentScope,
   mapDocumentErrorKey,
-  resolveCanvasDocumentScope,
-  useCanvasScopesQuery,
-  useCreateDocumentMutation,
   useDocumentContentQuery,
   useDocumentHistoryQuery,
   useDocumentsListQuery,
@@ -60,10 +51,8 @@ import {
   useDocumentVersionQuery,
   useRestoreDocumentVersionMutation,
   useSaveDocumentMutation,
-  type CreateDocumentVariables,
   type DocumentAgentSyncRequest,
   type DocumentAgentSyncResult,
-  type DocumentCanvasSummary,
   type DocumentClientUpdatePayload,
   type DocumentNavigateTarget,
   type DocumentsActions,
@@ -97,11 +86,10 @@ export {
   computeLineDiff,
   ConflictDialog,
   contextWindowItems,
-  CreateDocumentModal,
   createDocumentsQueryClient,
   DocumentPlateEditor,
   documentsKeys,
-  DocumentsWorkspace,
+  DocumentEditor,
   en,
   extractDocumentErrorCode,
   formatVersionTimestamp,
@@ -109,19 +97,15 @@ export {
   fromPlateValue,
   fromScriptEditorValue,
   isDocumentVersionConflict,
-  isSameDocumentScope,
   mapDocumentErrorKey,
   pickDefaultComparePair,
   plateToScriptMarkdown,
   resolveBasisRefsForSync,
-  resolveCanvasDocumentScope,
   scriptMarkdownToPlate,
   StalenessBanner,
   toFreeMarkdownValue,
   toPlateValue,
   toScriptEditorValue,
-  useCanvasScopesQuery,
-  useCreateDocumentMutation,
   useDocumentContentQuery,
   useDocumentHistoryQuery,
   useDocumentsListQuery,
@@ -134,14 +118,10 @@ export {
   zh,
   type ConflictDialogProps,
   type ConflictDiffLine,
-  type CreateDocumentFormValues,
-  type CreateDocumentModalProps,
-  type CreateDocumentVariables,
   type DiffContextWindowItem,
   type DiffNumberedLine,
   type DocumentAgentSyncRequest,
   type DocumentAgentSyncResult,
-  type DocumentCanvasSummary,
   type DocumentClientUpdatePayload,
   type DocumentConflictState,
   type DocumentEditorLabels,
@@ -149,7 +129,7 @@ export {
   type DocumentPlateEditorProps,
   type DocumentsActions,
   type DocumentsLocaleKey,
-  type DocumentsWorkspaceProps,
+  type DocumentEditorProps,
   type RestoreDocumentVersionVariables,
   type SaveDocumentVariables,
   type ScriptEditorNode,
@@ -177,11 +157,19 @@ declare module '@deepseek-ai/cordis' {
      */
     'hua/documents/request-agent-sync'(request: DocumentAgentSyncRequest): Promise<DocumentAgentSyncResult> | undefined
     /**
-     * Open a document or a workspace document list.
-     * @mode emit
-     * @param target - Document identifier or workspace scope to browse.
+     * Open the editor only after resolving the owner and requested version.
+     * @mode bail
+     * @param target - Document link, including any known work or canvas.
+     * @returns Whether the destination is available.
      */
-    'hua/documents/navigate'(target: DocumentNavigateTarget): void
+    'hua/documents/navigate'(target: DocumentNavigateTarget): Promise<boolean> | undefined
+    /**
+     * Locate the source, material or checkpoint in a live work.
+     * @mode bail
+     * @param target - Writing document and optional work id.
+     * @returns Whether the work was opened.
+     */
+    'hua/documents/locate-writing'(target: DocumentNavigateTarget): Promise<boolean> | undefined
     /**
      * Notify client subscribers that a document was saved or restored in the editor.
      * @mode emit
@@ -195,13 +183,10 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap { huaDocuments: DocumentsLocaleKey }
 }
 
-/** Main panel identifier registered with `ctx.layout.selectPanel`. */
-export const DOCUMENTS_PANEL_ID = 'hua-documents' as MainPanelId
-
 const NS = 'huaDocuments'
 
-/** Required Client services for main panel registration, i18n, and remote queries. */
-export const inject = ['slots', 'locale', 'remote', 'layout', 'remote.canvas']
+/** Required Client services for editor registration, i18n, and remote queries. */
+export const inject = ['slots', 'locale', 'remote', 'remote.canvas']
 
 function unwrap<T>(result: RemoteResult<T>): T {
   if (!result.ok) {
@@ -213,7 +198,7 @@ function unwrap<T>(result: RemoteResult<T>): T {
 }
 
 /**
- * Mount the `@hua/documents` remote, then register the Documents main panel.
+ * Mount the `@hua/documents` remote, then register the shared editor.
  * @param ctx - Client Cordis context.
  * @returns Cleanup releasing mounted remote descriptors.
  */
@@ -237,35 +222,19 @@ function registerDocuments(ctx: Context): void {
   ctx.on('hua/story-assets/changed', () => {
     void queryClient.invalidateQueries({ queryKey: [...documentsKeys.all, 'prompt-assets'] })
   })
-  ctx.on('hua/workspace/session-changed', () => {
-    const directory = { queryKey: documentsKeys.canvases() }
-    void queryClient.cancelQueries(directory).then(() => queryClient.invalidateQueries(directory))
-  })
   ctx.on('connection/reset', () => {
     void queryClient.invalidateQueries({ queryKey: documentsKeys.all })
   })
 
-  let queuedNavigate: DocumentNavigateTarget | undefined
-  let navigateListener: ((target: DocumentNavigateTarget) => void) | undefined
-  ctx.on('hua/documents/navigate', target => {
-    if (navigateListener) navigateListener(target)
-    else queuedNavigate = target
-    ctx.layout.selectPanel(DOCUMENTS_PANEL_ID)
-  })
-
   const actions: DocumentsActions = {
-    deferLeave: prompt => ctx.layout.deferPanelLeave?.(DOCUMENTS_PANEL_ID, prompt) ?? (() => {}),
     listPromptAssets: async scope => {
       const canvas = scope.kind === 'canvas'
         ? (await ctx.remote.canvas.list(undefined).then(unwrap)).items.find(item => item.id === scope.id)
         : undefined
       return ctx.remote.storyAssets.list(canvas?.projectId ? { kind: 'project', id: canvas.projectId } : scope, undefined).then(unwrap)
     },
-    directory: () => ctx.remote.canvas.list(ctx.bail('hua/workspace/current-session')).then(unwrap),
-    listCanvases: async () => (await ctx.remote.canvas.list(undefined).then(unwrap)).items,
     listDocuments: (scope, filter) => ctx.remote.documents.list(scope, filter).then(unwrap),
     readDocument: (id, options) => ctx.remote.documents.read(id, options).then(unwrap),
-    createDocument: (scope, input) => ctx.remote.documents.create(scope, input).then(unwrap),
     saveDocument: async (id, content, options) => {
       const saved = await ctx.remote.documents.save(id, content, options).then(unwrap)
       ctx.emit('hua/documents/client-updated', { documentId: saved.documentId, version: saved.version })
@@ -282,23 +251,55 @@ function registerDocuments(ctx: Context): void {
       const handled = await ctx.bail('hua/documents/request-agent-sync', request)
       return handled ?? { handled: false }
     },
-    onNavigate: (listener) => {
-      navigateListener = listener
-      if (queuedNavigate) {
-        const target = queuedNavigate
-        queuedNavigate = undefined
-        listener(target)
-      }
-      return () => {
-        if (navigateListener === listener) navigateListener = undefined
-      }
-    },
   }
 
-  ctx.slots.inject('main', () => ctx.slots.register({
-    name: 'main',
-    key: DOCUMENTS_PANEL_ID,
-    locale: NS,
-    inject: () => ({ actions, queryClient }),
-  }, DocumentsWorkspace))
+  let current: DocumentContent | undefined
+  let opening = false
+  const listeners = new Set<() => void>()
+  const store: EditorStore = {
+    current: () => current,
+    subscribe(listener) {
+      listeners.add(listener)
+      return () => { listeners.delete(listener) }
+    },
+    close() {
+      current = undefined
+      for (const notify of listeners) notify()
+    },
+  }
+  ctx.on('hua/documents/navigate', async target => {
+    const { documentId, version, canvasId } = target
+    if (opening || current || (version !== undefined && (!Number.isSafeInteger(version) || version < 1))) return false
+    opening = true
+    try {
+      const opened = await actions.readDocument(documentId, version === undefined ? undefined : { version })
+      const { scope } = opened.document
+      if (scope.kind === 'project' && scope.id === WRITING_SCOPE.id) {
+        if (!await ctx.bail('hua/documents/locate-writing', target)) return false
+      } else {
+        const { items } = unwrap(await ctx.remote.canvas.list(undefined))
+        const owners = items.filter(item => scope.kind === 'canvas' ? item.id === scope.id : item.projectId === scope.id)
+        const matched = canvasId ? owners.filter(item => item.id === canvasId)
+          : owners.length > 1 && target.sessionId ? owners.filter(item => item.sessionId === target.sessionId) : owners
+        const owner = matched.length === 1 ? matched[0] : undefined
+        if (!owner) return false
+        ctx.emit('hua/canvas/navigate', { canvasId: owner.id })
+      }
+      if (opened.version === opened.document.currentVersion) queryClient.setQueryData(documentsKeys.content(documentId), opened)
+      else queryClient.removeQueries({ queryKey: documentsKeys.content(documentId) })
+      current = opened
+      for (const notify of listeners) notify()
+      return true
+    } catch {
+      // The caller keeps the link in place and reports an unavailable destination.
+      return false
+    } finally {
+      opening = false
+    }
+  })
+
+  ctx.slots.inject('shell.overlay', () => ctx.slots.register({
+    name: 'shell.overlay', id: 'hua.document.editor', order: 59, locale: NS,
+    inject: () => ({ actions, queryClient, store }),
+  }, DocumentOverlay))
 }

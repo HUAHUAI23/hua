@@ -78,7 +78,13 @@ export function CreateScriptModal({ actions, scope, draft, onDraftChange, onClos
 
   const sourcesQuery = useSourceDocumentsQuery(actions, scope, true)
   const documents = (sourcesQuery.data ?? []).filter(isSourceDocumentEligible)
-  const { sourceMode } = draft
+  const sourceMode = documents.length ? draft.sourceMode : 'paste'
+  const duplicateTitles = new Set<string>()
+  const seen = new Set<string>()
+  for (const doc of documents) {
+    if (seen.has(doc.title)) duplicateTitles.add(doc.title)
+    seen.add(doc.title)
+  }
   // 列表按更新时间排序，刷新后首项会变，因此只认草稿里记下的文档。
   const selectedDocument = documents.find(doc => doc.id === draft.documentId)
   const documentMissing = sourceMode === 'document' && sourcesQuery.data !== undefined && !selectedDocument
@@ -180,7 +186,7 @@ export function CreateScriptModal({ actions, scope, draft, onDraftChange, onClos
         />
       </Field>
 
-      {documents.length > 0 || sourceMode === 'document' ? (
+      {documents.length > 0 ? (
         <RadioCards
           aria-label={t('sourceModeLabel')}
           disabled={busy}
@@ -213,7 +219,7 @@ export function CreateScriptModal({ actions, scope, draft, onDraftChange, onClos
           <Select
             disabled={busy}
             onChange={changeDocument}
-            options={documents.map(doc => ({ value: doc.id, label: doc.title }))}
+            options={documents.map(doc => ({ value: doc.id, label: duplicateTitles.has(doc.title) ? doc.title + ' · ' + doc.id.slice(-8) : doc.title }))}
             placeholder={t('validationSourceRequired')}
             testId="create-script-document"
             value={selectedDocument?.id ?? ('' as DocumentId)}

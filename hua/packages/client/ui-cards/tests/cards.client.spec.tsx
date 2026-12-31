@@ -468,7 +468,7 @@ it('disables the entire graph and locates a blocked reference and source documen
   await act(async () => { fireEvent.click(view.getByText(en.openAssetBoard)) })
   expect(locateAsset).toHaveBeenCalledWith({ scope, ref: 'char_lin' })
   await act(async () => { fireEvent.click(view.getByText('Shot 1')) })
-  expect(openDocument).toHaveBeenCalledWith('doc')
+  expect(openDocument).toHaveBeenCalledWith('doc', undefined, { sessionId: 'session' })
 })
 
 it('requires a separate click to confirm a direct candidate', async () => {

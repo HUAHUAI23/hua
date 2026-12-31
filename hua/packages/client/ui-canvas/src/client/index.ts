@@ -16,6 +16,7 @@ import type {} from '@hua/ui-media/client'
 import type {} from '@hua/canvas-yjs/remote'
 import type {} from '@hua/documents/remote'
 import type {} from '@hua/story-assets/remote'
+import type { CanvasId } from '@hua/ids'
 import type { DocumentId, DocumentScope } from '@hua/documents/types'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import imageRemote from '@hua/ui-canvas/remote'
@@ -585,6 +586,7 @@ const en = {
   docRefOpen: 'Open document',
   docRefLoading: 'Loading document summary…',
   docRefEmptySummary: 'Empty document',
+  docRefUnavailable: 'This content is unavailable.',
   docRefDeletedTitle: 'Document unavailable',
   docRefDeletedHint: 'This document was deleted or moved and can no longer be opened.',
   docRefError: 'Could not load document summary.',
@@ -909,6 +911,7 @@ const zh: Record<keyof typeof en, string> = {
   docRefOpen: '打开文档',
   docRefLoading: '正在加载文档摘要…',
   docRefEmptySummary: '暂无正文内容',
+  docRefUnavailable: '此内容已不可用',
   docRefDeletedTitle: '关联文档已删除',
   docRefDeletedHint: '该文档已不存在或已被移除，无法继续打开。',
   docRefError: '无法加载文档摘要。',
@@ -1007,11 +1010,12 @@ declare module '@deepseek-ai/cordis' {
      */
     'hua/assets/navigate'(target: { scope: AssetView['scope']; assetId: AssetView['id']; ref: string }): void
     /**
-     * Open the Documents main panel focused on a specific document.
-     * @mode emit
-     * @param target - Target document identifier and optional workspace scope.
+     * Resolve a document node in its owning canvas or work.
+     * @mode bail
+     * @param target - Document and originating canvas.
+     * @returns Whether the owner was opened.
      */
-    'hua/documents/navigate'(target: { readonly documentId: DocumentId; readonly scope?: DocumentScope }): void
+    'hua/documents/navigate'(target: { readonly documentId: DocumentId; readonly canvasId?: CanvasId }): Promise<boolean> | undefined
     /**
      * Notify client subscribers that a document was saved or restored in the editor.
      * @mode emit
@@ -1525,13 +1529,7 @@ function register(ctx: Context) {
         }
       }
     },
-    openDocument: ({ documentId, canvasId }) => {
-      ctx.emit('hua/documents/navigate', {
-        documentId,
-        ...(canvasId ? { scope: { kind: 'canvas', id: canvasId } } : {}),
-      })
-      return true
-    },
+    openDocument: async target => await ctx.bail('hua/documents/navigate', target) ?? false,
     subscribeUpdated: listener => {
       docUpdatedListeners.add(listener)
       return () => { docUpdatedListeners.delete(listener) }

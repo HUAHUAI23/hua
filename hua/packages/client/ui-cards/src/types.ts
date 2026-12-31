@@ -85,7 +85,9 @@ export interface AssetNavigateTarget {
 /** Verified destination emitted when opening a document in the editor from a tool card. */
 export interface DocumentNavigateTarget {
   readonly documentId: DocumentId
-  readonly scope: DocumentScope
+  readonly canvasId?: CanvasId
+  readonly sessionId?: SessionId
+  readonly scriptId?: string
   readonly version?: number
 }
 

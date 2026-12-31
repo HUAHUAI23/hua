@@ -28,6 +28,7 @@ const EN_DICT = {
   docRefOpen: 'Open document',
   docRefLoading: 'Loading document summary…',
   docRefEmptySummary: 'Empty document',
+  docRefUnavailable: 'This content is unavailable.',
   docRefDeletedTitle: 'Document unavailable',
   docRefDeletedHint: 'This document was deleted or moved and can no longer be opened.',
   docRefError: 'Could not load document summary.',
@@ -132,6 +133,11 @@ describe('DocumentRefNodeCard', () => {
     expect((openBtn as HTMLButtonElement).disabled).toBe(false)
     fireEvent.click(openBtn)
     expect(openDocument).toHaveBeenCalledWith({ documentId: docId, canvasId })
+    openDocument.mockReturnValueOnce(false)
+    fireEvent.click(openBtn)
+    expect((await screen.findByRole('alert')).textContent).toBe(EN_DICT.docRefUnavailable)
+    fireEvent.click(openBtn)
+    await waitFor(() => { expect(screen.queryByRole('alert')).toBeNull() })
   })
 
   it('refreshes summary when subscribeUpdated fires for this document and ignores unrelated documents', async () => {

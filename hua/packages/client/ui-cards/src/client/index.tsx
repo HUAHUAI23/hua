@@ -68,11 +68,12 @@ declare module '@deepseek-ai/cordis' {
      */
     'hua/assets/navigate'(target: AssetNavigateTarget): void
     /**
-     * Open the document editor for a verified document.
-     * @mode emit
-     * @param target - Host-checked document identifier, scope, and optional version.
+     * Open the document editor at its owner.
+     * @mode bail
+     * @param target - Document and optional version and owner.
+     * @returns Whether the link is available.
      */
-    'hua/documents/navigate'(target: DocumentNavigateTarget): void
+    'hua/documents/navigate'(target: DocumentNavigateTarget): Promise<boolean> | undefined
   }
 }
 
@@ -81,7 +82,6 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
 }
 
 const ASSETS_PANEL_ID = 'hua-assets' as MainPanelId
-const DOCUMENTS_PANEL_ID = 'hua-documents' as MainPanelId
 
 export const inject = ['slots', 'locale', 'remote', 'remote.canvas']
 
@@ -208,6 +208,7 @@ export function Card(props: Props) {
   if (meta.schema === 'hua.document.changed.v1') {
     return (
       <DocumentChangedCard
+        sessionId={props.sessionId}
         key={props.callId}
         meta={meta}
         initialTitle={readDocumentArgString(props.block.args, 'title')}
@@ -475,16 +476,13 @@ function registerCards(ctx: Context): void {
       return true
     },
     getDocument: async (documentId) => unwrap(await ctx.remote.cardTasks.getDocument(documentId)),
-    openDocument: async (documentId, version) => {
-      const result = await ctx.remote.cardTasks.getDocument(documentId)
-      if (!result.ok || !result.value) return false
-      ctx.emit('hua/documents/navigate', {
-        documentId: result.value.documentId,
-        scope: result.value.scope,
-        ...(version === undefined ? {} : { version }),
-      })
-      ctx.get('layout')?.selectPanel(DOCUMENTS_PANEL_ID)
-      return true
+    openDocument: async (documentId, version, owner) => {
+      const canvasId = owner?.sessionId && (ctx.bail('hua/canvas/selected-target', owner.sessionId)
+        ?? ctx.bail('hua/canvas/draft-target', owner.sessionId))
+      return await ctx.bail('hua/documents/navigate', {
+        documentId, ...owner, ...(canvasId && { canvasId }),
+        ...(version !== undefined && { version }),
+      }) ?? false
     },
     getTask: async (target: CardTaskTarget) => unwrap(await ctx.remote.cardTasks.get(target)),
     retryTask: async (target: CardTaskRetryTarget) => unwrap(await ctx.remote.cardTasks.retry(target)),
