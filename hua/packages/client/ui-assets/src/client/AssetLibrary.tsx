@@ -170,7 +170,7 @@ function LibraryContent({ actions, library, listMedia, openStory, queryClient, t
     setCanvas('')
   }, [])
   const picker = useRef<HTMLInputElement>(null)
-  const directory = useCanvasScopesQuery(actions, true)
+  const directory = useCanvasScopesQuery(actions, true, true)
   const projects = directory.data?.workspaces ?? []
   const canvases = directory.data?.items ?? []
   const projectId = projects.find(item => item.projectId === project)?.projectId
@@ -207,7 +207,17 @@ function LibraryContent({ actions, library, listMedia, openStory, queryClient, t
   const stories = useQuery({
     queryKey: [...storyAssetsKeys.all, 'library', scopes],
     enabled: showStory && !!scopes.length,
-    queryFn: async () => (await Promise.all(scopes.map(scope => actions.listAssets(scope)))).flat(),
+    queryFn: async () => {
+      const results = await Promise.allSettled(scopes.map(async scope => actions.libraryStories
+        ? actions.libraryStories(scope)
+        : { items: await actions.listAssets(scope), incomplete: false }))
+      const assets = results.flatMap(result => result.status === 'fulfilled' ? result.value.items : [])
+      const failed = scopes.filter((_, index) => {
+        const result = results[index]
+        return result?.status === 'rejected' || result?.value.incomplete
+      })
+      return { assets, failed }
+    },
   })
   const filter: MediaFilter = {
     ...(tab !== 'libraryAll' && tab !== 'drawerTitle' && { kind: tab }),
@@ -234,7 +244,7 @@ function LibraryContent({ actions, library, listMedia, openStory, queryClient, t
   })
   const entries: Entry[] = tab === 'drawerTitle' ? [] : media.data?.pages.flatMap(page => page.items) ?? []
   if (showStory) {
-    for (const asset of filterStoryAssets(stories.data ?? [], 'all', term)) {
+    for (const asset of filterStoryAssets(stories.data?.assets ?? [], 'all', term)) {
       entries.push({ kind: 'story', asset, id: asset.id, createdAt: isUuidV7(asset.id) ? uuidv7Timestamp(asset.id) : 0 })
     }
   }
@@ -260,8 +270,36 @@ function LibraryContent({ actions, library, listMedia, openStory, queryClient, t
   }, [queryClient])
   const today = day(Date.now())
   const filtered = !!(term || canvas || project || source !== 'librarySources' || tab !== 'libraryAll')
-  const loading = directory.isPending || (showStory && scopes.length > 0 && stories.isPending) || (tab !== 'drawerTitle' && media.isPending)
-  const error = directory.isError || (showStory && stories.isError) || (tab !== 'drawerTitle' && media.isError)
+  const loading = directory.isPending || (showStory && scopes.length > 0 && stories.isPending) || (tab !== 'drawerTitle' && media.isLoading)
+  const pages = tab === 'drawerTitle' ? [] : media.data?.pages ?? []
+  const unreadable = new Set<string>(pages.flatMap(page => page.unreadableCanvasIds ?? []))
+  const mediaFailure = tab !== 'drawerTitle' && (media.isError || pages.some(page => page.incomplete))
+  const completeMediaOnly = !showStory && media.isSuccess && !mediaFailure && unreadable.size === 0
+  if (!selected) {
+    for (const id of directory.data?.unreadableIds ?? []) unreadable.add(id)
+  }
+  const failedStories = (showStory ? stories.data?.failed ?? [] : []).map(scope => scope.kind === 'canvas'
+    ? destinations.find(option => option.value === scope.id)?.label ?? scope.id
+    : names.get(scope.id) ?? scope.id)
+  const problems: string[] = []
+  if (unreadable.size) problems.push(t('libraryCanvasFailure', { count: String(unreadable.size) }))
+  if (failedStories.length || (showStory && stories.isError)) problems.push(t('libraryStoryFailure'))
+  if (directory.isError) problems.push(t('libraryDirectoryFailure'))
+  if (mediaFailure) problems.push(t('libraryMediaFailure'))
+  const showError = !loading && !entries.length && problems.length > 0 && !(directory.isSuccess && completeMediaOnly)
+  const message = problems.join(' · ')
+  const reload = useCallback(() => {
+    void queryClient.invalidateQueries({ queryKey: storyAssetsKeys.all })
+  }, [queryClient])
+  const retry = <Button onClick={reload}>{t('retry')}</Button>
+  const failedNames = [
+    ...Array.from(unreadable, id => destinations.find(option => option.value === id)?.label || id),
+    ...failedStories,
+  ]
+  const failures = failedNames.length ? <details>
+    <summary>{message}</summary>
+    <ul>{failedNames.map((label, index) => <li key={index}>{label}</li>)}</ul>
+  </details> : message
   const reset = useCallback(() => {
     setPage(0)
     setSelection([])
@@ -332,10 +370,17 @@ function LibraryContent({ actions, library, listMedia, openStory, queryClient, t
       close={closeDetail} removed={removed} />}
     <div className={css.scroll} key={filterKey + String(index)}>
       {!!upload.data?.length && <p role="alert">{t('libraryFailed', { name: upload.data.join(', ') })}</p>}
-      {error && <div role="alert">{t('libraryError')} <button type="button" className={shared.secondaryButton}
-        onClick={() => { void queryClient.invalidateQueries({ queryKey: storyAssetsKeys.all }) }}>{t('retry')}</button></div>}
+      {showError && <div role="alert"><EmptyState
+        icon={<IconLayersOutlineRegular />} title={t('libraryError')} description={message} action={<>
+          {failedNames.length > 0 && <details><summary>{t('libraryFailedNames')}</summary>
+            {failedNames.join(', ')}</details>}
+          {retry}
+        </>} /></div>}
+      {problems.length > 0 && !showError && (!loading || entries.length > 0) && <div className={css.warning} role="alert">
+        {failures}{retry}
+      </div>}
       {loading && !entries.length && <div role="status" className={css.grid}>{tabs.map(key => <span className={css.frame} key={key} />)}</div>}
-      {!loading && !error && !entries.length && <EmptyState testId="hua-assets-empty"
+      {!loading && !showError && !entries.length && <EmptyState testId="hua-assets-empty"
         icon={filtered ? <IconSearchOutlineRegular /> : <IconLayersOutlineRegular />}
         title={t(filtered ? 'emptyFilteredTitle' : 'libraryEmpty')} description={t(filtered ? 'emptyFilteredDescription' : 'libraryHint')}
         action={filtered ? <Button onClick={reset}>{t('libraryReset')}</Button> : undefined} />}

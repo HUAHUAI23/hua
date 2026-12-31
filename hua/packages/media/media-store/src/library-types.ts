@@ -75,5 +75,8 @@ export interface LibraryMedia extends LibrarySelection {
 
 export interface MediaPage {
   readonly items: LibraryMedia[]
+  /** Canvas details unavailable on this page. Originals remain visible. */
+  readonly unreadableCanvasIds?: readonly CanvasId[]
+  readonly incomplete?: boolean
   readonly next?: string
 }

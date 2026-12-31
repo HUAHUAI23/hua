@@ -154,7 +154,7 @@ export class AssetActionsRemote extends TypertRemoteService {
    */
   @Remote('mediaUses')
   mediaUses(ids: LibraryIds): LibraryUses {
-    return libraryUses(this.ctx.canvas, ids)
+    return libraryUses(this.ctx, ids)
   }
 
   /**

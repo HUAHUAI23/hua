@@ -55,6 +55,40 @@ describe('@hua/canvas-yjs', () => {
     return { context, canvas, id, store, node, add, refs, bytes, gc, projectId, mediaObjectId }
   }
 
+  it('keeps valid directory entries only for the read-only library', async () => {
+    const { context, canvas, id, store } = await uploadFixture()
+    const broken = canvas.create({ title: 'Uploads' }).id
+    store.database.transaction(db => db.run('UPDATE canvases SET project_id=? WHERE id=?', ['invalid', broken]))
+    const directory = new CanvasRemoteController(context, config)
+    await expect(directory.listForLibrary()).resolves.toMatchObject({ items: [{ id }], unreadableIds: [broken] })
+    await expect(directory.list()).rejects.toThrow()
+    expect(() => canvas.list()).toThrow()
+  })
+
+  it('lists originals from a corrupt snapshot without weakening canvas reads', async () => {
+    const { canvas, store, add, id, projectId, mediaObjectId } = await uploadFixture()
+    add()
+    const broken = newCanvasId()
+    store.database.transaction(db => {
+      db.run('INSERT INTO canvases (id,title,project_id,created_at,updated_at) VALUES (?,?,?,?,?)',
+        [broken, 'Broken', projectId, 1, 1])
+      db.run('INSERT INTO canvas_snapshots (canvas_id,state,state_vector,last_seq,created_at) VALUES (?,?,?,?,?)',
+        [broken, Uint8Array.of(255), Uint8Array.of(0), 0, 1])
+    })
+    for (let i = 0; i < 2; i++) {
+      store.ref(mediaObjectId, { kind: 'canvas_node', id: broken + ':' + newNodeId(), role: 'upload' })
+    }
+    const empty = canvas.create({ title: 'Empty', projectId })
+    expect(store.list({ canvasId: empty.id })).toEqual({ items: [] })
+    expect(store.list({ kind: 'audio' })).toEqual({ items: [] })
+    expect(store.list({ source: 'generated' })).toEqual({ items: [] })
+    expect(store.list({ projectId, canvasId: broken })).toMatchObject({
+      unreadableCanvasIds: [broken], items: [{ id: mediaObjectId, title: '', canvasIds: [broken] }],
+    })
+    expect(store.list({ canvasId: id }).items).toMatchObject([{ id: mediaObjectId, canvasIds: [id] }])
+    expect(() => canvas.read(broken)).toThrow()
+  })
+
   it.each(['inputImages', 'firstFrame', 'lastFrame', 'referenceImages', 'referenceVideos', 'referenceAudios'] as const)(
     'distinguishes picking a result from uploading the same file into %s', async slot => {
       const { canvas, id, store, projectId, bytes } = await uploadFixture()

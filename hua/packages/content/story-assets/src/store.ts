@@ -415,11 +415,20 @@ export function createStoryAssets(
   }
 
   return {
-    list(scope, filter) {
-      return database.read(session => scopedAssetRows(session, scope, filter?.type).map(item => {
-        const { variants, ...view } = readAsset(session, item)
-        return { ...view, variantRefs: variantRefs(variants) }
-      }))
+    list(scope, filter, onInvalid) {
+      return database.read(session => {
+        const items: AssetView[] = []
+        for (const item of scopedAssetRows(session, scope, filter?.type)) {
+          try {
+            const { variants, ...view } = readAsset(session, item)
+            items.push({ ...view, variantRefs: variantRefs(variants) })
+          } catch (error) {
+            if (!onInvalid || !(error instanceof AssetError)) throw error
+            onInvalid(String(item.id), error)
+          }
+        }
+        return items
+      })
     },
     reservedRefs(scope) {
       return database.read(session => [...liveRefs(session, scope)])

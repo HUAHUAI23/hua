@@ -113,7 +113,14 @@ export function LibraryControls({ items, detail, library, destinations, t, close
   const remove = useCallback(() => {
     void run(async () => {
       if (!usage.data || usage.isFetching || usage.isError) return
-      const deleted = await library.remove(items.map(({ id, revision }) => ({ id, revision })), usage.data)
+      let deleted: boolean
+      try {
+        deleted = await library.remove(items.map(({ id, revision }) => ({ id, revision })), usage.data)
+      } catch (error) {
+        // A canvas may have become unreadable since the confirmation opened.
+        if ((await usage.refetch()).isError) return
+        throw error
+      }
       if (deleted) await removed()
       else {
         setError(t('changedUses'))
@@ -147,7 +154,7 @@ export function LibraryControls({ items, detail, library, destinations, t, close
   if (!item) return null
   const title = mediaTitle(item, t)
   const status = error && <span role="alert">{error}</span>
-  const checkError = usage.isError && <div role="alert">{t('usesFailed')}
+  const checkError = usage.isError && <div role="alert">{t('deletionBlocked')}
     <Button variant="ghost" onClick={retry}>{t('retry')}</Button>
   </div>
   const confirmation = confirm && <Dialog t={t} title={t('removeMedia', { count: String(items.length) })}
