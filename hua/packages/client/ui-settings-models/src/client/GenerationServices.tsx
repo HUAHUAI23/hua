@@ -184,10 +184,13 @@ function SavedService({ first, items, reviewIds, nav, onStop, onRemove, ...props
       {items.map(item => {
         const offer = vendor?.offers.find(value => value.kind === item.kind)
         const names = offer?.models.filter(model => !item.models.length || item.models.includes(model.id)).map(model => model.name)
+        const models = names?.length ? names : item.models
         const status = attention([item], props)
         return <div className={styles.capability} key={item.id}>
           <strong>{t(kindLocaleKey(item.kind))}</strong>
-          <span>{names?.length ? names.join(' · ') : item.models.join(' · ')}</span>
+          <span title={models.join(' · ')}>{models.length > 2
+            ? t('serviceModels').replace('{name}', () => models[0] ?? '').replace('{count}', String(models.length))
+            : models.join(' · ')}</span>
           {status ? <span className={styles.serviceWarning}>{status}</span>
             : <IconCheckOutlineRegular size={16} aria-label={t('reviewReady')} />}
         </div>

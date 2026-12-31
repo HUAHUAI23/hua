@@ -1411,6 +1411,7 @@
   .back:hover { color: var(--dsw-alias-label-primary); }
 }
 .capability {
+  box-sizing: border-box;
   min-height: 50px;
   padding: 10px 16px;
   flex-wrap: wrap;
@@ -1445,6 +1446,9 @@
   grid-template-columns: minmax(0, 1fr);
   color: var(--dsw-alias-label-secondary);
   font-size: 13px;
+}
+.storage .reviewFields {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
 }
 .storage .reviewFields > span,
 .storage .reviewFields > .rowActions { grid-column: 1 / -1; }

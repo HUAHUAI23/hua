@@ -256,6 +256,12 @@ test('火山方舟视频连接的素材备案说明、空密钥和更多设置',
     await page.getByRole('menuitem', { name: 'OSS', exact: true }).click()
     await expect(settings.getByLabel('HTTPS 地址')).toHaveValue('https://oss-cn-hangzhou.aliyuncs.com')
     await captureThemes(page, 'service-storage')
+    await resizeWindow(1024, 700)
+    await settings.getByLabel('HTTPS 地址').scrollIntoViewIfNeeded()
+    await captureThemes(page, 'storage-narrow', async () => {
+      expect(await settings.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+    })
+    await resizeWindow(1440, 900)
     await settings.getByRole('radio', { name: /^火山对象存储/ }).click()
     await settings.getByText('素材备案 · 未配置').click()
     await expect(settings.getByText(/仅支持虚拟人像库/)).toBeVisible()

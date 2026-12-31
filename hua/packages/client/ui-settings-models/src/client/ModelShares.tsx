@@ -62,12 +62,15 @@ export function ModelShares({ connections, models, vendors, save, t }: Props) {
       const title = models.find(item => item.id === model)?.displayName ?? model
       const commit = async () => {
         if (!edit || saving) return
-        setDraft(undefined)
-        if (invalid || Number(edit.value) === percentages(items, model).at(items.findIndex(item => item.id === edit.id))) return
+        const index = items.findIndex(item => item.id === edit.id)
+        if (invalid || index < 0 || Number(edit.value) === percentages(items, model)[index]) {
+          setDraft(undefined)
+          return
+        }
         setSaving(true)
         try { await save(edit.id, model, Number(edit.value)) }
         catch { setFailed(model) }
-        finally { setSaving(false) }
+        finally { setDraft(undefined); setSaving(false) }
       }
       return <section className={styles.splitCard} key={model} aria-label={title}>
         <h3 className={styles.sectionTitle}>{title}</h3>
@@ -84,14 +87,14 @@ export function ModelShares({ connections, models, vendors, save, t }: Props) {
             {!values[i] && <span>{t('connectionStandby')}</span>}
             {unavailable ? t('statusPluginOff') : !item.enabled ? t('serviceDisabled') : null}
             <span className={styles.percent}>
-              <input aria-label={name} type="text" inputMode="numeric" maxLength={3}
+              <input aria-label={name} type="text" inputMode="numeric"
                 value={edit?.id === item.id ? edit.value : values[i]} disabled={unavailable}
                 readOnly={saving} aria-invalid={!!invalid && edit.id === item.id}
                 onChange={event => { setFailed(undefined); setDraft({ model, id: item.id, value: event.target.value }) }}
                 onBlur={() => { if (edit?.id === item.id) void commit() }}
                 onKeyDown={event => {
                   if (event.key === 'Enter') event.currentTarget.blur()
-                  if (event.key === 'Escape' && edit) { event.stopPropagation(); setDraft(undefined) }
+                  if (event.key === 'Escape' && edit && !saving) { event.stopPropagation(); setDraft(undefined) }
                 }} />%
             </span>
           </label>

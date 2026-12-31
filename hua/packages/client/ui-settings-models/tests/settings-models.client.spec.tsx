@@ -270,9 +270,10 @@ describe('ModelsSettingsSection', () => {
     expect(inputs.map(input => input.value)).toEqual(['50', '38', '12'])
     fireEvent.change(first, { target: { value: '100' } })
     fireEvent.blur(first)
-    await waitFor(() => { expect(card.getAllByText(en.connectionStandby)).toHaveLength(2) })
+    await waitFor(() => { expect(first.readOnly).toBe(false) })
+    expect(card.getAllByText(en.connectionStandby)).toHaveLength(2)
     expect(setModelShare).toHaveBeenCalledWith('c0', model, 100)
-    for (const value of ['0', '', '-1', '1.5', '101']) {
+    for (const value of ['0', '', '-1', '1.5', '101', '1000']) {
       fireEvent.change(first, { target: { value } })
       expect(card.getByRole('alert').textContent).toBe(value === '0' ? en.splitLast : en.splitInvalid)
       fireEvent.blur(first)

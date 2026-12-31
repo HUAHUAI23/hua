@@ -1,6 +1,6 @@
 /** Per use, whether work goes to the platform AI or to the person's own connections. */
 
-import { useSyncExternalStore } from 'react'
+import { useEffect, useSyncExternalStore } from 'react'
 import type { ModelBilling } from './model-billing.tsx'
 import type { ConnectionKind, ConnectionSettingsView } from '@hua/connections/types'
 import { purposeHintLocaleKey, purposeLocaleKey } from './connection-form-domain.ts'
@@ -33,6 +33,9 @@ const noSubscription = () => noBilling
 export function CapabilitySources({ nav, billing, kinds, sources, connections, cloud, savingKind, onSelect, t }: CapabilitySourcesProps) {
   const status = useSyncExternalStore(billing?.subscribe ?? noSubscription, billing?.get ?? noBilling)?.cloud
   const choices = status?.disabled ? kinds.filter(kind => sources[kind] === 'cloud') : kinds
+  useEffect(() => {
+    if (!choices.length && nav?.active === '/cloud') nav.open(undefined)
+  }, [choices.length, nav])
   if (!choices.length) return null
   const controls = (
     <section aria-label={nav ? t('serviceCloud') : t('sectionSourcesTitle')} className={styles.section}>
