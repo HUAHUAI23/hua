@@ -799,6 +799,45 @@ describe('@hua/gen-tasks', () => {
       tasks.dispose()
     })
 
+    it('counts a task waiting on relay review as paused only while no other route can serve it', async () => {
+      const { tasks, input, inspect, connections, gate, review, adapter } = await reviewHost()
+      const { id } = tasks.create(input)
+      await vi.waitFor(() => { expect(inspect).toHaveBeenCalledOnce() })
+      const queued = tasks.get(id)!
+      expect(queued).toMatchObject({ status: 'queued' })
+      expect(queued.connectionId).toBeUndefined()
+      const [first, foreign, second] = connections
+      const relay = { id: 'relay', modelKeys: new Set<string>(), keys: new Set<string>([queued.model]) }
+      const count = (task = queued) => tasks.pausedByRemoval(task, [relay])
+      expect(count()).toBe(true)
+      // 同一备案空间还有别的渠道时照常执行；别的空间不能接手已占用备案的任务。
+      // 改厂商后重新绑定备案空间。
+      const move = async (item: typeof second, vendor: string) => {
+        Object.assign(item!, { vendor })
+        await review.configure(item!.id, adapter.id, {})
+      }
+      await move(second, 'other')
+      expect(count()).toBe(false)
+      await move(second, 'relay')
+      await move(foreign, 'other')
+      expect(count()).toBe(true)
+      expect(count({ ...queued, status: 'running', connectionId: first!.id })).toBe(true)
+      expect(count({ ...queued, status: 'running', connectionId: foreign!.id })).toBe(false)
+      expect(tasks.pausedByRemoval(queued, [{ ...relay, id: 'unrelated' }])).toBe(false)
+      // 模型随插件移除时不看渠道；自备密钥的下载和已结束、已暂停的任务不受影响。
+      const own = { id: 'owner', modelKeys: new Set<string>([queued.model]), keys: new Set<string>([queued.model]) }
+      const owned = (patch: Partial<typeof queued>) => tasks.pausedByRemoval({ ...queued, ...patch }, [own])
+      for (const status of ['queued', 'submitting', 'running'] as const) expect(owned({ status })).toBe(true)
+      expect(owned({ status: 'downloading', source: 'cloud' })).toBe(true)
+      expect(owned({ status: 'downloading' })).toBe(false)
+      expect(owned({ status: 'succeeded' })).toBe(false)
+      expect(owned({ modelDisplay: { revision: 1, unavailable: true } })).toBe(false)
+      expect(owned({ status: 'downloading', source: 'cloud', cloudDisplay: { phase: 'downloading', revision: 1, pause: 'account_mismatch' } })).toBe(false)
+      expect(count({ ...queued, source: 'cloud' })).toBe(false)
+      gate.resolve({ state: 'ready', ref: 'asset://ok' })
+      await vi.waitFor(() => { expect(tasks.get(id)?.status).toBe('succeeded') }, { timeout: 5000 })
+    })
+
     it('restarts a queued preparation and waits for the plugin without uploading or paying twice', async () => {
       const { tasks, input, inspect, gate, holds, upload, review, open, disable, adapter, submit, store } = await reviewHost()
       const { id } = tasks.create(input)
@@ -2035,7 +2074,7 @@ describe('@hua/gen-tasks', () => {
           read: (): never => { throw new Error('Unexpected standalone canvas') },
         }),
         mediaReview: {
-          lifetime, videoRelay: () => undefined, waitForVideoRelay: async () => {}, release: vi.fn(),
+          lifetime, videoRelay: () => undefined, waitForVideoRelay: async () => {}, routes: () => [], release: vi.fn(),
           prepare: async () => ({ references: new Map([[media.id, 'asset://verified']]), signal: lifetime, allows: () => allowed }),
         },
       })

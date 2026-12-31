@@ -33,6 +33,8 @@ BYOK 与 cloud 是互斥来源。一次选择只返回请求来源的候选，�
 
 设置页和画布共用 Remote 流 `followSources`，先收到四类能力的当前来源，之后按顺序收到来源变更。收到 `kind: 'vendors'` 时刷新生成厂商和模型目录。收到 `kind: 'review'` 时重新查询视频连接的备案状态。保存或删除视频连接后，Host 也会发出 `hua/connections/review-changed`，让暂停中的任务重新检查连接。
 
+生成厂商注册时，按插件模块名把名称、图标、用途和模型系列写入 `hua_vendor_plugins`。插件停用后声明仍在，`vendorPlugins` 返回它们和指向各厂商的连接 ID、生视频协议与默认地址，`active` 表示该模块当前持有注册。
+
 ## 厂商与模型范围
 
 连接的 `vendor` 指向在当前 Host 通过 `ctx.connections.registerGenerationVendor` 注册的图片、视频厂商。插件在 `ctx.effect` 中返回该方法给出的清理函数。`apiVersion` 与当前 Host 不一致时拒绝注册并写明两边的版本。厂商 ID、名称或模型键重复时整批回滚。卸载保留已保存的连接，重新启用后可继续使用。详见 [EXT-2](../../../docs/modules/EXT-2.md)。

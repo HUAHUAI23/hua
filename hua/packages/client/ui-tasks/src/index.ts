@@ -5,6 +5,7 @@ import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import { CanvasError } from '@hua/canvas'
 import { CLOUD_CREDIT_CURRENCY, GenTaskIdSchema, GenTaskStatusSchema, ModelKeySchema, type GenTaskStatus } from '@hua/contracts'
 import { GenTaskError, type GenTask, type GenTaskFilter } from '@hua/gen-tasks'
+import type {} from '@hua/connections'
 import type {} from '@hua/generation'
 import type {} from '@hua/media-store'
 import type { CanvasId, MediaObjectId, NodeId } from '@hua/ids'
@@ -59,7 +60,7 @@ function parseStatuses(statuses: readonly GenTaskStatus[] | undefined): readonly
 
 /** Host remote controller for listing, cancelling, retrying, and watching generation tasks. */
 export class TaskQueueRemote extends TypertRemoteService {
-  static inject = ['remoteAccess', 'typert', 'typertGateway', 'genTasks', 'generation', 'mediaStore']
+  static inject = ['remoteAccess', 'typert', 'typertGateway', 'genTasks', 'generation', 'mediaStore', 'connections']
 
   constructor(ctx: Context) {
     super(ctx, 'taskQueueRemote', { namespace: 'taskQueue' })
@@ -100,6 +101,23 @@ export class TaskQueueRemote extends TypertRemoteService {
         .toSorted((left, right) => right.updatedAt - left.updatedAt || right.createdAt - left.createdAt),
       ...(last ? { next: last.id } : {}),
     }
+  }
+
+  /**
+   * 统计停用这些厂商会暂停多少个进行中的任务。
+   * @param vendorIds - 这次停用涉及的厂商 ID。
+   * @returns 不重复的任务数。
+   */
+  @Remote('pausedByVendors')
+  pausedByVendors(vendorIds: readonly string[]): number {
+    const { selector } = this.ctx.connections
+    const vendors = vendorIds.flatMap(id => {
+      const registration = selector.vendors.get(id)
+      return registration ? [{ id, modelKeys: registration.modelKeys, keys: registration.keys }] : []
+    })
+    if (!vendors.length) return 0
+    return [...this.listAll({ statuses: ['queued', 'submitting', 'running', 'downloading'] })]
+      .filter(task => this.ctx.genTasks.pausedByRemoval(task, vendors)).length
   }
 
   /**

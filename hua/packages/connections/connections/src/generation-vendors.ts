@@ -94,6 +94,8 @@ interface Registration {
   readonly sign?: GenerationSigner
   readonly probe?: GenerationProbe | z.input<typeof listing>
   readonly keys: ReadonlySet<string>
+  /** `keys` 中由本厂商注册模型的部分，其余是复用已有模型的渠道。 */
+  readonly modelKeys: ReadonlySet<string>
   readonly active: (key: string) => boolean
 }
 
@@ -221,7 +223,8 @@ export class GenerationVendors {
       invalid('请为厂商提供至少一个模型或已有模型的渠道')
     }
     const entries = models.map(({ spec, callers }) => ({ spec: modelSpec(spec, vendor, callers, qualifyModelNames), callers }))
-    const keys = new Set<string>(entries.map(({ spec }) => spec.key))
+    const modelKeys = new Set<string>(entries.map(({ spec }) => spec.key))
+    const keys = new Set(modelKeys)
     const channelKeys = new Map<string, ModelSpec['key']>()
     for (const caller of channels) {
       if (!z.looseObject({ key: name, format }).safeParse(caller).success || caller.key === '*' || typeof caller.start !== 'function' || !generation.models.has(caller.key)) {
@@ -260,7 +263,7 @@ export class GenerationVendors {
       }
       if (catalog && entries.length) dispose.push(catalog.merge(entries.map(({ spec }) => catalogEntryFromSpec(spec))))
       this.#registered.set(vendor.id, { vendor, offers, ...(icon && { icon }), ...(keyHeader && { keyHeader }),
-        ...(settings && { settings }), ...(authHeaders && { authHeaders }), ...(sign && { sign }), ...(checkedProbe && { probe: checkedProbe }), keys, active })
+        ...(settings && { settings }), ...(authHeaders && { authHeaders }), ...(sign && { sign }), ...(checkedProbe && { probe: checkedProbe }), keys, modelKeys, active })
       dispose.push(() => { this.#registered.delete(vendor.id) })
       return remove
     } catch (error) {

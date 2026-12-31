@@ -4,6 +4,7 @@
   "include": ["src"],
   "references": [
     { "path": "../../../../vendor/cordis" },
+    { "path": "../../../../vendor/loader" },
     { "path": "../../../../packages/credentials/credentials" },
     { "path": "../../../../packages/util/error" },
     { "path": "../../../../packages/llm/llm" },

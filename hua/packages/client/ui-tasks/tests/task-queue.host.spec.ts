@@ -33,7 +33,12 @@ function createTask(overrides: Partial<GenTask> = {}): GenTask {
   }
 }
 
-function setup(initial: readonly GenTask[] = []) {
+interface Vendors {
+  readonly registered?: Readonly<Record<string, { readonly modelKeys: ReadonlySet<string>; readonly keys: ReadonlySet<string> }>>
+  readonly pausedByRemoval?: (task: GenTask) => boolean
+}
+
+function setup(initial: readonly GenTask[] = [], vendors: Vendors = {}) {
   const ctx = new Context()
   onTestFinished(async () => { await ctx.fiber.dispose() })
   const store = new Map<string, GenTask>(initial.map(task => [task.id, task]))
@@ -89,7 +94,7 @@ function setup(initial: readonly GenTask[] = []) {
     ['image/plugin/raw', 'raw'],
   ])
   ctx.provide('generation', { models: { has: (key: string) => names.has(key), get: (key: string) => ({ displayName: names.get(key), kind: key.includes('video/') ? 'video' : 'image' }) } })
-  ctx.provide('genTasks', { list, get, cancel, retry })
+  ctx.provide('genTasks', { list, get, cancel, retry, pausedByRemoval: vendors.pausedByRemoval })
   const canvases = new Map<CanvasId, { title: string; nodes: { id: NodeId; data: { title?: string } }[] }>()
   const canvas = (id: CanvasId) => {
     const found = canvases.get(id)
@@ -102,6 +107,9 @@ function setup(initial: readonly GenTask[] = []) {
   ctx.provide('remoteAccess', {})
   ctx.provide('typert', {})
   ctx.provide('typertGateway', { register: vi.fn(() => () => {}) })
+  ctx.provide('connections', { selector: {
+    vendors: { get: (id: string) => vendors.registered?.[id] },
+  } })
 
   const remote = new TaskQueueRemote(ctx)
   return { ctx, remote, store, canvases, read, list, get, cancel, retry, urlFor }
@@ -324,8 +332,22 @@ describe('TaskQueueRemote (Host)', () => {
     ctx.provide('typert', {})
     const register = vi.fn(() => () => {})
     ctx.provide('typertGateway', { register })
+    ctx.provide('connections', {})
 
     await ctx.plugin({ apply })
     expect(ctx.get('taskQueueRemote')).toBeInstanceOf(TaskQueueRemote)
+  })
+
+  it('counts each task that disabling vendor plugins pauses once', () => {
+    const tasks = [createTask({ status: 'queued' }), createTask({ status: 'running' }), createTask({ status: 'succeeded' })]
+    const registered = { modelKeys: new Set(['image/plugin/own']), keys: new Set(['image/plugin/own']) }
+    const pausedByRemoval = vi.fn((task: GenTask) => task.status === 'running')
+    const { remote, list } = setup(tasks, { registered: { plugin: registered, second: registered }, pausedByRemoval })
+    expect(remote.pausedByVendors(['plugin', 'second', 'missing'])).toBe(1)
+    expect(list).toHaveBeenCalledWith(expect.objectContaining({ statuses: ['queued', 'submitting', 'running', 'downloading'] }))
+    expect(pausedByRemoval).toHaveBeenCalledWith(expect.anything(), [
+      { id: 'plugin', ...registered }, { id: 'second', ...registered },
+    ])
+    expect(remote.pausedByVendors(['missing'])).toBe(0)
   })
 })

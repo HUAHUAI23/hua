@@ -110,28 +110,70 @@ test('插件页分别启停内置图片和视频厂商，重启保留开关', as
   test.setTimeout(180_000)
   await withApp(async app => {
     const open = async (page: Page) => {
-      await page.getByRole('button', { name: /^(Plugins|插件)$/ }).first().click()
+      await page.getByRole('button', { name: '插件', exact: true }).first().click()
       await page.locator('[data-plugin-item="hua-generation-vendors"]').getByRole('button').click()
       return page.locator('[data-plugin-item-detail="hua-generation-vendors"]')
     }
+    const shots = async (name: string) => {
+      await app.resizeWindow(1440, 900)
+      await captureThemes(app.page, `plg-ui-1-${name}-1440`)
+      await app.resizeWindow(800, 700)
+      await captureThemes(app.page, `plg-ui-1-${name}-narrow`)
+      await app.resizeWindow(1440, 900)
+    }
+    await app.resizeWindow(1440, 900)
+    await useChinese(app.page)
     const panel = await open(app.page)
-    const names = ['OpenAI Images', 'Google AI Studio', 'Volcengine · 火山方舟']
+    const names = ['OpenAI', 'Google AI Studio', '火山方舟']
+    await expect(panel.getByText('提供图片、视频、素材备案 · Seedream · Seedance')).toBeVisible()
+    await expect(panel.getByText('未连接')).toHaveCount(3)
+    await shots('vendors')
+
+    // 去连接打开生成模型页的新增连接，厂商保持预选。
+    await panel.getByRole('button', { name: '去连接 · 火山方舟' }).click()
+    const dialog = app.page.getByRole('dialog', { name: '新增连接' })
+    await dialog.getByRole('button', { name: '继续' }).click()
+    await expect(dialog.getByRole('radio', { name: /火山方舟/ })).toBeChecked()
+    await dialog.getByRole('button', { name: '继续' }).click()
+    await dialog.getByLabel('API 密钥', { exact: true }).fill('test-key')
+    await dialog.getByRole('button', { name: '保存连接' }).click()
+    await closeConnectionResult(dialog)
+    await app.page.keyboard.press('Escape')
+    await expect(panel.getByText('已有 1 个连接')).toBeVisible()
+
+    await panel.getByRole('button', { name: '管理连接 · 火山方舟' }).click()
+    await expect(app.page.getByRole('dialog').locator('li:focus')).toContainText('火山方舟')
+    await app.page.keyboard.press('Escape')
+    await expect(app.page.getByRole('dialog')).toHaveCount(0)
+
     for (const name of names) {
       const toggle = panel.getByRole('switch', { name })
       await expect(toggle).toBeChecked()
       await toggle.click()
       await expect(toggle).not.toBeChecked()
     }
-    await app.page.screenshot({ path: test.info().outputPath('vendors-off.png') })
+    await shots('vendors-off')
     await app.restart()
+    await app.resizeWindow(1440, 900)
     const reopened = await open(app.page)
-    for (const name of names) {
+    // 停用状态下仍显示声明与已有连接。
+    await expect(reopened.getByText('提供图片、视频、素材备案 · Seedream · Seedance')).toBeVisible()
+    await expect(reopened.getByText('已有 1 个连接')).toBeVisible()
+    // 停用且没有连接时先启用，再打开这个厂商的新增连接。
+    await reopened.getByRole('button', { name: '启用并连接 · OpenAI' }).click()
+    const added = app.page.getByRole('dialog', { name: '新增连接' })
+    await expect(added).toContainText('OpenAI')
+    await expect(added.getByRole('button', { name: '保存连接' })).toBeVisible()
+    await app.page.keyboard.press('Escape')
+    await app.page.keyboard.press('Escape')
+    await expect(app.page.getByRole('dialog')).toHaveCount(0)
+    await expect(reopened.getByRole('switch', { name: 'OpenAI' })).toBeChecked()
+    for (const name of names.slice(1)) {
       const toggle = reopened.getByRole('switch', { name })
       await expect(toggle).not.toBeChecked()
       await toggle.click()
       await expect(toggle).toBeChecked()
     }
-    await app.page.screenshot({ path: test.info().outputPath('vendors-on.png') })
   }, { models: 'product', imageConnection: false })
 })
 

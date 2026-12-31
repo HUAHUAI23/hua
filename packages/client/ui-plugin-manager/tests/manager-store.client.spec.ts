@@ -98,7 +98,9 @@ function bench(overrides: Partial<Record<string, ReturnType<typeof vi.fn>>> = {}
   }
   const probe = { fastest: overrides.fastest ?? vi.fn(() => Promise.resolve(ok(null))) }
   const track = vi.fn()
+  const beforeStop = overrides.beforeStop ?? vi.fn((_name: string, _request: unknown, next: () => Promise<boolean>) => next())
   const ctx = {
+    waterfall: beforeStop,
     get: () => ({ enabled, track }),
     configForms: { describe: () => ({ getSnapshot: () => ({ view: { namespaces: [] } }), subscribe: () => () => {} }), get: vi.fn((id: string) => `form:${id}`) },
     remote: { pluginManager: plugins, pluginInventory: inventory, pluginRegistryProbe: probe },
@@ -112,7 +114,7 @@ function bench(overrides: Partial<Record<string, ReturnType<typeof vi.fn>>> = {}
     await vi.waitFor(() => { expect(state().install.phase).toBe('starting') })
     return state().install.requestId as PluginInstallRequestId
   }
-  return { plugins, inventory, probe, controller, face, state, started, track }
+  return { plugins, inventory, probe, controller, face, state, started, track, beforeStop }
 }
 
 it('hands a custom page the shared configuration form of its entry', () => {
@@ -596,6 +598,47 @@ describe('PluginManagerController', () => {
     await vi.waitFor(() => { expect(state().notice).toEqual({ kind: 'failed', action: 'uninstall', error: { code: 'not-removable' }, reason: '', packageName: BUNDLE.name, seq: 1 }) })
   })
 
+  it('asks before stopping modules and keeps them running when a listener objects', async () => {
+    const beforeStop = vi.fn<(...args: unknown[]) => Promise<boolean>>(() => Promise.resolve(false))
+    const { plugins, face, state, controller } = bench({ beforeStop: beforeStop as never })
+    await controller.load()
+    const settled = () => vi.waitFor(() => { expect(state().busy).toEqual([]) })
+    face.setEnabled(BUNDLE.name, false)
+    await settled()
+    face.setRowEnabled(ROW_ENTRY, false)
+    await settled()
+    face.uninstall(BUNDLE.name)
+    face.confirm()
+    await settled()
+    const running = [BUNDLE.name]
+    expect(beforeStop.mock.calls.map(([name, request]) => [name, request])).toEqual([
+      ['plugin-manager/before-stop', { action: 'disable', modules: running }],
+      ['plugin-manager/before-stop', { action: 'disable', modules: running }],
+      ['plugin-manager/before-stop', { action: 'uninstall', modules: running }],
+    ])
+    expect(plugins.setBundleEnabled).not.toHaveBeenCalled()
+    expect(plugins.setPluginEnabled).not.toHaveBeenCalled()
+    expect(plugins.removeBundle).not.toHaveBeenCalled()
+    expect(state().notice).toBeNull()
+    // Turning something on stops nothing.
+    face.setRowEnabled(ROW_ENTRY, true)
+    await settled()
+    expect(beforeStop).toHaveBeenCalledTimes(3)
+    // A listener that cannot decide leaves the module running and reports the failed action.
+    beforeStop.mockRejectedValueOnce(new Error('count unavailable'))
+    face.setRowEnabled(ROW_ENTRY, false)
+    await vi.waitFor(() => { expect(state().notice).toMatchObject({ kind: 'failed', action: 'rowDisable' }) })
+    expect(plugins.setPluginEnabled).toHaveBeenCalledExactlyOnceWith(ROW_ENTRY, true)
+    // A page closed while the question is open changes nothing.
+    const answer = deferred<boolean>()
+    beforeStop.mockReturnValueOnce(answer.promise)
+    face.setRowEnabled(ROW_ENTRY, false)
+    controller.dispose()
+    answer.resolve(true)
+    await answer.promise
+    expect(plugins.setPluginEnabled).toHaveBeenCalledTimes(1)
+  })
+
   it('switches rows under their own busy keys and reports what the Host said', async () => {
     const gate = deferred<ReturnType<typeof ok<ChangeResult>>>()
     const { plugins, face, state, controller } = bench({
@@ -604,9 +647,8 @@ describe('PluginManagerController', () => {
     await controller.load()
     face.setRowEnabled(ROW_ENTRY, false)
     face.setRowEnabled(ROW_ENTRY, false)
-    await Promise.resolve()
     expect(state().busy).toEqual([rowKey(ROW_ENTRY)])
-    expect(plugins.setPluginEnabled).toHaveBeenCalledExactlyOnceWith(ROW_ENTRY, false)
+    await vi.waitFor(() => { expect(plugins.setPluginEnabled).toHaveBeenCalledExactlyOnceWith(ROW_ENTRY, false) })
     gate.resolve(ok(APPLIED))
     await vi.waitFor(() => { expect(state().busy).toEqual([]) })
     face.setRowEnabled(ROW_ENTRY, true)

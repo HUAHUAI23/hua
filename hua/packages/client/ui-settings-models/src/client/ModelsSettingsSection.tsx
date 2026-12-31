@@ -22,7 +22,8 @@ import { DeleteConnectionDialog } from './DeleteConnectionDialog.tsx'
 import { ModelCatalogSection } from './ModelCatalogSection.tsx'
 import { ModelPricesSection, type ModelPriceActions } from './ModelPricesSection.tsx'
 import type { ConnectionTests } from './connection-tests.ts'
-import type { PriceFocus } from './price-focus.ts'
+import { createPriceFocus, type PriceFocus } from './price-focus.ts'
+import type { VendorFocus } from './vendor-plugins-domain.ts'
 import {
   buildCatalogEntries,
   credentialErrorKey,
@@ -65,6 +66,8 @@ export interface ModelsSettingsSectionProps {
   readonly t: (key: ModelsSettingsLocaleKey) => string
   readonly modelFocus: PriceFocus<ModelRequest>
   readonly priceFocus: PriceFocus
+  /** 插件页指向的厂商，只由生成模型页处理。 */
+  readonly vendorFocus?: PriceFocus<VendorFocus>
   readonly tests: ConnectionTests
 }
 
@@ -101,12 +104,16 @@ export function ModelManagement({ t, missing, provider, locked, dismiss, open }:
 
 interface FormModalState {
   readonly initialModel?: string
+  /** 新增连接时预选的厂商。 */
+  readonly initialVendor?: string
   /** Connection to edit; absent when adding one. */
   readonly connection?: ConnectionSettingsView
 }
 
+const NO_VENDOR_FOCUS = createPriceFocus<VendorFocus>()
+
 /** Render saved connections, the per-use source choice, and the collapsed price and model lists. */
-export function ModelsSettingsSection({ page, actions, priceFocus, modelFocus, tests, t, billing }: ModelsSettingsSectionProps) {
+export function ModelsSettingsSection({ page, actions, priceFocus, modelFocus, vendorFocus = NO_VENDOR_FOCUS, tests, t, billing }: ModelsSettingsSectionProps) {
   const assistant = page === 'assistant'
   const kinds = PAGE_KINDS[page]
   const [phase, setPhase] = useState<LoadPhase>('loading')
@@ -204,6 +211,15 @@ export function ModelsSettingsSection({ page, actions, priceFocus, modelFocus, t
     setFormModal({ initialModel: modelRequest.missing, ...(connection && { connection }) })
     modelFocus.consume()
   }, [assistant, modelFocus, modelRequest, phase, saved])
+  const vendorRequest = useSyncExternalStore(vendorFocus.subscribe, vendorFocus.getSnapshot)
+  const [focusedConnection, setFocusedConnection] = useState<string>()
+  useEffect(() => {
+    if (assistant || !vendorRequest || phase !== 'ready') return
+    if (saved.some(item => item.id === vendorRequest.connectionId)) setFocusedConnection(vendorRequest.connectionId)
+    // 厂商不在可新增的列表时停在本页，避免弹窗落到默认厂商。
+    else if (vendors.some(item => item.id === vendorRequest.vendorId)) setFormModal({ initialVendor: vendorRequest.vendorId })
+    vendorFocus.consume()
+  }, [assistant, phase, saved, vendorFocus, vendorRequest, vendors])
   const cloud = useMemo(() => cloudKinds(connections), [connections])
   const usable = useMemo(() => connections.filter(item => !pluginUnavailable(item, vendors)), [connections, vendors])
   const shares = useMemo(() => connectionShares(usable, sources), [usable, sources])
@@ -314,6 +330,7 @@ export function ModelsSettingsSection({ page, actions, priceFocus, modelFocus, t
                 <ConnectionList
                   busyId={busyConnectionId}
                   connections={saved}
+                  focusId={focusedConnection}
                   review={actions.review}
                   reviewRevision={reviewRevision}
                   onDelete={setDeleteTarget}
@@ -378,6 +395,7 @@ export function ModelsSettingsSection({ page, actions, priceFocus, modelFocus, t
         <ConnectionDialog
           language={actions.review?.language() ?? 'en'}
           initialModel={formModal.initialModel}
+          initialVendor={formModal.initialVendor}
           probeChat={actions.probeChat}
           customChatModels={actions.customChatModels}
           connection={formModal.connection}

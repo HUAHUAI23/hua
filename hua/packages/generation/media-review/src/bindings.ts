@@ -1,6 +1,6 @@
 /** 连接与备案空间的绑定。只把非密钥设置和钥匙串引用交给 SQLite。 */
 import { credentialRef, type CredentialProvider } from '@deepseek-ai/dsh-credentials'
-import type { ConnectionRecord, ConnectionsService } from '@hua/connections'
+import type { ConnectionRecord, ConnectionsService, VendorPluginView } from '@hua/connections'
 import { ConnectionIdSchema } from '@hua/contracts'
 import type { HuaDb } from '@hua/db'
 import { reviewTransport } from '@hua/generation-route'
@@ -16,7 +16,7 @@ import {
 export interface ReviewHost {
   changed?: () => void
   database: HuaDb
-  connections: Pick<ConnectionsService, 'list'> & Partial<Pick<ConnectionsService, 'selector'>>
+  connections: Pick<ConnectionsService, 'list'> & Partial<Pick<ConnectionsService, 'selector' | 'vendorPlugins'>>
   credentials: Pick<CredentialProvider, 'resolve' | 'set' | 'unset'>
   mediaStore: Pick<MediaStoreHost, 'get' | 'open'>
   transport: HttpTransport
@@ -49,6 +49,31 @@ const spaceSchema = z.tuple([z.string().min(1), z.array(z.tuple([z.string(), z.s
 
 function view({ id, baseUrl, vendor, format, upstream }: ConnectionRecord): ReviewConnection {
   return { id, baseUrl, format, upstream, ...(vendor && { vendor }) }
+}
+
+/**
+ * 按适配器声明的适用关系判断厂商是否支持备案，看已保存的生视频连接和厂商默认地址。
+ * @param adapters - 已注册的适配器。
+ * @param vendor - 插件厂商声明。
+ * @param connections - 当前的生视频连接。
+ * @returns 任一适配器适用时为 true；适配器判断出错按不适用处理。
+ */
+export function reviewsVendor(
+  adapters: Iterable<Registration>, vendor: VendorPluginView, connections: readonly ConnectionRecord[],
+): boolean {
+  const saved = connections.filter(record => vendor.connectionIds.includes(record.id)).map(view)
+  const id = ConnectionIdSchema.parse(uuidv7())
+  const { video } = vendor
+  const declared = video?.formats.map((format): ReviewConnection => (
+    { id, vendor: vendor.id, format, baseUrl: video.baseUrl, upstream: vendor.id })) ?? []
+  return [...adapters].some(({ adapter }) => [...saved, ...declared].some(connection => {
+    try {
+      return adapter.appliesTo(connection)
+    } catch (_appliesToFailure) {
+      // 插件代码出错时只影响这行说明，配置备案时仍按原错误处理。
+      return false
+    }
+  }))
 }
 
 function applicable(adapter: ReviewAdapter, connection: ConnectionRecord) {

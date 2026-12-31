@@ -33,4 +33,10 @@ export const MEDIA_REVIEW_MIGRATIONS: readonly ModuleMigration[] = [{
   up(db) {
     db.exec('ALTER TABLE media_review_records ADD COLUMN manual INTEGER NOT NULL DEFAULT 0 CHECK(manual IN (0,1))')
   },
+}, {
+  version: 3,
+  up(db) {
+    // 启用时有备案适配器适用的插件厂商。两者可能在同一插件里，停用后仍需显示。
+    db.exec('CREATE TABLE media_review_vendors (module TEXT NOT NULL, vendor_id TEXT NOT NULL, PRIMARY KEY(module,vendor_id)) STRICT')
+  },
 }]

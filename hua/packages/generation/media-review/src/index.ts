@@ -9,7 +9,7 @@ import type { MediaInput } from '@hua/generation'
 import type { ConnectionId, GenTaskId, MediaObjectId } from '@hua/ids'
 import { createHttpTransport } from '@hua/provider-callers'
 import { checkMedium, ReviewError, safeFailure, type MediaRelay, type ReviewAdapter, type ReviewOperation, type ReviewRelay } from './adapter.ts'
-import { Bindings, untilAbort, type Binding, type ReviewHost } from './bindings.ts'
+import { Bindings, reviewsVendor, untilAbort, type Binding, type ReviewHost } from './bindings.ts'
 import { deletionRefusal, Records, type ReviewRecord } from './records.ts'
 import { Config, publicUrl, Scheduler, type Upload } from './scheduler.ts'
 import { MEDIA_REVIEW_MIGRATIONS } from './schema.ts'
@@ -30,6 +30,12 @@ export interface ReviewSettings {
   failure?: string | null
   available?: boolean
   canRecheck?: boolean
+}
+
+/** 支持素材备案的插件厂商。 */
+export interface ReviewedVendor {
+  readonly module: string
+  readonly id: string
 }
 
 /** 本机管理视图。厂商引用、凭据和中转地址不离开服务。 */
@@ -83,6 +89,7 @@ export interface TaskMediaReview {
   readonly lifetime: AbortSignal
   waitForVideoRelay(request: RelayRequest): Promise<void>
   videoRelay(connection: ConnectionRecord, model: string): VideoRelay | undefined
+  routes(taskId: GenTaskId, connections: readonly ConnectionRecord[]): ConnectionRecord[]
   prepare(request: ReviewRequest): Promise<PreparedReview>
   release(db: SqliteSession, taskId: GenTaskId): void
 }
@@ -127,6 +134,7 @@ export class MediaReviewService implements TaskMediaReview {
     this.#lifetime.signal.throwIfAborted()
     const remove = this.#bindings.register(adapter, relay)
     this.recheckWaiting()
+    this.reviewedVendors()
     this.#bindings.host.changed?.()
     return () => {
       remove()
@@ -139,6 +147,25 @@ export class MediaReviewService implements TaskMediaReview {
     if (this.#scheduler.relay) throw new ReviewError('space_unavailable')
     this.#scheduler.relay = relay
     return () => { if (this.#scheduler.relay === relay) this.#scheduler.relay = undefined }
+  }
+
+  /**
+   * 列出支持素材备案的插件厂商，并记下启用厂商的结果；停用的厂商沿用记录，独立适配器仍适用时也列出。
+   * @returns 厂商所在模块与 ID。
+   */
+  reviewedVendors(): readonly ReviewedVendor[] {
+    const { database, connections } = this.#bindings.host
+    const vendors = connections.vendorPlugins?.() ?? []
+    if (!vendors.length) return []
+    const video = connections.list('video')
+    return database.transaction(db => vendors.flatMap(vendor => {
+      const key = [vendor.module, vendor.id]
+      let reviewed = reviewsVendor(this.#bindings.registrations.values(), vendor, video)
+      if (reviewed && vendor.active) db.run('INSERT OR IGNORE INTO media_review_vendors (module,vendor_id) VALUES (?,?)', key)
+      else if (vendor.active) db.run('DELETE FROM media_review_vendors WHERE module=? AND vendor_id=?', key)
+      else reviewed ||= !!db.get('SELECT 1 FROM media_review_vendors WHERE module=? AND vendor_id=?', key)
+      return reviewed ? [{ module: vendor.module, id: vendor.id }] : []
+    }))
   }
 
   /** @param id 连接 ID。@returns 可用声明、非密钥值和检查结果。 */
@@ -341,6 +368,18 @@ export class MediaReviewService implements TaskMediaReview {
     return this.#scheduler.remove(this.#records.get(id), remoteDeletion)
   }
 
+  /**
+   * @param taskId 任务；已占用备案空间时只认该空间。
+   * @param connections 目标生成连接。
+   * @returns 绑定了已注册适配器、能继续处理任务的连接。
+   */
+  routes(taskId: GenTaskId, connections: readonly ConnectionRecord[]): ConnectionRecord[] {
+    const { choices } = this.#space(taskId)
+    const bindings = this.#bindings
+    return connections.filter(connection => choices.some(row =>
+      bindings.registrations.has(row.adapter) && bindings.matches(row, connection)))
+  }
+
   async prepare(request: ReviewRequest): Promise<PreparedReview> {
     const { taskId, media, model } = request
     const signal = AbortSignal.any([request.signal, this.#lifetime.signal])
@@ -459,7 +498,11 @@ export function apply(ctx: Context, config: Config = {}) {
   }, config)
   ctx.effect(() => () => { service.dispose() }, 'hua-media-review.lifecycle')
   ctx.provide('mediaReview', service)
-  ctx.on('hua/connections/vendor-changed', () => { service.recheckWaiting() })
+  ctx.on('hua/connections/vendor-changed', () => {
+    service.recheckWaiting()
+    // 适配器可能先于厂商注册，这里补记一次。
+    service.reviewedVendors()
+  })
   ctx.on('hua/connections/review-changed', () => { service.recheckWaiting() })
   new ReviewController(ctx)
   ctx.on('hua/generation/can-relay-video', model => {
@@ -474,6 +517,10 @@ export class ReviewController extends TypertRemoteService {
   static inject = ['remoteAccess', 'typert', 'typertGateway', 'mediaReview']
 
   constructor(ctx: Context) { super(ctx, 'mediaReviewRemote', { namespace: 'mediaReview' }) }
+
+  /** 列出支持素材备案的插件厂商，停用的插件也在内。 */
+  @Remote('reviewedVendors')
+  reviewedVendors(): readonly ReviewedVendor[] { return this.ctx.mediaReview.reviewedVendors() }
 
   /** @returns 本机备案、失败类别与使用中的任务。 */
   @Remote('list')

@@ -88,6 +88,8 @@ Host 将网络失败或超时归因于 GitHub 地址，且提供 npmmirror 时�
 
 组合包页面上行的开关调用 `pluginManager.setPluginEnabled`，按[开关规则](../../boot/plugin-manager/README.zh.md#use-this-package)在 profile 的 `cordis.patch.yml` 中记录该行的启用状态。启用了 HMR 的 profile 的树随即重组，该行的宿主半区卸下或挂上，组合包其余部分照常运行，页面无需重载即跟随客户端模块图。行使用共享状态标记表示 Host fiber 阶段：pending 与 disabled 为 idle，loading 与 unloading 为 ongoing，active 为 done，failed 为 error。开关只出现在已打开的组合包上；没有存活条目的行，以及 Host 不通过 profile patch 寻址的行，带着 Host 的原因锁定。超过十行的列表带一个筛选框，使用共享的[文本搜索](../../util/text-search/README.zh.md)：行 id、模块名和标题的所有声明语言模糊匹配，描述的所有语言按子串匹配；各行以当前语言显示。
 
+页面关闭组合包或某一行、或卸载组合包之前，会在 Client 上下文运行 `plugin-manager/before-stop` 瀑布事件，并给出运行中各行的模块。监听方自行向用户确认，返回 false 时保持运行；监听方抛错时按操作失败提示。版本更新和本页以外的变更不运行该事件。
+
 <a id="configuration-pages"></a>
 ### 配置页
 

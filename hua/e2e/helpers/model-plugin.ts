@@ -257,6 +257,9 @@ export async function connectAndGenerate(page: Page, vendor: Vendor) {
   await composer.getByTestId('node-run-button').click()
   if (vendor.relay) {
     await expect.poll(() => vendor.inspections.length).toBeGreaterThan(0)
+    // 备案中的任务还没有选定连接，停用中转插件同样会暂停它。
+    await cancelStops(page, '@local/mogu-relay', 'River')
+    await reopenCanvas(page)
     await say(ASK.pauseReview, '已暂停素材备案。')
     const count = vendor.inspections.length
     vendor.approveAsset()
@@ -268,6 +271,64 @@ export async function connectAndGenerate(page: Page, vendor: Vendor) {
   }
   await expect.poll(() => vendor.polled.length).toBeGreaterThan(0)
   await expect(node('video').getByTestId('node-run-bar')).toContainText('生成中')
+  if (!vendor.relay) {
+    await confirmStop(page, '@local/river-generation', 'River')
+    await reopenCanvas(page)
+    await expect(node('video').getByTestId('node-run-bar')).toContainText('生成中')
+  }
+}
+
+/** 打开用户厂商插件的详情页。 */
+async function openBundle(page: Page, bundle: string) {
+  await expandSidebar(page)
+  await page.getByRole('button', { name: '插件', exact: true }).first().click()
+  await page.locator(`[data-plugin-package="${bundle}"]`).getByRole('button').first().click()
+  return page.locator(`[data-plugin-detail="${bundle}"]`)
+}
+
+async function reopenCanvas(page: Page) {
+  await expandSidebar(page)
+  await page.getByRole('navigation', { name: '全局面板' }).getByRole('button', { name: '画布', exact: true }).click()
+  await page.getByRole('list').getByTitle(/未命名画布 1/).click()
+}
+
+/** 详情页的厂商行、整包、组件开关和卸载都先说明会暂停的任务数，取消后保持启用。 */
+async function cancelStops(page: Page, bundle: string, vendor: string) {
+  const detail = await openBundle(page, bundle)
+  const toggles = [
+    detail.getByRole('region', { name: '生成厂商' }).getByRole('switch', { name: vendor }),
+    detail.getByRole('switch', { name: /^启用组件 / }),
+    detail.getByRole('switch', { name: /^启用 (?!组件)/ }),
+  ]
+  const dialog = page.getByRole('dialog', { name: `停用${vendor}？` })
+  for (const [index, toggle] of toggles.entries()) {
+    await expect(toggle).toBeChecked()
+    await toggle.click()
+    await expect(dialog).toContainText('会暂停 1 个任务')
+    if (index === 0) await captureThemes(page, 'plg-ui-1-stop-confirm')
+    await dialog.getByRole('button', { name: '取消' }).click()
+    await expect(dialog).toHaveCount(0)
+    await expect(toggle).toBeChecked()
+  }
+  await detail.getByRole('button', { name: /^卸载 / }).click()
+  await page.getByRole('dialog').getByRole('button', { name: '卸载', exact: true }).click()
+  const uninstall = page.getByRole('dialog', { name: `卸载${vendor}？` })
+  await expect(uninstall).toContainText('会暂停 1 个任务')
+  await uninstall.getByRole('button', { name: '取消' }).click()
+  await expect(uninstall).toHaveCount(0)
+  await expect(toggles[0]!).toBeChecked()
+}
+
+/** 取消各入口后，从组件开关确认停用，再用厂商行启用。 */
+async function confirmStop(page: Page, bundle: string, vendor: string) {
+  await cancelStops(page, bundle, vendor)
+  const detail = page.locator(`[data-plugin-detail="${bundle}"]`)
+  const row = detail.getByRole('region', { name: '生成厂商' }).getByRole('switch', { name: vendor })
+  await detail.getByRole('switch', { name: /^启用组件 / }).click()
+  await page.getByRole('dialog', { name: `停用${vendor}？` }).getByRole('button', { name: '停用' }).click()
+  await expect(row).not.toBeChecked()
+  await row.click()
+  await expect(row).toBeChecked()
 }
 
 /**

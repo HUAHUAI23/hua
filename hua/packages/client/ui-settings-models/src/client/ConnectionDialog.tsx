@@ -37,6 +37,8 @@ export interface ConnectionDialogProps {
   ) => Promise<readonly string[]>
   /** Saved connection to edit; absent when adding one. */
   readonly connection?: ConnectionSettingsView | undefined
+  /** 新增连接时预选的厂商。只有一种用途时直接进入连接信息。 */
+  readonly initialVendor?: string | undefined
   /** Use selected first when adding a connection. */
   readonly defaultKind: ConnectionKind
   readonly vendors: readonly ConnectionVendorView[]
@@ -88,17 +90,23 @@ function automaticName(draft: ConnectionDraft, vendor: ConnectionVendorView | un
  * @returns The open dialog.
  */
 export function ConnectionDialog({
-  language, probeChat, initialModel, customChatModels, connection: initialConnection, defaultKind, vendors, connections, sources, t, onSave, onTest, onUseOwn, onClose,
+  language, probeChat, initialModel, initialVendor, customChatModels, connection: initialConnection, defaultKind, vendors, connections, sources, t, onSave, onTest, onUseOwn, onClose,
 }: ConnectionDialogProps) {
   const [connection, setConnection] = useState(initialConnection)
-  const [opened] = useState(() => connection ? editDraft(vendors, connection) : createDraft(vendors, defaultKind))
+  const preset = useMemo(
+    // 预选厂商来自生成模型页，不含对话用途。
+    () => NEW_CONNECTION_KINDS.filter(kind => kind !== 'llm' && vendorsFor(vendors, kind).some(item => item.id === initialVendor)),
+    [initialVendor, vendors],
+  )
+  const [opened] = useState(() => connection ? editDraft(vendors, connection)
+    : createDraft(vendors, preset[0] ?? defaultKind, preset.length ? initialVendor : undefined))
   // The details step unmounts on Back and on the test result. Only saved choices start as explicit.
   const manualModels = useRef(new Map<string, boolean>(opened.models.map(id => [id, true])))
   const [draft, setDraft] = useState<ConnectionDraft>(() => initialModel
     ? { ...opened, addition: { id: initialModel, name: '', vision: false } } : opened)
   const [saved, setSaved] = useState(opened)
   const firstStep = defaultKind === 'llm' ? 1 : 0
-  const [step, setStep] = useState(connection ? DETAILS_STEP : firstStep)
+  const [step, setStep] = useState(connection || preset.length === 1 ? DETAILS_STEP : firstStep)
   const [stage, setStage] = useState<Stage>('form')
   const [errors, setErrors] = useState<ConnectionDraftErrors>({})
   const [saveError, setSaveError] = useState<ModelsSettingsLocaleKey | undefined>()
@@ -216,8 +224,8 @@ export function ConnectionDialog({
   }, [])
   const chooseKind = useCallback((kind: ConnectionKind): void => {
     manualModels.current.clear()
-    setDraft(createDraft(vendors, kind))
-  }, [vendors])
+    setDraft(createDraft(vendors, kind, preset.some(item => item === kind) ? initialVendor : undefined))
+  }, [initialVendor, preset, vendors])
   const chooseVendor = useCallback((id: string): void => {
     manualModels.current.clear()
     setDraft(current => ({ ...createDraft(vendors, current.kind, id), addition: current.addition }))
