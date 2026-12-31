@@ -1,5 +1,6 @@
 /** 持久单步运行服务的报价冻结、方法/承接映射、审批防篡改与同键并发去重测试。 */
 import { execFileSync } from 'node:child_process'
+import { once } from 'node:events'
 import { Worker } from 'node:worker_threads'
 import { Context } from '@deepseek-ai/cordis'
 import { brandString } from '@deepseek-ai/dsh-brand'
@@ -16,7 +17,7 @@ import {
   type Checkpoint, type MethodDefinition, type PlaybookRunEvent, type Position,
   type Quote, type QuoteId, type RequestId, type ScriptId, type ScriptView, type StageId, type Step, type StepId,
 } from '@hua/playbooks'
-import { describe, expect, it, onTestFinished, vi } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest'
 
 const person = { author: 'person' } as const
 const defaultCost: CostEstimate = { currency: 'CNY', amount: 2.5, metrics: { calls: 3, inputTokens: 1200 } }
@@ -1556,56 +1557,56 @@ describe('持久单步写作运行与候选决策', () => {
     expect(runSpy).toHaveBeenCalledTimes(4)
   })
 
-  it('多线程并发连接同键竞争只派发一次，异键竞争只允许一方占用活动名额', async () => {
-    const workerUrl = new URL('./runner-worker.mjs', import.meta.url)
+  describe('多线程竞争', () => {
+    let worker: Worker
 
-    async function raceWorkers(sameKey: boolean) {
-      const { path, scope, runner, work, runSpy } = setup()
-      const step = stepOf(work)
-      const sharedId = reqId()
-      const workerRequestId = sameKey ? sharedId : reqId()
-      const quote = runner.estimate(step)
-      const worker = new Worker(workerUrl, {
-        workerData: { path, scope, step, requestId: workerRequestId, ceiling: defaultCost },
-      })
-      onTestFinished(async () => { await worker.terminate() })
-      const ready = await new Promise<{ ready: boolean; quoteId: string }>((resolve, reject) => {
-        worker.once('message', resolve)
-        worker.once('error', reject)
-      })
-      expect(ready.quoteId).toBe(quote.id)
+    // Worker 经 tsx 现场编译全部依赖，冷缓存下需数秒。这是准备工作，只做一次，不占用例的时限。
+    beforeAll(async () => {
+      worker = new Worker(new URL('./runner-worker.mjs', import.meta.url))
+      await once(worker, 'message')
+    }, 30_000)
+    afterAll(async () => { await worker.terminate() })
 
-      const workerResult = new Promise<{ ok: boolean; runId?: string; state?: string; code?: string; dispatches: number }>((resolve, reject) => {
-        worker.once('message', resolve)
-        worker.once('error', reject)
-      })
-      worker.postMessage('go')
-      let mainResult: { ok: true; runId: string } | { ok: false; code: string }
-      try {
-        const view = runner.run(step, quote.id, sharedId)
-        mainResult = { ok: true, runId: view.id }
-      } catch (error) {
-        mainResult = { ok: false, code: error instanceof PlaybookError ? error.code : 'UNKNOWN' }
+    it('多线程并发连接同键竞争只派发一次，异键竞争只允许一方占用活动名额', async () => {
+      async function raceWorkers(sameKey: boolean) {
+        const { path, scope, runner, work, runSpy } = setup()
+        const step = stepOf(work)
+        const sharedId = reqId()
+        const workerRequestId = sameKey ? sharedId : reqId()
+        const quote = runner.estimate(step)
+        const ready = once(worker, 'message')
+        worker.postMessage({ path, scope, step, requestId: workerRequestId, ceiling: defaultCost })
+        expect(await ready).toEqual([{ quoteId: quote.id }])
+
+        const workerResult = once(worker, 'message') as Promise<[{ ok: boolean; runId?: string; state?: string; code?: string; dispatches: number }]>
+        worker.postMessage('go')
+        let mainResult: { ok: true; runId: string } | { ok: false; code: string }
+        try {
+          const view = runner.run(step, quote.id, sharedId)
+          mainResult = { ok: true, runId: view.id }
+        } catch (error) {
+          mainResult = { ok: false, code: error instanceof PlaybookError ? error.code : 'UNKNOWN' }
+        }
+        const [peer] = await workerResult
+        return { mainResult, peer, mainDispatches: runSpy.mock.calls.length }
       }
-      const peer = await workerResult
-      return { mainResult, peer, mainDispatches: runSpy.mock.calls.length }
-    }
 
-    // 同键并发：双方返回同一个 RunId，总派发次数严格为 1。
-    const same = await raceWorkers(true)
-    expect(same.mainResult).toMatchObject({ ok: true })
-    expect(same.peer).toMatchObject({ ok: true })
-    if (same.mainResult.ok) expect(same.peer.runId).toBe(same.mainResult.runId)
-    expect(same.mainDispatches + same.peer.dispatches).toBe(1)
+      // 同键并发：双方返回同一个 RunId，总派发次数严格为 1。
+      const same = await raceWorkers(true)
+      expect(same.mainResult).toMatchObject({ ok: true })
+      expect(same.peer).toMatchObject({ ok: true })
+      if (same.mainResult.ok) expect(same.peer.runId).toBe(same.mainResult.runId)
+      expect(same.mainDispatches + same.peer.dispatches).toBe(1)
 
-    // 异键并发：严格只有一方成功派发，另一方报 HUA_PLY_BUSY 且零派发。
-    const diff = await raceWorkers(false)
-    expect(diff.mainDispatches + diff.peer.dispatches).toBe(1)
-    const outcomes = [
-      diff.mainResult.ok ? 'ok' : diff.mainResult.code,
-      diff.peer.ok ? 'ok' : diff.peer.code,
-    ].sort()
-    expect(outcomes).toEqual(['HUA_PLY_BUSY', 'ok'])
+      // 异键并发：严格只有一方成功派发，另一方报 HUA_PLY_BUSY 且零派发。
+      const diff = await raceWorkers(false)
+      expect(diff.mainDispatches + diff.peer.dispatches).toBe(1)
+      const outcomes = [
+        diff.mainResult.ok ? 'ok' : diff.mainResult.code,
+        diff.peer.ok ? 'ok' : diff.peer.code,
+      ].sort()
+      expect(outcomes).toEqual(['HUA_PLY_BUSY', 'ok'])
+    })
   })
 
   it('script_runs 持久化 JSON 损坏时明确报 HUA_PLY_STORAGE_FAILED', () => {
