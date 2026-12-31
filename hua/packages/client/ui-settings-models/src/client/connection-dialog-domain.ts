@@ -240,7 +240,7 @@ export function isCustomized(draft: ConnectionDraft, offer: VendorOfferView | un
   return (name !== '' && name !== savedName)
     || (draft.kind !== 'llm' && draft.models.length > 0 && knowsModels(offer))
     || Object.values(draft.aliases).some(name => name.trim() !== '')
-    || draft.weight.trim() !== '1'
+    || ((draft.kind === 'llm' || draft.kind === 'audio') && draft.weight.trim() !== '1')
     || draft.format !== AUTO_FORMAT
 }
 

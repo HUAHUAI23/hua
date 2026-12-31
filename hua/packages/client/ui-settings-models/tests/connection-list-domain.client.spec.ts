@@ -41,8 +41,10 @@ describe('connection-list-domain', () => {
     expect(sharePercents([0, 3])).toEqual([0, 100])
     expect(sharePercents([0, 0])).toEqual([0, 0])
     const connections = [base, { ...base, id: 'b', weight: 3 }, { ...base, id: 'off', enabled: false }, cloud]
-    expect([...connectionShares(connections, DEFAULT_CAPABILITY_SOURCES)]).toEqual([['a', 25], ['b', 75]])
-    expect(connectionShares(connections, { ...DEFAULT_CAPABILITY_SOURCES, image: 'cloud' }).size).toBe(0)
+    expect(connectionShares(connections, DEFAULT_CAPABILITY_SOURCES).size).toBe(0)
+    const chat = connections.map(item => ({ ...item, kind: 'llm' as const }))
+    expect([...connectionShares(chat, DEFAULT_CAPABILITY_SOURCES)]).toEqual([['a', 25], ['b', 75]])
+    expect(connectionShares(chat, { ...DEFAULT_CAPABILITY_SOURCES, llm: 'cloud' }).size).toBe(0)
   })
 
   it('refuses to delete the last connection only while the platform AI can take over', () => {

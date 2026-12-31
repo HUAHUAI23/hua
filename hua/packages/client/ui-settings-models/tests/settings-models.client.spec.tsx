@@ -159,6 +159,7 @@ function createActions(overrides: Partial<ModelsSettingsActions> = {}): ModelsSe
       credentialConfigured: true,
       maskedSecret: '••••newk',
     })),
+    setModelShare: vi.fn(async () => {}),
     removeConnection: vi.fn(async () => {}),
     testConnection: vi.fn<ModelsSettingsActions['testConnection']>(async () => ({
       ok: true,
@@ -356,7 +357,7 @@ describe('ModelsSettingsSection', () => {
     expect(await screen.findByText(/Media registration · Available/)).toBeTruthy()
   })
 
-  it('opens on the saved connections, with provider, use, key tail, share, and an untested status', async () => {
+  it('opens on the saved connections, with provider, use, key tail, and an untested status', async () => {
     const connections = sampleConnections.map((item, index) => (index === 1
       ? { ...item, vendor: 'openai', channel: 'official' as const }
       : item))
@@ -365,7 +366,7 @@ describe('ModelsSettingsSection', () => {
 
     const card = await row('OpenAI Images')
     expect(card.textContent).toMatch(/OpenAI · Official · Image generation · ••••/u)
-    expect(card.textContent).toContain('100% of requests')
+    expect(card.textContent).not.toContain('%')
     expect(within(card).getByRole('status').textContent).toBe(en.statusUntested)
     // Neither a base address, a format, a weight, nor a health label belongs to the row.
     expect(card.textContent).not.toContain('https://')
@@ -870,6 +871,7 @@ describe('ModelsSettingsSection', () => {
     const advanced = dialog.getByRole('button', { name: en.kitAdvanced })
     expect(advanced.getAttribute('aria-expanded')).toBe('false')
     fireEvent.click(advanced)
+    expect(dialog.queryByLabelText(en.fieldWeight)).toBeNull()
     fireEvent.click(dialog.getByRole('button', { name: new RegExp(`^${en.fieldModels}`, 'u') }))
     type(screen.getByRole('searchbox', { name: en.modelsSearch }), '5.5')
     expect(screen.getAllByRole('menuitem')).toHaveLength(1)
@@ -1562,6 +1564,7 @@ describe('plugin apply', () => {
     const listConnections = vi.fn(async () => ({ ok: true, value: sampleConnections }))
     const listVendors = vi.fn(async () => ({ ok: true, value: vendors }))
     const removeConnection = vi.fn(async () => ({ ok: true, value: undefined }))
+    const setModelShare = vi.fn(async () => ({ ok: true, value: undefined }))
     const listChatModelPrices = vi.fn(async () => ({ ok: true, value: [] }))
     const getModelPrice = vi.fn(async () => ({ ok: true, value: {} }))
     const saveModelPrice = vi.fn(async () => ({ ok: true, value: {} }))
@@ -1575,7 +1578,7 @@ describe('plugin apply', () => {
         list: listConnections,
         vendors: listVendors,
         upsert: vi.fn(async () => ({ ok: true, value: sampleConnections[0] })),
-        removeConnection,
+        setModelShare, removeConnection,
         test: vi.fn(async () => ({ ok: true, value: { ok: true, outcome: 'ok', latencyMs: 50, message: 'ok' } })),
         sourceFor: vi.fn(async () => ({ ok: true, value: 'byok' as const })),
         setSourceFor: vi.fn(async () => ({ ok: true, value: undefined })),
@@ -1674,7 +1677,9 @@ describe('plugin apply', () => {
     await actions.removeConnection(sampleConnections[0]!.id)
     expect(listModels).toHaveBeenCalledWith(undefined)
     expect(listConnections).toHaveBeenCalledWith(undefined)
-    expect(changed).toHaveBeenCalledTimes(2)
+    await actions.setModelShare('id', 'image/openai/gpt-image-1', 30)
+    expect(setModelShare).toHaveBeenCalledWith('id', 'image/openai/gpt-image-1', 30)
+    expect(changed).toHaveBeenCalledTimes(3)
     expect(removeConnection).toHaveBeenCalledWith(sampleConnections[0]!.id)
 
     const priceInput = { provider: 'p', model: 'm', currency: 'CNY' as const, input: 1, output: 2 }

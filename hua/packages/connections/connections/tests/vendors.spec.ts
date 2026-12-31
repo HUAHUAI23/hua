@@ -4,7 +4,7 @@ import * as ark from '@hua/generation-volcengine-ark'
 import * as google from '@hua/generation-google-genai'
 import * as images from '@hua/generation-openai-images'
 import { HuaGenerationService } from '@hua/generation'
-import { ModelKeySchema } from '@hua/contracts'
+import { ConnectionIdSchema, ModelKeySchema } from '@hua/contracts'
 import { newConnectionId } from '@hua/ids'
 import { GOOGLE_GENAI_MODEL_SPECS } from '@hua/generation-google-genai'
 import { VOLCENGINE_SEEDREAM_SPECS } from '@hua/generation-volcengine-ark'
@@ -56,6 +56,7 @@ it('persists one service per save, even for identical names, and releases its ke
   expect(first.serviceId).toBeDefined()
   expect(first.serviceId).not.toBe(second.serviceId)
   const request = { kind: 'image', model: seedream, source: 'byok' } as const
+  controller.setModelShare(second.id, seedream, 50)
   const preview = ctx.connections.preview(request)
   expect(preview).toMatchObject({ serviceId: first.serviceId, connectionId: first.id })
   ctx.connections.select(request)
@@ -701,4 +702,229 @@ it('replaces what a plugin declared when it registers a different vendor', async
     ...vendor, id: 'brook', name: 'Brook',
     models: [{ spec: { ...spec, key: renamed }, callers: [{ ...caller, key: renamed }] }],
   })).resolves.toEqual(['brook'])
+})
+
+const splitRequest = { kind: 'image', source: 'byok', model: seedream } as const
+
+function distribution(ctx: Context, count: number, model: string = seedream) {
+  const result: Record<string, number> = {}
+  for (let index = 0; index < count; index++) {
+    const request = { ...splitRequest, model }
+    const selectedServiceId = ctx.connections.preview(request).serviceId
+    const selection = ctx.connections.select(index % 2 ? request : { ...request, selectedServiceId })
+    expect(selection.serviceId).toBe(selectedServiceId)
+    result[selection.id] = (result[selection.id] ?? 0) + 1
+    ctx.connections.selector.reportSuccess(selection)
+  }
+  return result
+}
+
+const addedModel = ModelKeySchema.parse('image/river/paint')
+const expandedVendor = {
+  ...vendor,
+  models: [...vendor.models, {
+    spec: { ...spec, key: addedModel, displayName: 'Paint' },
+    callers: [{ ...caller, key: addedModel }],
+  }],
+}
+
+it.each(['add', 'rename', 'adjust first', 'adjust standby'])('keeps the first provider of a new plugin model on %s', async action => {
+  const { ctx, controller } = await host()
+  const unregister = ctx.connections.registerGenerationVendor(vendor)
+  const a = await controller.upsert(input)
+  const standby = action === 'add' ? undefined : await controller.upsert(input)
+  unregister()
+  ctx.connections.registerGenerationVendor(expandedVendor)
+  const request = { ...splitRequest, model: addedModel }
+  expect(ctx.connections.preview(request).connectionId).toBe(a.id)
+  const before = (await controller.list('image')).map(item => item.modelShares?.[addedModel])
+  expect(before).toEqual(standby ? [100, 0] : [100])
+  const b = standby ?? await controller.upsert(input)
+  if (action === 'rename') await controller.upsert({ ...input, id: b.id, upstream: 'Backup' })
+  if (action === 'adjust first') controller.setModelShare(a.id, addedModel, 70)
+  if (action === 'adjust standby') controller.setModelShare(b.id, addedModel, 30)
+  const adjusted = action.startsWith('adjust')
+  const expected = adjusted ? [70, 30] : [100, 0]
+  const listed = await controller.list('image')
+  expect(listed.map(item => item.modelShares?.[addedModel])).toEqual(expected)
+  expect(listed.map(item => item.modelShares?.[key])).toEqual([100, 0])
+  expect(ctx.connections.selector.candidates(request).map(item => item.modelShares?.[addedModel])).toEqual(expected)
+  expect(distribution(ctx, 10, addedModel)).toEqual(adjusted ? { [a.id]: 7, [b.id]: 3 } : { [a.id]: 10 })
+})
+
+it.each(['remove', 'restrict models', 'change vendor'])('promotes the first remaining provider after losing the only positive share via %s', async action => {
+  const { ctx, controller } = await host()
+  ctx.connections.registerGenerationVendor(expandedVendor)
+  const a = await controller.upsert(input)
+  const b = await controller.upsert(input)
+  if (action === 'remove') await controller.removeConnection(a.id)
+  else if (action === 'change vendor') await controller.upsert({ ...official, id: a.id })
+  else await controller.upsert({ ...input, id: a.id, models: [key] })
+  expect(ctx.connections.list('image').find(item => item.id === a.id)?.modelShares?.[addedModel]).toBeUndefined()
+  const shares = async () => (await controller.list('image')).filter(item => item.id !== a.id).map(item => item.modelShares?.[addedModel])
+  expect(await shares()).toEqual([100])
+  if (action === 'restrict models') {
+    expect((await controller.upsert({ ...input, id: a.id })).modelShares?.[addedModel]).toBe(0)
+    expect(distribution(ctx, 10, addedModel)).toEqual({ [b.id]: 10 })
+    await controller.upsert({ ...input, id: a.id, models: [key] })
+  }
+  const c = await controller.upsert(input)
+  expect(await shares()).toEqual([100, 0])
+  expect(distribution(ctx, 10, addedModel)).toEqual({ [b.id]: 10 })
+  expect(() => { controller.setModelShare(b.id, addedModel, 0) }).toThrow()
+  controller.setModelShare(b.id, addedModel, 70)
+  expect(await shares()).toEqual([70, 30])
+  controller.setModelShare(c.id, addedModel, 40)
+  expect(distribution(ctx, 10, addedModel)).toEqual({ [b.id]: 6, [c.id]: 4 })
+})
+
+async function restart(ctx: Context) {
+  const database = ctx.huaDb
+  await ctx.fiber.dispose()
+  const restored = new Context()
+  onTestFinished(async () => { await restored.fiber.dispose() })
+  restored.provide('huaDb', database)
+  restored.provide('generation', new HuaGenerationService())
+  await restored.plugin(connections)
+  return restored
+}
+
+// 同毫秒创建的能力 ID 故意与保存顺序相反。
+const firstId = ConnectionIdSchema.parse('01a2cbb2-d48f-7000-8000-000000000003')
+const secondId = ConnectionIdSchema.parse('01a2cbb2-d48f-7000-8000-000000000002')
+const thirdId = ConnectionIdSchema.parse('01a2cbb2-d48f-7000-8000-000000000001')
+
+it('restores a new model before registration and preserves its first provider across edits and restart', async () => {
+  const { ctx, controller } = await host()
+  const unregister = ctx.connections.registerGenerationVendor(vendor)
+  // 时钟回拨使服务 ID 也按反序排列。
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now())
+  onTestFinished(() => { clock.mockRestore() })
+  const a = await controller.upsert({ ...input, id: firstId })
+  clock.mockReturnValue(Date.now() - 1)
+  const b = await controller.upsert({ ...input, id: secondId })
+  unregister()
+  ctx.connections.registerGenerationVendor(expandedVendor)
+  expect(ctx.connections.preview({ ...splitRequest, model: addedModel }).connectionId).toBe(a.id)
+  await controller.upsert({ ...input, id: b.id, upstream: 'Backup' })
+  const restored = await restart(ctx)
+  expect(restored.connections.list('image').map(item => [item.id, item.modelShares?.[addedModel]])).toEqual([[a.id, 100], [b.id, 0]])
+  restored.connections.registerGenerationVendor(expandedVendor)
+  expect(distribution(restored, 10, addedModel)).toEqual({ [a.id]: 10 })
+})
+
+it('keeps the service position when adding a companion and removing the original capability', async () => {
+  const { ctx, controller } = await host()
+  const a = await controller.upsert({ ...official, id: firstId })
+  const b = await controller.upsert({ ...both, id: secondId })
+  await controller.upsert({ ...both, id: a.id })
+  await controller.removeConnection(a.id)
+  const videos = ctx.connections.list('video')
+  const model = Object.keys(videos[0]!.modelShares!)[0]!
+  expect(videos.map(item => [item.serviceId, item.modelShares?.[model]])).toEqual([[a.serviceId, 0], [b.serviceId, 100]])
+  const restored = await restart(ctx)
+  expect(restored.connections.list('video')).toEqual(videos)
+})
+
+it('splits 100 automatic and confirmed submissions per model and retains the split after restart', async () => {
+  const { ctx, controller } = await host()
+  const a = await controller.upsert(both)
+  const b = await controller.upsert(both)
+  const c = await controller.upsert({ ...official, models: [seedream] })
+  const shares = async () => (await controller.list('image')).map(item => item.modelShares?.[seedream])
+  expect(await shares()).toEqual([100, 0, 0])
+  for (const value of [0, -1, 101, 0.5, NaN, Infinity]) expect(() => { controller.setModelShare(a.id, seedream, value) }).toThrow()
+  expect(() => { controller.setModelShare(c.id, imagen, 30) }).toThrow()
+  expect(() => { controller.setModelShare(newConnectionId(), seedream, 30) }).toThrow()
+  expect(await shares()).toEqual([100, 0, 0])
+  controller.setModelShare(b.id, seedream, 30)
+  expect(await shares()).toEqual([70, 30, 0])
+  expect(distribution(ctx, 100)).toEqual({ [a.id]: 70, [b.id]: 30 })
+  expect(distribution(ctx, 10, VOLCENGINE_SEEDREAM_SPECS[1]!.key)).toEqual({ [a.id]: 10 })
+  const videos = ctx.connections.list('video')
+  const video = Object.keys(videos[0]!.modelShares!)[0]!
+  expect(videos.map(item => item.modelShares?.[video])).toEqual([100, 0])
+  controller.setModelShare(videos[1]!.id, video, 30)
+  const videoRequest = { ...splitRequest, kind: 'video' as const, model: video }
+  const reviewed = Array.from({ length: 10 }, () => {
+    const prepared = ctx.connections.selector.candidates(videoRequest)[0]!
+    const selected = ctx.connections.select({ ...videoRequest, allowedConnectionIds: [prepared.id] })
+    expect(selected.id).toBe(prepared.id)
+    ctx.connections.selector.reportSuccess(selected)
+    return selected.id
+  })
+  expect(reviewed.filter(id => id === videos[1]!.id)).toHaveLength(3)
+  controller.setModelShare(videos[1]!.id, video, 100)
+  expect(ctx.connections.select({ ...splitRequest, kind: 'video', model: video }).id).toBe(videos[1]!.id)
+  const restored = await restart(ctx)
+  await restored.plugin(ark)
+  expect(distribution(restored, 100)).toEqual({ [a.id]: 70, [b.id]: 30 })
+  expect(restored.connections.list('video').map(item => item.modelShares?.[video])).toEqual([0, 100])
+})
+
+it('redistributes integer remainders, excludes disabled or removed services and preserves saved shares', async () => {
+  const { ctx, controller } = await host()
+  const a = await controller.upsert({ ...official, id: firstId })
+  const b = await controller.upsert({ ...official, id: secondId })
+  const c = await controller.upsert({ ...official, id: thirdId })
+  controller.setModelShare(b.id, seedream, 50)
+  controller.setModelShare(c.id, seedream, 33)
+  expect(distribution(ctx, 100)).toEqual({ [a.id]: 34, [b.id]: 33, [c.id]: 33 })
+  await controller.upsert({ ...official, id: a.id, enabled: false })
+  expect(distribution(ctx, 10)).toEqual({ [b.id]: 5, [c.id]: 5 })
+  await controller.upsert({ ...official, id: a.id })
+  expect(distribution(ctx, 100)).toEqual({ [a.id]: 34, [b.id]: 33, [c.id]: 33 })
+  await controller.removeConnection(a.id)
+  expect(distribution(ctx, 10)).toEqual({ [b.id]: 5, [c.id]: 5 })
+  expect(ctx.connections.list('image').map(item => item.modelShares?.[seedream])).toEqual([33, 33])
+  controller.setModelShare(c.id, seedream, 25)
+  expect(distribution(ctx, 100)).toEqual({ [b.id]: 75, [c.id]: 25 })
+})
+
+it('uses standby services in list order only while all positive routes are unavailable', async () => {
+  const { ctx, controller } = await host()
+  const { selector } = ctx.connections
+  const a = await controller.upsert({ ...official, id: firstId })
+  const b = await controller.upsert({ ...official, id: secondId })
+  const c = await controller.upsert({ ...official, id: thirdId })
+  const [first, second, third] = ctx.connections.list('image')
+  const cloud = newConnectionId()
+  ctx.connections.registerCloudConnection({ id: cloud, kind: 'image', gatewayBaseUrl: 'https://gw.hua.example.test', models: [seedream] })
+  expect(() => { controller.setModelShare(cloud, seedream, 100) }).toThrow()
+  expect(selector.select({ ...splitRequest, source: 'cloud' }).id).toBe(cloud)
+  expect(selector.select({ ...splitRequest, excludedConnectionIds: [first!.id] }).id).toBe(b.id)
+  expect(selector.select({ ...splitRequest, allowedConnectionIds: [third!.id] }).id).toBe(c.id)
+  expect(() => selector.select({ ...splitRequest, excludedConnectionIds: [first!.id, second!.id, third!.id] })).toThrow()
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now())
+  onTestFinished(() => { clock.mockRestore() })
+  for (let index = 0; index < 3; index++) {
+    const selection = selector.select(splitRequest)
+    expect(selection.id).toBe(a.id)
+    selector.reportFailure(selection, 'HUA_GEN_PROVIDER_RETRYABLE')
+  }
+  expect(() => selector.select({ ...splitRequest, selectedServiceId: first!.serviceId! })).toThrow()
+  expect(distribution(ctx, 5)).toEqual({ [b.id]: 5 })
+  clock.mockReturnValue(Date.now() + 30_000)
+  const probe = selector.select(splitRequest)
+  expect(probe).toMatchObject({ id: a.id, health: 'half_open' })
+  expect(selector.select(splitRequest).id).toBe(b.id)
+  selector.reportSuccess(probe)
+  expect(distribution(ctx, 5)).toEqual({ [a.id]: 5 })
+  await controller.removeConnection(a.id)
+  expect(distribution(ctx, 5)).toEqual({ [b.id]: 5 })
+})
+
+it('rolls back the entire split if saving a later service fails', async () => {
+  const { controller, ctx } = await host()
+  const a = await controller.upsert(official)
+  const b = await controller.upsert(official)
+  const rows = () => ctx.huaDb.read(db => db.all('SELECT * FROM hua_connections'))
+  const before = rows()
+  ctx.huaDb.transaction(db => { db.exec(`CREATE TRIGGER reject_split BEFORE UPDATE ON hua_connections
+    WHEN NEW.id = 'service:${b.serviceId}' BEGIN SELECT RAISE(ABORT, 'rejected'); END`) })
+  expect(() => { controller.setModelShare(b.id, seedream, 30) }).toThrow()
+  await expect(controller.removeConnection(a.id)).rejects.toThrow()
+  await expect(controller.upsert({ ...official, id: a.id, models: [VOLCENGINE_SEEDREAM_SPECS[1]!.key] })).rejects.toThrow()
+  expect(rows()).toEqual(before)
+  expect(distribution(ctx, 5)).toEqual({ [a.id]: 5 })
 })

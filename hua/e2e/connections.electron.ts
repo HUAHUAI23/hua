@@ -90,7 +90,8 @@ test('没有连接时新增火山方舟图片连接，只填密钥，画布即�
 
     const card = settings.getByRole('listitem').filter({ has: page.getByRole('heading', { name: /^Volcengine · 火山方舟 · 官方 · 图片$/ }) })
     await expect(card).toContainText('Volcengine · 火山方舟 · 官方 · 图片生成 · ••••1234')
-    await expect(card).toContainText('占 100%')
+    await expect(card).not.toContainText('占 100%')
+    await shot('saved')
     await expect(card).toContainText('未检查密钥')
     await expect(page.locator('body')).not.toContainText(apiKey)
     expect(await readFile(join(home, 'hua.db'))).not.toContain(apiKey)
@@ -99,6 +100,8 @@ test('没有连接时新增火山方舟图片连接，只填密钥，画布即�
     await card.getByRole('button', { name: '管理连接' }).click()
     const editing = page.getByRole('dialog', { name: '编辑连接' })
     await editing.getByRole('button', { name: /^高级设置/ }).click()
+    await expect(editing.getByLabel('权重')).toHaveCount(0)
+    await shot('advanced')
     await editing.getByLabel('连接名称').fill('我的方舟')
     await editing.getByRole('button', { name: '保存连接' }).click()
     await editing.getByRole('button', { name: '完成' }).click()

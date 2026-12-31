@@ -10,13 +10,13 @@ import {
 const text = { type: 'string' } as const
 const required = { ...text, required: true } as const
 const kind = { ...text, enum: ['llm', 'image', 'video', 'audio'] } as const
-const models = { type: 'array', items: text, description: '[] 选厂商全部模型' } as const
+const models = { type: 'array', items: text } as const
+const connectionOptions = '勿传密钥。models=[] 全选，weight 仅对话/音频。'
 const fields = {
   kind, upstream: text, format: text, vendor: text, baseUrl: text,
-  settings: { type: 'object', additionalProperties: true, description: '仅非密钥项' },
+  settings: { type: 'object', additionalProperties: true },
   endpoints: {
     type: 'object', additionalProperties: false, properties: { imageGeneration: text, imageEdit: text, videoCreate: text, videoQuery: text },
-    description: '中转路径',
   },
   includeCatalog: { type: 'boolean' },
   chatModelNames: { type: 'object', additionalProperties: true },
@@ -24,10 +24,7 @@ const fields = {
   modelAliases: { type: 'object', additionalProperties: true },
   weight: { type: 'integer' }, enabled: { type: 'boolean' },
   // 两个工具都随每轮请求发送，复用外层字段说明，保存前由 ConnectionSettingsInputSchema 严格校验。
-  companion: {
-    type: 'object', additionalProperties: true,
-    description: '共用地址和密钥的另一能力，省略保留。必填 kind(image/video)、format、models，可选 endpoints、modelAliases、weight、enabled。',
-  },
+  companion: { type: 'object', additionalProperties: true },
 } as const
 const key = { provider: required, model: required }
 const rate = { type: 'number', required: true } as const
@@ -76,6 +73,9 @@ export function registerConnectionTools(ctx: Context): void {
         } catch (error) {
           exec.signal.throwIfAborted()
           const code = error instanceof HarnessError ? error.code : 'HUA_CONNECTIONS_FAILED'
+          if ('modelShare' in args) {
+            throw new HarnessError('请用 list_connections 核对生成连接与模型。单独设置 0 到 100 的整数比例，先调高备用项再调低最后一项。', code)
+          }
           if (name.includes('model_price')) {
             throw new HarnessError('请核对提供方与模型 ID，单价须为非负数，币种须为 CNY 或 USD。', code)
           }
@@ -108,12 +108,23 @@ export function registerConnectionTools(ctx: Context): void {
       const { ok, outcome, latencyMs, status, path } = await remote.test(id)
       return { id, ok, outcome, latencyMs, status, path }
     })
-  instant('create_connection', '新建连接，勿传密钥。', 'draft', {
+  instant('create_connection', '新建连接。' + connectionOptions
+    + 'companion 共用地址和密钥，必填 kind(image/video)、format、models，可选 endpoints、modelAliases、enabled。', 'draft', {
     ...fields, kind: { ...kind, required: true }, upstream: required, format: required,
     baseUrl: required, models: { ...models, required: true },
   }, async (remote, args) => saved(await remote.upsert(ConnectionSettingsInputSchema.parse({ ...args, source: 'byok' }))))
-  instant('update_connection', '局部更新连接，勿传密钥。', 'draft',
-    { id: required, ...fields }, async (remote, args) => {
+  instant('update_connection', '局部更新连接。' + connectionOptions
+    + 'companion 同 create_connection。图像/视频分流只传 id 和 modelShare，0 备用。', 'draft',
+    { id: required, ...fields, modelShare: {
+      type: 'object',
+      additionalProperties: false, properties: { model: required, percent: { type: 'integer', required: true } },
+    } }, async (remote, args) => {
+      if (args.modelShare !== undefined) {
+        if (Object.keys(args).some(key => key !== 'id' && key !== 'modelShare')) throw new ToolArgsError(['请单独设置分流比例。'])
+        const { model, percent } = args.modelShare
+        remote.setModelShare(args.id, model, percent)
+        return { id: args.id, model, percent }
+      }
       const current = ctx.connections.list().find(item => item.id === args.id)
       if (!current) throw new HarnessError('连接不存在。', 'HUA_GEN_CONNECTION_MISSING')
       const { kind, source, upstream, format, vendor, models, includeCatalog, chatModelNames, visionModels, modelAliases, weight, enabled } = current
@@ -121,7 +132,7 @@ export function registerConnectionTools(ctx: Context): void {
         kind, source, upstream, format, vendor, models, includeCatalog, chatModelNames, visionModels, modelAliases, weight, enabled, ...args,
       })))
     })
-  instant('remove_connection', '删除连接，最后一项能力删除时一并删除服务密钥。', 'draft', { id: required },
+  instant('remove_connection', '删连接，最后一项同时删服务密钥。', 'draft', { id: required },
     async (remote, { id }) => {
       await remote.removeConnection(id)
       return { id }

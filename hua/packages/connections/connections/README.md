@@ -6,7 +6,7 @@ BYOK 与 cloud 是互斥来源。一次选择只返回请求来源的候选，�
 
 ## 自备密钥的生成服务
 
-`connections.upsert` 保存图片或视频时可通过 `companion` 同时配置另一项能力，包含 `kind`、`format`、`models` 和可选的路径、别名、权重与启用状态。编辑时省略它保留另一项能力。相同名称或地址不会合并。列表按能力返回连接，`id` 用于选线、测试、编辑和删除，`serviceId` 标识共享配置。备案沿用视频连接 ID，状态通过 `mediaReview.settings` 查询。
+`connections.upsert` 保存图片或视频时可通过 `companion` 同时配置另一项能力，包含 `kind`、`format`、`models` 和可选的路径、别名、权重与启用状态。编辑时省略它保留另一项能力。相同名称或地址不会合并。生成服务按首次保存顺序排列，后加的能力沿用服务的位置，重启后顺序不变。列表按能力返回连接，`id` 用于选线、测试、编辑和删除，`serviceId` 标识共享配置。备案沿用视频连接 ID，状态通过 `mediaReview.settings` 查询。
 
 同一服务只有一条 `hua_connections` 记录。名称、厂商、地址、插件设置和凭据引用由服务持有。更新任一连接的共用字段会同时更新两项能力，换密钥后重新计算健康状态。独立编辑能力不重置另一项的熔断和在途请求。省略 `companion` 时保留插件暂不支持的能力，显式提交时按插件当前的声明校验。删除最后一项能力时才清理密钥。助手模型、音频和云端连接不参与分组。
 
@@ -14,7 +14,9 @@ BYOK 与 cloud 是互斥来源。一次选择只返回请求来源的候选，�
 
 `ctx.connections.preview(request)` 返回将要使用的服务 ID、能力连接 ID、名称与来源。不推进轮询，不占用熔断探测。将结果的 `serviceId` 作为 `selectedServiceId` 交给 `select` 或 `ctx.genTasks.create`，可限制提交只用此服务。确认默认服务后提交才计入轮询，另选时不消耗其他服务的权重。没有独立服务记录的连接以连接 ID 标识服务。
 
-选择器按来源、能力和模型分别维护轮询进度。除到期探测外，优先选择 `healthy` 连接，其次是 `degraded` 连接。在同一健康状态下，只对 `healthScore` 最高的连接按 `weight` 平滑加权轮询。
+选择器按来源、能力和模型分别维护轮询进度。自备密钥的图片和视频服务使用 `modelShares`，以模型键为索引。首项 100%，后续默认 0%。`connections.setModelShare(id, model, percent)` 接受能力连接 ID 和 0 到 100 的整数，按最大余数法调整其余非零项。唯一非零项不能清零，调低到正数时由第一项备用服务承接余量。插件新增模型或删除、编辑服务后没有非零项时，由列表中首个提供该模型的服务承担 100%。停用、熔断和插件下线保留已设比例。可用非零项按保存的比例分流，全部不可用时才按列表顺序使用备用项。用户明确指定服务时仍以该服务为准。
+
+其他连接除到期探测外，优先选择 `healthy` 连接，其次是 `degraded` 连接。在同一健康状态下，只对 `healthScore` 最高的连接按 `weight` 平滑加权轮询。
 
 每次调用 `ctx.connections.select(request)` 后，调用方都要保留返回的原始快照 `selection`，并在请求结束时向同一个选择器回报一次。成功时调用 `ctx.connections.selector.reportSuccess(selection)`，请求失败时调用 `ctx.connections.selector.reportFailure(selection, errorCode)`。确认没有发送请求时调用 `ctx.connections.selector.release(selection)`，释放选择而不更改失败计数。释放半开探测会让连接立即重新可探测。
 

@@ -215,11 +215,13 @@ export class FakeConnectionsService implements ConnectionsService {
 
   upsert(input: ConnectionInput, companion?: Parameters<ConnectionsService['upsert']>[1]): ConnectionRecord {
     this.cloud.assertEditable(input)
-    if (companion || this.selector.list().some(item => item.id === input.id && item.serviceId)) {
+    const current = this.selector.list().find(item => item.id === input.id)
+    const vendor = input.vendor ?? input.models[0]?.split('/')[1]
+    const generation = input.source === 'byok' && (input.kind === 'image' || input.kind === 'video')
+    if (companion || current?.serviceId || (generation && this.selector.vendors.get(vendor))) {
       return this.selector.upsertGeneration(input, companion)
     }
-    const exists = this.selector.list().some(item => item.id === input.id)
-    if (exists) this.selector.replace(input)
+    if (current) this.selector.replace(input)
     else this.selector.register(input)
     const saved = this.selector.list().find(item => item.id === input.id)
     if (!saved) throw new GenerationError('Connection could not be registered', 'HUA_GEN_CONNECTION_MISSING')
