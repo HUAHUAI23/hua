@@ -37,6 +37,9 @@ export function apply(ctx, config) {
       return upload.name
     },
     find: async () => undefined,
+    async remove() {
+      if (await readFile(config.decision, 'utf8') === 'deny-delete') throw new ReviewError('permission_denied')
+    },
     async inspect(_context, id) {
       const state = await readFile(config.decision, 'utf8')
       if (state === 'denied') throw new ReviewError('permission_denied')

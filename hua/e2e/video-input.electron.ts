@@ -322,7 +322,7 @@ test('素材备案：人脸被拦后配置，从原节点重试，重启后继�
     }
     if (calls.length === 4) return { name: 'delete_media_review', input: { id: toRemove } }
     confirmation = (JSON.parse(calls[4]!.text) as { confirmation: string }).confirmation
-    return '将清理本机备案，是否确认？'
+    return '将删除厂商副本和本机备案，是否确认？'
   })
   await writeFile(decision, 'processing')
   const patch = `
@@ -479,7 +479,7 @@ test('素材备案：人脸被拦后配置，从原节点重试，重启后继�
     await next.keyboard.press('Escape')
     await reopenCanvas()
     await chat(prompt)
-    await expect(next.getByText('将清理本机备案，是否确认？', { exact: true }).first()).toBeVisible()
+    await expect(next.getByText('将删除厂商副本和本机备案，是否确认？', { exact: true }).first()).toBeVisible()
     expect(confirmation).toBeTruthy()
     const count = () => {
       const db = new DatabaseSync(join(home, 'hua.db'), { readOnly: true })
@@ -499,12 +499,18 @@ test('素材备案：人脸被拦后配置，从原节点重试，重启后继�
     await expect(manager.getByText('In review', { exact: true })).toBeVisible()
     await writeFile(decision, 'ready')
     await expect(manager.getByText('Available', { exact: true })).toBeVisible()
-    await manager.getByRole('article').filter({ hasText: 'Available' }).getByRole('button', { name: 'Remove local record only' }).click()
+    await writeFile(decision, 'deny-delete')
+    await manager.getByRole('article').filter({ hasText: 'Available' }).getByRole('button', { name: 'Delete' }).click()
     const deletion = next.getByRole('dialog', { name: 'Delete registration?' })
+    await deletion.getByRole('button', { name: 'Delete', exact: true }).click()
+    const refused = manager.getByRole('article').filter({ hasText: 'Provider refused deletion' })
+    await expect(refused.getByText('The account lacks delete permission.')).toBeVisible()
+    await expect(refused.getByRole('button', { name: 'Retry deletion' })).toBeEnabled()
+    await screenshots(next, resizeWindow, 'deletion-refused')
+    await refused.getByRole('button', { name: 'Remove local record only' }).click()
     await expect(deletion.getByText(/The provider copy remains/)).toBeVisible()
     await deletion.getByRole('button', { name: 'Cancel' }).click()
-    await expect(manager.getByText('Available', { exact: true })).toBeVisible()
-    await manager.getByRole('article').filter({ hasText: 'Available' }).getByRole('button', { name: 'Remove local record only' }).click()
+    await refused.getByRole('button', { name: 'Remove local record only' }).click()
     await deletion.getByRole('button', { name: 'Remove local record only' }).click()
     await expect(manager.getByText('No media registrations')).toBeVisible()
     expect(providerReplay?.videoRequests).toHaveLength(1)

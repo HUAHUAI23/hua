@@ -1269,7 +1269,7 @@ it('shows shared failure guidance on each registration with a reason and explain
         { ...row, id: 'denied', state: 'rejected', failure: 'rejected' },
         { ...row, id: 'unknown', state: 'rejected', failure: 'unspecified' },
         { ...row, id: 'timeout', state: 'failed', failure: 'upload_timeout' },
-        { ...row, id: 'cleanup', state: 'deleting', failure: 'permission_denied', canRetry: false },
+        { ...row, id: 'cleanup', state: 'deleting', failure: 'transient', canRetry: false },
         { ...row, id: 'ready', state: 'ready', failure: null, canRetry: false },
       ], retry: vi.fn(), remove: vi.fn() },
       add: vi.fn(), remove: vi.fn(), save: vi.fn(), view: vi.fn() }}
@@ -1283,6 +1283,35 @@ it('shows shared failure guidance on each registration with a reason and explain
   expect(rows[3]?.textContent).toContain('清理未完成，稍后自动重试')
   expect(rows[3]?.textContent).not.toContain('厂商权限')
   expect(rows[4]?.textContent).not.toContain('厂商未说明原因')
+})
+
+it.each(['auth_failed', 'permission_denied'] as const)('offers separate deletion choices for %s', async failure => {
+  const { actions } = createFakeActions([])
+  const queryClient = createStoryAssetsQueryClient()
+  onTestFinished(() => { queryClient.clear() })
+  const remove = vi.fn(async () => {})
+  const view = render(<AssetLibrary actions={actions} queryClient={queryClient} t={createTranslator('zh')} openStory={vi.fn()}
+    listMedia={async () => ({ items: [] })}
+    library={{ currentCanvas: () => undefined, reference: vi.fn(), uses: async () => [],
+      reviews: { list: async () => [{
+        id: 'copy', mediaId: newMediaObjectId(), provider: 'Studio', accounts: [], tasks: [], state: 'deleting',
+        failure, deletionRefusal: failure, cleanupAt: 1, canRetry: false, canDelete: true, cleanupPaused: true, remoteDeletion: true,
+      }], retry: vi.fn(), remove },
+      add: vi.fn(), remove: vi.fn(), save: vi.fn(), view: vi.fn() }}
+  />)
+  fireEvent.click(view.getByRole('button', { name: '备案管理' }))
+  const row = within(await view.findByRole('article'))
+  expect(row.getByText('厂商拒绝删除')).toBeTruthy()
+  expect(row.getByText(failure === 'auth_failed' ? '认证失败，请检查密钥' : '账号没有删除权限')).toBeTruthy()
+  expect(row.queryByText(/稍后自动重试/)).toBeNull()
+  const remote = failure === 'permission_denied'
+  const label = remote ? '重试删除' : '仅清理本机记录'
+  fireEvent.click(row.getByRole('button', { name: label }))
+  const confirmation = within(await view.findByRole('dialog', { name: '删除备案？' }))
+  expect(confirmation.getByText(remote ? /将删除/ : /厂商处的副本仍在/)).toBeTruthy()
+  expect(remove).not.toHaveBeenCalled()
+  fireEvent.click(confirmation.getByRole('button', { name: label }))
+  await vi.waitFor(() => { expect(remove).toHaveBeenCalledExactlyOnceWith('copy', remote) })
 })
 
 it('shows account and usage, blocks removal while occupied and keeps failed deletion visible', async () => {

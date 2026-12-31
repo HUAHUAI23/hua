@@ -31,7 +31,7 @@ Host 在本机管理连接的备案设置、素材副本、任务占用与回收
 
 ## 6. 给模型的工具
 
-`list_media_reviews` 查询当前画布或项目可读素材的备案，返回失败类别和有权查看的任务位置。`retry_media_review` 只重试备案，不提交视频。`delete_media_review` 先展示影响，用户确认后凭确认码删除，任务占用时拒绝。`canvas_set_real_person_mode` 写入当前画布，开启前检查是否有支持图片备案的可用视频连接。
+`list_media_reviews` 查询当前画布或项目可读素材的备案，返回失败类别和有权查看的任务位置。`retry_media_review` 只重试备案，不提交视频。`delete_media_review` 先展示影响，用户确认后凭确认码删除，任务占用时拒绝。厂商拒绝删除时返回原因，重试删除与仅清理本机记录使用不同确认码。`canvas_set_real_person_mode` 写入当前画布，开启前检查是否有支持图片备案的可用视频连接。
 
 ## 7. 给人的 UI
 

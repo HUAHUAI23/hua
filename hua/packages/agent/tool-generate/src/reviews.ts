@@ -4,7 +4,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import { ToolArgsError, type ToolExecution } from '@deepseek-ai/dsh-tools'
 import { defineHuaTool, huaToolText } from '@hua/agent-kit'
 import { canvasReferencesMedia } from '@hua/gen-tasks'
-import type {} from '@hua/media-review'
+import { ReviewError } from '@hua/media-review'
 import { alternatives } from './defaults.ts'
 import { accessibleTask } from './tasks.ts'
 
@@ -29,6 +29,23 @@ function visible(ctx: Context, exec: ToolExecution) {
       return task ? [{ taskId, canvasId: task.origin.canvasId, nodeId: task.origin.nodeId }] : []
     }),
   }))
+}
+
+type Registration = ReturnType<typeof visible>[number]
+
+function preview(exec: ToolExecution, item: Registration) {
+  const code = (remote: boolean) => createHash('sha256').update(JSON.stringify([exec.agent?.session.id, item, remote])).digest('hex')
+  const local = '仅清理本机记录，厂商处的副本仍在，需要到厂商控制台删除'
+  const reason = item.deletionRefusal === 'auth_failed' ? '认证失败，请检查密钥' : '账号没有删除权限'
+  const status = item.deletionRefusal ? '厂商拒绝删除（' + reason + '），已暂停自动清理。' : ''
+  const both = item.remoteDeletion && item.deletionRefusal
+  const action = both ? '用 confirmation 重试删除，或用 localConfirmation ' + local
+    : item.remoteDeletion ? '删除厂商副本和本机备案记录' : local
+  return {
+    deleted: false, item, confirmation: code(item.remoteDeletion),
+    ...(both ? { localConfirmation: code(false) } : {}),
+    summary: status + action + '，保留本机原件。请先征得用户确认，再将所选确认码传入 confirmation。',
+  }
 }
 
 /** @param ctx 已提供本机素材备案服务的 Host。 */
@@ -56,12 +73,17 @@ export function registerReviews(ctx: Context) {
     async execute(args, exec) {
       const item = visible(ctx, exec).find(row => row.id === args.id)
       if (!item?.canDelete) throw new ToolArgsError(['备案不可删除，请刷新列表或等待使用任务结束。'])
-      const confirmation = createHash('sha256').update(JSON.stringify([exec.agent?.session.id, item])).digest('hex')
-      if (args.confirmation !== confirmation) {
-        const action = item.remoteDeletion ? '删除厂商副本和本机备案记录' : '仅清理本机备案记录，厂商处的副本仍在，需要到厂商控制台删除'
-        return JSON.stringify({ deleted: false, item, confirmation, summary: action + '，保留本机原件。请先征得用户确认。' })
+      const plan = preview(exec, item)
+      const local = !!plan.localConfirmation && args.confirmation === plan.localConfirmation
+      if (!local && args.confirmation !== plan.confirmation) return JSON.stringify(plan)
+      try {
+        await ctx.mediaReview.remove(item.id, !local && item.remoteDeletion)
+      } catch (error) {
+        if (!(error instanceof ReviewError) || (error.failure !== 'auth_failed' && error.failure !== 'permission_denied')) throw error
+        const updated = visible(ctx, exec).find(row => row.id === args.id)
+        if (!updated?.canDelete || !updated.deletionRefusal) throw error
+        return JSON.stringify(preview(exec, updated))
       }
-      await ctx.mediaReview.remove(item.id, item.remoteDeletion)
       return JSON.stringify({ deleted: true, id: item.id })
     },
   }))
