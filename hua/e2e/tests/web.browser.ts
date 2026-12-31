@@ -407,6 +407,8 @@ test('个人浏览器版支持文字创作、原件下载、画布编辑、生�
     await expect(nav).toBeHidden()
     await page.locator('[data-sidebar-opener]').click()
     await expect(panel('画布')).toBeVisible()
+    // 导航先显示，收起按钮还会随侧栏展开而移动。
+    await expect(page.locator('[data-sidebar-animating]')).toHaveCount(0)
     await page.locator('[data-sidebar-toggle]').click()
     await expect(nav).toBeHidden()
     const pane = page.locator('.react-flow__pane')
