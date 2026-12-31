@@ -35,7 +35,7 @@ export interface ConnectionDialogProps {
   readonly language: 'zh' | 'en'
   readonly probeChat: (input: ChatProbeInput) => Promise<ChatProbeResult>
   readonly probeRelay: ModelsSettingsActions['probeRelay']
-  readonly assist: (prompt: string) => boolean
+  readonly assist: (docsUrl: string) => boolean
   readonly initialModel?: string | undefined
   readonly customChatModels: (
     input: Pick<ConnectionUpsertPayload, 'id' | 'vendor' | 'upstream' | 'baseUrl' | 'models'>,

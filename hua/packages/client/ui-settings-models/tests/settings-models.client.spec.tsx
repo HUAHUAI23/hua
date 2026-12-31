@@ -1662,6 +1662,7 @@ describe('plugin apply', () => {
     ctx.provide('remote.generation', {} as never)
     ctx.provide('remote', {
       $mount: async () => vi.fn(),
+      $on: () => vi.fn(),
       connections: { upsert: async () => ({ ok: true, value: sampleConnections[0] }) },
       $stream: () => ({
         async *[Symbol.asyncIterator]() {
@@ -1759,6 +1760,59 @@ describe('plugin apply', () => {
     }
   })
 
+  it('only reopens the new relay for the matching installation in this window', async () => {
+    const ctx = new Context()
+    let installed!: (event: { reason: string }) => void
+    let actions!: ModelsSettingsActions
+    let focus!: PriceFocus<{ vendorId: string }>
+    const startSession = vi.fn<(workspaceId: undefined, options: { prompt: string }) => void>()
+    const open = vi.fn()
+    const list = vi.fn(async () => ({ ok: true, value: vendors }))
+    ctx.on('settings/open-section', open)
+    ctx.provide('uiWorkspace', { startSession } as never)
+    ctx.provide('locale', { register: () => vi.fn(), bind: () => translateEn } as never)
+    ctx.provide('remote', {
+      $mount: async () => vi.fn(),
+      $stream: () => ({ async *[Symbol.asyncIterator]() {}, dispose: vi.fn() }),
+      $on: (event: string, callback: typeof installed) => {
+        if (event === 'plugin-manager/changed') installed = callback
+        return vi.fn()
+      },
+      connections: { vendors: list },
+    } as never)
+    ctx.provide('remote.connections', {} as never)
+    ctx.provide('remote.mediaReview', {} as never)
+    ctx.provide('remote.generation', {} as never)
+    ctx.provide('slots', {
+      inject: (_name: string, fn: () => () => void) => fn(),
+      register: (entry: { name: string; id: string; inject: () => { actions: ModelsSettingsActions; vendorFocus: typeof focus } }) => {
+        if (entry.name === 'settings.section' && entry.id === 'hua-generation-models') ({ actions, vendorFocus: focus } = entry.inject())
+        return vi.fn()
+      },
+    } as never)
+    const dispose = await apply(ctx)
+    try {
+      const docs = 'https://docs.test/guide'
+      expect(actions.assist?.(docs)).toBe(true)
+      const prompt = startSession.mock.calls[0]![1].prompt
+      expect(prompt).toContain(docs)
+      const id = /vendor ID (relay[a-f0-9]+)/u.exec(prompt)![1]!
+      installed({ reason: 'install' })
+      await waitFor(() => { expect(list).toHaveBeenCalledOnce() })
+      expect(open).not.toHaveBeenCalled()
+      list.mockResolvedValue({ ok: true, value: [{ ...vendors[0]!, id, service: { group: 'relay' } }] })
+      installed({ reason: 'bundle' })
+      expect(open).not.toHaveBeenCalled()
+      installed({ reason: 'install' })
+      installed({ reason: 'install' })
+      await waitFor(() => { expect(open).toHaveBeenCalledExactlyOnceWith('hua-generation-models') })
+      expect(focus.getSnapshot()).toEqual({ vendorId: id })
+    } finally {
+      await dispose()
+      await ctx.fiber.dispose()
+    }
+  })
+
   it('mounts connections, generation, usage, and prompt-packs remotes and registers all settings sections', async () => {
     const ctx = new Context()
     const mount = vi.fn(async () => vi.fn(async () => {}))
@@ -1779,6 +1833,7 @@ describe('plugin apply', () => {
     const readPackage = vi.fn(async () => ({ ok: true, value: { modules: [] } }))
     ctx.provide('remote', {
       $mount: mount,
+      $on: () => vi.fn(),
       $stream: () => ({ async *[Symbol.asyncIterator]() {}, dispose: vi.fn() }),
       connections: {
         list: listConnections,

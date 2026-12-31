@@ -220,8 +220,8 @@ it('distinguishes local composition from an explicit editor handoff', async () =
 })
 
 it.each([
-  ['hua-plugin', 'example', 3, ['canvas_read', 'canvas_add_nodes', 'generate_image', 'plugin_manager', 'list_models', 'model-plugin']],
-  ['model-plugin', 'template', 4, ['ctx.mediaReview.register', 'setup', 'submit', 'find', 'inspect', 'remove', 'channels', 'authHeaders', 'sign', 'settings', 'plugin_manager', 'install_bundle', 'list_models', 'canvas_add_nodes', 'generate_video', 'check_task']],
+  ['hua-plugin', 'example', 4, ['canvas_read', 'canvas_add_nodes', 'generate_image', 'plugin_manager', 'list_models', 'model-plugin']],
+  ['model-plugin', 'template', 5, ['ctx.mediaReview.register', 'setup', 'submit', 'find', 'inspect', 'remove', 'channels', 'authHeaders', 'sign', 'settings', 'plugin_manager', 'install_bundle', 'list_models', 'canvas_add_nodes', 'generate_video', 'check_task']],
 ] as const)('gives the assistant every %s file and its usage instructions', async (name, folder, revision, terms) => {
   const get = await directorGuides()
   const guide = await get(name)
@@ -239,6 +239,17 @@ it('explains spending and restart results for interface plugins', async () => {
   const guide = await (await directorGuides())('hua-plugin')
   expect(guide?.content).toMatch(/「生成前问我」或「直接生成」/)
   expect(guide?.content).toContain('restart-required')
+})
+
+it('tests the independent relay before asking for installation', async () => {
+  const get = await directorGuides()
+  for (const name of ['hua-plugin', 'model-plugin']) {
+    expect((await get(name))?.content).toContain('不改安装目录')
+  }
+  const content = (await get('model-plugin'))!.content
+  expect(content).toContain("protocol: 'volcengine'")
+  expect(content).toMatch(/模拟的 `context.transport.request`[^]*停下等用户明确同意[^]*`install_bundle`/)
+  expect(content).toContain('密钥不得进入对话、日志、源码或测试')
 })
 
 it('keeps the key out of the conversation and out of the plugin', async () => {

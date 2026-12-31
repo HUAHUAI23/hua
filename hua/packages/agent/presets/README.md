@@ -4,7 +4,7 @@ Hua 只注册 `hua-general`。Host 按 `locale` 提供中英文名称和描述�
 
 `hua-base` 保留停用的 `preset-standard` 作为模板。Hua 助手只替换 `persona`，按原顺序继承其余全部标准插件及其配置，包括项目指令、时间上下文、工具条件和分组。随后追加 `hua-domain`，在同一预设作用域挂载画布事实、任务通知、指南目录和包括九项创作工具在内的领域工具。用户设置的工具限制继续生效。缺少必需插件或有重复注册时拒绝装配。
 
-一般问题直接回答。助手按需查阅[当前对话引用的知识库](../knowledge/README.md)，仅应用户要求通过知识库工具新建或修改资料。用户要求制作短片或进入某个制片阶段时，助手调用 standard 提供的 `skill` 读取对应指南。目录和带版本的正文分别记为 `skill-catalog` 消息与 `tool/result`。恢复历史不重读指南。
+一般问题直接回答。助手按需查阅[当前对话引用的知识库](../knowledge/README.md)，仅应用户要求通过知识库工具新建或修改资料。用户要求制作短片或进入某个制片阶段时，助手调用 standard 提供的 `skill` 读取对应指南。接入生成服务或修改生成插件时先读 [model-plugin](../skills/model-plugin/SKILL.md)。普通对话只加载指南目录。目录和带版本的正文分别记为 `skill-catalog` 消息与 `tool/result`。恢复历史不重读指南。
 
 `@hua/preset-general/media-access` 在 `media_view` 和 `asset_attach_image` 执行前核对会话绑定和来源媒体。项目画布通过 `mediaStore.projectAccess` 检查有效引用，独立画布只接受当前节点保留的所有上传版本、输入、生成结果或本画布的故事资产图片。缺少绑定或授权时沿用错误码 `HUA_DIRECTOR_MEDIA_DENIED`，不会保存附件或新增资产图片引用。
 

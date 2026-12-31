@@ -51,7 +51,7 @@ export interface ModelsSettingsActions extends ModelPriceActions {
   readonly listModels: () => Promise<readonly ModelInfo[]>
   readonly listConnections: () => Promise<readonly ConnectionSettingsView[]>
   readonly probeChat: (input: ChatProbeInput) => Promise<ChatProbeResult>
-  readonly assist?: (prompt: string) => boolean
+  readonly assist?: (docsUrl: string) => boolean
   readonly probeRelay?: (input: RelayProbeInput) => Promise<RelayProbeResult>
   readonly customChatModels: ConnectionDialogProps['customChatModels']
   readonly listVendors: () => Promise<readonly ConnectionVendorView[]>
@@ -230,7 +230,7 @@ export function ModelsSettingsSection({ page, close, actions, priceFocus, modelF
       openDetail(match.serviceId ?? match.id)
     }
     // 厂商不在可新增的列表时停在本页，避免弹窗落到默认厂商。
-    else if (vendors.some(item => item.id === vendorRequest.vendorId)) setFormModal({ initialVendor: vendorRequest.vendorId })
+    else if (vendors.some(item => item.id === vendorRequest.vendorId)) setFormModal(current => current ?? { initialVendor: vendorRequest.vendorId })
     vendorFocus.consume()
   }, [assistant, phase, saved, vendorFocus, vendorRequest, vendors])
   const cloud = useMemo(() => cloudKinds(connections), [connections])
@@ -345,8 +345,8 @@ export function ModelsSettingsSection({ page, close, actions, priceFocus, modelF
   const closeFormModal = useCallback(() => { setFormModal(null) }, [])
   const closeDeleteDialog = useCallback(() => { setDeleteGroup([]) }, [])
 
-  const assist = useCallback((prompt: string) => {
-    if (!actions.assist?.(prompt)) return false
+  const assist = useCallback((docsUrl: string) => {
+    if (!actions.assist?.(docsUrl)) return false
     closeFormModal()
     close?.()
     return true
