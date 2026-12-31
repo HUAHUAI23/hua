@@ -191,6 +191,8 @@ function registerAssets(ctx: Context): void {
       const sessionId = ctx.bail('hua/workspace/current-session')
       return ctx.remote.canvas.create({ title, ...(sessionId && { sessionId }) }).then(unwrap)
     },
+    libraryDirectory: () => ctx.remote.canvas.listForLibrary(ctx.bail('hua/workspace/current-session')).then(unwrap),
+    libraryStories: scope => ctx.remote.storyAssets.listForLibrary(scope).then(unwrap),
     directory: () => ctx.remote.canvas.list(ctx.bail('hua/workspace/current-session')).then(unwrap),
     listCanvases: async () => (await ctx.remote.canvas.list(undefined).then(unwrap)).items,
     async hasScript(canvas) {

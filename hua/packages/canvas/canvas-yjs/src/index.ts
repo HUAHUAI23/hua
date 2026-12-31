@@ -492,6 +492,32 @@ export class CanvasRemoteController extends TypertRemoteService {
     return workspaces.find(item => item.path === session?.header.cwd)?.projectId
   }
 
+  /** Read the asset directory without layout data. Invalid entries are reported separately.
+   * @param sessionId - Session used to select the current workspace.
+   * @returns Available canvases, workspaces and IDs of unreadable rows.
+   */
+  @Remote('listForLibrary')
+  async listForLibrary(sessionId?: SessionId): Promise<CanvasListValue & { unreadableIds: string[] }> {
+    const workspaces = this.ctx.canvas.workspaces?.() ?? []
+    const currentProjectId = await this.currentProject(sessionId, workspaces)
+    const items: CanvasMeta[] = []
+    const unreadableIds: string[] = []
+    for (const row of canvasRows(this.ctx.huaDb)) {
+      try {
+        items.push(readCanvasRow(row))
+      } catch (error) {
+        const canvasId = String(row.id)
+        this.ctx.logger('canvas-yjs').warn('Cannot read canvas directory entry', { canvasId, error })
+        unreadableIds.push(canvasId)
+      }
+    }
+    return {
+      items, views: [], unreadableIds, ...(currentProjectId && { currentProjectId }),
+      workspaces: workspaces.map(({ projectId, title, workspaceId }) =>
+        ({ projectId, title, registered: !!workspaceId })),
+    }
+  }
+
   /** Only a request without a Session may select the default workspace. */
   @Remote('list')
   async list(sessionId?: SessionId): Promise<CanvasListValue> {
@@ -1067,15 +1093,7 @@ export class CanvasYjsProviderService implements CanvasYjsProvider {
 
   /** Lists non-deleted canvas metadata, optionally filtered by project. */
   list(filter: { readonly projectId?: ProjectId } = {}): readonly CanvasMeta[] {
-    let rows: SqliteRow[]
-    try {
-      rows = this.#database.read(session => filter.projectId === undefined
-        ? session.all('SELECT id, title, project_id, session_id, created_at, updated_at FROM canvases WHERE deleted_at IS NULL ORDER BY updated_at DESC')
-        : session.all('SELECT id, title, project_id, session_id, created_at, updated_at FROM canvases WHERE deleted_at IS NULL AND project_id = ? ORDER BY updated_at DESC', [filter.projectId]))
-    } catch (error) {
-      throw storageError('Canvas metadata could not be listed', error)
-    }
-    return rows.map(readCanvasRow)
+    return canvasRows(this.#database, filter.projectId).map(readCanvasRow)
   }
 
   /** Reads the current validated room projection. */
@@ -2224,6 +2242,16 @@ function fingerprintSnapshot(snapshot: CanvasSnapshot): string {
 
 function getOwnProperty(value: object, key: string): unknown {
   return Object.getOwnPropertyDescriptor(value, key)?.value
+}
+
+function canvasRows(database: HuaDb, projectId?: ProjectId): SqliteRow[] {
+  try {
+    return database.read(session => projectId === undefined
+      ? session.all('SELECT id, title, project_id, session_id, created_at, updated_at FROM canvases WHERE deleted_at IS NULL ORDER BY updated_at DESC')
+      : session.all('SELECT id, title, project_id, session_id, created_at, updated_at FROM canvases WHERE deleted_at IS NULL AND project_id = ? ORDER BY updated_at DESC', [projectId]))
+  } catch (error) {
+    throw storageError('Canvas metadata could not be listed', error)
+  }
 }
 
 function readCanvasRow(row: SqliteRow): CanvasMeta {

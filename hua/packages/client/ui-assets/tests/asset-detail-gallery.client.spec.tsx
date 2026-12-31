@@ -492,19 +492,19 @@ describe('AssetDetailPanel variants, gallery, media viewer, and canvas jump', ()
 
     vi.spyOn(runtime.remote, '$mount').mockResolvedValue(async () => {})
     const nodeId = newNodeId()
+    const directory = { items: [{ id: canvasId, title: 'Episode 1', createdAt: 1, updatedAt: 1 }], views: [] }
     runtime.remote.provideNamespaces({
       canvasLayout: {},
       documents: {}, playbooks: {}, mediaReview: {},
       storyAssets: {
+        listForLibrary: async (s: AssetScope) => ({ ok: true, value: { items: store.list(s), incomplete: false } }),
         list: vi.fn(async (s: AssetScope, filter?: AssetFilter) => ({ ok: true as const, value: store.list(s, filter) })),
         get: vi.fn(async (id: AssetId) => ({ ok: true as const, value: store.get(id) })),
         watch: vi.fn(async function* () {}),
       },
       canvas: {
-        list: vi.fn(async () => ({
-          ok: true as const,
-          value: { items: [{ id: canvasId, title: 'Episode 1', createdAt: 1, updatedAt: 1 }], views: [] },
-        })),
+        list: async () => ({ ok: true, value: directory }),
+        listForLibrary: async () => ({ ok: true, value: { ...directory, unreadableIds: [] } }),
       },
       assetActions: {
         mediaUses: async () => ({ ok: true, value: [{ mediaId, canvasId, nodeId, canvasTitle: 'Episode 1', nodeTitle: 'Portrait' }] }),

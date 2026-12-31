@@ -47,6 +47,17 @@ export class StoryAssetsController extends TypertRemoteService {
     return this.assets.list(scope, filter)
   }
 
+  /** @param scope - Project or standalone canvas. @returns Readable summaries and whether any records were skipped. */
+  @Remote
+  listForLibrary(scope: AssetScope): { items: readonly AssetView[]; incomplete: boolean } {
+    let incomplete = false
+    const items = this.assets.list(scope, undefined, (assetId, error) => {
+      incomplete = true
+      this.hostCtx.logger('hua-story-assets').warn('Cannot read story asset', { scope, assetId, error })
+    })
+    return { items, incomplete }
+  }
+
   /** @param scope - visible project or canvas. @returns All reserved ref keys, including soft-deleted tombstones. */
   @Remote
   reservedRefs(scope: AssetScope): readonly string[] {

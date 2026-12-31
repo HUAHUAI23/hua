@@ -60,6 +60,7 @@ const t = (key, values) => {
 }
 
 const canvasId = newCanvasId()
+const emptyCanvas = newCanvasId()
 const scope = { kind: 'project', id: newProjectId() }
 const destination = newProjectId()
 const now = Date.UTC(2026, 11, 22, 12, 0, 0)
@@ -112,12 +113,21 @@ const assets = [
   },
 ]
 
+let offline = params.has('offline')
+document.addEventListener('click', () => { offline = false }, { capture: true, once: true })
 const actions = {
-  directory: async () => ({
-    items: [{ id: canvasId, projectId: scope.id, title: '主画布 · 第一集', createdAt: now, updatedAt: now }],
-    currentProjectId: destination,
-    workspaces: [{ projectId: scope.id, title: '海边来信' }, { projectId: destination, title: '雪原' }],
-  }),
+  directory: async () => {
+    if (offline) throw new Error('HUA_STORAGE_FAILED')
+    return {
+      items: [
+        { id: canvasId, projectId: scope.id, title: '主画布 · 第一集', createdAt: now, updatedAt: now },
+        { id: emptyCanvas, title: '空画布', createdAt: now, updatedAt: now },
+      ],
+      unreadableIds: params.has('brokenDirectory') ? ['broken-canvas'] : [],
+      currentProjectId: destination,
+      workspaces: [{ projectId: scope.id, title: '海边来信' }, { projectId: destination, title: '雪原' }],
+    }
+  },
   copyAsset: async () => { throw new Error('unused') },
   listAssets: async (_scope, filter) => {
     if (_scope.id !== scope.id) return []
@@ -162,8 +172,11 @@ function App() {
     React.createElement(AssetLibrary, {
       actions,
       queryClient: createStoryAssetsQueryClient(),
-      listMedia: async ({ kind, cursor, limit }) => {
-        if (kind !== 'audio') return { items: [] }
+      listMedia: async ({ kind, cursor, limit, canvasId: selected }) => {
+        if (offline) throw new Error('HUA_STORAGE_FAILED')
+        if (params.has('brokenDirectory')) return { items: [] }
+        if (selected === emptyCanvas || (params.has('offline') && kind === 'audio')) return { items: [] }
+        if (kind !== 'audio') return { items: [], unreadableCanvasIds: [canvasId] }
         const start = Number(cursor ?? 0)
         const end = start + limit
         return { items: originals.slice(start, end), next: end < originals.length ? String(end) : undefined }
@@ -257,6 +270,9 @@ describe.skipIf(!chromium)('AssetLibrary real theme browser acceptance', () => {
         await page.waitForSelector('text=林晚', { timeout: 10_000 })
         await page.waitForSelector('text=复制到工作区…', { timeout: 10_000 })
 
+        await page.waitForSelector('text=有 1 张画布无法读取')
+        await page.click('summary')
+        await page.waitForSelector('details li:text-is("主画布 · 第一集 · 海边来信")')
         const info = await page.evaluate(() => ({
           bodyBg: getComputedStyle(document.body).backgroundColor,
           bodyFg: getComputedStyle(document.body).color,
@@ -279,6 +295,38 @@ describe.skipIf(!chromium)('AssetLibrary real theme browser acceptance', () => {
         expect(await page.evaluate(() => document.querySelectorAll('[data-testid="hua-library-audio"]').length)).toBe(48)
         await page.click('button:text-is("上一页")')
         await page.waitForSelector('input[type=checkbox]:checked')
+        await page.goto(`http://127.0.0.1:${address.port}/?theme=${theme}&offline`, { waitUntil: 'networkidle' })
+        await page.waitForSelector('[role=alert] h2:text-is("无法加载资产")')
+        expect(await page.evaluate(() => {
+          const bounds = ['h2', 'p', 'button'].map(tag =>
+            document.querySelector('[role=alert] ' + tag)?.getBoundingClientRect())
+          return bounds.every(rect => rect && Math.abs(rect.x + rect.width / 2 - innerWidth / 2) < 2)
+        })).toBe(true)
+        if (process.env.CAPTURE_SCREENSHOTS === '1') {
+          await page.screenshot({ path: resolve(screenshotDir, `assets-error-${theme}.png`), fullPage: true })
+        }
+        await page.click('button:text-is("重试")')
+        await page.waitForSelector('text=林晚')
+        await page.click('button[aria-label^="所属画布"]')
+        await page.click('[role=menuitem] span:text-is("空画布")')
+        await page.waitForSelector('[data-testid="hua-assets-empty"]')
+        expect(await page.evaluate(() => document.querySelector('[role=alert]'))).toBeNull()
+        await page.click('button[aria-label^="所属画布"]')
+        await page.click('[role=menuitem] span:text-is("全部画布")')
+        await page.waitForSelector('text=林晚')
+        await page.click('button:text-is("音频")')
+        await page.waitForSelector('[data-testid="hua-assets-empty"]')
+        expect(await page.evaluate(() => document.querySelector('[role=alert]'))).toBeNull()
+        await page.goto(`http://127.0.0.1:${address.port}/?theme=${theme}&brokenDirectory`, { waitUntil: 'networkidle' })
+        await page.click('button:text-is("音频")')
+        await page.waitForSelector('[data-testid="hua-assets-empty"] h2:text-is("没有匹配的资产")')
+        await page.click('[role=alert] summary:text-is("有 1 张画布无法读取")')
+        await page.waitForSelector('details li:text-is("broken-canvas")')
+        await page.click('button:text-is("全部")')
+        await page.waitForSelector('text=林晚')
+        await page.click('button[aria-label^="来源"]')
+        await page.click('[role=menuitem] span:text-is("生成")')
+        await page.waitForSelector('[data-testid="hua-assets-empty"] h2:text-is("没有匹配的资产")')
         expect(pageErrors).toEqual([])
         await page.close?.()
       }

@@ -2,7 +2,7 @@ import { ReadableStream } from 'node:stream/web'
 import sharp from 'sharp'
 import { newCanvasId, newGenTaskId, newMediaObjectId, newProjectId, type ProjectId } from '@hua/ids'
 import { createTestEnvironment } from '@hua/test-support'
-import { expect, it, onTestFinished } from 'vitest'
+import { expect, it, onTestFinished, vi } from 'vitest'
 import { Config, MEDIA_MIGRATIONS } from '../src/index.ts'
 import { Store } from '../src/store.ts'
 
@@ -257,4 +257,36 @@ it('pages through 1000 originals with identical timestamps without omissions or 
     page = store.list({ cursor: page.next })
   }
   expect(ids.size).toBe(1000)
+})
+
+it('skips unrelated canvas reads before reporting damage to a shared upload', async () => {
+  const { store, id, a } = await fixture()
+  const broken = newCanvasId()
+  const resolve = vi.fn(() => a)
+  const details = vi.fn(() => { throw new Error('corrupt snapshot') })
+  store.registerOwnerKind('canvas_node', 'backup')
+  store.registerOwnerScope('canvas_node', resolve, details)
+  for (const node of ['first', 'second']) {
+    store.ref(id, { kind: 'canvas_node', id: broken + ':' + node, role: 'upload' })
+  }
+  expect(store.list({ canvasId: newCanvasId() })).toEqual({ items: [] })
+  expect(store.list({ kind: 'audio' })).toEqual({ items: [] })
+  expect(resolve).not.toHaveBeenCalled()
+  expect(store.list({ source: 'generated' })).toEqual({ items: [] })
+  expect(details).not.toHaveBeenCalled()
+  expect(store.list({ canvasId: broken })).toMatchObject({
+    items: [{ id, title: '', canvasIds: [broken] }], unreadableCanvasIds: [broken],
+  })
+})
+
+it('retains confirmed scope when task metadata fails and never guesses an unreadable project', async () => {
+  const { store, id, a } = await fixture()
+  const task = newGenTaskId()
+  const fail = (): never => { throw new Error('unreadable record') }
+  const unregister = store.registerOwnerScope('task', () => a)
+  store.ref(id, { kind: 'task', id: task, role: 'result' })
+  expect(store.list({ projectId: a }, { get: fail })).toMatchObject({ incomplete: true, items: [{ id, title: '' }] })
+  unregister()
+  store.registerOwnerScope('task', fail)
+  expect(store.list({ projectId: a })).toEqual({ incomplete: true, items: [] })
 })

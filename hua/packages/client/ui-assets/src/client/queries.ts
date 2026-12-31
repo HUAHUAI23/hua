@@ -66,6 +66,8 @@ export interface StoryAssetsActions {
   readonly hasScript?: (canvas: CanvasMeta) => Promise<boolean>
   /** List available canvases used to pick a canvas asset scope. */
   directory?(): Promise<CanvasListValue>
+  libraryDirectory?(): Promise<CanvasListValue & { unreadableIds: readonly string[] }>
+  libraryStories?(scope: AssetScope): Promise<{ items: readonly AssetView[]; incomplete: boolean }>
   readonly listCanvases: () => Promise<readonly CanvasMeta[]>
   /** Create the first standalone canvas without leaving the assets board. */
   readonly createCanvas?: (title: string) => Promise<CanvasMeta>
@@ -144,13 +146,16 @@ export function invalidateStoryAssetsChange(queryClient: QueryClient, change: St
  * Query available canvases when no explicit scope is supplied.
  * @param actions - Injected remote actions.
  * @param enabled - Whether to load canvases.
+ * @param library - Allow a partial directory in the library's separate cache entry.
  * @returns TanStack Query result with canvas metadata.
  */
-export function useCanvasScopesQuery(actions: StoryAssetsActions, enabled: boolean) {
+export function useCanvasScopesQuery(actions: StoryAssetsActions, enabled: boolean, library = false) {
   return useQuery({
-    queryKey: storyAssetsKeys.scopes(),
-    queryFn: async (): Promise<Pick<CanvasListValue, 'workspaces' | 'currentProjectId' | 'items'>> =>
-      actions.directory ? actions.directory() : { items: await actions.listCanvases() },
+    queryKey: library ? [...storyAssetsKeys.scopes(), 'library'] : storyAssetsKeys.scopes(),
+    queryFn: async (): Promise<Pick<CanvasListValue, 'workspaces' | 'currentProjectId' | 'items'> & { unreadableIds?: readonly string[] }> => {
+      if (library && actions.libraryDirectory) return actions.libraryDirectory()
+      return actions.directory ? actions.directory() : { items: await actions.listCanvases() }
+    },
     enabled,
   })
 }

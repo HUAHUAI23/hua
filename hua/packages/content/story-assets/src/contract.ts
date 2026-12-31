@@ -212,9 +212,10 @@ export interface StoryAssets {
   /**
    * @param scope - project or standalone canvas.
    * @param filter - optional asset category.
+   * @param onInvalid - Library-only reporting for skipped rows. Omit to require a complete list.
    * @returns Matching live asset summaries.
    */
-  list(scope: AssetScope, filter?: AssetFilter): readonly AssetView[]
+  list(scope: AssetScope, filter?: AssetFilter, onInvalid?: (id: string, error: unknown) => void): readonly AssetView[]
   /**
    * @param scope - project or standalone canvas.
    * @returns Every reserved reference key in this scope, including soft-deleted tombstones.

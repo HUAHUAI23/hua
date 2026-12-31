@@ -69,6 +69,21 @@ it('shares scoped CRUD, variant edits and media references between the Gateway a
   await expect(invoke('list', { scope })).rejects.toMatchObject({ code: 'gateway/invocation-unavailable' })
 })
 
+it.each([
+  { kind: 'canvas', id: newCanvasId() } as const,
+  { kind: 'project', id: newProjectId() } as const,
+])('keeps healthy stories beside a corrupt record in a $kind library', async scope => {
+  const { database, cleanup } = openTestDatabase()
+  onTestFinished(cleanup)
+  const { ctx } = await install(database)
+  const remote = ctx.storyAssetsRemote
+  const good = remote.upsert(scope, { type: 'scene', name: 'Harbor' })
+  const bad = remote.upsert(scope, { type: 'scene', name: 'Pier' })
+  database.transaction(db => db.run('UPDATE story_assets SET videos_json=? WHERE id=?', ['[{}]', bad.id]))
+  expect(remote.listForLibrary(scope)).toEqual({ items: [good], incomplete: true })
+  expect(() => remote.list(scope)).toThrow()
+})
+
 it('streams Host story asset changes over storyAssets.watch and closes on abort or dispose', async () => {
   const { database, cleanup } = openTestDatabase()
   onTestFinished(cleanup)
