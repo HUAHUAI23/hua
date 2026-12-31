@@ -1,4 +1,6 @@
 /** 插件页厂商行的数据整理。只读公开声明，不按厂商名区分。 */
+import type { ChangeResult, PluginEntryId, PluginInfo } from '@deepseek-ai/dsh-api-remotes/client'
+import type { PluginPackageRef, PluginRowRef } from '@deepseek-ai/dsh-client-ui-plugin-manager/client'
 import type { VendorPluginView } from '@hua/connections/types'
 import type { ReviewedVendor } from '@hua/media-review/types'
 import type { ModelsSettingsLocaleKey } from './locales.ts'
@@ -42,4 +44,31 @@ export function vendorFocusOf(vendors: readonly VendorPluginView[]): VendorFocus
     if (connectionId !== undefined) return { vendorId: vendor.id, connectionId }
   }
   return vendors[0] && { vendorId: vendors[0].id }
+}
+
+/** 启停插件组件用到的插件管理操作。 */
+export interface BundleSwitches {
+  readonly setBundle: (name: string, enabled: boolean) => Promise<ChangeResult['application']>
+  readonly list: () => Promise<readonly PluginInfo[]>
+  readonly setEntry: (id: PluginEntryId, enabled: boolean) => Promise<ChangeResult['application']>
+}
+
+/**
+ * 启停整包中的一个组件。整包停用时组件没有条目，启用前先启用整包。
+ * @param switches - 插件管理操作。
+ * @param bundle - 组件所在的整包。
+ * @param row - 注册厂商的组件。
+ * @param enabled - 目标状态。
+ * @returns 生效情况；找不到组件条目时为 failed。
+ */
+export async function switchBundleRow(
+  switches: BundleSwitches, bundle: PluginPackageRef, row: PluginRowRef, enabled: boolean,
+): Promise<ChangeResult['application']> {
+  if (enabled && !bundle.enabled) {
+    const application = await switches.setBundle(bundle.name, true)
+    if (application !== 'applied') return application
+  }
+  const entry = (await switches.list()).find(item => item.patchId === row.rowId && item.moduleName === row.moduleName)
+  if (!entry) return 'failed'
+  return entry.enabled === enabled ? 'applied' : switches.setEntry(entry.entryId, enabled)
 }

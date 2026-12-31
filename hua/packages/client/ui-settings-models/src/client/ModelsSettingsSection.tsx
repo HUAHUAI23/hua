@@ -216,9 +216,10 @@ export function ModelsSettingsSection({ page, actions, priceFocus, modelFocus, v
   useEffect(() => {
     if (assistant || !vendorRequest || phase !== 'ready') return
     if (saved.some(item => item.id === vendorRequest.connectionId)) setFocusedConnection(vendorRequest.connectionId)
-    else setFormModal({ initialVendor: vendorRequest.vendorId })
+    // 厂商不在可新增的列表时停在本页，避免弹窗落到默认厂商。
+    else if (vendors.some(item => item.id === vendorRequest.vendorId)) setFormModal({ initialVendor: vendorRequest.vendorId })
     vendorFocus.consume()
-  }, [assistant, phase, saved, vendorFocus, vendorRequest])
+  }, [assistant, phase, saved, vendorFocus, vendorRequest, vendors])
   const cloud = useMemo(() => cloudKinds(connections), [connections])
   const usable = useMemo(() => connections.filter(item => !pluginUnavailable(item, vendors)), [connections, vendors])
   const shares = useMemo(() => connectionShares(usable, sources), [usable, sources])

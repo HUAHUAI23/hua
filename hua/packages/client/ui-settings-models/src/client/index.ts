@@ -7,11 +7,15 @@ import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
 import type {} from '@deepseek-ai/dsh-client-ui-plugin-manager/client'
 import {
-  BUILT_IN_VENDOR_PREFIX, GenerationPlugins, VendorBundleSection, type GenerationPluginActions, type VendorActions,
+  BUILT_IN_VENDOR_PREFIX, GenerationPlugins, VendorBundleSection,
+  type GenerationPluginActions, type VendorActions, type VendorBundleActions,
 } from './GenerationPlugins.tsx'
-import type { VendorFocus } from './vendor-plugins-domain.ts'
+import { VendorStopDialog } from './VendorStopDialog.tsx'
+import { createVendorStop } from './vendor-stop.ts'
+import { switchBundleRow, type VendorFocus } from './vendor-plugins-domain.ts'
 import type {} from '@hua/ui-tasks/remote'
 import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
+import type { PluginEntryId } from '@deepseek-ai/dsh-api-remotes/client'
 import extensionsRemote from '@hua/preset-general/remote'
 import { ExtensionSettings, type ExtensionActions } from './ExtensionSettings.tsx'
 import connectionsRemote from '@hua/connections/remote'
@@ -210,8 +214,13 @@ export async function apply(ctx: Context): Promise<() => Promise<void>> {
 }
 
 function registerGenerationPlugins(ctx: Context, focus: PriceFocus<VendorFocus>): void {
+  const vendors = () => ctx.remote.connections.vendorPlugins().then(unwrap)
+  const stop = createVendorStop(vendors, ids => ctx.remote.taskQueue.pausedByVendors(ids).then(unwrap))
+  ctx.effect(() => () => { stop.answer(false) }, 'hua-ui-settings-models: vendor stop')
+  // 插件页的整包、组件开关和卸载走同一个确认。
+  ctx.on('plugin-manager/before-stop', async (request, next) => await stop.confirm(request) && next())
   const vendorActions: VendorActions = {
-    vendors: () => ctx.remote.connections.vendorPlugins().then(unwrap),
+    vendors,
     reviewers: () => ctx.remote.mediaReview.reviewedVendors().then(unwrap),
     open: request => {
       focus.request(request)
@@ -219,15 +228,25 @@ function registerGenerationPlugins(ctx: Context, focus: PriceFocus<VendorFocus>)
     },
     subscribe: refresh => {
       const stops = [ctx.remote.$on('plugin-manager/changed', refresh), ctx.on('hua/models/connections-changed', refresh)]
-      return () => { for (const stop of stops) stop() }
+      return () => { for (const dispose of stops) dispose() }
     },
+    confirmStop: (modules, name) => stop.confirm({ action: 'disable', modules }, name),
+  }
+  const setEntry = async (id: PluginEntryId, enabled: boolean) =>
+    unwrap(await ctx.remote.pluginManager.setPluginEnabled(id, enabled)).application
+  const bundleActions: VendorBundleActions = {
+    ...vendorActions,
+    switchRow: (bundle, row, enabled) => switchBundleRow({
+      setBundle: async (name, next) => unwrap(await ctx.remote.pluginManager.setBundleEnabled(name, next)).application,
+      list: async () => unwrap(await ctx.remote.pluginManager.listPlugins()),
+      setEntry,
+    }, bundle, row, enabled),
   }
   const actions: GenerationPluginActions = {
     ...vendorActions,
     list: async () => unwrap(await ctx.remote.pluginManager.listPlugins())
       .filter(row => row.patchId?.startsWith(BUILT_IN_VENDOR_PREFIX)),
-    change: async (id, enabled) => unwrap(await ctx.remote.pluginManager.setPluginEnabled(id, enabled)).application,
-    pausedBy: vendorIds => ctx.remote.taskQueue.pausedByVendors(vendorIds).then(unwrap),
+    change: setEntry,
     resolveText: text => ctx.locale.resolveText(text),
   }
   const t = ctx.locale.bind(NS)
@@ -237,8 +256,12 @@ function registerGenerationPlugins(ctx: Context, focus: PriceFocus<VendorFocus>)
   }, GenerationPlugins))
   ctx.slots.inject('plugins.detail.section', () => ctx.slots.register({
     name: 'plugins.detail.section', id: 'hua-generation-vendors', locale: NS,
-    inject: () => ({ actions: vendorActions }),
+    inject: () => ({ actions: bundleActions }),
   }, VendorBundleSection))
+  ctx.slots.inject('shell.overlay', () => ctx.slots.register({
+    name: 'shell.overlay', id: 'hua.vendor.stop', order: 62,
+    inject: () => ({ stop, t }),
+  }, VendorStopDialog))
 }
 
 function registerExtensions(ctx: Context): void {
