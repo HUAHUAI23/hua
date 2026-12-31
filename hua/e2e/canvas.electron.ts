@@ -897,7 +897,7 @@ for (const language of ['zh', 'en'] as const) {
           await dock.locator('[data-slot="referenceImages"]').click()
         }
         const prompt = dock.getByLabel(/^(Prompt|提示词)$/)
-        const estimate = dock.getByText(/^(Est\.|预计) /)
+        const estimate = dock.getByText(language === 'zh' ? /^参考价 / : /^Reference price /)
         for (const hasImage of [false, true]) {
           if (hasImage) {
             const slot = dock.locator(kind === 'image' ? '[data-media-slot="inputImages"]' : '[data-media-slot="referenceImages"]')

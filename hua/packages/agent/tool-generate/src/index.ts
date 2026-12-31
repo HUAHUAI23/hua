@@ -51,7 +51,7 @@ type GenerateArgs = { nodeId: string; userOverride?: boolean; serviceId?: string
 
 const generateParameters = {
   nodeId: { type: 'string', required: true }, userOverride: { type: 'boolean' },
-  serviceId: { type: 'string', description: '仅用户指定时传 list_connections 的 serviceId（未分组用 id），只用于本次。' },
+  serviceId: { type: 'string', description: '仅用户指定本次服务时填，未分组用 id。' },
 } as const
 
 async function price(
