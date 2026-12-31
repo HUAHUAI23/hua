@@ -84,7 +84,6 @@
 | `taskQueue.cancel` | 已有工具 | `cancel_task` | 取消可访问的生成任务，含手动任务 |
 | `documents.list` | 已有工具 | `doc_list` | 摘要和版本 |
 | `documents.read` | 已有工具 | `doc_read` | 可传 version 读历史正文 |
-| `documents.create` | 已有工具 | `doc_create` | 返回文档 ID 与第 1 版 |
 | `documents.save` | 已有工具 | `doc_save` | 按 expectedVersion 追加 |
 | `documents.history` | 已有工具 | `list_doc_versions` | D1 · 版本、时间、作者和上游依据 |
 | `documents.restoreVersion` | 已有工具 | `restore_doc_version` | D1 · 校验当前版本，返回恢复后的新版本 |

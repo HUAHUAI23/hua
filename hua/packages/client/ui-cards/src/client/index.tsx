@@ -169,7 +169,7 @@ export function Card(props: Props) {
     return <ChainCard key={props.callId} meta={meta} locale={locale} session={props.sessionId} t={props.t} actions={props.actions} />
   }
   if (meta.schema === 'hua.playbook.v1') {
-    return <PlaybookCard key={props.callId} meta={meta} callId={props.callId} t={props.t} actions={props.actions} />
+    return <PlaybookCard sessionId={props.sessionId} key={props.callId} meta={meta} callId={props.callId} t={props.t} actions={props.actions} />
   }
   if (meta.schema === 'hua.canvas.split.v1' && props.actions.inlineResults) return props.fallback
   if (meta.schema === 'hua.generate-image.v1' || meta.schema === 'hua.generate-video.v1') {
@@ -476,14 +476,9 @@ function registerCards(ctx: Context): void {
       return true
     },
     getDocument: async (documentId) => unwrap(await ctx.remote.cardTasks.getDocument(documentId)),
-    openDocument: async (documentId, version, owner) => {
-      const canvasId = owner?.sessionId && (ctx.bail('hua/canvas/selected-target', owner.sessionId)
-        ?? ctx.bail('hua/canvas/draft-target', owner.sessionId))
-      return await ctx.bail('hua/documents/navigate', {
-        documentId, ...owner, ...(canvasId && { canvasId }),
-        ...(version !== undefined && { version }),
-      }) ?? false
-    },
+    openDocument: async (documentId, version, owner) => await ctx.bail('hua/documents/navigate', {
+      documentId, ...owner, ...(version !== undefined && { version }),
+    }) ?? false,
     getTask: async (target: CardTaskTarget) => unwrap(await ctx.remote.cardTasks.get(target)),
     retryTask: async (target: CardTaskRetryTarget) => unwrap(await ctx.remote.cardTasks.retry(target)),
     cancelTask: async (target: CardTaskTarget) => unwrap(await ctx.remote.cardTasks.cancel(target)),

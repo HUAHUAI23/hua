@@ -1,7 +1,7 @@
 /** Locate writing links by identity, including drafts outside the current episode. */
-import { WRITING_SCOPE } from '@hua/documents/types'
+import { isWritingSession, WRITING_SCOPE } from '@hua/documents/types'
 import type { DocumentNavigateTarget } from '@hua/ui-documents/client'
-import type { Page, ScriptView } from '@hua/playbooks/types'
+import { writingSessionId, type Page, type ScriptView } from '@hua/playbooks/types'
 import type { PlaybookNavigateTarget, PlaybooksActions } from './queries.ts'
 import { samePosition } from './progress.ts'
 
@@ -36,14 +36,22 @@ async function locate(reader: Reader, view: ScriptView, id: DocumentNavigateTarg
  * @returns The matching work and manuscript position, if still present.
  */
 export async function findDocumentOwner(reader: Reader, link: DocumentNavigateTarget): Promise<PlaybookNavigateTarget | undefined> {
+  const session = link.sessionId?.startsWith('writing-') ? link.sessionId : undefined
+  if (session && !isWritingSession(session)) return undefined
+  let match: PlaybookNavigateTarget | undefined
   let page: Page | undefined
   do {
     const result = await reader.listScripts(WRITING_SCOPE, page)
     for (const item of result.items) {
       if (link.scriptId !== undefined && item.id !== link.scriptId) continue
+      if (session && writingSessionId(item.id) !== session) continue
       const owner = await locate(reader, await reader.readScript(item.id), link.documentId)
-      if (owner) return owner
+      if (link.scriptId !== undefined || session) return owner
+      if (!owner) continue
+      if (match) return undefined
+      match = owner
     }
     page = result.next
   } while (page)
+  return match
 }

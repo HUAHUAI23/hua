@@ -5,7 +5,7 @@ import { act, cleanup, fireEvent, render } from '@testing-library/react'
 import type { PromptFocus, PromptModulesSettingsActions } from '@hua/ui-settings-models/client'
 import { afterEach, expect, it, onTestFinished, vi } from 'vitest'
 import type { ComponentProps } from 'react'
-import { newCanvasId, newMediaObjectId, newNodeId } from '@hua/ids'
+import { newCanvasId, newMediaObjectId, newNodeId, newProjectId } from '@hua/ids'
 import { ChainCard } from '../src/client/chain-card.tsx'
 import { apply, Card } from '../src/client/index.tsx'
 import { en, zh } from '../src/client/locales.ts'
@@ -330,7 +330,8 @@ it('reconstructs compact cards from paired Session calls and results without wri
 function review(chain: string, application: string, details: object, running = false, receipts: object[] = [], styleBaseRev?: number) {
   const { props } = fixture()
   const runId = newCanvasId()
-  const scope = { kind: 'canvas', id: newCanvasId() } as const
+  const targetCanvasId = chain === 'shots_compile' ? newCanvasId() : undefined
+  const scope = targetCanvasId ? { kind: 'project', id: newProjectId() } as const : { kind: 'canvas', id: newCanvasId() } as const
   const meta = {
     schema: 'hua.chain.read.v1', version: 1, runId, chain, application, stage: 'running',
     status: running ? 'running' : 'succeeded', progress: { completed: running ? 0 : 1, total: 1 },
@@ -346,7 +347,7 @@ function review(chain: string, application: string, details: object, running = f
     openPrompt, applyChain, adjustDurations, cancelChain, openDocument, locateAsset, onReset: () => vi.fn(),
     async *watchChain(_session: string, _id: string, signal: AbortSignal) {
       yield {
-        run: { ...meta, scope, styleBaseRev, id: runId, seq: 1 },
+        run: { ...meta, scope, targetCanvasId, styleBaseRev, id: runId, seq: 1 },
         outcome: running ? null : {
           runId, status: 'succeeded', candidate: { chain, ...details }, receipts, diagnostics: [],
           usage: { amount: 3, currency: 'CNY' },
@@ -358,7 +359,7 @@ function review(chain: string, application: string, details: object, running = f
   const input = { ...props, sessionId: 'session', actions, toolName: chain === 'assets_extract' ? 'extract_assets' : 'chain_read', block: { args: { value: () => undefined }, meta: { presentationMeta: meta } } }
   const view = render(<Card {...input as ComponentProps<typeof Card>} />)
   fireEvent.click(view.getByText(en.chainLive))
-  return { view, openPrompt, applyChain, adjustDurations, cancelChain, openDocument, locateAsset, runId, scope }
+  return { view, openPrompt, applyChain, adjustDurations, cancelChain, openDocument, locateAsset, runId, scope, targetCanvasId }
 }
 
 it.each([undefined, 'en'] as const)('edits the storyboard result in its task language (%s) on an English UI', { timeout: 30000 }, async locale => {
@@ -452,7 +453,7 @@ it.each([false, true])('adjusts the reloaded plan in one step and checks remaini
 })
 
 it('disables the entire graph and locates a blocked reference and source document', async () => {
-  const { view, applyChain, locateAsset, openDocument, scope } = review('shots_compile', 'direct', {
+  const { view, applyChain, locateAsset, openDocument, scope, targetCanvasId } = review('shots_compile', 'direct', {
     graph: { items: [{ identity: { shotId: 's02', documentId: 'doc' }, nodes: [], report: {
       issues: [], blockedRefs: [{ refKey: 'char_lin', reason: 'reference_without_image' }],
       adjustments: [{ code: 'duration_clamped', before: 7, after: 8 }],
@@ -468,7 +469,7 @@ it('disables the entire graph and locates a blocked reference and source documen
   await act(async () => { fireEvent.click(view.getByText(en.openAssetBoard)) })
   expect(locateAsset).toHaveBeenCalledWith({ scope, ref: 'char_lin' })
   await act(async () => { fireEvent.click(view.getByText('Shot 1')) })
-  expect(openDocument).toHaveBeenCalledWith('doc', undefined, { sessionId: 'session' })
+  expect(openDocument).toHaveBeenCalledWith('doc', undefined, { sessionId: 'session', canvasId: targetCanvasId })
 })
 
 it('requires a separate click to confirm a direct candidate', async () => {

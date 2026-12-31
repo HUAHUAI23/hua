@@ -6,7 +6,7 @@ import type { ChainCompletion } from '@hua/chains'
 import type { BasisRef } from '@hua/documents'
 import { newCanvasId, uuidv7 } from '@hua/ids'
 import { brandString } from '@deepseek-ai/dsh-brand'
-import { WRITING_SCOPE } from '@hua/playbooks/types'
+import { WRITING_SCOPE, writingSessionId } from '@hua/playbooks/types'
 import type { Position, RequestId, RunId, ScriptId } from '@hua/playbooks'
 import { UnconfirmedReferences } from '../src/client/handoffLibraries.ts'
 import { HandoffDialog } from '../src/client/HandoffDialog.tsx'
@@ -1402,6 +1402,24 @@ describe('稿件', () => {
     fireEvent.click(button(zh.restoreDraft.replace('{version}', '1')))
     await waitFor(() => { expect(documents.read(id)).toMatchObject({ content: '稿件 1', version: 3 }) })
     expect(playbooks.read(work.id, at.outline).checkpoints).toHaveLength(1)
+  })
+
+  it('共用原文按作品或作品会话定位，归属不明、冲突或已删时不跳转', async () => {
+    const { actions, playbooks, scope, source, work } = setup()
+    const other = playbooks.create(scope, { title: work.title, methodId: work.methodId, source: work.source })
+    const documentId = source.id
+    const sessionId = writingSessionId(work.id)
+    for (const { id } of [work, other]) {
+      expect(await findDocumentOwner(actions, { documentId, sessionId: writingSessionId(id) })).toMatchObject({ scriptId: id })
+      expect(await findDocumentOwner(actions, { documentId, scriptId: id })).toMatchObject({ scriptId: id })
+    }
+    expect(await findDocumentOwner(actions, { documentId })).toBeUndefined()
+    expect(await findDocumentOwner(actions, { documentId, sessionId, scriptId: other.id })).toBeUndefined()
+    playbooks.remove({ scriptId: work.id, expectedRevision: work.revision })
+    expect(await findDocumentOwner(actions, { documentId, sessionId })).toBeUndefined()
+    expect(await findDocumentOwner(actions, { documentId, sessionId: brandString<SessionId>('writing-') })).toBeUndefined()
+    expect(await findDocumentOwner(actions, { documentId, scriptId: work.id })).toBeUndefined()
+    expect(await findDocumentOwner(actions, { documentId })).toMatchObject({ scriptId: other.id })
   })
 
   it('只打开仍属于作品的原文和跨集稿件，删除后保留文档但不跳转', async () => {

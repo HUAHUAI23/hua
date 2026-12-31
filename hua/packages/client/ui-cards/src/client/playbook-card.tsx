@@ -1,5 +1,6 @@
 /** 历史卡仅在明确点击后导航。DOC 打开的是回执版本。 */
 import { brandString } from '@deepseek-ai/dsh-brand'
+import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { DocumentId } from '@hua/documents'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { PlaybookNavigateTarget } from '@hua/ui-playbooks/client'
@@ -9,6 +10,7 @@ import type { PlaybookCardMeta } from './playbook.ts'
 import css from './cards.module.css'
 
 interface Props {
+  readonly sessionId: SessionId
   readonly meta: PlaybookCardMeta
   readonly t: PropsLocale<'huaCards'>['t']
   readonly callId: string
@@ -29,7 +31,7 @@ function navigationTarget({ canvasId, scope, scriptId, methodId, position, statu
 /** @param props - 当次工作台摘要和导航入口。
  * @returns 不订阅当前稿的历史卡片。
  */
-export function PlaybookCard({ meta, t, callId, actions }: Props) {
+export function PlaybookCard({ meta, t, callId, actions, sessionId }: Props) {
   const [opening, setOpening] = useState(false)
   const [failed, setFailed] = useState(false)
   const { position, document, methodId, scriptId, estimate, usage } = meta
@@ -44,7 +46,9 @@ export function PlaybookCard({ meta, t, callId, actions }: Props) {
     setOpening(true)
     setFailed(false)
     try {
-      setFailed(!await actions.openDocument(brandString<DocumentId>(document.documentId), document.version, scriptId ? { scriptId } : undefined))
+      setFailed(!await actions.openDocument(brandString<DocumentId>(document.documentId), document.version, {
+        ...(scriptId && { scriptId }), ...(meta.canvasId && { canvasId: meta.canvasId }), ...(sessionId && { sessionId }),
+      }))
     } catch {
       setFailed(true)
     } finally {

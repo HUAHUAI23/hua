@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { SessionId } from '@deepseek-ai/dsh-session/types'
 import { Context } from '@deepseek-ai/cordis'
 import { LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client'
 import { act, cleanup, fireEvent, render } from '@testing-library/react'
@@ -429,7 +430,11 @@ describe('DocumentChangedCard', () => {
     }
     const getDocument = vi.fn()
       .mockResolvedValueOnce({ ok: true, value: snapshot }) // mount
-    const bail = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true)
+    const sessionId = SessionId('main')
+    const original = newCanvasId()
+    const selected = newCanvasId()
+    const navigate = vi.fn<(target: object) => Promise<boolean>>().mockResolvedValueOnce(false).mockResolvedValue(true)
+    const bail = vi.fn((event: string, target: object) => event === 'hua/canvas/selected-target' ? selected : navigate(target))
     const selectPanel = vi.fn()
     type Slot = { key: string; inject(): Pick<ComponentProps<typeof Card>, 'actions'> }
     const register = vi.fn<(slot: Slot) => void>()
@@ -448,7 +453,7 @@ describe('DocumentChangedCard', () => {
     const slot = register.mock.calls.find(([entry]) => entry.key === 'doc_save')![0]
     const props = {
       ...slot.inject(),
-      callId: 'doc-nav',
+      callId: 'doc-nav', sessionId,
       toolName: 'doc_save',
       phase: 'result',
       block: {
@@ -475,7 +480,10 @@ describe('DocumentChangedCard', () => {
 
     await act(async () => { fireEvent.click(button) })
     expect(view.queryByText(en.documentUnavailable)).toBeNull()
-    expect(bail).toHaveBeenLastCalledWith('hua/documents/navigate', { documentId, version: 2 })
+    expect(bail).toHaveBeenLastCalledWith('hua/documents/navigate', { documentId, version: 2, sessionId })
+    await props.actions.openDocument(documentId, 2, { sessionId, canvasId: original })
+    expect(bail).toHaveBeenLastCalledWith('hua/documents/navigate', { documentId, version: 2, sessionId, canvasId: original })
+    expect(bail).toHaveBeenCalledTimes(3)
     expect(selectPanel).not.toHaveBeenCalled()
   })
 })

@@ -119,17 +119,21 @@ const docBridge = {
   },
 }
 
+let latest = 2
 const actions = {
   async listDocuments() { return [] },
   async readDocument(id, options) {
     if (id === errorDocId) throw new Error('HUA_DOC_STORAGE_FAILED')
-    const version = options?.version ?? 2
+    const version = options?.version ?? latest
     return {
-      document: { id, kind: 'storyboard', title: '第一集分镜稿', currentVersion: 2, scope: { kind: 'canvas', id: canvasId } },
-      documentId: id, version, author: 'person', content: version === 1 ? '主角停步在十字路口。' : '主角撑伞停步在十字路口。',
+      document: { id, kind: 'storyboard', title: '第一集分镜稿', currentVersion: latest, scope: { kind: 'canvas', id: canvasId } },
+      documentId: id, version, author: 'person', content: ['', '主角停步在十字路口。', '主角撑伞停步在十字路口。', '主角穿过十字路口。'][version],
     }
   },
-  async restoreVersion() { throw new Error('unused') },
+  async restoreVersion() {
+    latest = 3
+    throw new Error('HUA_DOC_VERSION_CONFLICT')
+  },
   async history(documentId) {
     return [2, 1].map(version => ({ id: uuidv7(), documentId, version, author: 'person', createdAt: Date.UTC(2026, 11, 29, 9, version) }))
   },
@@ -368,6 +372,14 @@ describe.skipIf(!chromium)('Documents & document_ref light/dark theme browser ac
             fullPage: false,
           })
         }
+        await page.evaluate(() => { document.querySelector<HTMLButtonElement>('[data-testid="history-restore-selected"]')?.click() })
+        await page.waitForSelector('[data-testid="document-conflict-dialog"]')
+        const conflict = await page.evaluate(() => ({
+          title: document.querySelector('[data-testid="document-conflict-dialog"] h4')?.textContent,
+          selected: document.querySelector('[data-testid="conflict-local-content"]')?.textContent,
+          latest: document.querySelector('[data-testid="conflict-remote-content"]')?.textContent,
+        }))
+        expect(conflict).toEqual({ title: '待恢复版本（v1）', selected: '主角停步在十字路口。', latest: '主角穿过十字路口。' })
       }
 
       expect(themeColors.light?.bg).not.toBe(themeColors.dark?.bg)

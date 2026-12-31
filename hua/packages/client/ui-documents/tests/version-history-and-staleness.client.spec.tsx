@@ -284,28 +284,57 @@ describe('VersionHistoryDrawer and restore flows in DocumentEditor', () => {
     expect(store.history(doc.id)).toHaveLength(4)
   })
 
-  it('opens conflict dialog when restore encounters HUA_DOC_VERSION_CONFLICT', async () => {
+  it.each([
+    { preview: false, refresh: false },
+    { preview: true, refresh: false },
+    { preview: false, refresh: true },
+    { preview: true, refresh: true },
+    { preview: true, refresh: false, concurrent: true },
+  ])('resolves a restore conflict from the selected version (preview=$preview, refresh=$refresh, concurrent=$concurrent)', async ({ preview, refresh, concurrent }) => {
     const t = createTranslator('en')
-    const canvas = { id: newCanvasId(), title: 'Restore Conflict Canvas' }
-    const scope: DocumentScope = { kind: 'canvas', id: canvas.id }
-    const { store, actions } = createFakeActions()
+    const scope: DocumentScope = { kind: 'canvas', id: newCanvasId() }
+    const { store, actions, restoreVersion, saveDocument } = createFakeActions()
+    const upstream = store.create(scope, { kind: 'text', title: 'Source', content: 'source', author: 'person' })
+    const basisRefs = [{ documentId: upstream.id, version: 1 }]
+    const doc = store.create(scope, { kind: 'text', title: 'Notes', content: 'v1 text', author: 'person', basisRefs })
+    store.save(doc.id, 'v2 text', { expectedVersion: 1, author: 'person', basisRefs: [] })
+    const previous = preview ? store.read(doc.id, { version: 1 }) : undefined
 
-    const doc = store.create(scope, { kind: 'text', title: 'Notes', content: 'v1 text', author: 'person' })
-    store.save(doc.id, 'v2 text', { expectedVersion: 1, author: 'person' })
-
-    render(<DocumentEditor documentId={doc.id} onClose={vi.fn()} actions={actions} queryClient={createDocumentsQueryClient()} t={t} />)
-    await waitFor(() => { expect(screen.getByTestId('document-version-badge').textContent).toBe('v2') })
-
+    render(<DocumentEditor documentId={doc.id} previous={previous} onClose={vi.fn()} actions={actions} queryClient={createDocumentsQueryClient()} t={t} />)
+    await waitFor(() => { expect(screen.getByLabelText<HTMLTextAreaElement>(en.editorAriaLabel).value).toBe(preview ? 'v1 text' : 'v2 text') })
     fireEvent.click(screen.getByTestId('document-history-button'))
-    const drawer = await screen.findByTestId('document-history-drawer')
-    await waitFor(() => { expect(within(drawer).getByTestId('restore-version-v1')).toBeTruthy() })
-
-    // Concurrent save advances remote to v3 before restore clicks
+    const restore = await screen.findByTestId(preview ? 'history-restore-selected' : 'restore-version-v1')
     store.save(doc.id, 'v3 concurrent agent edit', { expectedVersion: 2, author: 'agent' })
-
-    fireEvent.click(within(drawer).getByTestId('restore-version-v1'))
+    fireEvent.click(restore)
     const dialog = await screen.findByTestId('document-conflict-dialog')
+    expect(within(dialog).getByText('Version to restore (v1)')).toBeTruthy()
+    expect(within(dialog).getByTestId('conflict-local-content').textContent).toBe('v1 text')
     expect(within(dialog).getByTestId('conflict-remote-content').textContent).toBe('v3 concurrent agent edit')
+    expect(restoreVersion).toHaveBeenCalledWith(doc.id, 1, { expectedVersion: 2, author: 'person' })
+
+    if (concurrent) store.save(doc.id, 'v4 agent edit', { expectedVersion: 3, author: 'agent' })
+    if (refresh) {
+      fireEvent.click(within(dialog).getByRole('button', { name: en.conflictRefreshAction }))
+    } else {
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Save as new version (v4)' }))
+    }
+    if (concurrent) {
+      const retry = await within(dialog).findByRole('button', { name: 'Save as new version (v5)' })
+      expect(within(dialog).getByTestId('conflict-local-content').textContent).toBe('v1 text')
+      expect(within(dialog).getByTestId('conflict-remote-content').textContent).toBe('v4 agent edit')
+      fireEvent.click(retry)
+    }
+    await waitFor(() => { expect(screen.queryByTestId('document-conflict-dialog')).toBeNull() })
+    const latest = concurrent ? 4 : 3
+    const version = refresh ? latest : latest + 1
+    const content = refresh ? 'v3 concurrent agent edit' : 'v1 text'
+    expect(store.read(doc.id)).toMatchObject({ version, content, basisRefs: refresh ? [] : basisRefs })
+    expect(saveDocument).not.toHaveBeenCalled()
+    if (!refresh) expect(restoreVersion).toHaveBeenLastCalledWith(doc.id, 1, { expectedVersion: latest, author: 'person' })
+    expect(screen.getByTestId('document-version-badge').textContent).toBe('v' + String(version))
+    expect(screen.getByLabelText<HTMLTextAreaElement>(en.editorAriaLabel).value).toBe(content)
+    const row = await screen.findByTestId(`history-item-v${version}`)
+    expect(within(row).getByText(en.historyCurrentBadge)).toBeTruthy()
   })
 })
 

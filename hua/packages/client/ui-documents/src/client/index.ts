@@ -279,8 +279,14 @@ function registerDocuments(ctx: Context): void {
       } else {
         const { items } = unwrap(await ctx.remote.canvas.list(undefined))
         const owners = items.filter(item => scope.kind === 'canvas' ? item.id === scope.id : item.projectId === scope.id)
-        const matched = canvasId ? owners.filter(item => item.id === canvasId)
-          : owners.length > 1 && target.sessionId ? owners.filter(item => item.sessionId === target.sessionId) : owners
+        const { sessionId } = target
+        let matched = owners
+        if (canvasId !== undefined) {
+          matched = owners.filter(item => item.id === canvasId)
+        } else if (sessionId && scope.kind === 'project') {
+          const bound = owners.filter(item => item.sessionId === sessionId || `canvas-${item.id}` === sessionId)
+          if (bound.length || sessionId.startsWith('canvas-')) matched = bound
+        }
         const owner = matched.length === 1 ? matched[0] : undefined
         if (!owner) return false
         ctx.emit('hua/canvas/navigate', { canvasId: owner.id })

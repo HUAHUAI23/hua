@@ -54,7 +54,7 @@ function Editor({ actions, queryClient, t, documentId: selectedDocumentId, previ
   const [baseContent, setBaseContent] = useState<string>('')
   const [draftContent, setDraftContent] = useState<string>('')
   const [saveError, setSaveError] = useState<string | undefined>()
-  const [conflict, setConflict] = useState<DocumentConflictState | undefined>()
+  const [conflict, setConflict] = useState<DocumentConflictState & { latest: DocumentContent }>()
   const [conflictError, setConflictError] = useState<string | undefined>()
   const [resolvingConflict, setResolvingConflict] = useState(false)
   const [historyOpen, setHistoryOpen] = useState(false)
@@ -148,14 +148,21 @@ function Editor({ actions, queryClient, t, documentId: selectedDocumentId, previ
   const openConflictFromLatest = useCallback(async (
     docId: DocumentId,
     expectedVersion: number,
-    localDraft: string,
+    local: string | { restoreVersion: number },
   ) => {
     try {
+      const source = typeof local === 'string' ? local : (await actions.readDocument(docId, { version: local.restoreVersion })).content
       const latest = await actions.readDocument(docId)
-      setConflict(buildDocumentConflict(expectedVersion, localDraft, latest))
+      setConflict({
+        ...buildDocumentConflict(expectedVersion, source, latest),
+        ...(typeof local !== 'string' && local),
+        latest,
+      })
       setConflictError(undefined)
     } catch (readError) {
-      setSaveError(t(mapDocumentErrorKey(readError)))
+      const message = t(mapDocumentErrorKey(readError))
+      setConflictError(message)
+      setSaveError(message)
     }
   }, [actions, t])
 
@@ -194,39 +201,64 @@ function Editor({ actions, queryClient, t, documentId: selectedDocumentId, previ
     return () => { window.removeEventListener('keydown', handleKeyDown, true) }
   }, [conflict, handleSave, isDirty, loadedDoc, preview])
 
+  const handleManualRefresh = useCallback(() => {
+    if (!selectedDocumentId) return
+    void queryClient.invalidateQueries({ queryKey: documentsKeys.content(selectedDocumentId) })
+    void queryClient.invalidateQueries({ queryKey: documentsKeys.history(selectedDocumentId) })
+    void queryClient.invalidateQueries({ queryKey: documentsKeys.staleness(selectedDocumentId) })
+    void queryClient.invalidateQueries({ queryKey: documentsKeys.lists() })
+  }, [queryClient, selectedDocumentId])
+
   const handleRefreshLatest = useCallback(() => {
     if (!conflict) return
-    const refreshed: DocumentContent | undefined = loadedDoc
-      ? {
-          ...loadedDoc,
-          version: conflict.remoteVersion,
-          author: conflict.remoteAuthor,
-          content: conflict.remoteContent,
-          document: {
-            ...loadedDoc.document,
-            currentVersion: conflict.remoteVersion,
-            updatedAt: conflict.remoteUpdatedAt,
-          },
-        }
-      : undefined
+    setPreview(undefined)
     setBaseVersion(conflict.remoteVersion)
     setBaseContent(conflict.remoteContent)
     setDraftContent(conflict.remoteContent)
     setConflict(undefined)
     setConflictError(undefined)
     setSaveError(undefined)
-    if (refreshed) {
-      queryClient.setQueryData(documentsKeys.content(conflict.documentId), refreshed)
+    queryClient.setQueryData(documentsKeys.content(conflict.documentId), conflict.latest)
+    handleManualRefresh()
+  }, [conflict, handleManualRefresh, queryClient])
+
+  const handleRestoreVersion = useCallback(async (version: number, expectedVersion: number) => {
+    if (!loadedDoc || isDirty || restoreMutation.isPending) return
+    setRestoreError(undefined)
+    setRestoreNotice(undefined)
+    try {
+      const restored = await restoreMutation.mutateAsync({
+        id: loadedDoc.documentId,
+        version,
+        options: { expectedVersion, author: 'person' },
+      })
+      setPreview(undefined)
+      setBaseVersion(restored.version)
+      setBaseContent(restored.content)
+      setDraftContent(restored.content)
+      setConflict(undefined)
+      setSaveError(undefined)
+      setRestoreNotice(t('historyRestoredNotice', { fromVersion: version, newVersion: restored.version }))
+    } catch (error) {
+      if (isDocumentVersionConflict(error)) {
+        await openConflictFromLatest(loadedDoc.documentId, expectedVersion, { restoreVersion: version })
+        return
+      }
+      const message = t(mapDocumentErrorKey(error))
+      if (conflict) setConflictError(message)
+      else setRestoreError(message)
     }
-    void queryClient.invalidateQueries({ queryKey: documentsKeys.content(conflict.documentId) })
-    void queryClient.invalidateQueries({ queryKey: documentsKeys.lists() })
-  }, [conflict, loadedDoc, queryClient])
+  }, [conflict, isDirty, loadedDoc, openConflictFromLatest, restoreMutation, t])
 
   const handleSaveAsNewVersion = useCallback(async () => {
     if (!conflict || resolvingConflict) return
     setResolvingConflict(true)
     setConflictError(undefined)
     try {
+      if (conflict.restoreVersion !== undefined) {
+        await handleRestoreVersion(conflict.restoreVersion, conflict.remoteVersion)
+        return
+      }
       const saved = await saveMutation.mutateAsync({
         id: conflict.documentId,
         content: conflict.localContent,
@@ -245,45 +277,11 @@ function Editor({ actions, queryClient, t, documentId: selectedDocumentId, previ
     } finally {
       setResolvingConflict(false)
     }
-  }, [conflict, openConflictFromLatest, resolvingConflict, saveMutation, t])
-
-  const handleManualRefresh = useCallback(() => {
-    if (!selectedDocumentId) return
-    void queryClient.invalidateQueries({ queryKey: documentsKeys.content(selectedDocumentId) })
-    void queryClient.invalidateQueries({ queryKey: documentsKeys.history(selectedDocumentId) })
-    void queryClient.invalidateQueries({ queryKey: documentsKeys.staleness(selectedDocumentId) })
-    void queryClient.invalidateQueries({ queryKey: documentsKeys.lists() })
-  }, [queryClient, selectedDocumentId])
-
-  const handleRestoreVersion = useCallback(async (version: number) => {
-    if (!loadedDoc || isDirty || restoreMutation.isPending) return
-    setRestoreError(undefined)
-    setRestoreNotice(undefined)
-    try {
-      const restored = await restoreMutation.mutateAsync({
-        id: loadedDoc.documentId,
-        version,
-        options: { expectedVersion: baseVersion, author: 'person' },
-      })
-      setPreview(undefined)
-      setBaseVersion(restored.version)
-      setBaseContent(restored.content)
-      setDraftContent(restored.content)
-      setConflict(undefined)
-      setSaveError(undefined)
-      setRestoreNotice(t('historyRestoredNotice', { fromVersion: version, newVersion: restored.version }))
-    } catch (error) {
-      if (isDocumentVersionConflict(error)) {
-        await openConflictFromLatest(loadedDoc.documentId, baseVersion, draftContent)
-        return
-      }
-      setRestoreError(t(mapDocumentErrorKey(error)))
-    }
-  }, [baseVersion, draftContent, isDirty, loadedDoc, openConflictFromLatest, restoreMutation, t])
+  }, [conflict, handleRestoreVersion, openConflictFromLatest, resolvingConflict, saveMutation, t])
 
   const handleRestoreVersionSync = useCallback((version: number) => {
-    void handleRestoreVersion(version)
-  }, [handleRestoreVersion])
+    void handleRestoreVersion(version, baseVersion)
+  }, [baseVersion, handleRestoreVersion])
 
   const handleSyncBasis = useCallback(async () => {
     if (blocked || !loadedDoc || !stalenessQuery.data?.stale || saveMutation.isPending) return

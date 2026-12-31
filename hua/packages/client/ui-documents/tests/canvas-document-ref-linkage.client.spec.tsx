@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import type {} from '@hua/documents/remote'
+import { SessionId } from '@deepseek-ai/dsh-session/types'
 import { LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client'
 import { SlotTestRuntime } from '@deepseek-ai/dsh-client-test-runtime'
 import type { PropsRenderSlots } from '@deepseek-ai/dsh-client-ui-slots/client'
@@ -102,6 +103,8 @@ describe('Canvas document_ref <-> @hua/ui-documents linkage', () => {
     runtime.slots.installLocale(locale)
 
     const canvasId = newCanvasId()
+    const otherCanvasId = newCanvasId()
+    const available = [canvasId, otherCanvasId]
     const projectId = newProjectId()
     const scope: DocumentScope = { kind: 'project', id: projectId }
     const store = createFakeDocuments()
@@ -172,7 +175,7 @@ describe('Canvas document_ref <-> @hua/ui-documents linkage', () => {
         list: vi.fn(async () => ({
           ok: true as const,
           value: {
-            items: [canvasId, newCanvasId()].map(id => ({ id, projectId, title: 'Episode Canvas', createdAt: 1, updatedAt: 1 })),
+            items: available.map(id => ({ id, projectId, sessionId: SessionId(`canvas-${id}`), title: 'Episode Canvas', createdAt: 1, updatedAt: 1 })),
             views: [],
           },
         })),
@@ -257,6 +260,11 @@ describe('Canvas document_ref <-> @hua/ui-documents linkage', () => {
     expect(await ctx.bail('hua/documents/navigate', { documentId: storyboard.id, canvasId: newCanvasId() })).toBe(false)
     const invalidVersionTarget: uiDocuments.DocumentNavigateTarget = { documentId: storyboard.id, canvasId, version: 0 }
     expect(await ctx.bail('hua/documents/navigate', invalidVersionTarget)).toBe(false)
+    available.pop()
+    const deleted: uiDocuments.DocumentNavigateTarget = { documentId: storyboard.id, sessionId: SessionId(`canvas-${otherCanvasId}`) }
+    expect(await ctx.bail('hua/documents/navigate', deleted)).toBe(false)
+    expect(await ctx.bail('hua/documents/navigate', { ...deleted, canvasId: otherCanvasId })).toBe(false)
+    available.push(otherCanvasId)
     expect(navigate).not.toHaveBeenCalled()
     expect(screen.queryByRole('dialog')).toBeNull()
     fireEvent.click(screen.getByTestId('doc-ref-open-button'))

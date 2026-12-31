@@ -125,7 +125,8 @@ function Review({ meta, session, actions, t }: Omit<Props, 'locale'> & { meta: E
     }
   }
   const openDocument = async (id: Parameters<DocumentCardActions['openDocument']>[0], version?: number) => {
-    setUnavailable(!await actions.openDocument(id, version, { sessionId: session }))
+    const canvasId = run.targetCanvasId ?? (run.scope.kind === 'canvas' ? run.scope.id : undefined)
+    setUnavailable(!await actions.openDocument(id, version, { sessionId: session, ...(canvasId && { canvasId }) }))
   }
   const plan = candidate?.chain === 'shots_compile'
   const adjust = async () => {
