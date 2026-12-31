@@ -1127,11 +1127,14 @@ export function apply(ctx: Context, config?: Config): void {
       else selector.register(candidate)
       const saved = selector.list().find(record => record.id === input.id)
       if (!saved) throw new GenerationError('Connection could not be registered', 'HUA_GEN_CONNECTION_MISSING')
+      if (saved.kind === 'video') ctx.emit('hua/connections/review-changed')
       return saved
     },
     remove(id) {
       cloud.assertEditable({ id })
+      const video = selector.list('video').some(record => record.id === id)
       selector.remove(id)
+      if (video) ctx.emit('hua/connections/review-changed')
     },
     sourceFor,
     resolveSource(kind, model) {

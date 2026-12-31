@@ -1169,7 +1169,7 @@ export class GenTasksService implements GenTasks {
   }
 
   async #prepareReview(task: GenTask, validated: ValidatedGeneration, signal: AbortSignal, recovering: boolean): Promise<PreparedReview> {
-    const { mediaReview, mediaStore, candidates } = this.dependencies
+    const { mediaReview, mediaStore } = this.dependencies
     if (task.source !== 'byok' || !mediaReview || task.draft.media?.some(item => item.kind === 'image' && !validated.media.some(input =>
       input.kind === 'image' && input.mediaObjectId === item.mediaObjectId))) throw new ReviewError('rejected')
     // 重启时媒体归属解析器可能仍在注册。只等待缺失的解析器，明确拒绝访问时立即停止。
@@ -1185,28 +1185,30 @@ export class GenTasksService implements GenTasks {
       } else if (!recovering) throw new ReviewError('rejected')
       await delay(this.#delay(step), undefined, { signal })
     }
-    const request = { model: validated.model, kind: validated.kind, source: task.source }
     return mediaReview.prepare({
-      taskId: task.id, model: validated.model, media: validated.media, signal,
-      onPause: () => {
-        if (!signal.aborted && this.#stillQueued(task)) this.#showModel(task.id, true)
-      },
+      ...this.#reviewRequest(task, signal), media: validated.media,
       onProgress: (ready, total) => {
         if (signal.aborted || !this.#stillQueued(task)) return
         this.#modelDisplay.set(task.id, { revision: ++this.#displayRevision, unavailable: false, review: { ready, total } })
         this.#notify(this.requireTask(task.id), 'queued')
       },
-      candidates: () => candidates?.(request) ?? this.dependencies.listConnections(validated.kind),
     })
+  }
+
+  #reviewRequest(task: GenTask, signal: AbortSignal) {
+    const { candidates, listConnections } = this.dependencies
+    return {
+      taskId: task.id, model: task.model, signal,
+      onPause: () => {
+        if (!signal.aborted && this.#stillQueued(task)) this.#showModel(task.id, true)
+      },
+      candidates: () => candidates?.({ kind: 'video', model: task.model, source: task.source }) ?? listConnections('video'),
+    }
   }
 
   async #waitForRelay(task: GenTask, signal: AbortSignal) {
     signal.throwIfAborted()
-    const { mediaReview, candidates, listConnections } = this.dependencies
-    await mediaReview?.waitForVideoRelay({
-      model: task.model, signal,
-      candidates: () => candidates?.({ kind: 'video', model: task.model, source: task.source }) ?? listConnections('video'),
-    })
+    await this.dependencies.mediaReview?.waitForVideoRelay(this.#reviewRequest(task, signal))
     return true
   }
 

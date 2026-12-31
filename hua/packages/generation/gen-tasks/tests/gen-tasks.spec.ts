@@ -234,7 +234,7 @@ describe('@hua/gen-tasks', () => {
       service.dispose()
       env.database.registerMigrations('media_review', MEDIA_REVIEW_MIGRATIONS)
       const key = relay ? volcengineSeedance20Spec.key : ModelKeySchema.parse('video/demo/frames')
-      const first = { ...binding, kind: 'video' as const, models: [key], secretRef: 'TEST_KEY' }
+      const first = { ...binding, kind: 'video' as const, models: [key], secretRef: 'TEST_KEY', vendor: 'relay', pluginVendor: true as const }
       const second = { ...first, id: newConnectionId() }
       const foreign = { ...first, id: newConnectionId() }
       const connections = [first, foreign, second]
@@ -290,8 +290,8 @@ describe('@hua/gen-tasks', () => {
         return choice
       })
       const queryByToken = vi.fn<NonNullable<genTasksPlugin.TaskCaller['queryByToken']>>()
-      const open = () => new GenTasksService({
-        ...deps, mediaReview: review, now: () => Date.now(),
+      const open = (candidates = () => connections) => new GenTasksService({
+        ...deps, mediaReview: review, candidates, now: () => Date.now(),
         config: { ...(relay ? { pollBackoffMs: [500] } : { defaultDeadlineMs: 60_000 }), ...(scenario === 'timeout' && { preparationDeadlineMs: 150 }) },
         resolveCaller: (...args) => ({ ...deps.resolveCaller(...args), poll, queryByToken }),
         validate: (draft, phase) => relay ? generation.validate(draft, phase) : { ...validate(draft), kind: 'video', media: draft.media ?? [] },
@@ -335,7 +335,7 @@ describe('@hua/gen-tasks', () => {
       const video = await importVideo('')
       const item = { kind: 'video', role: 'reference', mediaObjectId: video.id } as const
       const input = { ...host.input, draft: { model: host.input.draft.model, params: { prompt: '海浪' }, media: [item, item] } }
-      return { ...host, put, remove, input, importVideo }
+      return { ...host, put, remove, input, importVideo, image: host.input.draft.media.find(media => media.role === 'reference')! }
     }
 
     it.each(['single', 'review', 'multiple', 'switch', 'late relay'] as const)('gives paid generation the full deadline after slow video preparation (%s)', async scenario => {
@@ -529,6 +529,34 @@ describe('@hua/gen-tasks', () => {
         expect(poll).toHaveBeenCalledOnce()
         expect(put).toHaveBeenCalledOnce()
         expect(submit).toHaveBeenCalledOnce()
+      } finally {
+        resumed.dispose()
+      }
+    })
+
+    it('keeps the hold and reviewed image while a separate channel loads before video preflight', async () => {
+      const { tasks, input, image, upload, open, inspect, gate, review, connections, holds, submit, preflight } = await withVideo('normal')
+      const draft = { ...input.draft, realPersonMode: true, media: [image, input.draft.media[0]!] }
+      const { id, deadlineAt } = tasks.create({ ...input, draft })
+      await vi.waitFor(() => { expect(inspect).toHaveBeenCalledOnce() })
+      tasks.dispose()
+      preflight.mockClear()
+      let enabled = false
+      const resumed = open(() => enabled ? connections : [])
+      try {
+        await vi.waitFor(() => { expect(resumed.get(id)?.modelDisplay?.unavailable).toBe(true) })
+        expect(resumed.get(id)).toMatchObject({ status: 'queued', deadlineAt })
+        expect(holds()).toHaveLength(1)
+        expect(review.progress(id)).toEqual({ ready: 0, total: 1 })
+        expect(preflight).not.toHaveBeenCalled()
+        expect(submit).not.toHaveBeenCalled()
+        gate.resolve({ state: 'ready', ref: 'asset://verified' })
+        enabled = true
+        review.recheckWaiting()
+        await vi.waitFor(() => { expect(resumed.get(id)?.status).toBe('succeeded') })
+        expect(upload).toHaveBeenCalledOnce()
+        expect(submit).toHaveBeenCalledOnce()
+        expect(holds()).toEqual([])
       } finally {
         resumed.dispose()
       }

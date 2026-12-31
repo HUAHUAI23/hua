@@ -2,8 +2,11 @@ import { ReadableStream } from 'node:stream/web'
 import { Context } from '@deepseek-ai/cordis'
 import * as plugin from '../src/index.ts'
 import { afterEach, expect, it, vi } from 'vitest'
+import { z } from 'zod'
+import * as connections from '@hua/connections'
 import { ModelKeySchema } from '@hua/contracts'
 import { openTestDatabase } from '@hua/db'
+import { HuaGenerationService } from '@hua/generation'
 import { newConnectionId, newGenTaskId, newMediaObjectId } from '@hua/ids'
 import { MEDIA_REVIEW_MIGRATIONS, MediaReviewService, ReviewError, type Inspection, type MediaRelay, type ReviewAdapter, type ReviewHost, type ReviewRequest } from '../src/index.ts'
 
@@ -426,6 +429,104 @@ it.each([true, false])('recovers an interrupted submit when the plugin also owns
   expect([...(await work).references.values()]).toEqual(['asset://found'])
   expect(submit).toHaveBeenCalledOnce()
 })
+
+it.each(['channel only', 'restart', 'adapter first', 'channel first', 'deleted', 'disabled', 'invalid', 'unhealthy'])(
+  'rechecks the pinned space with a separate video channel: %s', async scenario => {
+    const { host, input, connection, id, mediaObjectId } = fixture()
+    const db = openTestDatabase()
+    const ctx = new Context()
+    const generation = new HuaGenerationService()
+    const key = ModelKeySchema.parse(model)
+    generation.models.register({
+      key, kind: 'video', displayName: 'Demo', apiFormats: ['direct'], paramsSchema: z.object({}),
+      capabilities: { outputKind: 'video' },
+      pricingProfile: { currency: 'USD', estimate: () => ({ currency: 'USD', amount: 1, metrics: {} }) },
+      prepareConfig: () => ({}), parseConfig: config => config, getTaskMode: () => 'sync',
+      getPricingInput: () => ({}), collectInputResources: () => [],
+    })
+    ctx.provide('huaDb', db.database)
+    ctx.provide('generation', generation)
+    ctx.provide('credentials', host.credentials)
+    ctx.provide('mediaStore', host.mediaStore)
+    const { format, baseUrl } = connection
+    const enableChannel = () => ctx.connections.registerGenerationVendor({
+      apiVersion: 1, id: 'relay', name: 'Relay', keyUrl: baseUrl, models: [],
+      offers: { video: { format, families: 'Video', baseUrl } }, channels: [{ key, format, start: vi.fn() }],
+    })
+    const candidates = () => ctx.connections.selector.candidates({ model, kind: 'video', source: 'byok' })
+    const inspecting = Promise.withResolvers<undefined>()
+    const result = Promise.withResolvers<Inspection>()
+    const submit = vi.fn(adapter.submit)
+    const setup = vi.fn(adapter.setup)
+    const inspect = vi.fn(adapter.inspect).mockImplementationOnce(() => {
+      inspecting.resolve(undefined)
+      return result.promise
+    })
+    const enableAdapter = () => ctx.mediaReview.register({ ...adapter, setup, submit, inspect })
+    let paused = Promise.withResolvers<undefined>()
+    const prepare = () => ctx.mediaReview.prepare({ ...input, candidates, onPause: () => { paused.resolve(undefined) } })
+    try {
+      await ctx.plugin(connections)
+      const review = await ctx.plugin(plugin, { pollMs: 5 })
+      const disableChannel = enableChannel()
+      const record = { ...connection, models: [model], vendor: 'relay' }
+      ctx.connections.upsert(record)
+      const disableAdapter = enableAdapter()
+      await ctx.mediaReview.configure(id, adapter.id, {})
+      let work = prepare()
+      await Promise.race([inspecting.promise, work])
+      expect(ctx.mediaReview.list()[0]?.state).toBe('processing')
+      if (scenario === 'unhealthy') {
+        ctx.connections.upsert({ ...record, health: 'half_open' })
+        result.resolve({ state: 'processing' })
+        await expect(work).rejects.toMatchObject({ failure: 'space_unavailable' })
+        return
+      }
+      disableChannel()
+      expect(candidates()).toEqual([])
+      if (scenario === 'adapter first' || scenario === 'channel first') disableAdapter()
+      result.resolve({ state: 'processing' })
+      if (scenario === 'restart') {
+        const stopped = expect(work).rejects.toThrow()
+        await review.dispose()
+        await stopped
+        await ctx.plugin(plugin, { pollMs: 5 })
+        enableAdapter()
+        work = prepare()
+      }
+      await Promise.race([paused.promise, work])
+      if (scenario === 'adapter first' || scenario === 'channel first') {
+        paused = Promise.withResolvers<undefined>()
+        if (scenario === 'adapter first') enableAdapter()
+        else enableChannel()
+        await Promise.race([paused.promise, work])
+      }
+      expect(ctx.mediaReview.progress(input.taskId)).toEqual({ total: 1, ready: 0 })
+      expect(inspect).toHaveBeenCalledOnce()
+      if (scenario === 'deleted' || scenario === 'disabled' || scenario === 'invalid') {
+        const failed = expect(work).rejects.toMatchObject({ failure: 'space_unavailable' })
+        if (scenario === 'deleted') ctx.connections.remove(id)
+        if (scenario === 'disabled') {
+          enableChannel()
+          ctx.connections.upsert({ ...record, enabled: false })
+        }
+        if (scenario === 'invalid') {
+          setup.mockRejectedValueOnce(new ReviewError('permission_denied'))
+          await expect(ctx.mediaReview.configure(id, adapter.id)).rejects.toThrow(ReviewError)
+        }
+        await failed
+      } else {
+        if (scenario === 'channel first') enableAdapter()
+        else enableChannel()
+        expect((await work).references.get(mediaObjectId)).toBe('asset://remote')
+      }
+      expect(submit).toHaveBeenCalledOnce()
+    } finally {
+      await ctx.fiber.dispose()
+      db.cleanup()
+    }
+  },
+)
 
 it('distinguishes throttling, a lost response and a pending inspection', async () => {
   const { service, input, id } = fixture()
