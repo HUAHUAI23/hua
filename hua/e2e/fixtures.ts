@@ -137,10 +137,19 @@ export async function configureByok(home: string, options: ReplayOptions = {}) {
   const patch = join(home, 'providers.yml')
   const llmPatch = await readFile(join(root, 'hua/profiles/hua/mock.patch.yml'), 'utf8')
   const useAsyncProviders = options.asyncProviders !== undefined
+  // 加载器只转换插入条目的路径，预留厂商的模块名也要使用同一个文件 URL。
+  const replay = new URL('./async-provider-plugin.mjs', import.meta.url).href
+  const imageModule = options.vendorOrigin ? '@hua/generation-openai-images' : new URL('./image-provider.mjs', import.meta.url).href
   await writeFile(patch, llmPatch + `
 - id: workspace-controller
   config:
     documentsDirectory: ${JSON.stringify(join(home, 'Documents'))}
+- id: hua-connections
+  config:
+    reservedVendors:
+      - { module: ${JSON.stringify(useAsyncProviders ? replay : '@hua/generation-volcengine-ark')}, id: volcengine, name: 'Volcengine · 火山方舟' }
+      - { module: ${JSON.stringify(useAsyncProviders ? replay : imageModule)}, id: openai, name: OpenAI }
+      - { module: '@hua/generation-google-genai', id: google, name: Google AI Studio }
 - id: hua-generation-route
   disabled: true
 - id: hua-generation-vendor-openai-images
@@ -149,7 +158,7 @@ ${useAsyncProviders ? `- id: hua-generation-vendor-volcengine-ark
   disabled: true
 - insert:
     - id: hua-async-provider-replay
-      name: ${JSON.stringify(join(import.meta.dirname, 'async-provider-plugin.mjs'))}
+      name: ${JSON.stringify(replay)}
 ` : options.vendorOrigin ? `- insert:
     - id: hua-vendor-route
       name: ${JSON.stringify(join(import.meta.dirname, 'vendor-route-plugin.mjs'))}
@@ -157,7 +166,7 @@ ${useAsyncProviders ? `- id: hua-generation-vendor-volcengine-ark
         origin: ${JSON.stringify(options.vendorOrigin)}
 ` : `- insert:
     - id: hua-image-replay
-      name: ${JSON.stringify(join(import.meta.dirname, 'image-provider.mjs'))}
+      name: ${JSON.stringify(imageModule)}
 `}${options.patch ?? ''}`)
 
   const apiKey = randomUUID()

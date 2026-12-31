@@ -51,6 +51,8 @@ BYOK 与 cloud 是互斥来源。一次选择只返回请求来源的候选，�
 
 ## 厂商与模型范围
 
+`registerGenerationVendor` 也接受 [GenerationRelay 声明](../../../docs/design/upstream-plugins.md#2-复用火山协议)。`protocol` 指向已启用且声明 `shareProtocol` 的内置厂商。中转站复用其模型和调用器，单独保存服务地址和密钥。Host 配置的 `reservedVendors` 按模块名保留内置编号与名称。
+
 连接的 `vendor` 指向在当前 Host 通过 `ctx.connections.registerGenerationVendor` 注册的图片、视频厂商。插件在 `ctx.effect` 中返回该方法给出的清理函数。`apiVersion` 与当前 Host 不一致时拒绝注册并写明两边的版本。厂商 ID、名称或模型键重复时整批回滚。卸载保留已保存的连接，重新启用后可继续使用。详见 [EXT-2](../../../docs/modules/EXT-2.md)。
 
 仅提供已有模型时传入 `models: []`，在 `channels` 中逐项声明原模型键和新格式的调用器。原模型必须已注册，连接显式指定中转厂商 ID。渠道复用模型参数和画布条目，停用只释放自己的格式与调用器。

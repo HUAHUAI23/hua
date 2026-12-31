@@ -1,6 +1,6 @@
 /** 连接与备案空间的绑定。只把非密钥设置和钥匙串引用交给 SQLite。 */
 import { credentialRef, type CredentialProvider } from '@deepseek-ai/dsh-credentials'
-import { ConnectionRecordSchema, type ConnectionRecord, type ConnectionsService, type VendorPluginView } from '@hua/connections'
+import { ConnectionRecordSchema, pluginNameKey, type ConnectionRecord, type ConnectionsService, type VendorPluginView } from '@hua/connections'
 import { ConnectionIdSchema } from '@hua/contracts'
 import type { HuaDb } from '@hua/db'
 import { reviewTransport } from '@hua/generation-route'
@@ -61,8 +61,8 @@ function identity(record: ConnectionRecord) {
 // 同一适配器在不同项目或区域可能返回相同的空间名。插件只接收 setup 返回的原名。
 const spaceSchema = z.tuple([z.string().min(1), z.array(z.tuple([z.string(), z.string()])).nullable()])
 
-function view({ id, baseUrl, vendor, format, upstream }: ConnectionRecord): ReviewConnection {
-  return { id, baseUrl, format, upstream, ...(vendor && { vendor }) }
+function view({ id, baseUrl, vendor, format, upstream }: ConnectionRecord, protocol?: string): ReviewConnection {
+  return { id, baseUrl, format, upstream, ...(vendor && { vendor }), ...(protocol && { protocol }) }
 }
 
 /**
@@ -70,16 +70,17 @@ function view({ id, baseUrl, vendor, format, upstream }: ConnectionRecord): Revi
  * @param adapters - 已注册的适配器。
  * @param vendor - 插件厂商声明。
  * @param connections - 当前的生视频连接。
+ * @param protocol - 该厂商当前复用的协议。
  * @returns 任一适配器适用时为 true；适配器判断出错按不适用处理。
  */
 export function reviewsVendor(
-  adapters: Iterable<Registration>, vendor: VendorPluginView, connections: readonly ConnectionRecord[],
+  adapters: Iterable<Registration>, vendor: VendorPluginView, connections: readonly ConnectionRecord[], protocol?: string,
 ): boolean {
-  const saved = connections.filter(record => vendor.connectionIds.includes(record.id)).map(view)
+  const saved = connections.filter(record => vendor.connectionIds.includes(record.id)).map(record => view(record, protocol))
   const id = ConnectionIdSchema.parse(uuidv7())
   const { video } = vendor
   const declared = video?.formats.map((format): ReviewConnection => (
-    { id, vendor: vendor.id, format, baseUrl: video.baseUrl, upstream: vendor.id })) ?? []
+    { id, vendor: vendor.id, format, baseUrl: video.baseUrl, upstream: vendor.id, ...(protocol && { protocol }) })) ?? []
   return [...adapters].some(({ adapter }) => [...saved, ...declared].some(connection => {
     try {
       return adapter.appliesTo(connection)
@@ -88,14 +89,6 @@ export function reviewsVendor(
       return false
     }
   }))
-}
-
-function applicable(adapter: ReviewAdapter, connection: ConnectionRecord) {
-  try {
-    return connection.source === 'byok' && connection.enabled && connection.kind === 'video' && adapter.appliesTo(view(connection))
-  } catch {
-    throw new ReviewError('space_unavailable')
-  }
 }
 
 /** 限定操作寿命，适配器忽略取消时也不接受迟到的结果。 */
@@ -260,9 +253,23 @@ export class Bindings {
     await Promise.allSettled(this.#removing.values())
   }
 
+  #view(connection: ConnectionRecord) {
+    return view(connection, connection.pluginVendor ? this.host.connections.selector?.vendors.resolve(connection)?.protocol : undefined)
+  }
+
+  #applicable(adapter: ReviewAdapter, connection: ConnectionRecord) {
+    try {
+      return connection.source === 'byok' && connection.enabled && connection.kind === 'video' && adapter.appliesTo(this.#view(connection))
+    } catch {
+      throw new ReviewError('space_unavailable')
+    }
+  }
+
   register(input: ReviewAdapter, relay?: MediaRelay) {
     const adapter = validateAdapter(input)
-    if (this.registrations.has(adapter.id)) throw new ReviewError('space_unavailable')
+    const name = pluginNameKey(adapter.name)
+    if (this.registrations.has(adapter.id) || [...this.registrations.values()].some(entry =>
+      pluginNameKey(entry.adapter.name) === name)) throw new ReviewError('space_unavailable')
     if (relay && (adapter.source !== 'url' || typeof relay.setup !== 'function' || typeof relay.put !== 'function' || typeof relay.remove !== 'function')) {
       throw new ReviewError('space_unavailable')
     }
@@ -282,7 +289,7 @@ export class Bindings {
   settings(id: ConnectionId) {
     const connection = this.host.connections.list('video').find(item => item.id === id)
     const saved = this.all().find(item => item.connection_id === id)
-    const adapters = [...this.registrations.values()].filter(entry => connection && applicable(entry.adapter, connection))
+    const adapters = [...this.registrations.values()].filter(entry => connection && this.#applicable(entry.adapter, connection))
       .map(({ relay, adapter: { id, name, helpUrl, instructions, settings, source, supports, reviews, limits, credential } }) =>
         structuredClone({ ...(source === 'url' && { dedicated: !!relay }), id, name, helpUrl, instructions, settings, source, supports, reviews, limits, credential }))
     return {
@@ -325,16 +332,16 @@ export class Bindings {
     }
   }
 
-  matches(binding: Binding, connection: ConnectionRecord) {
+  matches(binding: Binding, connection: ConnectionRecord, waiting = false) {
     const adapter = this.registrations.get(binding.adapter)?.adapter
     return !binding.failure && connection.enabled && binding.identity === identity(connection)
-      && (!adapter || applicable(adapter, connection))
+      && (waiting || !adapter || this.#applicable(adapter, connection))
   }
 
   async configure(id: ConnectionId, adapterId: string, input?: Readonly<Record<string, string>>, createBucket = false, shared?: boolean) {
     const entry = this.registrations.get(adapterId)
     const record = this.host.connections.list('video').find(item => item.id === id)
-    if (this.#saving.has(id) || !entry || !record || !applicable(entry.adapter, record)) throw new ReviewError('space_unavailable')
+    if (this.#saving.has(id) || !entry || !record || !this.#applicable(entry.adapter, record)) throw new ReviewError('space_unavailable')
     const old = this.all().find(item => item.connection_id === id)
     const { adapter, lifetime } = entry
     const selected = shared ?? (old?.adapter === adapterId && !!old.shared)
@@ -359,7 +366,7 @@ export class Bindings {
       }
       const remoteSpace = checkedId(await untilAbort(signal, async () => {
         const transport = await this.#transport(record, adapter, signal)
-        const context = { connection: view(record), settings: { ...settings, ...secrets }, signal, transport }
+        const context = { connection: this.#view(record), settings: { ...settings, ...secrets }, signal, transport }
         const result = await adapter.setup(context)
         signal.throwIfAborted()
         if (!useShared) await entry.relay?.setup(context)
@@ -376,7 +383,7 @@ export class Bindings {
         stored = true
       }
       signal.throwIfAborted()
-      if (!this.host.connections.list('video').some(item => item.enabled && identity(item) === identity(record))) throw new ReviewError('space_unavailable')
+      if (!this.host.connections.list('video').some(item => identity(item) === identity(record) && this.#applicable(adapter, item))) throw new ReviewError('space_unavailable')
       const now = Date.now()
       this.host.database.transaction(db => {
         db.run(`INSERT INTO media_review_bindings(connection_id,adapter,identity,settings,secrets,space,shared,created_at,updated_at)
@@ -426,14 +433,14 @@ export class Bindings {
 
   async open(binding: Binding, adapter: ReviewAdapter, signal: AbortSignal) {
     const record = this.host.connections.list('video').find(item => this.matches(binding, item))
-    if (!record || !applicable(adapter, record)) throw new ReviewError('space_unavailable')
+    if (!record || !this.#applicable(adapter, record)) throw new ReviewError('space_unavailable')
     const secrets = await this.#secrets(binding)
     const fields = resolveSettings(adapter, { ...values.parse(JSON.parse(binding.settings)), ...secrets })
     const transport = await this.#transport(record, adapter, signal)
     signal.throwIfAborted()
     const [space] = spaceSchema.parse(JSON.parse(binding.space))
     const context: ReviewOperation = {
-      connection: view(record), settings: { ...fields.settings, ...fields.secrets }, space, transport, signal,
+      connection: this.#view(record), settings: { ...fields.settings, ...fields.secrets }, space, transport, signal,
     }
     return { context, secrets }
   }

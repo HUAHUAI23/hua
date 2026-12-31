@@ -7,6 +7,8 @@ import { z } from 'zod'
 import * as connections from '@hua/connections'
 import { ModelKeySchema } from '@hua/contracts'
 import { openTestDatabase } from '@hua/db'
+import * as ark from '@hua/generation-volcengine-ark'
+import * as reviewArk from '@hua/media-review-volcengine'
 import { relayAdapters } from '@hua/media-review-volcengine'
 import { createGenerationRouteResolver } from '@hua/generation-route'
 import { HuaGenerationService } from '@hua/generation'
@@ -283,7 +285,7 @@ it.each([true, false])('selects the image-capable space regardless of candidate 
   const other = { ...connection, id: newConnectionId() }
   const routes = videoFirst ? [other, connection] : [connection, other]
   host.connections = { list: () => routes }
-  const video: ReviewAdapter = { ...adapter, id: 'video', reviews: ['video'],
+  const video: ReviewAdapter = { ...adapter, id: 'video', name: 'Video', reviews: ['video'],
     limits: { video: { formats: ['video/mp4'], maxBytes: 32 } }, setup: async () => 'other' }
   service.register(video)
   service.register(adapter)
@@ -1876,4 +1878,136 @@ it.each(relayAdapters)('resumes a $credential Ark relay binding without resubmit
     expect(call.headers.get('authorization')).toBe('Bearer ' + (ownKey ? 'registration-token' : 'connection-token'))
     expect(call.redirect).toBe('error')
   }
+})
+
+it('shares the built-in Ark callers and registration across relay disablement and a Host restart', async () => {
+  const { host, request, input, vault, mediaObjectId } = fixture({}, 512)
+  const db = openTestDatabase()
+  cleanup.push(db.cleanup)
+  vi.stubEnv('HUA_MODEL_MODE', 'real')
+  vi.stubGlobal('fetch', request)
+  cleanup.push(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs() })
+  const baseUrl = 'https://mirror.example.test/api/v3'
+  const declaration = { apiVersion: 1, id: 'mirror', name: 'Mirror', protocol: 'volcengine', baseUrl } as const
+  const format = ark.VOLCENGINE_ARK_FORMAT
+  const image = ark.volcengineSeedreamProSpec.key
+  const video = ark.volcengineSeedance20Spec.key
+  const builtIn = { id: 'volcengine', name: 'Volcengine · 火山方舟', module: '@hua/generation-volcengine-ark' }
+  const reviewModule = '@hua/media-review-volcengine'
+  const relay = relayAdapters[0]
+  const start = async () => {
+    const ctx = new Context()
+    cleanup.push(() => ctx.fiber.dispose())
+    ctx.provide('huaDb', db.database)
+    ctx.provide('generation', new HuaGenerationService())
+    ctx.provide('credentials', { ...host.credentials, describe: async () => ({ configured: true }) })
+    ctx.provide('mediaStore', host.mediaStore)
+    await ctx.plugin(connections, { reservedVendors: [builtIn] })
+    await ctx.plugin(plugin, { reservedAdapters: [{ module: reviewModule, id: relay.id, name: relay.name }] })
+    const mount = (module: string, apply: (child: Context) => void) => ctx.plugin({
+      inject: ['connections', 'generation', 'mediaReview'],
+      apply(child: Context) {
+        Object.assign(child.fiber, { entry: { options: { name: module } } })
+        apply(child)
+      },
+    })
+    for (const change of [{ id: builtIn.id }, { name: '  VOLCENGINE · 火山方舟  ' }]) {
+      expect(() => ctx.connections.registerGenerationVendor({ ...declaration, ...change })).toThrow()
+    }
+    for (const change of [{ id: relay.id }, { name: relay.name }, { id: relay.id, name: relay.name }]) {
+      expect(() => ctx.mediaReview.register({ ...adapter, ...change })).toThrow(ReviewError)
+    }
+    await mount(builtIn.module, ark.apply)
+    await mount(reviewModule, reviewArk.apply)
+    ctx.mediaReview.registerRelay(async () => ({ url: 'https://temporary.invalid/image', dispose: async () => {} }))
+    const enable = () => mount('@local/mirror', child => {
+      child.effect(() => child.connections.registerGenerationVendor(declaration), 'mirror')
+    })
+    const mounted = await enable()
+    const remote: unknown = ctx.get('connectionsRemote')
+    if (!(remote instanceof connections.ConnectionsRemoteController)) throw new Error('Missing connection controller')
+    const select = (kind: 'image' | 'video') => ctx.connections.select({
+      kind, source: 'byok', model: kind === 'image' ? image : video,
+    })
+    return { ctx, remote, select, mounted, enable }
+  }
+  const { ctx, remote, select, mounted, enable } = await start()
+  expect(ctx.mediaReview.reviewedVendors()).toContainEqual({ module: '@local/mirror', id: 'mirror' })
+  const offers = remote.vendors().find(item => item.id === 'mirror')!.offers
+  expect(offers.map(item => [item.kind, item.baseUrl])).toEqual([['image', baseUrl], ['video', baseUrl]])
+  const saved = await remote.upsert({
+    vendor: 'mirror', upstream: 'Mirror', kind: 'image', format, models: [], source: 'byok', baseUrl, secret: 'relay-key',
+    companion: { kind: 'video', format, models: [] },
+  })
+  expect(saved.channel).toBe('relay')
+  const record = select('video')
+  expect(record.secretRef).toBe(select('image').secretRef)
+  const sent: Request[] = []
+  request.mockImplementation(async (url, init) => {
+    const req = new Request(url, init)
+    sent.push(req)
+    const target = new URL(req.url)
+    switch (target.searchParams.get('Action')) {
+      case 'ListAssetGroups': return Response.json({ Result: { Items: [{ Name: 'hua-assets', Id: 'group' }] } })
+      case 'CreateAsset': return Response.json({ Result: { Id: 'registered' } })
+      case 'GetAsset': return Response.json({ Result: { Status: 'Active' } })
+    }
+    if (target.pathname.endsWith('/images/generations')) return Response.json({
+      data: [{ url: 'https://media.example.test/output.png', size: '2048x2048' }],
+      usage: { generated_images: 1, output_tokens: 100, total_tokens: 100 },
+    })
+    if (target.pathname.endsWith('/tasks')) return Response.json({ id: 'cgt-video' })
+    if (target.pathname.endsWith('/tasks/cgt-video')) return Response.json({ id: 'cgt-video', status: 'running' })
+    return new Response(null, { status: 404 })
+  })
+  const resolver = createGenerationRouteResolver(ctx.connections, ctx.credentials, host.transport, input.signal)
+  for (const kind of ['image', 'video'] as const) {
+    const route = await resolver.resolve(select(kind), newGenTaskId(), 'attempt', input.signal)
+    const task = ctx.generation.validate({ model: kind === 'image' ? image : video, params: { prompt: 'sunrise' } })
+    const result = await ctx.generation.submit(task, route)
+    if (kind === 'image') expect(result.status).toBe('succeeded')
+    else {
+      expect(result).toMatchObject({ status: 'running', providerTaskId: 'cgt-video' })
+      const caller = ctx.generation.callers.resolve(format, video)
+      await expect(caller.poll!({ ...task, config: task.parsedConfig }, { ...route, providerTaskId: 'cgt-video' }))
+        .resolves.toMatchObject({ status: 'running' })
+    }
+  }
+  expect(sent.map(item => item.url)).toEqual(['/images/generations', '/contents/generations/tasks', '/contents/generations/tasks/cgt-video']
+    .map(path => baseUrl + path))
+  await ctx.mediaReview.configure(record.id, relay.id, {})
+  const prepare = (current: Context) => current.mediaReview.prepare({
+    ...input, model: video, candidates: () => current.connections.list('video').filter(item => item.id === record.id),
+  })
+  expect((await prepare(ctx)).references.get(mediaObjectId)).toBe('asset://registered')
+  expect(sent.slice(3).every(call => call.url.startsWith(baseUrl + '/?Action='))).toBe(true)
+  expect(sent.every(call => call.headers.get('authorization') === 'Bearer relay-key')).toBe(true)
+  const official = ctx.connections.upsert({
+    id: newConnectionId(), kind: 'video', source: 'byok', format, models: [], enabled: true, weight: 1,
+    health: 'healthy', healthScore: 1, vendor: 'volcengine', upstream: 'Direct',
+    baseUrl: 'https://ark.cn-beijing.volces.com/api/v3', secretRef: 'TEST_KEY',
+  })
+  const extra = await ctx.plugin({
+    inject: ['mediaReview'],
+    apply(child: Context) {
+      child.effect(() => child.mediaReview.register({ ...adapter, supports: [video], appliesTo: item => item.format === format }), 'additional review')
+    },
+  })
+  for (const id of [record.id, official.id]) expect(ctx.mediaReview.settings(id).adapters.map(item => item.id)).toContain(adapter.id)
+  await extra.dispose()
+  expect(ctx.mediaReview.settings(record.id).adapters.map(item => item.id)).not.toContain(adapter.id)
+  await mounted.dispose()
+  expect(select('video').id).toBe(official.id)
+  expect(ctx.mediaReview.settings(record.id).available).toBe(false)
+  expect(ctx.mediaReview.settings(official.id).adapters.map(item => item.id)).toContain('volcengine')
+  expect(ctx.generation.listModels()).toHaveLength(ark.VOLCENGINE_ARK_MODEL_SPECS.length)
+  await enable()
+  expect(ctx.mediaReview.settings(record.id).available).toBe(true)
+  await ctx.fiber.dispose()
+  const restarted = await start()
+  expect(restarted.select('image').id).toBe(saved.id)
+  expect(restarted.select('video').id).toBe(record.id)
+  expect(vault.get(record.secretRef!)).toBe('relay-key')
+  expect((await prepare(restarted.ctx)).references.get(mediaObjectId)).toBe('asset://registered')
+  expect(sent.filter(call => call.url.includes('Action=CreateAsset'))).toHaveLength(1)
 })

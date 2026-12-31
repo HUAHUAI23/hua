@@ -48,7 +48,10 @@ const metadata = z.strictObject({
 })
 
 /** 连接过滤和插件请求看不到连接密钥或其引用。 */
-export type ReviewConnection = Pick<ConnectionRecord, 'id' | 'vendor' | 'format' | 'baseUrl' | 'upstream'>
+export type ReviewConnection = Pick<ConnectionRecord, 'id' | 'vendor' | 'format' | 'baseUrl' | 'upstream'> & {
+  /** 中转站复用的内置厂商编号。vendor 仍为中转站自己的编号。 */
+  readonly protocol?: string
+}
 
 /** 仅供单次适配器请求使用，禁止记录或持久化。 */
 export interface ReviewContext {

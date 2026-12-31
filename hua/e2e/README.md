@@ -93,6 +93,8 @@ Linux 使用工作区的 Electron 二进制和已构建的主进程、Host、Web
 
 文字创作的服务、控制器与 Agent 工具全部来自产品 profile，夹具不挂载 `@hua/playbooks`。`playbooks.electron.ts` 先在没有文档和方法的画布上粘贴故事创建作品，逐步确认首阶段的稿件、修改稿件、进入下一阶段，重启后仍在原位置（输出 1440 与 1100 的浅色和深色截图），期间让写库失败，检查稿件放大、窄窗和收起时都能看到失败提示并再试；再由助手发布方法，从界面写作并确认，放弃下一集的候选稿，重启后由助手读取作品和续写下一集，最后检查作品列表保留「文档」入口。缺价用例用 `withApp` 的 `patch` 选项移除 mock 链路由价格，验证未设会话预算时可直接写作并显示 token 用量，对话也能保存风格。设置会话预算后，同一缺价模型在工作台和对话中均提示补价，填写价格并重启后可直接写作。
 
+桌面版、浏览器版和命令行共用 `configureByok` 生成的厂商补丁。加载器会将插入的本地插件路径转成文件 URL，预留厂商的 `module` 需与这个 URL 一致。图片回放只接管 OpenAI，异步回放同时接管 OpenAI 和火山方舟。指定 `vendorOrigin` 的本地厂商测试保留内置插件。
+
 M2 无外网回放夹具位于 `hua/e2e/fixtures/`：
 - `three-shot-llm.ts` 提供「三镜头短片」脚本化回放服务（`createThreeShotLlmServer`、`createScriptedLlmServer`）。回放通过 `doc_create` 在会话工作区创建分镜文档，引用该工作区内已有的角色和场景。
 - `three-shot-video-chain.ts`：通过 `CanvasService.apply` 准备三镜头 `video_generation` 节点与 `firstFrame` / `continuation` 连线的夹具（`prepareThreeShotVideoChain`）；

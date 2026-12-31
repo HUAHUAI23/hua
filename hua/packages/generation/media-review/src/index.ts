@@ -2,8 +2,8 @@
 import { setTimeout as delay } from 'node:timers/promises'
 import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import { ConnectionIdSchema } from '@hua/contracts'
-import type { Context } from '@deepseek-ai/cordis'
-import type { ConnectionRecord } from '@hua/connections'
+import { Service, type Context } from '@deepseek-ai/cordis'
+import { pluginNameKey, registrationModule, type ConnectionRecord } from '@hua/connections'
 import type { SqliteSession } from '@hua/db'
 import type { MediaInput } from '@hua/generation'
 import type { ConnectionId, GenTaskId, MediaObjectId } from '@hua/ids'
@@ -181,7 +181,7 @@ export class MediaReviewService implements TaskMediaReview {
     const video = connections.list('video')
     return database.transaction(db => vendors.flatMap(vendor => {
       const key = [vendor.module, vendor.id]
-      let reviewed = reviewsVendor(this.#bindings.registrations.values(), vendor, video)
+      let reviewed = reviewsVendor(this.#bindings.registrations.values(), vendor, video, connections.selector?.vendors.get(vendor.id)?.protocol)
       if (reviewed && vendor.active) db.run('INSERT OR IGNORE INTO media_review_vendors (module,vendor_id) VALUES (?,?)', key)
       else if (vendor.active) db.run('DELETE FROM media_review_vendors WHERE module=? AND vendor_id=?', key)
       else reviewed ||= !!db.get('SELECT 1 FROM media_review_vendors WHERE module=? AND vendor_id=?', key)
@@ -254,7 +254,7 @@ export class MediaReviewService implements TaskMediaReview {
     return choices.some(row => {
       const entry = registrations.get(row.adapter)
       if (entry && !supportsInputs(entry.adapter, model, requiresImage)) return false
-      return connections.some(connection => this.#bindings.matches(row, connection)
+      return connections.some(connection => this.#bindings.matches(row, connection, true)
         && (!connection.models.length || connection.models.includes(model))
         && (!entry || (connection.pluginVendor && !host.connections.selector?.vendors.get(connection.vendor))))
     })
@@ -538,6 +538,29 @@ declare module '@deepseek-ai/cordis' {
 export const name = 'hua-media-review'
 export const inject = ['huaDb', 'mediaStore', 'connections', 'credentials']
 
+// 只有 register 需要 Cordis 的调用方上下文。其余方法保留原实例，以便访问私有字段。
+function registrationHost(ctx: Context, service: MediaReviewService, reserved: NonNullable<NonNullable<Config>['reservedAdapters']>) {
+  if (!reserved.length) return service
+  const register = service.register.bind(service)
+  for (const [key, descriptor] of Object.entries(Object.getOwnPropertyDescriptors(MediaReviewService.prototype))) {
+    const method: unknown = descriptor.value
+    if (key !== 'constructor' && key !== 'register' && typeof method === 'function') {
+      Object.defineProperty(service, key, { ...descriptor, value: method.bind(service) })
+    }
+  }
+  return Object.assign(service, {
+    ctx, [Service.tracker]: { property: 'ctx' },
+    register(this: { ctx: Context }, adapter: ReviewAdapter, relay?: MediaRelay) {
+      const module = registrationModule(this.ctx)
+      if (typeof adapter.name !== 'string' || typeof adapter.id !== 'string') throw new ReviewError('space_unavailable')
+      const name = pluginNameKey(adapter.name)
+      if (reserved.some(item => (item.id === adapter.id.trim() || pluginNameKey(item.name) === name)
+        && (module !== item.module || item.id !== adapter.id || item.name !== adapter.name))) throw new ReviewError('space_unavailable')
+      return register(adapter, relay)
+    },
+  })
+}
+
 /** @param ctx Host 服务。@param config 调度参数。 */
 export function apply(ctx: Context, config: Config = {}) {
   ctx.effect(() => ctx.huaDb.registerMigrations('media_review', MEDIA_REVIEW_MIGRATIONS), 'media_review migrations')
@@ -547,7 +570,7 @@ export function apply(ctx: Context, config: Config = {}) {
     transport: createHttpTransport(process.env.HUA_MODEL_MODE === 'real' ? fetch : () => Promise.reject(new ReviewError('source_unreachable'))),
   }, config)
   ctx.effect(() => () => service.dispose(), 'hua-media-review.lifecycle')
-  ctx.provide('mediaReview', service)
+  ctx.provide('mediaReview', registrationHost(ctx, service, config.reservedAdapters ?? []))
   ctx.on('hua/connections/vendor-changed', () => {
     service.recheckWaiting()
     // 适配器可能先于厂商注册，这里补记一次。
