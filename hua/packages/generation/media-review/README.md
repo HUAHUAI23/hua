@@ -1,5 +1,7 @@
 # @hua/media-review
 
+[独立备案插件](../../../docs/design/upstream-plugins.md#3-单独提供备案)通过 `appliesTo` 匹配已有服务。连接的 `protocol` 表示复用的内置协议，`vendor` 始终保留服务厂商编号。Host 使用 `reservedAdapters` 为内置模块保留编号与名称。
+
 Host 按[模块规格](../../../docs/modules/MRV.md)管理视频任务的素材备案。适配器在 Cordis effect 中调用 `ctx.mediaReview.register(adapter)`，返回的函数负责停用。适配器声明 apiVersion 1、可用模型、需审核的媒体类型、各类型的 MIME 和字节上限，可附尺寸、宽高比和毫秒时长范围（含端点）。图片必须备案。配置项支持 text、select 和 secret，标签提供 zh 和 en。text 和 select 可以通过双语 `hint` 在控件下方显示说明。secret 只允许在 own 模式中声明。
 
 `configure` 调用 setup 得到稳定的账号空间 ID，保存非密钥值和凭据引用。省略字段复查成功时沿用原凭据引用，在途视频可继续提交和清理。独立密钥仅在插件请求上下文中出现，连接密钥由 Host 注入。适配器通过 transport 发送单次请求，使用 signal 取消，并以 ReviewError 报告六类故障。find 仅在确认名称不存在时返回 undefined，无法确认时抛出临时错误。inspect 就绪时提供厂商引用或 HTTPS 地址。支持删除时 remove 应把已不存在视为成功。

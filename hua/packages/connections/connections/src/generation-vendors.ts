@@ -20,6 +20,16 @@ export type GenerationProbe = (input: {
 }) => Promise<{ readonly outcome: ConnectionTestOutcome; readonly status?: number }>
 
 const name = z.string().trim().min(1).max(100)
+/** 安装配置为内置插件预留的编号和显示名称。 */
+export const ReservedIdentity = z.strictObject({
+  module: z.string().trim().min(1), id: z.string().max(100).regex(/^[a-z0-9][a-z0-9_-]*$/), name,
+})
+
+/** @param value 厂商或备案适配器的显示名称。@returns 用于比较重名的规范形式。 */
+export function pluginNameKey(value: string): string {
+  return value.normalize('NFKC').trim().toLowerCase()
+}
+
 const format = name.regex(/^[\w.-]+$/).refine(value => value !== 'hua-cloud')
 const path = z.string().max(2000).regex(/^\/(?!\/)[^?#\s\\]+$/u)
 const endpoints = z.strictObject({
@@ -47,11 +57,12 @@ const listing = z.strictObject({
   query: z.string().regex(/^\w+=\d+$/u).optional(),
 })
 const metadata = z.strictObject({
+  shareProtocol: z.boolean().optional(),
   qualifyModelNames: z.boolean().default(true),
   keyHeader: authHeader.optional(),
   settings: PluginSettingsSchema.optional(),
   authHeaders: z.record(authHeader, name).optional(),
-  id: name.regex(/^[a-z0-9][a-z0-9_-]*$/), name,
+  id: ReservedIdentity.shape.id, name,
   icon: z.string().max(96 * 1024).regex(/^data:image\/png;base64,iVBORw0KGgo[A-Za-z0-9+/]+=*$/).optional(),
   keyUrl: z.url({ protocol: /^https$/ }).refine(value => {
     const url = URL.parse(value)
@@ -86,7 +97,19 @@ export type GenerationVendor = z.input<typeof metadata> & {
   readonly probe?: GenerationProbe | z.input<typeof listing>
 }
 
+const relay = metadata.pick({ id: true, name: true, icon: true }).extend({
+  apiVersion: z.literal(VENDOR_API_VERSION),
+  protocol: name,
+  baseUrl: z.url({ protocol: /^https$/ }).refine(allowedByokUrl),
+  keyUrl: metadata.shape.keyUrl.optional(),
+})
+
+/** 复用已加载厂商的模型、请求格式和免费探测。只须提供自己的编号、名称和服务地址。 */
+export type GenerationRelay = z.input<typeof relay>
+
 interface Registration {
+  readonly shareProtocol?: boolean
+  readonly protocol?: string
   readonly vendor: ConnectionVendor
   readonly offers: z.output<typeof metadata>['offers']
   readonly icon?: string
@@ -136,9 +159,12 @@ function modelSpec(spec: PluginSpec, vendor: ConnectionVendor, callers: readonly
 export class GenerationVendors {
   readonly #registered = new Map<string, Registration>()
 
+  constructor(private readonly bundled: readonly z.output<typeof ReservedIdentity>[] = []) {}
+
   list(): readonly ConnectionVendor[] {
     const vendors = new Map(CONNECTION_VENDORS.map(vendor => [vendor.id, vendor]))
-    for (const { vendor } of this.#registered.values()) {
+    for (const { vendor, protocol } of this.#registered.values()) {
+      if (protocol && !this.get(protocol)?.shareProtocol) continue
       const chat = vendors.get(vendor.id)
       vendors.set(vendor.id, chat ? { ...chat, offers: { ...chat.offers, ...vendor.offers } } : vendor)
     }
@@ -146,13 +172,15 @@ export class GenerationVendors {
   }
 
   get(id: string | undefined): Registration | undefined {
-    return id === undefined ? undefined : this.#registered.get(id)
+    const entry = id === undefined ? undefined : this.#registered.get(id)
+    return entry?.protocol && !this.#registered.get(entry.protocol)?.shareProtocol ? undefined : entry
   }
 
   /** 未指定厂商时仅匹配声明了唯一格式的用途。 */
   resolve(record: Pick<ConnectionRecord, 'kind' | 'format' | 'vendor'>): Registration | undefined {
     if (record.kind !== 'image' && record.kind !== 'video') return undefined
     const matches = [...this.#registered.values()].filter(item => {
+      if (item.protocol && (!record.vendor || !this.get(item.protocol)?.shareProtocol)) return false
       const offer = item.vendor.offers[record.kind]
       return (!record.vendor || item.vendor.id === record.vendor) && (offer?.format === record.format || offer?.relayFormat === record.format)
     })
@@ -173,7 +201,46 @@ export class GenerationVendors {
       && (!record.models.length || record.models.includes(key))
   }
 
-  register(input: GenerationVendor, generation: GenerationService, catalog?: ModelCatalog): () => void {
+  #checkIdentity(vendor: Pick<ConnectionVendor, 'id' | 'name' | 'keyUrl'>, module?: string) {
+    const normalized = pluginNameKey(vendor.name)
+    const owner = this.bundled.find(item => item.id === vendor.id && item.name === vendor.name && item.module === module)
+    const known = [...this.bundled, ...Array.from(this.#registered.values(), item => item.vendor)]
+    for (const existing of CONNECTION_VENDORS) {
+      if ((owner || !this.bundled.length) && existing.offers.llm && existing.id === vendor.id
+        && existing.name === vendor.name && existing.keyUrl === vendor.keyUrl) continue
+      known.push(existing)
+    }
+    for (const item of known) {
+      if (item === owner) continue
+      if (item.id === vendor.id) invalid(`厂商 ID 已注册：${vendor.id}`)
+      if (pluginNameKey(item.name) === normalized) invalid(`厂商名已注册：${vendor.name}`)
+    }
+    return owner
+  }
+
+  #relay(input: GenerationRelay): () => void {
+    const parsed = relay.safeParse(input)
+    if (!parsed.success) invalid(`中转站配置无效：${parsed.error.issues[0]?.path.join('.')}`)
+    const { id, name, baseUrl, icon, keyUrl, protocol } = parsed.data
+    this.#checkIdentity({ id, name, ...(keyUrl && { keyUrl }) })
+    const owner = this.get(protocol)
+    if (!owner?.shareProtocol) invalid(`未启用可复用的生成协议：${protocol}`)
+    const { image, video } = owner.offers
+    const offers = {
+      ...(image && { image: { ...image, baseUrl } }),
+      ...(video && { video: { ...video, baseUrl } }),
+    }
+    const vendor = { id, name, offers, ...(keyUrl && { keyUrl }) }
+    const entry: Registration = {
+      vendor, protocol, offers, ...(icon && { icon }), ...(owner.probe && { probe: owner.probe }),
+      keys: owner.modelKeys, modelKeys: new Set(), active: key => !!this.get(protocol)?.modelKeys.has(key),
+    }
+    this.#registered.set(id, entry)
+    return () => { if (this.#registered.get(id) === entry) this.#registered.delete(id) }
+  }
+
+  register(input: GenerationVendor | GenerationRelay, generation: GenerationService, catalog?: ModelCatalog, module?: string): () => void {
+    if ('protocol' in input) return this.#relay(input)
     const { apiVersion, models, channels = [], sign, probe: test, ...data } = input
     // 先核对版本，其他版本的字段含义可能不同。插件是未经类型检查的 JavaScript。
     const version: unknown = apiVersion
@@ -183,7 +250,7 @@ export class GenerationVendors {
     }
     const parsed = metadata.safeParse(data)
     if (!parsed.success) invalid(`厂商配置无效：${parsed.error.issues[0]?.path.join('.')}`)
-    const { offers, icon, keyHeader, settings, authHeaders, qualifyModelNames, ...fields } = parsed.data
+    const { offers, icon, keyHeader, settings, authHeaders, qualifyModelNames, shareProtocol, ...fields } = parsed.data
     const secrets = settings?.filter(field => field.type === 'secret') ?? []
     if (settings) {
       if (keyHeader || !secrets.length || (sign !== undefined && typeof sign !== 'function')
@@ -212,12 +279,8 @@ export class GenerationVendors {
         ...(offers.video && { video: offers.video }),
       },
     }
-    for (const existing of this.list()) {
-      if (!this.get(vendor.id) && existing.offers.llm && existing.id === vendor.id
-        && existing.name === vendor.name && existing.keyUrl === vendor.keyUrl) continue
-      if (existing.id === vendor.id) invalid(`厂商 ID 已注册：${vendor.id}`)
-      if (existing.name.trim().toLowerCase() === vendor.name.toLowerCase()) invalid(`厂商名已注册：${vendor.name}`)
-    }
+    const owner = this.#checkIdentity(vendor, module)
+    if (shareProtocol && ((this.bundled.length && !owner) || settings || keyHeader || channels.length)) invalid('该厂商不能共享协议')
     const probe = typeof test === 'function' ? test : listing.optional().safeParse(test)
     if (typeof probe !== 'function' && !probe.success) invalid('无效的连接测试声明')
     const checkedProbe = typeof probe === 'function' ? probe : probe.data
@@ -264,8 +327,9 @@ export class GenerationVendors {
         dispose.push(generation.registerCaller(caller.format, caller.key, caller))
       }
       if (catalog && entries.length) dispose.push(catalog.merge(entries.map(({ spec }) => catalogEntryFromSpec(spec))))
-      this.#registered.set(vendor.id, { vendor, offers, ...(icon && { icon }), ...(keyHeader && { keyHeader }),
-        ...(settings && { settings }), ...(authHeaders && { authHeaders }), ...(sign && { sign }), ...(checkedProbe && { probe: checkedProbe }), keys, modelKeys, active })
+      const registration: Registration = { vendor, offers, ...(shareProtocol && { shareProtocol }), ...(icon && { icon }), ...(keyHeader && { keyHeader }),
+        ...(settings && { settings }), ...(authHeaders && { authHeaders }), ...(sign && { sign }), ...(checkedProbe && { probe: checkedProbe }), keys, modelKeys, active }
+      this.#registered.set(vendor.id, registration)
       dispose.push(() => { this.#registered.delete(vendor.id) })
       return remove
     } catch (error) {

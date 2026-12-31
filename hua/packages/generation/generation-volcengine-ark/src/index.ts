@@ -118,7 +118,7 @@ const ark = {
  */
 export function arkVendor(callers: readonly ModelCaller[]): GenerationVendor {
   return {
-    apiVersion: 1, id: 'volcengine', name: 'Volcengine · 火山方舟', qualifyModelNames: false,
+    apiVersion: 1, id: 'volcengine', name: 'Volcengine · 火山方舟', qualifyModelNames: false, shareProtocol: true,
     keyUrl: 'https://console.volcengine.com/ark/apiKey',
     offers: {
       image: { ...ark, families: 'Seedream', endpoints: { root: '/api/v3', defaults: { imageGeneration: '/images/generations' } } },

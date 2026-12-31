@@ -4,6 +4,8 @@
 
 ## 职责与注册范围
 
+本插件声明 `shareProtocol: true`，允许[中转站插件](../../../docs/design/upstream-plugins.md#2-复用火山协议)通过 `protocol: 'volcengine'` 复用图片、视频调用器和免费检查。
+
 - 依赖 `ctx.generation` 和 `ctx.connections`，通过 `registerGenerationVendor` 注册模型、调用器、路径与连接测试：
   - 图片（同步）：Seedream 5.0 Pro、Seedream 5.5
   - 视频（异步）：Seedance 1.5 Pro、Seedance 2.0、Seedance 2.0 Fast、Seedance 2.0 mini、Seedance 2.5、Seedance 2.5 Flash

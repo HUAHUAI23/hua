@@ -264,6 +264,11 @@
 
     - id: hua-connections
       name: '@hua/connections'
+      config:
+        reservedVendors:
+          - { module: '@hua/generation-volcengine-ark', id: volcengine, name: 'Volcengine · 火山方舟' }
+          - { module: '@hua/generation-openai-images', id: openai, name: OpenAI }
+          - { module: '@hua/generation-google-genai', id: google, name: Google AI Studio }
 
     # 真实云端共用已验签目录、当前登录与网关。未接入和 mock 模式不注册云端能力。
     - id: hua-llm-cloud
@@ -293,6 +298,11 @@
 
     - id: hua-media-review
       name: '@hua/media-review'
+      config:
+        reservedAdapters:
+          - { module: '@hua/media-review-volcengine', id: volcengine, name: 火山方舟 }
+          - { module: '@hua/media-review-volcengine', id: volcengine-relay, name: 火山格式 · 沿用服务密钥 }
+          - { module: '@hua/media-review-volcengine', id: volcengine-relay-own, name: 火山格式 · 单独填写密钥 }
     - id: hua-media-review-volcengine
       name: '@hua/media-review-volcengine'
 

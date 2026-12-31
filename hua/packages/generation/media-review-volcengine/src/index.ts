@@ -105,7 +105,7 @@ export const adapter: ReviewAdapter = {
   },
   appliesTo(connection) {
     const url = URL.parse(connection.baseUrl)
-    return (!connection.vendor || connection.vendor === 'volcengine') && connection.format === VOLCENGINE_ARK_FORMAT
+    return (!connection.vendor || (connection.protocol ?? connection.vendor) === 'volcengine') && connection.format === VOLCENGINE_ARK_FORMAT
       && url?.origin === new URL(VOLCENGINE_ARK_OFFICIAL_BASE_URL).origin && !url.username && !url.password
   },
   async setup(context) {
@@ -179,7 +179,7 @@ function relayAdapter(credential: 'connection' | 'own'): ReviewAdapter {
     ],
     appliesTo(connection) {
       const url = URL.parse(connection.baseUrl)
-      return (!connection.vendor || connection.vendor === 'volcengine') && connection.format === VOLCENGINE_ARK_FORMAT
+      return (!connection.vendor || (connection.protocol ?? connection.vendor) === 'volcengine') && connection.format === VOLCENGINE_ARK_FORMAT
         && !!url && url.origin !== new URL(VOLCENGINE_ARK_OFFICIAL_BASE_URL).origin
         && !url.username && !url.password && !url.search && !url.hash && url.protocol === 'https:'
     },

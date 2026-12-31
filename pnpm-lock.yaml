@@ -5542,6 +5542,9 @@ importers:
       '@deepseek-ai/cordis':
         specifier: workspace:~
         version: link:../../../../vendor/cordis
+      '@hua/generation-volcengine-ark':
+        specifier: workspace:~
+        version: link:../generation-volcengine-ark
       '@hua/media-review-volcengine':
         specifier: workspace:~
         version: link:../media-review-volcengine

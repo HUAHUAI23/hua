@@ -49,6 +49,7 @@
   },
   "devDependencies": {
     "@deepseek-ai/cordis": "workspace:~",
+    "@hua/generation-volcengine-ark": "workspace:~",
     "@hua/media-review-volcengine": "workspace:~"
   }
 }

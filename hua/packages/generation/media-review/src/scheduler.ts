@@ -1,5 +1,6 @@
 /** 单机 Host 共享每份备案的在途请求。重启后的工作依据 SQLite 中的状态继续。 */
 import { z } from 'zod'
+import { ReservedIdentity } from '@hua/connections'
 import { type MediaInput } from '@hua/generation'
 import { failures, ReviewError, safeFailure, type ReviewAdapter, type ReviewFailure, type ReviewOperation } from './adapter.ts'
 import { Bindings, checkedId, untilAbort, type Binding, type Registration } from './bindings.ts'
@@ -8,6 +9,7 @@ import { deletionRefusal, Records, type ReviewRecord } from './records.ts'
 const delay = z.int().min(1).max(2_147_483_647)
 /** Host 调度参数，时间单位为毫秒。 */
 export const Config = z.strictObject({
+  reservedAdapters: z.array(ReservedIdentity).optional(),
   pollMs: delay.default(5000), retryMs: delay.default(60_000), throttleMs: delay.default(15_000),
   requestTimeoutMs: delay.default(60_000), uploadTimeoutMs: delay.default(600_000),
   cleanupMs: delay.default(30_000), maxAttempts: z.int().positive().default(5),

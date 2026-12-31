@@ -1,5 +1,7 @@
 # 火山方舟素材备案
 
+声明复用 `volcengine` 的[中转站插件](../../../docs/design/upstream-plugins.md#2-复用火山协议)沿用下列适配器和认证规则。服务地址决定使用官方或中转备案接口。
+
 `@hua/media-review-volcengine` 通过 `mediaReview.register` 注册火山官方连接的 Seedance 2.x 适配器。请开通高级创作权益包，使用与视频 API Key 同项目的 Access Key。仅用于[虚拟人像库](https://docs.volcengine.com/docs/ark/private-virtual-avatar-library-guide-preview)，素材不得与自然人肖像雷同。真人需使用[本人认证的素材库](https://docs.volcengine.com/docs/ark/guide-preview?lang=zh)，此适配器不支持。
 
 对使用官方格式的 HTTPS 中转站，`volcengine-relay` 沿用服务密钥，`volcengine-relay-own` 单独填写 `reviewSecret`。两者都按 Bearer 认证，`reviewPath` 追加在服务地址后，默认 `/`。检查和备案使用同一地址。素材空间按地址、路径、项目和组 ID 区分。上传需由 `mediaReview.registerRelay` 提供临时 HTTPS 原件地址，不会把中转站密钥用于 TOS 或官方 OpenAPI。

@@ -122,7 +122,7 @@ export async function probeRelay(input: RelayProbeInput, vendors: GenerationVend
   const registrations = vendors.list().map(item => vendors.get(item.id)).filter(item => item !== undefined)
   const results = await Promise.all(registrations.map(async plugin => {
     const { probe, offers, keyHeader, vendor: { id: vendor } } = plugin
-    if (!probe || typeof probe === 'function' || probe.path !== '/models' || plugin.settings || !offers.image) return
+    if (plugin.protocol || !probe || typeof probe === 'function' || probe.path !== '/models' || plugin.settings || !offers.image) return
     const { modelsField, urls } = mediaListing(plugin, base)
     const paths = new Set(urls)
     if (new URL(base).pathname === '/') {

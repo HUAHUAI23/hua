@@ -362,7 +362,10 @@ function stalledRequest(init?: RequestInit): Promise<Response> {
 }
 
 it.each(['review', 'google', 'fallback', 'slow'] as const)('retains confirmed relay capabilities with %s delays', async delay => {
-  const { remote, network } = await host()
+  const { remote, network, service } = await host()
+  service.registerGenerationVendor({
+    apiVersion: 1, id: 'mirror', name: 'Mirror', protocol: 'volcengine', baseUrl: 'https://mirror.test',
+  })
   vi.useFakeTimers()
   network.mockImplementation(async (url, init) => {
     const path = new URL(new Request(url).url).pathname

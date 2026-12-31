@@ -87,7 +87,9 @@ export function connectionVendorId(record: VendorFields): string | undefined {
  * @returns `official` when the host is the vendor's, otherwise `relay`.
  */
 export function connectionChannel(record: VendorFields, plugins?: GenerationVendors): ConnectionChannel {
-  const offer = (plugins?.resolve(record)?.vendor ?? findConnectionVendor(connectionVendorId(record)))?.offers[record.kind]
+  const registration = plugins?.resolve(record)
+  if (registration?.protocol) return 'relay'
+  const offer = (registration?.vendor ?? findConnectionVendor(connectionVendorId(record)))?.offers[record.kind]
   const official = offer && hostname(officialBaseUrl(offer))
   return official !== undefined && official === hostname(record.baseUrl) ? 'official' : 'relay'
 }

@@ -40,6 +40,7 @@ it.each([
   expect(merged[0]?.offers.image).toBeDefined()
   expect(spy).toHaveBeenCalledOnce()
   const batch = spy.mock.calls[0]![0]
+  if ('protocol' in batch) throw new Error('Expected a model provider')
   expect(batch.id).toBe(vendor)
   expect(batch.probe).toBeDefined()
   expect(batch.models).toHaveLength(count)
@@ -148,4 +149,38 @@ it('shares the model between channels, rolls back invalid formats and removes on
   expect(ctx.generation.listModels()).toEqual([model])
   expect(() => ctx.generation.submit(task, route)).toThrow()
   expect(start).toHaveBeenCalledOnce()
+})
+
+it('keeps the format owner unambiguous and rejects partial or conflicting protocol declarations', async () => {
+  const ctx = new Context()
+  const { database, cleanup } = openTestDatabase()
+  onTestFinished(async () => { await ctx.fiber.dispose(); cleanup() })
+  ctx.provide('huaDb', database)
+  await ctx.plugin(generation)
+  await ctx.plugin(connections)
+  const relay = { apiVersion: 1, id: 'mirror', name: 'Mirror', protocol: 'volcengine', baseUrl: 'https://mirror.test' } as const
+  const register = (change: Partial<connections.GenerationRelay> = {}) => ctx.connections.registerGenerationVendor({ ...relay, ...change })
+  expect(() => register()).toThrow()
+  const owner = await ctx.plugin(ark)
+  for (const change of [
+    { name: ' ' }, { id: '' }, { id: 'volcengine' }, { name: ' Volcengine · 火山方舟 ' }, { protocol: 'unknown' },
+    { baseUrl: '' }, { baseUrl: 'http://mirror.test' }, { baseUrl: 'https://a:b@mirror.test' }, { baseUrl: 'https://mirror.test?key=x' },
+  ]) expect(() => register(change)).toThrow()
+  expect(() => ctx.connections.registerGenerationVendor({ ...relay, models: [] })).toThrow()
+  const remove = register()
+  expect(() => register({ id: 'second', name: ' ＭＩＲＲＯＲ ' })).toThrow()
+  expect(() => register({ id: 'second', name: 'Second', protocol: 'mirror' })).toThrow()
+  const registry = ctx.connections.selector.vendors
+  const record = { kind: 'video', format: ark.VOLCENGINE_ARK_FORMAT } as const
+  expect(registry.resolve(record)?.vendor.id).toBe('volcengine')
+  const request = { ...record, vendor: relay.id }
+  expect(registry.resolve(request)?.vendor.id).toBe(relay.id)
+  await owner.dispose()
+  expect(registry.resolve(request)).toBeUndefined()
+  expect(registry.get(relay.id)).toBeUndefined()
+  await ctx.plugin(ark)
+  expect(registry.resolve(request)?.vendor.id).toBe(relay.id)
+  remove()
+  expect(registry.resolve(request)).toBeUndefined()
+  expect(registry.resolve(record)?.vendor.id).toBe('volcengine')
 })

@@ -44,14 +44,21 @@ import {
   type ResolvedChatModelLimits,
   type ResolvedChatModelRoute,
 } from './llm-pricing.ts'
-import { GenerationVendors, type GenerationVendor } from './generation-vendors.ts'
+import { GenerationVendors, ReservedIdentity, type GenerationVendor, type GenerationRelay } from './generation-vendors.ts'
 import { listVendorPlugins, rememberVendorPlugin, type VendorPluginView } from './vendor-plugins.ts'
 export type { VendorPluginView } from './vendor-plugins.ts'
 import { allowedByokUrl, pathContainsKey, savedKey } from './byok.ts'
 export { byokTransport, savedKey } from './byok.ts'
 import { connectionValues, decodeKeys } from './auth.ts'
+export { ReservedIdentity, pluginNameKey } from './generation-vendors.ts'
+
+/** @param ctx Cordis 调用方。@returns 配置加载器登记的插件模块名。 */
+export function registrationModule(ctx: Context): string | undefined {
+  return ctx.fiber.entry?.options.name
+}
+
 export { pluginSettings, PluginSettingsSchema } from './plugin-settings.ts'
-export type { GenerationVendor, GenerationProbe, GenerationSigner } from './generation-vendors.ts'
+export type { GenerationVendor, GenerationRelay, GenerationProbe, GenerationSigner } from './generation-vendors.ts'
 import { endpointIssue, endpointOperations, type ProviderEndpoints } from './endpoints.ts'
 import { validChatId } from './types.ts'
 import { probeChat, testConnection, type ChatProbeInput, type ChatProbeResult, type ConnectionTestResult } from './probe.ts'
@@ -134,6 +141,7 @@ export {
 
 /** Circuit breaker settings and deadline for a manual connection test. */
 export const Config = z.strictObject({
+  reservedVendors: z.array(ReservedIdentity).optional(),
   testTimeoutMs: z.number().int().positive().max(2_147_483_647).default(10_000),
   failureThreshold: z.number().int().positive().default(3),
   cooldownMs: z.number().int().positive().max(2_147_483_647).default(30_000),
@@ -344,8 +352,8 @@ export interface ServicePreview {
 /** Host-facing connection service. */
 export interface ConnectionsService {
   readonly selector: ConnectionSelector
-  /** Register a BYOK vendor, its models and callers together. Return the plugin disposer. */
-  readonly registerGenerationVendor: (vendor: GenerationVendor) => () => void
+  /** 注册生成厂商或复用已加载协议的中转站。停用时仅移除本次注册，保留服务和密钥。 */
+  readonly registerGenerationVendor: (vendor: GenerationVendor | GenerationRelay) => () => void
   /** 生成厂商插件声明过的厂商与指向它们的连接，停用的插件也在内。 */
   readonly vendorPlugins: () => readonly VendorPluginView[]
   /** Test a single saved connection without selecting a route or creating a task. */
@@ -393,7 +401,7 @@ interface Candidate {
 
 /** Selects only enabled candidates from the requested source. */
 export class ConnectionSelector {
-  readonly vendors: GenerationVendors = new GenerationVendors()
+  readonly vendors: GenerationVendors
   readonly #connections = new Map<ConnectionId, Entry>()
   #nextServiceOrder = 0
   readonly #rotations = new Map<string, Map<ConnectionId, number>>()
@@ -408,6 +416,7 @@ export class ConnectionSelector {
     private readonly persistServices?: (groups: ReadonlyMap<ConnectionId, readonly ConnectionRecord[]>) => void) {
     this.#update = update
     this.#config = Config.parse(config)
+    this.vendors = new GenerationVendors(this.#config.reservedVendors)
     this.#notify = notify
   }
 
@@ -1423,9 +1432,9 @@ export function apply(ctx: Context, config?: Config): void {
     registerGenerationVendor(this: { readonly ctx: Context }, input) {
       const generation = ctx.get('generation')
       if (!generation) throw new GenerationError('注册厂商前请加载生成服务', 'HUA_GEN_INVALID_REGISTRATION')
-      const remove = selector.vendors.register(input, generation, ctx.get('modelCatalog'))
       // 调用方上下文给出注册厂商的插件模块。
-      const module = this.ctx.fiber.entry?.options.name
+      const module = registrationModule(this.ctx)
+      const remove = selector.vendors.register(input, generation, ctx.get('modelCatalog'), module)
       if (module !== undefined) {
         vendorOwners.set(input.id, module)
         try {
@@ -1436,8 +1445,10 @@ export function apply(ctx: Context, config?: Config): void {
           throw error
         }
       }
-      const keys = input.models.map(model => String(model.spec.key))
-      const channels = [...new Set(input.channels?.map(caller => String(caller.key)))]
+      const keys = 'protocol' in input ? [] : input.models.map(model => String(model.spec.key))
+      const channels = 'protocol' in input
+        ? [...selector.vendors.get(input.id)?.keys ?? []]
+        : [...new Set(input.channels?.map(caller => String(caller.key)))]
       const notify = (available: boolean) => {
         if (keys.length) ctx.emit('hua/connections/vendor-changed', { keys, available })
         if (channels.length) ctx.emit('hua/connections/vendor-changed', { keys: channels, available, channel: input.id })
