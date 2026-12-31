@@ -1,3 +1,4 @@
+import type { ReadFailure } from './library.ts'
 import type { ReadableStream } from 'node:stream/web'
 import { createReadStream, lstatSync } from 'node:fs'
 import { unlink, lstat, open } from 'node:fs/promises'
@@ -26,8 +27,9 @@ export class Store extends References implements MediaStoreHost {
   readonly #pending = new Map<string, Promise<void>>()
   constructor(database: HuaDb, readonly home: string, readonly config: Config,
     public ffmpeg?: FfmpegProbe, private imported?: (object: MediaObject) => void,
-    private restored?: (id: MediaObjectId) => void, readonly checks?: OriginalChecks) {
-    super(database)
+    private restored?: (id: MediaObjectId) => void, readonly checks?: OriginalChecks,
+    warn?: ReadFailure) {
+    super(database, warn)
   }
 
   stopNotifications() {

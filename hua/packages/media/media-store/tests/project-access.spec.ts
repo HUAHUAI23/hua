@@ -258,3 +258,15 @@ it('pages through 1000 originals with identical timestamps without omissions or 
   }
   expect(ids.size).toBe(1000)
 })
+
+it('retains confirmed scope when task metadata fails and never guesses an unreadable project', async () => {
+  const { store, id, a } = await fixture()
+  const task = newGenTaskId()
+  const fail = (): never => { throw new Error('unreadable record') }
+  const unregister = store.registerOwnerScope('task', () => a)
+  store.ref(id, { kind: 'task', id: task, role: 'result' })
+  expect(store.list({ projectId: a }, { get: fail })).toMatchObject({ incomplete: true, items: [{ id, title: '' }] })
+  unregister()
+  store.registerOwnerScope('task', fail)
+  expect(store.list({ projectId: a })).toEqual({ incomplete: true, items: [] })
+})

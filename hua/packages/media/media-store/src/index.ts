@@ -94,16 +94,18 @@ export async function apply(ctx: Context, config: Config) {
   const checks = new OriginalChecks(ctx.huaDb, home, (id, state) => {
     ctx.emit('hua/media/availability-changed', id, state)
   })
+  const logger = ctx.logger(name)
   const store = new Store(ctx.huaDb, home, config, undefined, ({ id, sha256, bytes, mime, purpose }) => {
     ctx.emit('hua/media/imported', { id, sha256, bytes, mime, purpose })
-  }, id => { ctx.emit('hua/media/restored', id) }, checks)
+  }, id => { ctx.emit('hua/media/restored', id) }, checks, (id, error, canvasId) => {
+    logger.warn('Media library metadata unavailable', { id, canvasId, error })
+  })
   if (process.versions.electron) {
     const runtime = new ImageRuntime(ctx.subprocess)
     store.imageRuntime = runtime
     ctx.effect(() => () => runtime.dispose(), 'desktop image decoders')
   }
   ctx.effect(() => () => { store.stopNotifications() }, 'media store notifications')
-  const logger = ctx.logger(name)
   const gc = new MediaGc(store, {
     trashed(id, time) { ctx.emit('hua/media/trashed', id, time) },
     purged(id, hash) { ctx.emit('hua/media/purged', id, hash) },
