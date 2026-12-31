@@ -19,6 +19,9 @@ test('侧栏保留创作入口，亮暗主题下会话可收起并展开侧栏�
     const button = (name: string) => page.getByRole('button', { name, exact: true })
     const settings = page.getByRole('dialog')
     const { row, input } = await openFirstSession(page)
+    const picker = page.getByTestId('knowledge-picker')
+    await expect(picker).toHaveAccessibleName('Knowledge')
+    await expect(picker).toHaveAttribute('title', 'Knowledge')
     await expect(page.getByText('What would you like to create today?', { exact: true })).toBeVisible()
     await expect(page.getByText('Preview', { exact: true })).toBeVisible()
     await expect(input).toHaveAttribute('data-placeholder', 'Share your idea, / for commands, @ to reference files or materials')
@@ -30,6 +33,8 @@ test('侧栏保留创作入口，亮暗主题下会话可收起并展开侧栏�
     await expect(settings).toHaveCount(0)
     await expect(page.getByText('今天想创作什么？', { exact: true })).toBeVisible()
     await expect(page.getByText('预览版', { exact: true })).toBeVisible()
+    await expect(picker).toHaveAccessibleName('知识库')
+    await expect(picker).toHaveAttribute('title', '知识库')
     await expect(input).toHaveAttribute('data-placeholder', '说说你的想法，/ 使用命令，@ 引用文件或资料')
     await captureThemes(page, 'home')
     const prompt = '帮我写一组清晨海边的分镜，三个镜头就好。'
@@ -66,6 +71,10 @@ test('侧栏保留创作入口，亮暗主题下会话可收起并展开侧栏�
         await expect(settings).toHaveCount(0)
       }
       await page.mouse.move(1, 1)
+      const panels = page.getByRole('navigation', { name: '全局面板' })
+      const folder = '[data-icon*="folder-open-outline"]'
+      await expect(panels.getByRole('button', { name: '知识库', exact: true }).locator(folder)).toBeVisible()
+      await expect(picker.locator(folder)).toBeVisible()
       await page.screenshot({ animations: 'disabled', path: test.info().outputPath(`conversation-${mode}.png`) })
       await expect(page.locator('body')).toHaveCSS('background-color', dark ? 'rgb(37, 36, 33)' : 'rgb(250, 249, 246)')
       await expect(page.locator('[data-composer-card]')).toHaveCSS('border-radius', '16px')
