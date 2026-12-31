@@ -501,9 +501,11 @@ describe('Host CanvasImages dynamic params and flow orchestration', () => {
     expect(create).not.toHaveBeenCalled()
     const run = host.runNode({ canvasId, nodeId })
     expect(host.runNode({ canvasId, nodeId })).toEqual(run)
+    await vi.waitFor(() => { expect(create).toHaveBeenCalledOnce() })
     expect(create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
       source: 'cloud', idempotencyKey: `${run.id}:${nodeId}`,
     }))
+    expect(create.mock.calls[0]?.[0].quote).toMatchObject({ currency: 'HUA_CREDIT', amount: 24 })
     expect(create.mock.calls[0]?.[0].draft.model).toBe(spec.key)
 
     removeCloud()
@@ -513,7 +515,7 @@ describe('Host CanvasImages dynamic params and flow orchestration', () => {
     expect(ctx.flows.nodeState(canvasId, nodeId)?.runId).toBe(run.id)
     ctx.connections.setSourceFor(kind, 'byok')
     await expect(host.quoteNode({ canvasId, nodeId }, signal)).rejects.toMatchObject({ code: 'HUA_GEN_CONNECTION_MISSING' })
-    expect(quote).toHaveBeenCalledTimes(2)
+    expect(quote).toHaveBeenCalledTimes(3)
   })
 
   it('catches up a run settled before subscription and filters out superseded run updates', async () => {

@@ -1189,6 +1189,17 @@ async function setupCloudGroup(members: readonly string[], edges: readonly (read
   return { ...fixture, terms, price, quote, run }
 }
 
+it('passes the resolved manual node quote to the cloud task', async () => {
+  const { ctx, canvasId, id, create, quote } = await setupCloudGroup(['A'], [])
+  ctx.flows.run(canvasId, { nodeId: id('A') }, origin)
+  await vi.waitFor(() => { expect(create).toHaveBeenCalledOnce() })
+  expect(quote).toHaveBeenCalledOnce()
+  expect(create.mock.calls[0]?.[0]).toMatchObject({
+    source: 'cloud', origin: { initiator: { author: 'person' } },
+    quote: { currency: 'HUA_CREDIT', amount: 25, spec: { size: 'large' } },
+  })
+})
+
 it('quotes every cloud member again while the original approval remains valid and submits it with the refreshed expiry', async () => {
   const { ctx, create, quote, run, succeed, submitted } = await setupCloudGroup(['A', 'B'], [['A', 'B']])
   let now = 1_700_000_000_000

@@ -1838,6 +1838,18 @@ describe('@hua/gen-tasks', () => {
       expect(submit).toHaveBeenCalledOnce()
     })
 
+    it.each([true, false])('restores a manual cloud task without local pricing (quoted: %s)', async quoted => {
+      const { open, input, estimate, submit } = await cloudFixture()
+      const service = open()
+      const { id } = service.create({ ...input, origin, ...(quoted && { quote }) })
+      await vi.waitFor(() => { expect(service.get(id)?.status).toBe('running') })
+      service.dispose()
+      const restored = open()
+      expect(restored.get(id)?.estimate).toEqual(quoted ? quote : { currency: 'HUA_CREDIT', amount: 0, metrics: {} })
+      expect(estimate).not.toHaveBeenCalled()
+      expect(submit).toHaveBeenCalledOnce()
+    })
+
     it('persists the approved price terms and submits with them instead of a local estimate', async () => {
       const { open, submit, estimate, input } = await cloudFixture()
       const service = open()

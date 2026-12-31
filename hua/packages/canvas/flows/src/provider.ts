@@ -244,9 +244,8 @@ function reserveFlowApproval(
   return reservations
 }
 
-// Re-quote each ready cloud member before comparing it with the approved terms.
-function withCloudQuote(ctx: Context, origin: CanvasOrigin, input: PlannedInput, direct: () => boolean): PlannedInput {
-  if (origin.author !== 'agent') return input
+// Quote the resolved inputs for manual runs and recheck approved group prices.
+function withCloudQuote(ctx: Context, input: PlannedInput, direct: () => boolean): PlannedInput {
   const quoted = async (ready: NodeTaskInput, signal: AbortSignal): Promise<NodeTaskInput> => {
     if (ready.request.source !== 'cloud') return ready
     try {
@@ -382,7 +381,7 @@ export function installFlows(ctx: Context, groupConcurrency: number, recoverOnSt
         const snapshot = runSnapshot(ctx, run, nodeId)
         const planned = plannedInputs(snapshot, [{ nodeId, predecessors: [] }]).get(nodeId)
         if (planned) store.updatePlannedInput(run.id, nodeId, planned)
-        input = withCloudQuote(ctx, run.origin, resolveNodeTaskInput(ctx, snapshot, nodeId), () => store.direct(run.id, nodeId))
+        input = withCloudQuote(ctx, resolveNodeTaskInput(ctx, snapshot, nodeId), () => store.direct(run.id, nodeId))
       }
     } catch (error) {
       finish(run, nodeId, 'failed', error instanceof FlowError ? error.code : 'HUA_FLOW_TASK_FAILED')
@@ -567,7 +566,7 @@ export function installFlows(ctx: Context, groupConcurrency: number, recoverOnSt
           input = { ...input, request: { ...input.request, ...authorization } }
         }
         const reservations = flow ? reserveFlowApproval(ctx, snapshot, [{ nodeId, predecessors: [] }], flow, input) : undefined
-        input = withCloudQuote(ctx, origin, input, () => reservations?.get(nodeId)?.direct === true)
+        input = withCloudQuote(ctx, input, () => reservations?.get(nodeId)?.direct === true)
         prepared?.signal.throwIfAborted()
         const id = store.start(canvasId, origin, target, reservations, plannedInputs(snapshot, [{ nodeId, predecessors: [] }]))
         submit(store.status(id), nodeId, input)

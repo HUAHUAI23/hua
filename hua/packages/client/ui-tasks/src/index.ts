@@ -3,7 +3,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import { CanvasError } from '@hua/canvas'
-import { GenTaskIdSchema, GenTaskStatusSchema, ModelKeySchema, type GenTaskStatus } from '@hua/contracts'
+import { CLOUD_CREDIT_CURRENCY, GenTaskIdSchema, GenTaskStatusSchema, ModelKeySchema, type GenTaskStatus } from '@hua/contracts'
 import { GenTaskError, type GenTask, type GenTaskFilter } from '@hua/gen-tasks'
 import type {} from '@hua/generation'
 import type {} from '@hua/media-store'
@@ -36,10 +36,11 @@ interface Place {
 type PlaceReader = (canvasId: CanvasId, nodeId: NodeId) => Place
 
 /** Only a successful receipt reports a charge; an estimate is meaningful until the task ends. */
-function projectCost({ status, estimate, actualAmount }: GenTask): TaskQueueCost | undefined {
-  const { currency } = estimate
+function projectCost({ source, status, estimate, actualAmount }: GenTask): TaskQueueCost | undefined {
+  const currency = source === 'cloud' ? CLOUD_CREDIT_CURRENCY : estimate.currency
   if (actualAmount !== undefined) return { currency, amount: actualAmount, actual: true }
   if (status === 'failed' || status === 'cancelled') return undefined
+  if (source === 'cloud' && (!estimate.cloud || estimate.direct || status === 'succeeded')) return undefined
   return { currency, amount: estimate.amount, actual: false }
 }
 
