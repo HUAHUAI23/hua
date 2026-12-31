@@ -9,7 +9,7 @@ import { assistantGeneration, generationDetails, approvalTargets, defineHuaTool,
 import type {} from '@hua/usage'
 import { CanvasError } from '@hua/canvas'
 import type {} from '@hua/connections'
-import { GenTaskStatusSchema, NodeIdSchema } from '@hua/contracts'
+import { ConnectionIdSchema, GenTaskStatusSchema, NodeIdSchema } from '@hua/contracts'
 import { FlowError, resolveNodeTaskInput, type NodeTaskRequest } from '@hua/flows'
 import { GenTaskError, taskApprovalDigest, type GenTask } from '@hua/gen-tasks'
 import {
@@ -47,18 +47,37 @@ function inputDigest(draft: GenerationTaskDraft, validated: ValidatedGeneration,
   return createHash('sha256').update(JSON.stringify({ draft, validated, source })).digest('hex')
 }
 
-async function price(ctx: Context, source: NodeTaskRequest['source'], validated: ValidatedGeneration, exec: ToolExecution, approved?: { readonly source: NodeTaskRequest['source']; readonly selectedServiceId?: GenTask['selectedServiceId'] }, confirm = false) {
+type GenerateArgs = { nodeId: string; userOverride?: boolean; serviceId?: string }
+
+const generateParameters = {
+  nodeId: { type: 'string', required: true }, userOverride: { type: 'boolean' },
+  serviceId: { type: 'string', description: '仅用户指定时传 list_connections 的 serviceId（未分组用 id），只用于本次。' },
+} as const
+
+async function price(
+  ctx: Context, source: NodeTaskRequest['source'], validated: ValidatedGeneration, exec: ToolExecution,
+  approved?: { readonly source: NodeTaskRequest['source']; readonly selectedServiceId?: GenTask['selectedServiceId'] },
+  request?: { serviceId?: string; realPersonMode?: boolean },
+) {
   if (approved && approved.source !== source) {
     throw new NodeInputError('HUA_SPEND_NOT_APPROVED', '计费来源已变化，请重新估价并申请审批。')
   }
   const estimate = await generationQuote(exec, ctx.generation, validated, source)
   exec.signal.throwIfAborted()
   const params = estimate.direct ? undefined : estimate.spec ?? ctx.generation.priceSpec(validated)
-  const service = confirm && !estimate.direct ? ctx.connections.preview({
-    kind: validated.kind, model: validated.model, source,
-    ...(approved?.selectedServiceId && { selectedServiceId: approved.selectedServiceId }),
+  const requested = ConnectionIdSchema.optional().safeParse(request?.serviceId)
+  if (!requested.success) throw new ToolArgsError(['请从 list_connections 选择本次服务。'])
+  const selectedServiceId = approved?.selectedServiceId ?? requested.data
+  const selection = { kind: validated.kind, model: validated.model, source }
+  const service = request && (!estimate.direct || selectedServiceId) ? ctx.connections.preview({
+    ...selection, ...(selectedServiceId && { selectedServiceId }),
   }) : undefined
-  const spec = service ? { ...params, service: service.upstream } : params
+  const images = request?.realPersonMode && validated.media.some(item => item.kind === 'image')
+  if (service && images && ctx.get('mediaReview')?.imageStatus(validated.model,
+    ctx.connections.selector.candidates(selection).filter(item => item.id === service.connectionId)) !== 'ready') {
+    throw new NodeInputError('HUA_GEN_CONNECTION_MISSING', '本次服务未配置图片备案，请用户先配置或更换服务。')
+  }
+  const spec = service ? { ...params, service: service.upstream, ...(images && { registration: 'image' }) } : params
   return { ...(service && { selectedServiceId: service.serviceId }), estimate, source, modelName: ctx.generation.spec(validated.model).displayName, ...(spec && { spec }) }
 }
 
@@ -72,11 +91,11 @@ function approvalChanged() {
   return new HarnessError('节点、账号或计价条件已变化，或费用上涨，请重新估价并申请审批。', 'HUA_SPEND_NOT_APPROVED')
 }
 
-async function quote(ctx: Context, args: { nodeId: string; userOverride?: boolean }, exec: ToolExecution, approved?: Parameters<typeof price>[4]) {
+async function quote(ctx: Context, args: GenerateArgs, exec: ToolExecution, approved?: Parameters<typeof price>[4]) {
   if (!exec.agent) throw new NodeInputError('HUA_CANVAS_AGENT_REQUIRED', '请在对话中调用。')
   const sessionId = exec.agent.session.id
   const parsed = NodeIdSchema.safeParse(args.nodeId)
-  if (!parsed.success || Object.keys(args).some(key => key !== 'nodeId' && key !== 'userOverride')) {
+  if (!parsed.success || Object.keys(args).some(key => !Object.hasOwn(generateParameters, key))) {
     throw new ToolArgsError(['请只传入 canvas_read 返回的生图节点 nodeId。'])
   }
   const nodeId = parsed.data
@@ -92,7 +111,7 @@ async function quote(ctx: Context, args: { nodeId: string; userOverride?: boolea
     if (typeof input === 'function') throw new FlowError('HUA_FLOW_TARGET_INVALID')
     const { draft, source } = input.request
     const validated = ctx.generation.validate(draft)
-    const priced = await price(ctx, input.request.source, validated, exec, approved, true)
+    const priced = await price(ctx, input.request.source, validated, exec, approved, args)
     return { sessionId, callId: exec.callId, canvasId, nodeId, differences, targets: approvalTargets(ctx.canvas, snapshot, [{ id: nodeId, draft, settings: generationDetails(ctx.generation, validated) }]),
       digest: inputDigest(draft, validated, source), ...priced }
   } catch (error) {
@@ -151,11 +170,11 @@ function card(task: GenTask, modelName: string) {
   }
 }
 
-async function quoteVideo(ctx: Context, args: { nodeId: string; userOverride?: boolean }, exec: ToolExecution, approved?: Parameters<typeof price>[4]) {
+async function quoteVideo(ctx: Context, args: GenerateArgs, exec: ToolExecution, approved?: Parameters<typeof price>[4]) {
   if (!exec.agent) throw new NodeInputError('HUA_CANVAS_AGENT_REQUIRED', '请在对话中调用。')
   const sessionId = exec.agent.session.id
   const parsed = NodeIdSchema.safeParse(args.nodeId)
-  if (!parsed.success || Object.keys(args).some(key => key !== 'nodeId' && key !== 'userOverride')) throw new ToolArgsError(['请只传入 canvas_read 返回的视频生成节点 nodeId。'])
+  if (!parsed.success || Object.keys(args).some(key => !Object.hasOwn(generateParameters, key))) throw new ToolArgsError(['请只传入 canvas_read 返回的视频生成节点 nodeId。'])
   const nodeId = parsed.data
   try {
     const canvasId = ctx.canvasSelection.target(ctx.canvas, exec.agent.session, exec)
@@ -174,7 +193,7 @@ async function quoteVideo(ctx: Context, args: { nodeId: string; userOverride?: b
       throw new NodeInputError('HUA_GEN_UNSUPPORTED', '请选择支持异步生成的视频模型。')
     }
     return { sessionId, canvasId, nodeId, input, config: validated.config, differences, targets: approvalTargets(ctx.canvas, snapshot, [{ id: nodeId, draft, settings: generationDetails(ctx.generation, validated) }]),
-      ...await price(ctx, input.request.source, validated, exec, approved, true) }
+      ...await price(ctx, input.request.source, validated, exec, approved, { ...args, ...(draft.realPersonMode && { realPersonMode: true }) }) }
   } catch (error) {
     exec.signal.throwIfAborted()
     if (error instanceof ToolArgsError) throw error
@@ -222,11 +241,11 @@ function originalCall(task: GenTask, exec: ToolExecution) {
 }
 
 function replayGeneration(ctx: Context, kind: 'image' | 'video', cards: WeakMap<object, ReturnType<typeof card>>) {
-  return (args: { nodeId: string; userOverride?: boolean }, exec: ToolExecution) => {
+  return (args: GenerateArgs, exec: ToolExecution) => {
     const task = acceptedTask(ctx, exec)
     if (!task || !exec.agent) return
     const sessionId = exec.agent.session.id
-    if (!originalCall(task, exec) || Object.keys(args).some(key => key !== 'nodeId' && key !== 'userOverride') || task.origin.nodeId !== args.nodeId
+    if (!originalCall(task, exec) || (args.serviceId !== undefined && args.serviceId !== task.selectedServiceId) || Object.keys(args).some(key => !Object.hasOwn(generateParameters, key)) || task.origin.nodeId !== args.nodeId
       || !task.model.startsWith(`${kind}/`) || task.origin.canvasId !== ctx.canvasSelection.current(ctx.canvas, exec.agent.session)) {
       throw new NodeInputError('HUA_TASK_STATE_CONFLICT', '此调用已用于其他任务，请核实原任务，勿重复提交。')
     }
@@ -259,9 +278,7 @@ export function apply(ctx: Context): void {
     name: 'generate_image',
     replay: replayGeneration(ctx, 'image', cards),
     description: '按用户要求提交生图，可能收费，返回任务 ID。',
-    parameters: {
-      nodeId: { type: 'string', required: true }, userOverride: { type: 'boolean' },
-    },
+    parameters: generateParameters,
     hua: {
       sideEffect: 'spend', kind: 'job',
       requires: ['canvas', 'image-generation-node'], produces: ['gen-task', 'image'],
@@ -345,7 +362,7 @@ export function apply(ctx: Context): void {
     name: 'generate_video',
     replay: replayGeneration(ctx, 'video', videoCards),
     description: '按用户要求提交视频，可能收费，返回任务 ID。',
-    parameters: { nodeId: { type: 'string', required: true }, userOverride: { type: 'boolean' } },
+    parameters: generateParameters,
     hua: {
       sideEffect: 'spend', kind: 'job',
       requires: ['canvas', 'video-generation-node'], produces: ['gen-task', 'video'],
@@ -477,7 +494,8 @@ async function retryQuote(ctx: Context, id: string, exec: ToolExecution) {
     throw new NodeInputError('HUA_GEN_CONNECTION_MISSING', CONNECTION_MISSING)
   }
   const digest = inputDigest(task.draft, validated, task.source)
-  const quoted = await price(ctx, task.source, validated, exec)
+  const quoted = await price(ctx, task.source, validated, exec, undefined, task.selectedServiceId
+    ? { serviceId: task.selectedServiceId, ...(task.draft.realPersonMode && { realPersonMode: true }) } : undefined)
   const { canvasId, nodeId } = task.origin
   const settings = generationDetails(ctx.generation, validated)
   const targets = approvalTargets(ctx.canvas, ctx.canvas.read(canvasId), [{ id: nodeId, draft: task.draft, retry: true, settings }])

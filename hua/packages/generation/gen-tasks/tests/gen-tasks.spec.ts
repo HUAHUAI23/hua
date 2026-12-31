@@ -2833,7 +2833,7 @@ describe('@hua/gen-tasks', () => {
   })
 
   it('switches on a confirmed unaccepted response and pins poll and cancel to the accepted connection', async () => {
-    const second = { ...videoBinding, id: ConnectionIdSchema.parse('018f2f4e-7a50-7cc0-8a12-0d8d4ef0b009'), healthScore: 0.8 }
+    const second = { ...videoBinding, upstream: 'Backup', id: ConnectionIdSchema.parse('018f2f4e-7a50-7cc0-8a12-0d8d4ef0b009'), healthScore: 0.8 }
     const selections: string[] = []
     const selectConnection: GenTaskDependencies['selectConnection'] = request => {
       expect(request.source).toBe('byok')
@@ -2858,7 +2858,7 @@ describe('@hua/gen-tasks', () => {
       reportConnectionSuccess: selection => { selections.push(`success:${String(selection.id)}`) },
       listConnections: () => [binding, second],
     })
-    expect(service.get(id)).toMatchObject({ status: 'running', connectionId: second.id, attempt: 2 })
+    expect(service.get(id)).toMatchObject({ status: 'running', connectionId: second.id, serviceName: 'Backup', attempt: 2 })
     expect(selections).toEqual([String(binding.id), `success:${String(second.id)}`])
     expect(submit).toHaveBeenCalledTimes(2)
     expect(routeIds.slice(0, 2)).toEqual([String(binding.id), String(second.id)])

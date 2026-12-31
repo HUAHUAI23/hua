@@ -303,6 +303,16 @@ describe.each(['image', 'video'] as const)('确认 %s 服务', kind => {
     expect(create).not.toHaveBeenCalled()
   })
 
+  it('指定服务只用于本次，空标识拒绝提交', async () => {
+    const { ctx, invokeTool, create } = await setup('queued', kind)
+    const preview = vi.spyOn(ctx.connections, 'preview')
+    expect((await invokeTool(`generate_${kind}`, { nodeId, serviceId: '' })).isError).toBe(true)
+    expect(create).not.toHaveBeenCalled()
+    expect((await invokeTool(`generate_${kind}`, { nodeId, serviceId })).isError).toBe(false)
+    expect(preview.mock.calls[0]?.[0].selectedServiceId).toBe(serviceId)
+    expect(create.mock.calls[0]?.[0].selectedServiceId).toBe(serviceId)
+  })
+
   it('直接生成不锁定服务', async () => {
     const { ctx, invokeTool, create, removePolicy } = await setup('queued', kind)
     removePolicy()

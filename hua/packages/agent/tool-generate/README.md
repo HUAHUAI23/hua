@@ -71,4 +71,4 @@ Session 的 `tool/result` 保存 `hua.generate-image.v1` 或 `hua.generate-video
 
 check_task 和 list_tasks 在生成任务已提交时返回实际服务名。
 
-助手单节点生成在审批前预览服务，执行前按同一服务重新核对，直接生成保留自动分流。
+助手单节点生成在审批前预览服务，执行前按同一服务重新核对，直接生成保留自动分流。仅当用户指定时，通过 generate_image 或 generate_video 的 serviceId 传入 list_connections 中的服务标识。

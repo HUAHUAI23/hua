@@ -55,6 +55,7 @@ const values: Readonly<Record<string, CanvasCardsLocaleKey>> = {
  */
 export function formatSpec(spec: Readonly<Record<string, string>>, t: Translate): string {
   return Object.entries(spec).map(([name, value]) => {
+    if (name === 'registration' && value === 'image') return t('specRegistration')
     if (name === 'service') return `${t('specService')} ${value}`
     const key = Object.hasOwn(SPEC_LABEL_KEYS, name) ? SPEC_LABEL_KEYS[name] : undefined
     const label = Object.hasOwn(values, value) ? values[value] : undefined
