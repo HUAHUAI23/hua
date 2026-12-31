@@ -42,6 +42,7 @@ import {
 } from './connection-health-domain.ts'
 import { cloudKinds, connectionShares, isLastInUse, pluginUnavailable } from './connection-list-domain.ts'
 import type { ModelsSettingsLocaleKey } from './locales.ts'
+import { ModelShares } from './ModelShares.tsx'
 import styles from './settings-models.module.css'
 
 /** Host remote operations consumed by {@link ModelsSettingsSection}. */
@@ -131,7 +132,9 @@ export function ModelsSettingsSection({ page, close, actions, priceFocus, modelF
   const [sources, setSources] = useState<CapabilitySourceMap>(DEFAULT_CAPABILITY_SOURCES)
   const [savingSourceKind, setSavingSourceKind] = useState<ConnectionKind | null>(null)
   const [formModal, setFormModal] = useState<FormModalState | null>(null)
-  const [deleteTarget, setDeleteTarget] = useState<ConnectionSettingsView | null>(null)
+  const [detail, openDetail] = useState<string>()
+  const [deleteGroup, setDeleteGroup] = useState<ConnectionSettingsView[]>([])
+  const deleteTarget = deleteGroup[0]
   const [busyConnectionId, setBusyConnectionId] = useState<string | null>(null)
   const [toggleFailed, setToggleFailed] = useState(false)
   const [sourceFailed, setSourceFailed] = useState(false)
@@ -221,7 +224,11 @@ export function ModelsSettingsSection({ page, close, actions, priceFocus, modelF
   const [focusedConnection, setFocusedConnection] = useState<string>()
   useEffect(() => {
     if (assistant || !vendorRequest || phase !== 'ready') return
-    if (saved.some(item => item.id === vendorRequest.connectionId)) setFocusedConnection(vendorRequest.connectionId)
+    const match = saved.find(item => item.id === vendorRequest.connectionId)
+    if (match) {
+      setFocusedConnection(match.id)
+      openDetail(match.serviceId ?? match.id)
+    }
     // 厂商不在可新增的列表时停在本页，避免弹窗落到默认厂商。
     else if (vendors.some(item => item.id === vendorRequest.vendorId)) setFormModal(current => current ?? { initialVendor: vendorRequest.vendorId })
     vendorFocus.consume()
@@ -238,6 +245,9 @@ export function ModelsSettingsSection({ page, close, actions, priceFocus, modelF
     return billing !== undefined || cloud.has(kind) || sources[kind] === 'cloud'
   })
   // Chat prices can also belong to models supplied by the profile.
+  const active = detail === '/cloud' ? (choiceKinds.length ? detail : undefined)
+    : saved.some(item => (item.serviceId ?? item.id) === detail) ? detail : undefined
+  const nav = useMemo(() => ({ active, open: openDetail }), [active])
   const showLists = assistant || saved.length > 0
 
   const saveConnection = useCallback(async (payload: ConnectionUpsertPayload, toggle = false): Promise<ConnectionSettingsView> => {
@@ -258,6 +268,11 @@ export function ModelsSettingsSection({ page, close, actions, priceFocus, modelF
     return next
   }, [actions, connections, loadData, tests])
 
+  const saveShare = useCallback(async (id: string, model: string, percent: number) => {
+    await actions.setModelShare(id, model, percent)
+    await loadData(true)
+  }, [actions, loadData])
+
   const handleToggle = useCallback((connection: ConnectionSettingsView): void => {
     setBusyConnectionId(connection.id)
     setToggleFailed(false)
@@ -266,11 +281,34 @@ export function ModelsSettingsSection({ page, close, actions, priceFocus, modelF
       .finally(() => { setBusyConnectionId(null) })
   }, [saveConnection])
 
-  const handleDeleteConnection = useCallback(async (id: string): Promise<void> => {
-    await actions.removeConnection(id)
-    tests.clear(id)
-    setConnections(prev => prev.filter(item => item.id !== id))
-  }, [actions, tests])
+  const toggleService = useCallback((items: ConnectionSettingsView[]) => {
+    const [first, peer] = items
+    if (!first || busyConnectionId) return
+    const enabled = !items.some(item => item.enabled)
+    const payload = toggleConnectionPayload(first, enabled)
+    setBusyConnectionId(first.id)
+    setToggleFailed(false)
+    void saveConnection(peer && (peer.kind === 'image' || peer.kind === 'video') ? {
+      ...payload, companion: {
+        kind: peer.kind, models: peer.models, format: peer.format, weight: peer.weight, enabled,
+        ...(peer.endpoints && { endpoints: peer.endpoints }),
+        ...(peer.modelAliases && { modelAliases: peer.modelAliases }),
+      },
+    } : payload, true).catch(() => { setToggleFailed(true) }).finally(() => { setBusyConnectionId(null) })
+  }, [busyConnectionId, saveConnection])
+
+  const deleteOne = useCallback((item: ConnectionSettingsView) => { setDeleteGroup([item]) }, [])
+  const handleDeleteConnection = useCallback(async () => {
+    try {
+      for (const item of deleteGroup) {
+        await actions.removeConnection(item.id)
+        tests.clear(item.id)
+        setConnections(prev => prev.filter(row => row.id !== item.id))
+      }
+    } finally {
+      if (deleteGroup.some(item => item.serviceId)) await loadData(true)
+    }
+  }, [actions, deleteGroup, loadData, tests])
 
   const handleSelectSource = useCallback(async (kind: ConnectionKind, nextSource: CapabilitySource): Promise<void> => {
     setSavingSourceKind(kind)
@@ -305,7 +343,7 @@ export function ModelsSettingsSection({ page, close, actions, priceFocus, modelF
   const retry = useCallback((): void => { void loadData() }, [loadData])
   const openNew = useCallback((): void => { setFormModal({}) }, [])
   const closeFormModal = useCallback(() => { setFormModal(null) }, [])
-  const closeDeleteDialog = useCallback(() => { setDeleteTarget(null) }, [])
+  const closeDeleteDialog = useCallback(() => { setDeleteGroup([]) }, [])
 
   const assist = useCallback((docsUrl: string) => {
     if (!actions.assist?.(docsUrl)) return false
@@ -316,11 +354,12 @@ export function ModelsSettingsSection({ page, close, actions, priceFocus, modelF
 
   const listProps = {
     busyId: busyConnectionId, connections: saved, focusId: focusedConnection, review: actions.review,
-    reviewRevision, onDelete: setDeleteTarget, onManage: manage, onTest: runTest, onToggle: handleToggle,
+    reviewRevision, onDelete: deleteOne, onManage: manage, onTest: runTest, onToggle: handleToggle,
     shares, t, tests: testStates, vendorRevision, vendors,
   }
   const sourceOptions = choiceKinds.length > 0 && (
     <CapabilitySources
+      nav={assistant ? undefined : nav}
       billing={billing}
       cloud={cloud}
       connections={usable}
@@ -334,11 +373,11 @@ export function ModelsSettingsSection({ page, close, actions, priceFocus, modelF
 
   return (
     <section className={styles.root} aria-labelledby="hua-settings-models-title">
-      <header className={assistant ? styles.titleGroup : styles.pageHeader}>
+      {(!active || phase !== 'ready') && <header className={assistant ? styles.titleGroup : styles.pageHeader}>
         <h1 className={styles.title} id="hua-settings-models-title">{t(assistant ? 'title' : 'generationNav')}</h1>
         {assistant ? <p className={styles.listIntro}>{t('assistantDescription')}</p>
           : <Button disabled={phase !== 'ready'} onClick={openNew} variant="primary">{t('addService')}</Button>}
-      </header>
+      </header>}
 
       {phase === 'loading' ? <p className={styles.sectionSubtitle} role="status">{t('loading')}</p> : null}
 
@@ -371,11 +410,13 @@ export function ModelsSettingsSection({ page, close, actions, priceFocus, modelF
               </>}
             </section>
             {sourceOptions}
-          </> : <ServiceList {...listProps}>{sourceOptions}</ServiceList>}
+          </> : <ServiceList {...listProps} nav={nav} onStop={toggleService} onRemove={setDeleteGroup}>{sourceOptions}</ServiceList>}
 
-          <CliCredentials t={t} />
+          {!assistant && !active && <ModelShares connections={saved} models={catalogEntries} vendors={vendors} t={t}
+            save={saveShare} />}
+          {!active && <CliCredentials t={t} />}
 
-          {showLists ? (
+          {showLists && !active ? (
             <div>
               {assistant && (
                 <Fold
@@ -428,7 +469,8 @@ export function ModelsSettingsSection({ page, close, actions, priceFocus, modelF
       {deleteTarget ? (
         <DeleteConnectionDialog
           connection={deleteTarget}
-          locked={!pluginUnavailable(deleteTarget, vendors) && isLastInUse(deleteTarget, usable, sources)}
+          service={deleteGroup.length > 1}
+          locked={deleteGroup.some(item => !pluginUnavailable(item, vendors) && isLastInUse(item, usable, sources))}
           onClose={closeDeleteDialog}
           onConfirm={handleDeleteConnection}
           t={t}

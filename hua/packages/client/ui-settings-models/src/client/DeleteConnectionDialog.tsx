@@ -10,6 +10,7 @@ import type { ModelsSettingsLocaleKey } from './locales.ts'
 export interface DeleteConnectionDialogProps {
   readonly connection: ConnectionSettingsView
   /** Refuse the deletion: it is the only connection of a use that can switch to the platform AI first. */
+  readonly service?: boolean
   readonly locked?: boolean
   readonly t: (key: ModelsSettingsLocaleKey) => string
   readonly onConfirm: (id: string) => Promise<void>
@@ -17,7 +18,7 @@ export interface DeleteConnectionDialogProps {
 }
 
 /** Confirm permanent deletion of a connection. The cancel button has the initial focus. */
-export function DeleteConnectionDialog({ connection, locked = false, t, onConfirm, onClose }: DeleteConnectionDialogProps) {
+export function DeleteConnectionDialog({ connection, service, locked = false, t, onConfirm, onClose }: DeleteConnectionDialogProps) {
   const [deleting, setDeleting] = useState(false)
   const [failed, setFailed] = useState<ModelsSettingsLocaleKey>()
 
@@ -33,7 +34,7 @@ export function DeleteConnectionDialog({ connection, locked = false, t, onConfir
   return (
     <Dialog
       busy={deleting}
-      description={t(locked ? 'deleteDialogLastInUse' : 'deleteDialogDescription')}
+      description={t(locked ? 'deleteDialogLastInUse' : service ? 'serviceDelete' : 'deleteDialogDescription')}
       footer={(
         <>
           <Button data-modal-autofocus="" disabled={deleting} onClick={onClose}>{t('kitCancel')}</Button>

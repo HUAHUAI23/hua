@@ -27,7 +27,7 @@ function supportsInputs(adapter: ReviewAdapter, model: string, requiresImage: bo
 
 /** 安全的连接设置视图，停用后仍可读取已保存的普通字段。 */
 export interface ReviewSettings {
-  adapters: (Pick<ReviewAdapter, 'id' | 'name' | 'helpUrl' | 'instructions' | 'settings' | 'source' | 'supports' | 'reviews' | 'limits' | 'credential'> & { dedicated?: boolean })[]
+  adapters: (Pick<ReviewAdapter, 'id' | 'name' | 'helpUrl' | 'instructions' | 'settings' | 'source' | 'supports' | 'reviews' | 'limits' | 'credential'> & { dedicated?: MediaRelay['storage'] })[]
   storage?: RelaySettings
   storageFailure?: RelayFailure
   shared?: boolean

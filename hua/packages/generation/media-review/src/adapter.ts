@@ -85,11 +85,32 @@ export type ReviewAdapter = z.input<typeof metadata> & {
   readonly remove?: (context: ReviewOperation, remoteId: string) => Promise<void>
 }
 
+const relayStorage = z.strictObject({ label: label.optional(), fields: z.array(text) })
+
 /** 只接收随同注册的适配器的设置。key 由 Host 分配，重启后可据此清理，不持久化签名地址。 */
 export interface MediaRelay {
+  /** 专属存储的双语标题和仅供中转使用的设置键。共享存储下这些字段沿用保存值或默认值。 */
+  readonly storage?: z.input<typeof relayStorage>
   readonly setup: (context: ReviewContext) => Promise<void>
   readonly put: (context: ReviewOperation, key: string, file: OpenedMedia) => Promise<string>
   readonly remove: (context: ReviewOperation, key: string) => Promise<void>
+}
+
+/**
+ * @param adapter 已校验的备案适配器。
+ * @param relay 随适配器注册的专属中转。
+ * @returns 可公开的存储声明。仅有默认值的普通字段可以在共享模式下隐藏。
+ */
+export function validateRelay(adapter: ReviewAdapter, relay: MediaRelay) {
+  const result = relayStorage.safeParse(relay.storage === undefined ? { fields: [] } : relay.storage)
+  if (adapter.source !== 'url' || typeof relay.setup !== 'function' || typeof relay.put !== 'function'
+    || typeof relay.remove !== 'function' || !result.success) throw new ReviewError('space_unavailable')
+  const { fields } = result.data
+  if (new Set(fields).size !== fields.length || fields.some(key =>
+    !adapter.settings.some(field => field.key === key && field.type !== 'secret' && field.default))) {
+    throw new ReviewError('space_unavailable')
+  }
+  return result.data
 }
 
 /** 中转实现拥有临时对象，上传请求结束后撤销临时地址。 */

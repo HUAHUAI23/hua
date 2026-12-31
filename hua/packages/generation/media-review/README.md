@@ -30,7 +30,7 @@ Host 按[模块规格](../../../docs/modules/MRV.md)管理视频任务的素材�
 
 ## 共享中转
 
-`settings(id)` 仅在有 URL 适配器时返回 `storage`（模板、已保存的非密钥字段、提醒）。模板中的 `{region}`、`{account}` 和 `{host}` 分别填实际区域、账号和主机名。`dedicated` 表示适配器有专属中转，`shared` 表示已绑定共享存储。仅有 URL 来源、无专属中转且未配置时，服务详情应提示先配置存储。
+`settings(id)` 仅在有 URL 适配器时返回 `storage`（模板、已保存的非密钥字段、提醒）。模板中的 `{region}`、`{account}` 和 `{host}` 分别填实际区域、账号和主机名。`dedicated` 存在时表示适配器有专属中转。插件可在 `MediaRelay.storage` 中声明双语 `label` 和专属字段键列表 `fields`。字段键须唯一且指向有默认值的非密钥设置。未声明标题时使用通用标题。`shared` 表示已绑定共享存储。仅有 URL 来源、无专属中转且未配置时，服务详情应提示先配置存储。
 
 远程 `configure({ id, adapterId, relay })` 调用 Host 的 `configureRelay`，单独检查并保存中转。失败时 `storageFailure` 区分地址或区域、密钥、桶、权限、读回、删除、并发保存和凭据存储错误。成功后 `private_network` 提醒厂商可能无法下载，`no_expiration` 提醒异常退出可能留下计费文件。另用 `configure({ id, adapterId, values, shared: true })` 启用共享存储并跳过专属中转检查。传 false 可切回专属中转。
 

@@ -296,13 +296,17 @@ test('视频拖到新的视频节点成为接续，一起运行时等待上一�
   }, { mediaImport: true, asyncProviders: { videoPollsBeforeSuccess: 1, videoClips: [1, 1, 2] } })
 })
 
+function registrationCheck(settings: Locator) {
+  return settings.getByRole('button', { name: /^Asset review / }).getByRole('img', { name: 'Available' })
+}
+
 async function openMediaRegistration(page: Page, status: string) {
   const settings = page.getByRole('dialog', { name: 'Settings' })
   const service = settings.getByRole('button', { name: /^volcengine\b/ })
   await expect(service).toContainText('Video · Asset review')
   await service.click()
-  await expect(service).toHaveAttribute('aria-expanded', 'true')
-  await settings.getByText(`Media registration · ${status}`, { exact: true }).click()
+  await expect(settings.getByRole('heading', { name: 'volcengine', level: 1 })).toBeVisible()
+  await settings.getByRole('button', { name: `Asset review ${status}`, exact: true }).click()
   return settings
 }
 
@@ -368,7 +372,14 @@ test('素材备案：人脸被拦后配置，从原节点重试，重启后继�
     const retry = video.getByRole('button', { name: 'Enable real person mode and retry' })
     await video.getByRole('button', { name: 'Set up media registration' }).click()
     const settings = await openMediaRegistration(page, 'Not configured')
-    await settings.getByRole('button', { name: /^Registration provider / }).click()
+    const provider = settings.getByRole('button', { name: /^Registration provider / })
+    const review = settings.getByRole('button', { name: /^Asset review / })
+    const videoSummary = settings.getByText('Video', { exact: true })
+    const left = (el: Element) => el.getBoundingClientRect().left
+    expect(await review.getByText('Not configured').evaluate(left)).toBe(await videoSummary.evaluate(el => el.nextElementSibling!.getBoundingClientRect().left))
+    const right = (el: Element) => el.getBoundingClientRect().right
+    expect(await provider.evaluate(right)).toBeLessThanOrEqual(await review.evaluate(right))
+    await provider.click()
     await page.getByRole('menuitem', { name: 'Studio', exact: true }).click()
     const more = settings.getByText('More settings', { exact: true })
     await more.click()
@@ -387,10 +398,10 @@ test('素材备案：人脸被拦后配置，从原节点重试，重启后继�
     await expect(settings.getByText(/Creating a bucket incurs/).filter({ visible: true })).toBeVisible()
     await screenshots(page, resizeWindow, 'missing-bucket')
     await settings.getByRole('button', { name: 'Create private bucket' }).click()
-    await expect(settings.getByText('Media registration · Available')).toBeVisible({ timeout: 10_000 })
+    await expect(registrationCheck(settings)).toBeVisible({ timeout: 10_000 })
     await expect(settings.getByLabel('Studio key', { exact: true })).toHaveValue('')
     await settings.getByRole('button', { name: 'Check again' }).click()
-    await expect(settings.getByText('Media registration · Available')).toBeVisible({ timeout: 10_000 })
+    await expect(registrationCheck(settings)).toBeVisible({ timeout: 10_000 })
     await screenshots(page, resizeWindow, 'registration')
     await page.keyboard.press('Escape')
     await expect(settings).toBeHidden()
@@ -463,7 +474,7 @@ test('素材备案：人脸被拦后配置，从原节点重试，重启后继�
     const models = await openMediaRegistration(next, 'Unavailable. Check service and storage permissions.')
     await expect(models.getByRole('button', { name: /^Registration provider / })).toHaveText('Studio')
     await models.getByRole('button', { name: 'Check again' }).click()
-    await expect(models.getByText('Media registration · Available')).toBeVisible()
+    await expect(registrationCheck(models)).toBeVisible()
     await next.keyboard.press('Escape')
     await openSettings.click()
     await expect(toggle).toBeEnabled()

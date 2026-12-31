@@ -1,12 +1,12 @@
 /** Per use, whether work goes to the platform AI or to the person's own connections. */
 
-import { useSyncExternalStore } from 'react'
+import { useEffect, useSyncExternalStore } from 'react'
 import type { ModelBilling } from './model-billing.tsx'
 import type { ConnectionKind, ConnectionSettingsView } from '@hua/connections/types'
 import { purposeHintLocaleKey, purposeLocaleKey } from './connection-form-domain.ts'
 import type { CapabilitySource, CapabilitySourceMap } from './connection-health-domain.ts'
 import type { ModelsSettingsLocaleKey } from './locales.ts'
-import { ServiceRow } from './GenerationServices.tsx'
+import { ServiceRow, type ServiceNavigation } from './GenerationServices.tsx'
 import styles from './settings-models.module.css'
 
 type Translate = (key: ModelsSettingsLocaleKey) => string
@@ -14,6 +14,7 @@ type Translate = (key: ModelsSettingsLocaleKey) => string
 /** Props for {@link CapabilitySources}. */
 export interface CapabilitySourcesProps {
   /** Uses that have a choice to make. */
+  readonly nav?: ServiceNavigation | undefined
   readonly billing?: ModelBilling | undefined
   readonly kinds: readonly ConnectionKind[]
   readonly sources: CapabilitySourceMap
@@ -29,16 +30,19 @@ const noBilling = () => undefined
 const noSubscription = () => noBilling
 
 /** One row per use with a two-way choice. Sources are never switched automatically. */
-export function CapabilitySources({ billing, kinds, sources, connections, cloud, savingKind, onSelect, t }: CapabilitySourcesProps) {
+export function CapabilitySources({ nav, billing, kinds, sources, connections, cloud, savingKind, onSelect, t }: CapabilitySourcesProps) {
   const status = useSyncExternalStore(billing?.subscribe ?? noSubscription, billing?.get ?? noBilling)?.cloud
   const choices = status?.disabled ? kinds.filter(kind => sources[kind] === 'cloud') : kinds
+  useEffect(() => {
+    if (!choices.length && nav?.active === '/cloud') nav.open(undefined)
+  }, [choices.length, nav])
   if (!choices.length) return null
   const controls = (
-    <section aria-labelledby="hua-sources-heading" className={styles.section}>
-      <div className={styles.sectionHeader}>
+    <section aria-label={nav ? t('serviceCloud') : t('sectionSourcesTitle')} className={styles.section}>
+      {!nav && <div className={styles.sectionHeader}>
         <h2 className={styles.sectionTitle} id="hua-sources-heading">{t('sectionSourcesTitle')}</h2>
         <p className={styles.listIntro}>{t('sectionSourcesSubtitle')}</p>
-      </div>
+      </div>}
       {billing && status && !status.disabled && <div className={styles.chatBilling}>
         <span>{t('sourceCloud')} · {status.summary}</span>
         <button type="button" onClick={billing.openAccount}>{t('accountSettings')}</button>
@@ -53,7 +57,7 @@ export function CapabilitySources({ billing, kinds, sources, connections, cloud,
             kind={kind}
             onSelect={onSelect}
             own={connections.filter(item => item.kind === kind && item.source === 'byok' && item.enabled)}
-            saving={savingKind === kind}
+            saving={savingKind !== null}
             source={sources[kind]}
             t={t}
           />
@@ -61,8 +65,8 @@ export function CapabilitySources({ billing, kinds, sources, connections, cloud,
       </ul>
     </section>
   )
-  if (kinds.includes('llm')) return controls
-  return <ServiceRow name={t('serviceCloud')} summary={t('serviceQuota')} warning={status?.blocked}>
+  if (!nav) return controls
+  return <ServiceRow id="/cloud" nav={nav} t={t} name={t('serviceCloud')} summary={t('serviceQuota')} warning={status?.blocked}>
     {controls}
   </ServiceRow>
 }

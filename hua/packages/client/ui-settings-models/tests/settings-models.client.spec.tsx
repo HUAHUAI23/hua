@@ -234,12 +234,15 @@ function vendorUpdates() {
 }
 
 async function row(name: string): Promise<HTMLElement> {
-  if (!screen.queryByRole('heading', { name })) {
+  if (!screen.queryByRole('heading', { name, level: 3 })) {
     const target = await screen.findByText(name)
     const service = target.closest('button[aria-expanded=false]')
-    if (service) fireEvent.click(service)
+    if (service) {
+      fireEvent.click(service)
+      fireEvent.click(screen.getByRole('button', { name: /Advanced settings|高级设置/ }))
+    }
   }
-  const heading = await screen.findByRole('heading', { name })
+  const heading = await screen.findByRole('heading', { name, level: 3 })
   return heading.closest('li')!
 }
 
@@ -251,6 +254,41 @@ function chooseFromMenu(card: HTMLElement, name: string, item: string): void {
 const openFold = (title: string) => { fireEvent.click(screen.getByRole('button', { name: new RegExp(`^${title}`, 'u') })) }
 
 describe('ModelsSettingsSection', () => {
+  it('previews proportional shares, reloads the saved group and rejects invalid or all-zero splits', async () => {
+    const model = String(sampleModels[0]!.key)
+    const rows = [60, 30, 10].map((percent, i) => ({
+      ...sampleConnections[1]!, id: 'c' + String(i), serviceId: 's' + String(i), upstream: 'Studio', modelShares: { [model]: percent },
+    }))
+    const setModelShare = vi.fn(async () => {
+      rows.forEach((row, i) => { row.modelShares[model] = i === 0 ? 100 : 0 })
+    })
+    renderSection('generation', createActions({ listConnections: async () => rows, setModelShare }))
+    const card = within(await screen.findByRole('region', { name: 'GPT Image 1' }))
+    const inputs = card.getAllByRole<HTMLInputElement>('textbox')
+    const first = inputs[0]!
+    fireEvent.change(first, { target: { value: '50' } })
+    expect(inputs.map(input => input.value)).toEqual(['50', '38', '12'])
+    fireEvent.change(first, { target: { value: '100' } })
+    fireEvent.blur(first)
+    await waitFor(() => { expect(first.readOnly).toBe(false) })
+    expect(card.getAllByText(en.connectionStandby)).toHaveLength(2)
+    expect(setModelShare).toHaveBeenCalledWith('c0', model, 100)
+    for (const value of ['0', '', '-1', '1.5', '101', '1000']) {
+      fireEvent.change(first, { target: { value } })
+      expect(card.getByRole('alert').textContent).toBe(value === '0' ? en.splitLast : en.splitInvalid)
+      fireEvent.blur(first)
+      expect(first.value).toBe('100')
+    }
+    expect(setModelShare).toHaveBeenCalledTimes(1)
+  })
+
+  it('omits the split for a single service', async () => {
+    const item = { ...sampleConnections[1]!, serviceId: 'single', modelShares: { model: 100 } }
+    renderSection('generation', createActions({ listConnections: async () => [item] }))
+    await screen.findByText(item.upstream)
+    expect(screen.queryByText(en.splitTitle)).toBeNull()
+  })
+
   it('hides command-line authorization without a desktop bridge', async () => {
     renderSection('generation', createActions())
     await screen.findByText('OpenAI Images')
@@ -281,6 +319,88 @@ describe('ModelsSettingsSection', () => {
     }
   })
 
+  it.each([['en', translateEn], ['zh', translateZh]] as const)('uses plugin storage labels and fields in %s', async (lang, t) => {
+    const video = { ...sampleConnections[1]!, kind: 'video' as const }
+    const label = { en: 'Studio storage', zh: '工作室存储' }
+    const container = { en: 'Container', zh: '容器' }
+    const project = { en: 'Project', zh: '项目' }
+    const adapter: import('@hua/media-review/types').ReviewSettings['adapters'][number] = {
+      id: 'studio', name: 'Studio', source: 'url', credential: 'connection', dedicated: { label, fields: ['container'] },
+      reviews: ['image'], supports: ['video/test/demo'], helpUrl: 'https://example.invalid/guide', limits: {},
+      settings: [
+        { type: 'text', key: 'container', label: container, default: 'auto' },
+        { type: 'text', key: 'bucket', label: project, default: 'default' },
+      ],
+    }
+    const storage = { presets: [], warnings: [], saved: {
+      endpoint: 'https://storage.example.org', region: 'test', bucket: 'images', style: 'virtual' as const,
+    } }
+    const view = { adapters: [adapter], storage }
+    const configure = vi.fn().mockResolvedValue({
+      ...view, adapterId: adapter.id, shared: true, available: true, canRecheck: true, values: { container: 'auto', bucket: 'studio' },
+    })
+    renderSection('generation', createActions({ listConnections: async () => [video], review: {
+      language: () => lang, settings: async () => view, configure,
+    } }), { t })
+    fireEvent.click(await screen.findByText(video.upstream))
+    await screen.findByText(label[lang])
+    const review = screen.getByRole('button', { name: t('serviceReview') + ' ' + t('reviewPending'), expanded: false })
+    expect(within(review).queryByRole('img')).toBeNull()
+    fireEvent.click(review)
+    fireEvent.click(screen.getByText(t('reviewMore')))
+    type(screen.getByLabelText(container[lang]), '')
+    type(screen.getByLabelText(project[lang]), 'studio')
+    expect(screen.getByText(t('reviewSave')).closest('button')?.disabled).toBe(true)
+    fireEvent.click(screen.getByText(t('storageOther')))
+    expect(screen.queryByLabelText(container[lang])).toBeNull()
+    expect(screen.getByLabelText<HTMLInputElement>(project[lang]).value).toBe('studio')
+    fireEvent.click(screen.getByText(t('reviewSave')))
+    await screen.findByText(t('reviewAgain'))
+    expect(within(review).getByText(t('reviewPurpose'))).toBeTruthy()
+    expect(within(review).getByRole('img', { name: t('reviewReady') })).toBeTruthy()
+    expect(configure).toHaveBeenCalledExactlyOnceWith({ id: video.id, adapterId: adapter.id, shared: true,
+      values: { container: 'auto', bucket: 'studio' } })
+  })
+
+  it('checks shared storage separately, then binds it without resending either key', async () => {
+    const video = { ...sampleConnections[1]!, kind: 'video' as const, format: 'volcengine-ark', vendor: 'volcengine' }
+    const adapter: import('@hua/media-review/types').ReviewSettings['adapters'][number] = {
+      id: 'studio', name: 'Studio', source: 'url', dedicated: { fields: [] }, credential: 'connection',
+      reviews: ['image'], supports: ['video/test/demo'], helpUrl: 'https://example.invalid/guide', limits: {}, settings: [],
+    }
+    const view = { adapters: [adapter], adapterId: adapter.id, available: true, canRecheck: true,
+      storage: { presets: [], warnings: [] } }
+    const saved = { endpoint: 'https://s3.example.org', region: 'eu-test', bucket: 'images', style: 'virtual' }
+    const configured = { ...view, storage: { ...view.storage, saved, warnings: ['no_expiration'] } }
+    const configure = vi.fn().mockResolvedValueOnce({ ...view, storageFailure: 'bucket' })
+      .mockResolvedValueOnce(configured).mockResolvedValueOnce({ ...configured, shared: true }).mockResolvedValueOnce(configured)
+    renderSection('generation', createActions({ listConnections: async () => [video], review: {
+      language: () => 'en', settings: async () => view, configure,
+    } }))
+    fireEvent.click(await screen.findByText(video.upstream))
+    fireEvent.click(await screen.findByText(en.storageOther))
+    fireEvent.click(screen.getByRole('button', { name: /^Asset review / }))
+    expect(screen.getByText(en.reviewSave).closest('button')?.disabled).toBe(true)
+    for (const [label, value] of [[en.storageRegion, saved.region], [en.storageEndpoint, saved.endpoint],
+      [en.storageBucket, saved.bucket], [en.storageId, 'test-id'], [en.storageSecret, 'test-key']] as const) {
+      type(screen.getByLabelText(label), value)
+    }
+    fireEvent.click(screen.getByText(en.storageSave))
+    await screen.findByText(en.storageBucketError)
+    expect(screen.getByLabelText<HTMLInputElement>(en.storageSecret).value).toBe('test-key')
+    fireEvent.click(screen.getByText(en.storageSave))
+    await screen.findByText(en.storageExpiration)
+    expect(configure).toHaveBeenLastCalledWith({ id: video.id, adapterId: adapter.id,
+      relay: { ...saved, accessKeyId: 'test-id', secretAccessKey: 'test-key' } })
+    fireEvent.click(screen.getByText(en.reviewSave))
+    await screen.findByText(en.reviewAgain)
+    expect(configure).toHaveBeenLastCalledWith({ id: video.id, adapterId: adapter.id, shared: true })
+    fireEvent.click(screen.getByText(en.storageDedicated))
+    fireEvent.click(screen.getByText(en.reviewSave))
+    await screen.findByText(en.reviewAgain)
+    expect(configure).toHaveBeenLastCalledWith({ id: video.id, adapterId: adapter.id, shared: false })
+  })
+
   it('renders an added review adapter from its bilingual fields and rechecks without sending secrets', async () => {
     const video = { ...sampleConnections[1]!, kind: 'video' as const, format: 'volcengine-ark', vendor: 'volcengine' }
     const adapter: import('@hua/media-review/types').ReviewSettings['adapters'][number] = {
@@ -301,7 +421,8 @@ describe('ModelsSettingsSection', () => {
       language: () => 'en', settings: async () => ({ adapters: [adapter] }), configure,
     } }))
     await row(video.upstream)
-    fireEvent.click(await screen.findByText(/Media registration ·/))
+    fireEvent.click(await screen.findByRole('button', { name: 'Asset review Not configured' }))
+    expect(screen.queryByText(en.storageNote)).toBeNull()
     expect(screen.getByText('Enable screening first')).toBeTruthy()
     const more = screen.getByText(en.reviewMore)
     expect(more.closest('details')?.open).toBe(false)
@@ -312,8 +433,8 @@ describe('ModelsSettingsSection', () => {
     const token = screen.getByLabelText('Studio key') as HTMLInputElement
     expect(token.type).toBe('password')
     fireEvent.change(token, { target: { value: 'sample' } })
+    fireEvent.click(screen.getByRole('button', { name: en.generationNav }))
     const service = screen.getByRole('button', { name: new RegExp(en.serviceReview) })
-    fireEvent.click(service)
     expect(service.getAttribute('aria-expanded')).toBe('false')
     fireEvent.click(service)
     expect(screen.getByLabelText<HTMLInputElement>('Studio key').value).toBe('sample')
@@ -350,23 +471,25 @@ describe('ModelsSettingsSection', () => {
       busyId={null} tests={{}} shares={new Map()} t={translateEn} onManage={vi.fn()} onDelete={vi.fn()}
       onTest={vi.fn()} onToggle={vi.fn()} />
     const view = render(list(video))
-    fireEvent.click(await screen.findByText(/Media registration · Available/))
+    fireEvent.click(await screen.findByRole('button', { name: /^Asset review For reference images/ }))
     expect(screen.getByText(en.reviewAgain)).toBeTruthy()
     // The replacement key can have the same last four characters.
     const replaced = { ...video }
     const renamed = { ...video, upstream: 'Other studio' }
     for (const connection of [replaced, renamed]) {
       view.rerender(list(connection))
-      const summary = await screen.findByText(/Media registration · Not configured/)
-      if (!summary.closest('details')?.open) fireEvent.click(summary)
+      const summary = await screen.findByRole('button', { name: 'Asset review Not configured' })
+      expect(within(summary).queryByRole('img')).toBeNull()
+      if (summary.getAttribute('aria-expanded') === 'false') fireEvent.click(summary)
       fireEvent.click(screen.getByText(en.reviewSave))
       expect(await screen.findByText(en.reviewAgain)).toBeTruthy()
       expect(configure).toHaveBeenLastCalledWith({ id: video.id, adapterId: 'studio', values: {} })
     }
     view.rerender(list(renamed, 1))
-    expect(await screen.findByText(/Media registration · Unavailable. Check service/)).toBeTruthy()
+    const failed = await screen.findByRole('button', { name: /^Asset review Unavailable. Check service/ })
+    expect(within(failed).queryByRole('img')).toBeNull()
     view.rerender(list(renamed, 2))
-    expect(await screen.findByText(/Media registration · Available/)).toBeTruthy()
+    expect(await within(failed).findByRole('img', { name: en.reviewReady })).toBeTruthy()
   })
 
   it('opens on the saved connections, with provider, use, key tail, and an untested status', async () => {
@@ -388,6 +511,7 @@ describe('ModelsSettingsSection', () => {
     expect(screen.queryByRole('heading', { name: en.sectionSourcesTitle })).toBeNull()
     expect(screen.queryByRole('tab')).toBeNull()
     expect(screen.queryByText(en.priceSectionTitle)).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: en.generationNav }))
     expect(screen.getByRole('button', { name: new RegExp(en.sectionCatalogTitle, 'u') }).getAttribute('aria-expanded')).toBe('false')
   })
 
@@ -475,7 +599,7 @@ describe('ModelsSettingsSection', () => {
     const actions = createActions()
     renderSection('assistant', actions)
     await row('OpenAI Gateway')
-    expect(screen.queryByRole('heading', { name: 'OpenAI Images' })).toBeNull()
+    expect(screen.queryByRole('heading', { name: 'OpenAI Images', level: 3 })).toBeNull()
     expect(actions.listModels).not.toHaveBeenCalled()
     expect(actions.getCapabilitySource).toHaveBeenCalledExactlyOnceWith('llm')
     expect(screen.getByRole('button', { name: new RegExp(en.priceSectionTitle, 'u') }).getAttribute('aria-expanded')).toBe('false')
@@ -538,7 +662,7 @@ describe('ModelsSettingsSection', () => {
     const { unmount } = renderSection('generation', actions, {
       t, billing,
     })
-    await row('OpenAI Images')
+    await screen.findByText('OpenAI Images')
     openFold(t('sectionCatalogTitle'))
     for (const model of sampleModels) {
       const item = await row(model.displayName)
@@ -578,7 +702,7 @@ describe('ModelsSettingsSection', () => {
 
   it('filters the model list by use and name once it is opened', async () => {
     renderSection('generation', createActions())
-    await row('OpenAI Images')
+    await screen.findByText('OpenAI Images')
     openFold(en.sectionCatalogTitle)
     expect(screen.getByRole('heading', { name: 'GPT Image 1' })).toBeTruthy()
 
@@ -1255,7 +1379,7 @@ describe('ModelsSettingsSection', () => {
       id: sampleConnections[1]!.id, kind: 'image', source: 'byok', upstream: 'OpenAI Images', format: 'openai-images', vendor: 'openai',
       models: [], weight: 1, enabled: false,
     })
-    expect(screen.queryByRole('heading', { name: 'OpenAI Images' })).toBeNull()
+    expect(screen.queryByRole('heading', { name: 'OpenAI Images', level: 3 })).toBeNull()
 
     fireEvent.click(group)
     const card = await row('OpenAI Images')
@@ -1282,6 +1406,7 @@ describe('ModelsSettingsSection', () => {
     const services = await screen.findAllByRole('button', { name: /^Studio/ })
     expect(services).toHaveLength(2)
     fireEvent.click(services[0]!)
+    fireEvent.click(screen.getByRole('button', { name: en.kitAdvanced }))
     const cards = await screen.findAllByRole('heading', { name: 'Studio' })
     const card = cards.find(item => item.closest('li')?.textContent?.includes(kind === 'image' ? 'Image generation' : 'Video generation'))!
     fireEvent.click(within(card.closest('li')!).getByRole('button', { name: en.actionManage }))
@@ -1291,7 +1416,7 @@ describe('ModelsSettingsSection', () => {
     type(dialog.getByLabelText(en.fieldName), 'Renamed')
     fireEvent.click(dialog.getByRole('button', { name: en.dialogSave }))
     fireEvent.click(await dialog.findByRole('button', { name: en.dialogDone }))
-    const renamed = await screen.findAllByRole('heading', { name: 'Renamed' })
+    const renamed = await screen.findAllByRole('heading', { name: 'Renamed', level: 3 })
     expect(renamed).toHaveLength(2)
     expect(tests.getSnapshot()[sibling.id]).toBeUndefined()
     expect(tests.getSnapshot().separate?.status).toBe('error')
@@ -1442,7 +1567,7 @@ describe('ModelsSettingsSection', () => {
       listConnections: vi.fn(async () => [...sampleConnections, cloudConnection('image'), cloudConnection('video')]),
     }))
     fireEvent.click(await screen.findByText(en.serviceCloud))
-    await screen.findByRole('heading', { name: en.sectionSourcesTitle })
+    expect(screen.queryByRole('heading', { name: en.sectionSourcesTitle })).toBeNull()
     // Cloud connections are not the person's rows.
     expect(screen.queryByRole('heading', { name: 'hua-cloud' })).toBeNull()
     expect(screen.queryByRole('group', { name: en.useLlm })).toBeNull()
