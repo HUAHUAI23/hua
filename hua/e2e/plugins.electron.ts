@@ -159,7 +159,16 @@ test('插件页分别启停内置图片和视频厂商，重启保留开关', as
     // 停用状态下仍显示声明与已有连接。
     await expect(reopened.getByText('提供图片、视频、素材备案 · Seedream · Seedance')).toBeVisible()
     await expect(reopened.getByText('已有 1 个连接')).toBeVisible()
-    for (const name of names) {
+    // 停用且没有连接时先启用，再打开这个厂商的新增连接。
+    await reopened.getByRole('button', { name: '启用并连接 · OpenAI' }).click()
+    const added = app.page.getByRole('dialog', { name: '新增连接' })
+    await expect(added).toContainText('OpenAI')
+    await expect(added.getByRole('button', { name: '保存连接' })).toBeVisible()
+    await app.page.keyboard.press('Escape')
+    await app.page.keyboard.press('Escape')
+    await expect(app.page.getByRole('dialog')).toHaveCount(0)
+    await expect(reopened.getByRole('switch', { name: 'OpenAI' })).toBeChecked()
+    for (const name of names.slice(1)) {
       const toggle = reopened.getByRole('switch', { name })
       await expect(toggle).not.toBeChecked()
       await toggle.click()
