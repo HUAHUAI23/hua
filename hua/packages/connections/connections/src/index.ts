@@ -55,6 +55,8 @@ export type { GenerationVendor, GenerationProbe, GenerationSigner } from './gene
 import { endpointIssue, endpointOperations, type ProviderEndpoints } from './endpoints.ts'
 import { validChatId } from './types.ts'
 import { probeChat, testConnection, type ChatProbeInput, type ChatProbeResult, type ConnectionTestResult } from './probe.ts'
+import { probeRelay, type RelayProbeInput, type RelayProbeResult } from './relay-probe.ts'
+export { relayReviewUrl, type RelayMatch, type RelayProbeInput, type RelayProbeResult } from './relay-probe.ts'
 import {
   connectionChannel,
   connectionServes,
@@ -1057,6 +1059,16 @@ export class ConnectionsRemoteController extends TypertRemoteService {
       clearTimeout(timer)
       signal.removeEventListener('abort', stop)
     }
+  }
+
+  /**
+   * 免费识别本人填写的中转站。
+   * @param input 未保存的地址和密钥，以及可选的备案设置。
+   * @returns 兼容格式与各能力状态，或不含上游原文的诊断。
+   */
+  @Remote('probeRelay')
+  async probeRelay(input: RelayProbeInput): Promise<RelayProbeResult> {
+    return probeRelay(input, this.ctx.connections.selector.vendors, this.lifetime.signal, this.timeoutMs)
   }
 
   /** Create or update a connection. Moving a saved BYOK key to another origin requires a new secret. */

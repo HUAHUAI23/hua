@@ -5,6 +5,7 @@ export type {
   ChatModelLimitDefaults,
   ChatProbeInput,
   ChatProbeResult,
+  RelayMatch, RelayProbeInput, RelayProbeResult,
   ChatModelPriceEntry,
   ConnectionChannel,
   ConnectionHealth,

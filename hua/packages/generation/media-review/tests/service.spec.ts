@@ -7,6 +7,7 @@ import { z } from 'zod'
 import * as connections from '@hua/connections'
 import { ModelKeySchema } from '@hua/contracts'
 import { openTestDatabase } from '@hua/db'
+import { relayAdapters } from '@hua/media-review-volcengine'
 import { createGenerationRouteResolver } from '@hua/generation-route'
 import { HuaGenerationService } from '@hua/generation'
 import { newConnectionId, newGenTaskId, newMediaObjectId } from '@hua/ids'
@@ -37,7 +38,7 @@ afterEach(async () => {
   vi.useRealTimers()
 })
 
-function fixture(config: plugin.Config = {}) {
+function fixture(config: plugin.Config = {}, size = 40) {
   const db = openTestDatabase()
   cleanup.push(db.cleanup)
   const { database } = db
@@ -48,7 +49,7 @@ function fixture(config: plugin.Config = {}) {
   } as const
   const mediaObjectId = newMediaObjectId()
   const file = {
-    id: mediaObjectId, mime: 'image/png', status: 'ready', width: 40, height: 40, bytes: 1, sha256: '1'.repeat(64),
+    id: mediaObjectId, mime: 'image/png', status: 'ready', width: size, height: size, bytes: 1, sha256: '1'.repeat(64),
     fps: null, durationMs: null, hasAudio: false, purpose: 'upload', sourceKind: 'stream',
   } as const
   const vault = new Map([['TEST_KEY', 'connection-token']])
@@ -1835,4 +1836,44 @@ it('polls an accepted review with the repaired token when the previous query fai
   expect(inspect.mock.calls[1]![0].settings.token).toBe('new-token')
   expect(submit).toHaveBeenCalledOnce()
   expect(service.settings(id).available).toBe(true)
+})
+
+it.each(relayAdapters)('resumes a $credential Ark relay binding without resubmitting a reviewed image', async relay => {
+  const { service, start, id, input, connection, host, request, mediaObjectId, vault } = fixture({}, 512)
+  const model = 'video/volcengine/doubao-seedance-2-0-260128'
+  const record = { ...connection, vendor: 'volcengine', format: 'volcengine-ark', models: [model] }
+  host.connections = { list: () => [record] }
+  const sent: Request[] = []
+  request.mockImplementation(async (url, init) => {
+    const call = new Request(url, init)
+    sent.push(call)
+    switch (new URL(call.url).searchParams.get('Action')) {
+      case 'ListAssetGroups': return Response.json({ Result: { Items: [{ Name: 'hua-assets', Id: 'group' }] } })
+      case 'CreateAsset': return Response.json({ Result: { Id: 'registered' } })
+      case 'GetAsset': return Response.json({ Result: { Status: 'Active' } })
+      default: return new Response(null, { status: 404 })
+    }
+  })
+  const ownKey = relay.credential === 'own'
+  const fields = { reviewPath: '/review', ...(ownKey && { reviewSecret: 'registration-token' }) }
+  service.register(relay)
+  service.registerRelay(async () => ({ url: 'https://temporary.invalid/image', dispose: async () => {} }))
+  const result = await service.configure(id, relay.id, fields)
+  expect(result.available).toBe(true)
+  expect(JSON.stringify(result)).not.toContain('registration-token')
+  expect(vault.size).toBe(ownKey ? 2 : 1)
+  await service.dispose()
+  const restarted = start()
+  restarted.register(relay)
+  restarted.registerRelay(async () => ({ url: 'https://temporary.invalid/image', dispose: async () => {} }))
+  await restarted.configure(id, relay.id)
+  const prepared = await restarted.prepare({ ...input, model })
+  expect(prepared.references.get(mediaObjectId)).toBe('asset://registered')
+  await restarted.prepare({ ...input, model, taskId: newGenTaskId() })
+  expect(sent.filter(call => call.url.includes('Action=CreateAsset'))).toHaveLength(1)
+  for (const call of sent) {
+    expect(call.url.startsWith(record.baseUrl + '/review?Action=')).toBe(true)
+    expect(call.headers.get('authorization')).toBe('Bearer ' + (ownKey ? 'registration-token' : 'connection-token'))
+    expect(call.redirect).toBe('error')
+  }
 })

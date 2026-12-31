@@ -5,7 +5,7 @@ import {
   VOLCENGINE_ARK_FORMAT, VOLCENGINE_ARK_OFFICIAL_BASE_URL, VOLCENGINE_SEEDANCE_1_5_PRO_KEY, VOLCENGINE_SEEDANCE_KEYS,
 } from '@hua/provider-callers'
 import { z } from 'zod'
-import { account, call, classifyFailure } from './client.ts'
+import { call, classifyFailure, target } from './client.ts'
 import { createS3Relay } from './relay.ts'
 
 export { createS3Relay }
@@ -21,8 +21,8 @@ const assets = z.object({
 const creating = new Map<string, Promise<void>>()
 
 async function sharedGroup(context: ReviewContext) {
-  const { region, projectName } = account(context)
-  const key = region + '/' + projectName
+  const { namespace, projectName } = target(context)
+  const key = namespace + '/' + projectName
   // 同项目并发配置时串行查建，每个连接仍用自己的凭据检查权限。
   while (creating.has(key)) await creating.get(key)
   const lock = Promise.withResolvers<void>()
@@ -59,8 +59,8 @@ async function sharedGroup(context: ReviewContext) {
 }
 
 function groupId(context: ReviewOperation) {
-  const { region, projectName } = account(context)
-  const prefix = region + '/' + projectName + '/'
+  const { namespace, projectName } = target(context)
+  const prefix = namespace + '/' + projectName + '/'
   const parsed = id.safeParse(context.space.slice(prefix.length))
   if (!context.space.startsWith(prefix) || !parsed.success) throw new ReviewError('space_unavailable')
   return parsed.data
@@ -109,11 +109,11 @@ export const adapter: ReviewAdapter = {
       && url?.origin === new URL(VOLCENGINE_ARK_OFFICIAL_BASE_URL).origin && !url.username && !url.password
   },
   async setup(context) {
-    const { region, projectName } = account(context)
+    const { namespace, projectName } = target(context)
     const requested = context.settings.groupId
     if (requested !== 'auto' && !id.safeParse(requested).success) throw new ReviewError('space_unavailable')
     await call(context, 'ListAssetGroups', { Filter: { GroupType: 'AIGC' }, PageNumber: 1, PageSize: 1 }, groups)
-    const prefix = region + '/' + projectName + '/'
+    const prefix = namespace + '/' + projectName + '/'
     if (requested === 'auto') return prefix + await sharedGroup(context)
     const found = await call(context, 'GetAssetGroup', { Id: requested }, group)
     if (found.Id !== requested || found.GroupType !== 'AIGC' || (found.ProjectName && found.ProjectName !== projectName)) {
@@ -161,10 +161,39 @@ export const adapter: ReviewAdapter = {
   },
 }
 
+// 两种密钥使用独立的声明，Host 只为 own 表单保存独立凭据。
+function relayAdapter(credential: 'connection' | 'own'): ReviewAdapter {
+  const own = credential === 'own'
+  return {
+    ...adapter, id: own ? 'volcengine-relay-own' : 'volcengine-relay', credential,
+    name: own ? '火山格式 · 单独填写密钥' : '火山格式 · 沿用服务密钥',
+    instructions: {
+      zh: '仅用于虚拟人像库，备案时需要可供服务读取的临时素材地址。',
+      en: 'Only virtual avatars are supported. The service needs a temporary URL to read the media.',
+    },
+    settings: [
+      ...(own ? [{ type: 'secret' as const, key: 'reviewSecret', label: { zh: '备案密钥', en: 'Registration key' } }] : []),
+      { type: 'text', key: 'reviewPath', default: '/', label: { zh: '备案路径', en: 'Registration path' },
+        hint: { zh: '相对于服务地址', en: 'Relative to the service address' } },
+      ...adapter.settings.filter(field => field.key === 'projectName' || field.key === 'groupId'),
+    ],
+    appliesTo(connection) {
+      const url = URL.parse(connection.baseUrl)
+      return (!connection.vendor || connection.vendor === 'volcengine') && connection.format === VOLCENGINE_ARK_FORMAT
+        && !!url && url.origin !== new URL(VOLCENGINE_ARK_OFFICIAL_BASE_URL).origin
+        && !url.username && !url.password && !url.search && !url.hash && url.protocol === 'https:'
+    },
+  }
+}
+
+/** 官方格式中转站允许沿用服务密钥或使用独立的备案密钥。 */
+export const relayAdapters = [relayAdapter('connection'), relayAdapter('own')] as const
+
 export const name = 'hua-media-review-volcengine'
 export const inject = ['mediaReview']
 
 /** @param ctx 提供素材备案服务的主机。 */
 export function apply(ctx: Context): void {
   ctx.effect(() => ctx.mediaReview.register(adapter, createS3Relay()), name)
+  for (const entry of relayAdapters) ctx.effect(() => ctx.mediaReview.register(entry), entry.id)
 }

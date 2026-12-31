@@ -12,6 +12,8 @@
 
 ## 运行模式与 BYOK 约束
 
+裸域名按方舟默认前缀读取 `/api/v3/models`，带路径的地址保留原前缀。中转站还可通过 `/v1/models` 提供模型目录。
+
 - 在 `@hua/generation` 和 `@hua/connections` 之后挂载此插件（已接入 `hua/bundle/hua-base/cordis.patch.yml`）。
 - 默认及 `HUA_MODEL_MODE=mock` 下走本地离线 fixture 回放：请求仍经过真实的 Seedream/Seedance caller 校验与报文构造，但不读取钥匙串密钥，也不调用外部 `transport`。
 - 只有显式设置 `HUA_MODEL_MODE=real` 时，才使用由 `ctx.generationRouteResolver.resolve` 提供的 BYOK 路由（含校验后的 HTTPS `baseUrl` 与鉴权 `transport`）发起真实请求。

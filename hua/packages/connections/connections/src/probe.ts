@@ -48,7 +48,7 @@ function failure(outcome: ConnectionTestOutcome, message: string): Diagnostic {
 }
 
 // Gateways may ignore pagination. Bound the decoded body even for a chunked response.
-async function readText(response: Response): Promise<string | undefined> {
+export async function readText(response: Response): Promise<string | undefined> {
   const reader = response.body?.getReader()
   if (!reader) return undefined
   const decoder = new TextDecoder()
@@ -81,7 +81,7 @@ function isListing(text: string, modelsField: boolean): boolean {
     || ('models' in body && body.models !== null && typeof body.models === 'object' && !Array.isArray(body.models))
 }
 
-function rejected(status: number, text: string): Diagnostic {
+export function rejected(status: number, text: string): Diagnostic {
   const result = (outcome: ConnectionTestOutcome, message: string): Diagnostic => ({ ok: false, outcome, status, message: `HTTP ${status}，${message}` })
   if (status === 402 || ([400, 403, 429].includes(status) && QUOTA_ERROR.test(text))) return result('quota', '账户余额或额度不足')
   if (status === 401 || status === 403 || (status === 400 && KEY_ERROR.test(text))) return result('auth', '认证失败，请检查 API 密钥及权限')
@@ -114,7 +114,7 @@ function listingRequest(record: Pick<ConnectionRecord, 'format' | 'kind'>, base:
   return { modelsField: false, headers, urls }
 }
 
-function mediaListing(plugin: NonNullable<ReturnType<GenerationVendors['get']>>, base: string): ListingRequest {
+export function mediaListing(plugin: NonNullable<ReturnType<GenerationVendors['get']>>, base: string): ListingRequest {
   const probe = plugin.probe
   if (!probe || typeof probe === 'function') throw new Error('Expected a model listing')
   const headers = new Headers({ accept: 'application/json' })
@@ -281,7 +281,7 @@ export interface ChatProbeResult {
   readonly models?: readonly string[]
 }
 
-function parseReply(text: string): Record<string, unknown> | undefined {
+export function parseReply(text: string): Record<string, unknown> | undefined {
   try {
     const value: unknown = JSON.parse(text)
     if (value && typeof value === 'object' && !Array.isArray(value)) return Object.fromEntries(Object.entries(value))
@@ -291,7 +291,7 @@ function parseReply(text: string): Record<string, unknown> | undefined {
   return undefined
 }
 
-function advertisedModels(body: Record<string, unknown>, modelsField: boolean, key: string): ChatProbeResult {
+export function advertisedModels(body: Record<string, unknown>, modelsField: boolean, key: string): ChatProbeResult {
   const entries = modelsField ? body.models : body.data
   const ids = new Set<string>()
   if (!Array.isArray(entries)) return { outcome: 'unsupported' }
