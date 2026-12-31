@@ -36,9 +36,20 @@ import { tabLedgerSource } from './tab-ledger.ts'
 import { PluginManagerController } from './manager-store.ts'
 import { en, ja, es, fr, de, ru, pt, zh, type PluginManagerLocaleKey } from './locales.ts'
 import { createNavigationStore } from './navigation-store.ts'
-import type {} from './slot-contract.ts'
+import type { PluginStopRequest } from './slot-contract.ts'
 
 declare module '@deepseek-ai/cordis' {
+  interface Events {
+    /**
+     * Ask before the Plugins page stops plugin modules. A listener that keeps them running resolves false
+     * without calling `next`; rejecting reports the operation as failed and keeps them running too.
+     * @mode waterfall
+     * @param request - The operation and the modules it stops.
+     * @param next - The remaining listeners; resolves true when none objects.
+     */
+    'plugin-manager/before-stop'(request: PluginStopRequest, next: () => Promise<boolean>): Promise<boolean>
+  }
+
   interface Context {
     /** Read-only management activity, independent of the visible Plugins page. */
     pluginChanges: {
@@ -70,7 +81,7 @@ export type { PluginManagerFace } from './manager-store.ts'
 export type { PluginManagerLocaleKey } from './locales.ts'
 export type {
   ConfigPageForm, PluginActivationOwnerProps, PluginAddActionsProps, PluginTabInstall, PluginTabProps, PluginTabUpdate,
-  PluginConfigViewProps, PluginDetailProps, PluginPackageRef, PluginRowRef, PluginsSubject,
+  PluginConfigViewProps, PluginDetailProps, PluginPackageRef, PluginRowRef, PluginStopRequest, PluginsSubject,
 } from './slot-contract.ts'
 
 declare module '@deepseek-ai/dsh-client-ui-slots/client' {

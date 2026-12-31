@@ -59,6 +59,14 @@ export interface PluginPackageRef {
   readonly rows: readonly PluginRowRef[]
 }
 
+/** Plugin modules the page is about to stop. */
+export interface PluginStopRequest {
+  /** Switching a bundle or a row off, or removing a bundle. */
+  readonly action: 'disable' | 'uninstall'
+  /** Modules of the running rows that stop. */
+  readonly modules: readonly string[]
+}
+
 /** What a detail page is about: a bundle, one row of a bundle, or an official plugin listed by its `plugins.item` id. */
 export type PluginsSubject =
   | { readonly kind: 'bundle'; readonly pkg: PluginPackageRef }

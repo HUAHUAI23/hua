@@ -852,6 +852,7 @@ export class PluginManagerController {
           return
         }
         void this.run(packageName, { packageName, action: enabled ? 'enable' : 'disable' }, async () => {
+          if (!enabled && !await this.mayStop('disable', this.runningModules(packageName))) return
           const result = await this.ctx.remote.pluginManager.setBundleEnabled(packageName, enabled)
           this.applied(result, packageName)
           if (result.ok && (result.value.application === 'applied' || result.value.application === 'restart-required')) this.trackToggle(packageName, enabled)
@@ -880,6 +881,7 @@ export class PluginManagerController {
       },
       uninstall: (packageName) => {
         this.pendingConfirm = () => this.run(packageName, { packageName, action: 'uninstall' }, async () => {
+          if (!await this.mayStop('uninstall', this.runningModules(packageName))) return
           this.ctx.get('productAnalytics')?.track('confirm_uninstall_plugin', { plugin_name: packageName })
           this.applied(await this.ctx.remote.pluginManager.removeBundle(packageName), packageName)
         })
@@ -889,6 +891,11 @@ export class PluginManagerController {
       cancelConfirm: () => { this.pendingConfirm = undefined; this.patch({ confirm: null }) },
       setRowEnabled: (entryId, enabled) => {
         void this.run(rowKey(entryId), { packageName: entryId, action: enabled ? 'rowEnable' : 'rowDisable' }, async () => {
+          if (!enabled) {
+            const modules = this.getSnapshot().packages.flatMap(pkg => pkg.rows)
+              .filter(row => row.entryId === entryId).map(row => row.moduleName)
+            if (!await this.mayStop('disable', modules)) return
+          }
           const result = await this.ctx.remote.pluginManager.setPluginEnabled(entryId, enabled)
           this.applied(result, entryId)
           if (result.ok && (result.value.application === 'applied' || result.value.application === 'restart-required')) this.trackToggle(entryId, enabled, true)
@@ -1201,6 +1208,19 @@ export class PluginManagerController {
 
   private shouldRerun(): boolean {
     return this.rerun
+  }
+
+  /** The modules of a bundle's running rows. */
+  private runningModules(packageName: string): string[] {
+    return this.getSnapshot().packages.filter(pkg => pkg.name === packageName)
+      .flatMap(pkg => pkg.rows).filter(row => row.enabled).map(row => row.moduleName)
+  }
+
+  /** Whether every `plugin-manager/before-stop` listener lets these modules stop, and the page is still open. */
+  private async mayStop(action: 'disable' | 'uninstall', modules: readonly string[]): Promise<boolean> {
+    if (modules.length === 0) return true
+    const allowed = await this.ctx.waterfall('plugin-manager/before-stop', { action, modules }, () => Promise.resolve(true))
+    return allowed && !this.disposed
   }
 
   private async confirm(): Promise<void> {
