@@ -1,5 +1,6 @@
 /** 视频连接的备案配置。仅在用户主动检查时提交当前适配器的字段。 */
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
+import { IconCheckOutlineRegular, IconChevronDownOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { Button, RadioCards, Select } from '@hua/ui-kit/client'
 import type { ConnectionSettingsView } from '@hua/connections/types'
 import type { RelayInput, ReviewSettings } from '@hua/media-review/types'
@@ -39,6 +40,7 @@ export function MediaReview({ connection, revision, actions, t }: Omit<Props, 'i
   revision: number | undefined
 }) {
   const id = connection.id
+  const formId = useId()
   const [view, setView] = useState<ReviewSettings>()
   const [selected, select] = useState<string>()
   const [expanded, expand] = useState(false)
@@ -54,29 +56,42 @@ export function MediaReview({ connection, revision, actions, t }: Omit<Props, 'i
     return () => { active = false }
   }, [actions, connection, revision, attempt])
   const reload = useCallback(() => { fail(false); refresh(n => n + 1) }, [])
-  if (failed) return <div className={styles.rowDetail} role="alert">{t('registrationTitle')} · {t('reviewFailed')}
-    <Button onClick={reload}>{t('reviewAgain')}</Button></div>
+  if (failed) return <div className={styles.capability} role="alert">
+    <strong>{t('serviceReview')}</strong>
+    <span>{t('reviewFailed')}</span>
+    <Button onClick={reload}>{t('reviewAgain')}</Button>
+  </div>
   const adapter = view?.adapters.find(item => item.id === (selected ?? view.adapterId)) ?? view?.adapters[0]
   if (!view || !adapter) return null
+  const saved = view.adapterId === adapter.id
+  const ready = saved && view.available && !view.failure && !busy
+  let status = t('reviewPending')
+  if (busy) status = t('reviewChecking')
+  else if (saved && view.failure) status = t(reason(view.failure))
+  else if (ready) status = t('reviewPurpose')
   return <div className={styles.registration}>
-    {view.adapters.length > 1 && <Select aria-label={t('reviewProvider')} disabled={busy}
-      options={view.adapters.map(item => ({ value: item.id, label: view.adapters.some(other => other.id !== item.id && other.name === item.name)
-        ? item.name + ' · ' + item.id : item.name }))}
-      onChange={selectAdapter} value={adapter.id} />}
-    <ReviewForm key={JSON.stringify([adapter.id, view.canRecheck === false])} {...{ id, actions, t, view, adapter, setView, busy, setBusy, expanded, expand }} />
+    <button type="button" className={styles.capability} aria-expanded={expanded} aria-controls={formId}
+      onClick={() => { expand(!expanded) }}>
+      <strong>{t('serviceReview')}<IconChevronDownOutlineRegular size={16} /></strong>{' '}
+      <span>{status}</span>
+      {ready && <span role="img" aria-label={t('reviewReady')}><IconCheckOutlineRegular size={16} /></span>}
+    </button>
+    {view.adapters.length > 1 && <div>
+      <Select aria-label={t('reviewProvider')} disabled={busy}
+        options={view.adapters.map(item => ({ value: item.id, label: view.adapters.some(other => other.id !== item.id && other.name === item.name)
+          ? item.name + ' · ' + item.id : item.name }))}
+        onChange={selectAdapter} value={adapter.id} />
+    </div>}
+    <ReviewForm key={JSON.stringify([adapter.id, view.canRecheck === false])} {...{ id, actions, t, view, adapter, setView, busy, setBusy, expanded, formId }} />
   </div>
 }
 
-function reviewStatus(view: ReviewSettings, t: Props['t']) {
-  return view.failure ? t(reason(view.failure)) : view.available ? t('reviewReady') : t('reviewPending')
-}
-
-function ReviewForm({ id, actions, t, view, adapter, setView, busy, setBusy, expanded, expand }: Props & {
+function ReviewForm({ id, actions, t, view, adapter, setView, busy, setBusy, expanded, formId }: Props & {
   view: ReviewSettings
   adapter: ReviewSettings['adapters'][number]
   setView: (view: ReviewSettings) => void
   expanded: boolean
-  expand: (next: boolean) => void
+  formId: string
   busy: boolean
   setBusy: (busy: boolean) => void
 }) {
@@ -87,7 +102,6 @@ function ReviewForm({ id, actions, t, view, adapter, setView, busy, setBusy, exp
   // 没有专属存储时，Host 还可能注册了共用的临时地址服务。未保存 S3 时让 Host 选择。
   const missingStorage = shared && !storage.saved
   const changedStorage = !!storage && shared !== !!view.shared
-  const status = saved ? reviewStatus(view, t) : t('reviewPending')
   const defaults: Record<string, string> = Object.fromEntries(adapter.settings.map(field => [
     field.key, field.type === 'secret' ? '' : (saved && view.values?.[field.key]) || field.default || '',
   ]))
@@ -134,15 +148,14 @@ function ReviewForm({ id, actions, t, view, adapter, setView, busy, setBusy, exp
   const renderField = (field: typeof adapter.settings[number]) => <PluginField key={field.key} field={field}
     value={draft[field.key] ?? ''} busy={busy} change={change} lang={lang} t={t} saved={saved && !!view.canRecheck} />
   return <>
-    <details open={expanded} onToggle={event => { expand(event.currentTarget.open) }}>
-      <summary>{t('registrationTitle')} · {busy ? t('reviewChecking') : status}</summary>
+    <div hidden={!expanded} id={formId}>
       <div className={styles.connectionForm}>
         <p className={styles.connectionNote}>{adapter.instructions?.[lang]}
           <a className={styles.connectionLink} href={adapter.helpUrl} target="_blank" rel="noreferrer">{t('reviewGuide')}</a>
         </p>
         {required.map(renderField)}
         {more.length > 0 && <details>
-          <summary>{t('reviewMore')}</summary>
+          <summary>{t('reviewMore')}<IconChevronDownOutlineRegular size={16} /></summary>
           <div className={styles.reviewFields}>{more.map(renderField)}</div>
         </details>}
         {error && <p className={styles.rowDetail} role="alert" data-tone="error">{t(error)}</p>}
@@ -157,7 +170,7 @@ function ReviewForm({ id, actions, t, view, adapter, setView, busy, setBusy, exp
           {incomplete && <span>{t('reviewRequired')}</span>}
         </div>
       </div>
-    </details>
+    </div>
     {storage && <div className={styles.storage}>
       <span>{t('storageNote')}</span>
       {adapter.dedicated && <RadioCards aria-label={t('storageTitle')} layout="row" disabled={busy}

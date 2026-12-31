@@ -337,14 +337,16 @@ describe('ModelsSettingsSection', () => {
     } }
     const view = { adapters: [adapter], storage }
     const configure = vi.fn().mockResolvedValue({
-      ...view, adapterId: adapter.id, shared: true, canRecheck: true, values: { container: 'auto', bucket: 'studio' },
+      ...view, adapterId: adapter.id, shared: true, available: true, canRecheck: true, values: { container: 'auto', bucket: 'studio' },
     })
     renderSection('generation', createActions({ listConnections: async () => [video], review: {
       language: () => lang, settings: async () => view, configure,
     } }), { t })
     fireEvent.click(await screen.findByText(video.upstream))
     await screen.findByText(label[lang])
-    fireEvent.click(screen.getByText(text => text.startsWith(t('registrationTitle') + ' ·')))
+    const review = screen.getByRole('button', { name: t('serviceReview') + ' ' + t('reviewPending'), expanded: false })
+    expect(within(review).queryByRole('img')).toBeNull()
+    fireEvent.click(review)
     fireEvent.click(screen.getByText(t('reviewMore')))
     type(screen.getByLabelText(container[lang]), '')
     type(screen.getByLabelText(project[lang]), 'studio')
@@ -354,6 +356,8 @@ describe('ModelsSettingsSection', () => {
     expect(screen.getByLabelText<HTMLInputElement>(project[lang]).value).toBe('studio')
     fireEvent.click(screen.getByText(t('reviewSave')))
     await screen.findByText(t('reviewAgain'))
+    expect(within(review).getByText(t('reviewPurpose'))).toBeTruthy()
+    expect(within(review).getByRole('img', { name: t('reviewReady') })).toBeTruthy()
     expect(configure).toHaveBeenCalledExactlyOnceWith({ id: video.id, adapterId: adapter.id, shared: true,
       values: { container: 'auto', bucket: 'studio' } })
   })
@@ -375,7 +379,7 @@ describe('ModelsSettingsSection', () => {
     } }))
     fireEvent.click(await screen.findByText(video.upstream))
     fireEvent.click(await screen.findByText(en.storageOther))
-    fireEvent.click(screen.getByText(/Media registration ·/))
+    fireEvent.click(screen.getByRole('button', { name: /^Asset review / }))
     expect(screen.getByText(en.reviewSave).closest('button')?.disabled).toBe(true)
     for (const [label, value] of [[en.storageRegion, saved.region], [en.storageEndpoint, saved.endpoint],
       [en.storageBucket, saved.bucket], [en.storageId, 'test-id'], [en.storageSecret, 'test-key']] as const) {
@@ -417,7 +421,7 @@ describe('ModelsSettingsSection', () => {
       language: () => 'en', settings: async () => ({ adapters: [adapter] }), configure,
     } }))
     await row(video.upstream)
-    fireEvent.click(await screen.findByText(/Media registration ·/))
+    fireEvent.click(await screen.findByRole('button', { name: 'Asset review Not configured' }))
     expect(screen.queryByText(en.storageNote)).toBeNull()
     expect(screen.getByText('Enable screening first')).toBeTruthy()
     const more = screen.getByText(en.reviewMore)
@@ -467,23 +471,25 @@ describe('ModelsSettingsSection', () => {
       busyId={null} tests={{}} shares={new Map()} t={translateEn} onManage={vi.fn()} onDelete={vi.fn()}
       onTest={vi.fn()} onToggle={vi.fn()} />
     const view = render(list(video))
-    fireEvent.click(await screen.findByText(/Media registration · Available/))
+    fireEvent.click(await screen.findByRole('button', { name: /^Asset review For reference images/ }))
     expect(screen.getByText(en.reviewAgain)).toBeTruthy()
     // The replacement key can have the same last four characters.
     const replaced = { ...video }
     const renamed = { ...video, upstream: 'Other studio' }
     for (const connection of [replaced, renamed]) {
       view.rerender(list(connection))
-      const summary = await screen.findByText(/Media registration · Not configured/)
-      if (!summary.closest('details')?.open) fireEvent.click(summary)
+      const summary = await screen.findByRole('button', { name: 'Asset review Not configured' })
+      expect(within(summary).queryByRole('img')).toBeNull()
+      if (summary.getAttribute('aria-expanded') === 'false') fireEvent.click(summary)
       fireEvent.click(screen.getByText(en.reviewSave))
       expect(await screen.findByText(en.reviewAgain)).toBeTruthy()
       expect(configure).toHaveBeenLastCalledWith({ id: video.id, adapterId: 'studio', values: {} })
     }
     view.rerender(list(renamed, 1))
-    expect(await screen.findByText(/Media registration · Unavailable. Check service/)).toBeTruthy()
+    const failed = await screen.findByRole('button', { name: /^Asset review Unavailable. Check service/ })
+    expect(within(failed).queryByRole('img')).toBeNull()
     view.rerender(list(renamed, 2))
-    expect(await screen.findByText(/Media registration · Available/)).toBeTruthy()
+    expect(await within(failed).findByRole('img', { name: en.reviewReady })).toBeTruthy()
   })
 
   it('opens on the saved connections, with provider, use, key tail, and an untested status', async () => {

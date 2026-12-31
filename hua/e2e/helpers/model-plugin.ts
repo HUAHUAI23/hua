@@ -191,9 +191,10 @@ export async function connectAndGenerate(page: Page, vendor: Vendor) {
   await settings.getByRole('button', { name: '高级设置', exact: true }).click()
   await expect(connectionCard(page, /^River/)).toHaveCount(2)
   if (vendor.relay) {
-    await settings.getByText('素材备案 · 未配置').click()
+    await settings.getByRole('button', { name: '备案 未配置', exact: true }).click()
     await settings.getByRole('button', { name: '检查并保存', exact: true }).click()
-    await expect(settings.getByText('素材备案 · 可用')).toBeVisible()
+    const review = settings.getByRole('button', { name: /^备案 / })
+    await expect(review.getByRole('img', { name: '可用' })).toBeVisible()
     expect(vendor.checks).toBe(1)
     expect(vendor.assets).toEqual([])
   }

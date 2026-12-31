@@ -1424,22 +1424,44 @@
   min-width: 74px;
   font-weight: 500;
 }
+.capability:lang(en) strong { min-width: 7.5em; }
 .capability > span:first-of-type {
   flex: 1;
   min-width: 8em;
   overflow-wrap: anywhere;
   color: var(--dsw-alias-label-secondary);
 }
+.capability > [role='img'] { display: flex; }
+.capability > [role='img'],
 .capability > svg { color: var(--dsw-alias-state-success-primary); }
 
 .registration {
   display: grid;
-  gap: 12px;
-  padding: 16px;
+  grid-template-columns: minmax(0, 1fr);
   overflow-wrap: anywhere;
 }
+.registration > button.capability {
+  background: transparent;
+  border: none;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+  text-align: start;
+}
+.registration > button.capability:focus-visible { outline: 2px solid var(--dsw-focus-ring-color); }
+@media (hover: hover) {
+  .registration > button.capability:hover { background: var(--dsw-alias-interactive-bg-hover); }
+}
+.registration > .capability strong,
+.registration summary {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
 .registration summary { cursor: pointer; }
-.registration .connectionForm { margin-block-start: 12px; }
+.registration > [aria-expanded='true'] > strong svg,
+.registration details[open] > summary svg { transform: rotate(180deg); }
+.registration > :not(.capability) { margin: 0 16px 16px; }
 .storage {
   display: grid;
   gap: 10px;

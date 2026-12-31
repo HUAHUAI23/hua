@@ -113,8 +113,12 @@ test('格式不同的中转站经助手读文档、模拟测试和用户确认�
       await expect(dialog.getByTestId('connection-test-result')).toContainText('可用，地址和密钥都已通过检查')
       await closeConnectionResult(dialog)
       await settings.getByRole('button', { name: /^River/ }).click()
-      await expect(connectionCard(page, /^River/)).toHaveCount(2)
-      await expect(connectionCard(page, /^River/)).toHaveText([/River · 中转/u, /River · 中转/u])
+      await settings.getByRole('button', { name: '高级设置', exact: true }).click()
+      const cards = connectionCard(page, /^River/)
+      await expect(cards).toHaveCount(2)
+      for (const purpose of ['图片生成', '视频生成']) {
+        await expect(cards.filter({ hasText: purpose })).toContainText('River · 中转')
+      }
       await captureThemes(page, 'relay-saved')
       expect(installs).toBe(1)
       expect(vendor.submissions).toHaveLength(0)
