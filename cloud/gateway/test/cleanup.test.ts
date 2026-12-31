@@ -23,9 +23,8 @@ const limits: CleanupLimits = {
 
 type Task = ReturnType<typeof record>
 
-function fixture(db: CloudDatabase, store: ReturnType<typeof startObjectStore>) {
-  // Rows are stamped by the database clock, so the test clock starts from the real time.
-  const start = Date.now()
+// Use real time by default for rows stamped by the database.
+function fixture(db: CloudDatabase, store: ReturnType<typeof startObjectStore>, start = Date.now()) {
   let now = start
   const alerts: string[] = []
   const cleanup = (changes: { storage?: Pick<TemporaryStorage, 'remove'>; limits?: Partial<CleanupLimits> } = {}) =>
@@ -61,14 +60,17 @@ function fixture(db: CloudDatabase, store: ReturnType<typeof startObjectStore>) 
   const deleted = async (item: { id: string }) =>
     (await db.execute<{ deleted: boolean }>(sql`
       SELECT deleted_at IS NOT NULL AS deleted FROM gateway.gateway_temp_objects WHERE id = ${item.id}`))[0]!.deleted
-  return { alerts, cleanup, task, object, stored, ids, deleted, advanceClock: (ms: number) => { now = start + ms } }
+  return { at, alerts, cleanup, task, object, stored, ids, deleted, advanceClock: (ms: number) => { now = start + ms } }
 }
 
-function withCleanup(run: (f: ReturnType<typeof fixture>, db: CloudDatabase, store: ReturnType<typeof startObjectStore>) => Promise<void>) {
+function withCleanup(
+  run: (f: ReturnType<typeof fixture>, db: CloudDatabase, store: ReturnType<typeof startObjectStore>) => Promise<void>,
+  start?: number,
+) {
   return withGateway(async db => {
     const store = startObjectStore()
     try {
-      await run(fixture(db, store), db, store)
+      await run(fixture(db, store, start), db, store)
     } finally {
       await store.stop()
     }
@@ -327,36 +329,43 @@ postgres('keeps billing moving and finishes the removal on SIGTERM while storage
     }
   }), 30_000)
 
-postgres('purges ended calls and tasks after 18 months, keeping open records and undeleted objects', () =>
-  withCleanup(async ({ cleanup, task, object, ids }, db) => {
-    const old = -549 * 24 * HOUR
-    const recent = -540 * 24 * HOUR
-    const call = async (status: string, created: number) => {
-      const row = record()
-      await db.execute(insertCall(row))
-      await db.execute(sql`UPDATE gateway.gateway_llm_calls
-        SET status = ${status}, created_at = ${new Date(Date.now() + created).toISOString()} WHERE id = ${row.id}`)
-      return row.id
-    }
-    await call('succeeded', old)
-    await call('interrupted', old)
-    const keptCalls = [await call('reconciling', old), await call('failed', recent)]
-    const expired = await task('succeeded', old)
-    const expiredObject = await object('input', 0, expired, old)
-    const blocked = await task('failed', old)
-    const blockedObject = await object('input', 0, blocked, old)
-    const open = await task('running', old)
-    const young = await task('cancelled', recent)
-    const reservation = await object('input', 0, undefined, old)
-    const live = await object('input', 0, undefined, old)
-    await db.execute(sql`UPDATE gateway.gateway_temp_objects SET deleted_at = now()
-      WHERE id IN ${[expiredObject.id, reservation.id]}`)
-    const service = cleanup()
-    expect(await service.purgeRecords()).toBe(4)
-    expect(await ids('gateway_llm_calls')).toEqual(keptCalls.sort())
-    expect(await ids('gateway_tasks')).toEqual([blocked.id, open.id, young.id].sort())
-    expect(await ids('gateway_temp_objects')).toEqual([blockedObject.id, live.id].sort())
-  }))
+for (const [date, cutoff] of [
+  ['2026-12-31', '2025-06-30'],
+  ['2025-08-31', '2024-02-29'],
+] as const) {
+  const start = Date.parse(date + 'T12:00:00Z')
+  const boundary = Date.parse(cutoff + 'T12:00:00Z') - start
+  postgres(`purges ended calls and tasks after 18 months on ${date}, keeping open records and undeleted objects`, () =>
+    withCleanup(async ({ at, cleanup, task, object, ids }, db) => {
+      const old = boundary - HOUR
+      const recent = boundary + HOUR
+      const call = async (status: string, created: number) => {
+        const row = record()
+        await db.execute(insertCall(row))
+        await db.execute(sql`UPDATE gateway.gateway_llm_calls
+          SET status = ${status}, created_at = ${at(created)} WHERE id = ${row.id}`)
+        return row.id
+      }
+      await call('succeeded', old)
+      await call('interrupted', old)
+      const keptCalls = [await call('reconciling', old), await call('failed', recent)]
+      const expired = await task('succeeded', old)
+      const expiredObject = await object('input', 0, expired, old)
+      const blocked = await task('failed', old)
+      const blockedObject = await object('input', 0, blocked, old)
+      const open = await task('running', old)
+      const young = await task('cancelled', recent)
+      const reservation = await object('input', 0, undefined, old)
+      const live = await object('input', 0, undefined, old)
+      await db.execute(sql`UPDATE gateway.gateway_temp_objects SET deleted_at = now()
+        WHERE id IN ${[expiredObject.id, reservation.id]}`)
+      const service = cleanup()
+      expect(await service.purgeRecords()).toBe(4)
+      expect(await ids('gateway_llm_calls')).toEqual(keptCalls.sort())
+      expect(await ids('gateway_tasks')).toEqual([blocked.id, open.id, young.id].sort())
+      expect(await ids('gateway_temp_objects')).toEqual([blockedObject.id, live.id].sort())
+    }, start))
+}
 
 postgres('keeps objects and their records without a bucket, and waits between passes', () =>
   withCleanup(async ({ cleanup, object, stored, advanceClock }, db, store) => {
