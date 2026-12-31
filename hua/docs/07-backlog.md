@@ -355,6 +355,7 @@
 | AST-FIX-1 | 一张画布读不出时资产页仍显示其他资产 [#1297](https://github.com/HUAHUAI23/hua/issues/1297) | 2 | — |
 | DOC-UI-2 | 去掉独立的文档页，稿件和分镜在作品与画布中打开 [#1298](https://github.com/HUAHUAI23/hua/issues/1298) | 4 | — |
 | PLG-UI-1 | 重做图片和视频厂商的插件详情页 [#1299](https://github.com/HUAHUAI23/hua/issues/1299) | 2 | — |
+| TST-FIX-19 | 云端清理用例不受运行日期影响 [#1303](https://github.com/HUAHUAI23/hua/issues/1303) | 0.5 | — |
 | IMG-1 | 图片裁切 [#1162](https://github.com/HUAHUAI23/hua/issues/1162) | 3 | REL-2、UF-2 |
 | IMG-2 | 图片标注 [#1180](https://github.com/HUAHUAI23/hua/issues/1180) | 3.5 | IMG-1 |
 | IMG-3 | 多图拼图 [#1181](https://github.com/HUAHUAI23/hua/issues/1181) | 2.5 | IMG-1 |
