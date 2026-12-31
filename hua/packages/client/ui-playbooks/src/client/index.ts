@@ -7,7 +7,7 @@ import type { ISessions } from '@deepseek-ai/dsh-api-session-controller/client'
 import type {} from '@hua/canvas-yjs/remote'
 import type {} from '@hua/documents/remote'
 import type {} from '@hua/story-assets/remote'
-import type {} from '@hua/ui-documents/client'
+import { findDocumentOwner } from './document-owner.ts'
 import type {} from '@hua/ui-layout/client'
 import type {} from '@deepseek-ai/dsh-client-ui-workspace/client'
 import type {} from '@hua/ui-layout-host/remote'
@@ -187,7 +187,6 @@ declare module '@deepseek-ai/dsh-api-session-controller/client' {
 export const PLAYBOOKS_PANEL_ID = 'hua-playbooks' as MainPanelId
 
 const CANVAS_PANEL_ID = 'hua-canvas' as MainPanelId
-const DOCUMENTS_PANEL_ID = 'hua-documents' as MainPanelId
 const NS = 'huaPlaybooks'
 
 /** Required Client services; canvas, layout, documents and chains remotes are mounted by their owning plugins. */
@@ -434,10 +433,8 @@ function registerPlaybooks(ctx: Context): void {
       if (canvasId) ctx.emit('hua/canvas/navigate', { canvasId })
       else ctx.layout.selectPanel(CANVAS_PANEL_ID)
     },
-    openDocuments: (scope, documentId) => {
-      if (scope) ctx.emit('hua/documents/navigate', documentId ? { scope, documentId } : { scope })
-      else ctx.layout.selectPanel(DOCUMENTS_PANEL_ID)
-    },
+    openDocuments: async (scriptId, documentId, version) =>
+      await ctx.bail('hua/documents/navigate', { scriptId, documentId, fromWork: true, ...(version !== undefined && { version }) }) ?? false,
     onNavigate: (listener) => {
       navigateListener = listener
       if (queuedNavigate) {
@@ -456,6 +453,13 @@ function registerPlaybooks(ctx: Context): void {
       }
     },
   }
+
+  ctx.on('hua/documents/locate-writing', async link => {
+    const owner = await findDocumentOwner(actions, link)
+    if (!owner) return false
+    if (!link.fromWork || owner.position) ctx.emit('hua/playbooks/navigate', owner)
+    return true
+  })
 
   const place = createPlaceStore(typeof localStorage === 'undefined' ? undefined : localStorage)
   const dock = createConversationDock()

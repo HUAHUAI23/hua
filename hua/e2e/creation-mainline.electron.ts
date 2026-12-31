@@ -925,22 +925,14 @@ test('同一创作主线全部由人手动操作画布与成片，不经助手�
       await captureWalkthroughStep(app.page, 'manual-04-ep1-manual-assets', { dark: true })
       await app.page.getByRole('button', { name: '关闭抽屉', exact: true }).click()
 
-      // 5) 手动新建分镜文档，切到「第 2 集」沿用第 1 集角色、手动生图、手动连线生视频与尾帧接续
-      await app.openDocumentsPanel()
-      await app.page.getByRole('combobox', { name: '文档范围' }).selectOption({ label: '雾港来信' })
-      await app.page.getByRole('button', { name: '新建文档', exact: true }).click()
-      const docModal = app.page.getByTestId('create-document-modal')
-      await docModal.getByLabel('标题').fill('第 2 集手动分镜')
-      await docModal.getByLabel(/文档类型/).click()
-      await app.page.getByRole('menuitem', { name: '分镜', exact: true }).click()
-      await docModal.getByLabel(/初始正文/).fill('镜头一：@林岚 在 @雾港灯塔 展开信纸。\n镜头二：@林岚 望向浓雾中的船灯。')
-      await docModal.getByRole('button', { name: '创建', exact: true }).click()
-      await expect(docModal).toHaveCount(0)
-      const storyboard = await app.selectDocument('第 2 集手动分镜')
-      await expect(storyboard).toContainText('望向浓雾中的船灯')
+      // 5) 在第 2 集画布的文本节点写分镜，沿用第 1 集角色并手动连线。
+      await openNamedCanvas(app.page, /^第 2 集$/u)
+      const storyboard = app.page.locator('.react-flow__node-text').getByRole('textbox')
+      await storyboard.fill('镜头一：林岚在雾港灯塔展开信纸。\n镜头二：林岚望向浓雾中的船灯。')
+      await storyboard.blur()
+      await expect(storyboard).toHaveValue(/望向浓雾中的船灯/u)
       await captureWalkthroughStep(app.page, 'manual-05-ep2-manual-storyboard')
 
-      await openNamedCanvas(app.page, /^第 2 集$/u)
       // 在第 2 集打开资产抽屉确认同一工作区里的角色仍在
       const ep2Board = await app.openAssetsBoard()
       const linLanCard = ep2Board.getByRole('button', { name: /林岚.*角色/u })

@@ -230,16 +230,22 @@ export function ScriptDetailShell({
   const missing = !view && extractPlaybookErrorCode(syncError) === 'HUA_PLY_NOT_FOUND'
   useEffect(() => { if (missing) onMissing?.() }, [missing, onMissing])
 
+  const [unavailable, setUnavailable] = useState(false)
+  const editDocument = useHandler((id: ScriptView['source']['documentId'], version?: number) => {
+    setUnavailable(false)
+    void actions.openDocuments?.(scriptId, id, version).then(ok => { setUnavailable(!ok) }, () => { setUnavailable(true) })
+  })
   // 写作途中去看别处的稿件后，不再随后续分集切换，直到回到正在写的位置。
   const away = useRef(false)
   const navigate = useCallback((position: Position | null) => {
     if (!view) return
-    if (!position) { actions.openDocuments?.(scope, view.source.documentId); return }
+    if (!position) { editDocument(view.source.documentId); return }
+    setUnavailable(false)
     if (isWriting(view.activeRun)) away.current = !samePosition(view.activeRun.position, position)
     setTab('text')
     setHandoffOpen(false)
     setFocus(position)
-  }, [actions, scope, view])
+  }, [editDocument, view])
 
   const failed = syncError !== undefined
   const focused = pending ? undefined : view
@@ -363,10 +369,9 @@ export function ScriptDetailShell({
     openManuscript(next.focus)
     reload()
   })
-  const openSource = useCallback(() => { navigate(null) }, [navigate])
   const openMethod = useHandler(() => { onOpenMethodLibrary(view?.method.id) })
   const openDocument = useHandler(() => {
-    if (manuscript.saved) actions.openDocuments?.(scope, manuscript.saved.documentId)
+    if (manuscript.saved) editDocument(manuscript.saved.documentId)
   })
   const selectEpisode = useHandler((episode: number) => {
     if (!stage) return
@@ -532,7 +537,7 @@ export function ScriptDetailShell({
               {stage?.episodic && view.episodes.length > 0 ? <EpisodeActions actions={actions} onUpdated={updateEpisodes} script={view} t={t} /> : null}
               <ProductionCanvases view={view} actions={actions} t={t} />
               <MaterialEntries actions={actions} selectedCanvas={selectedCanvas} navigate={openManuscript} locked={locked} reload={reload}
-                onOpenMethod={openMethod} onOpenSource={openSource} t={t} view={view} />
+                onOpenMethod={openMethod} t={t} view={view} />
             </div>
           </>
         ) : null}
@@ -559,6 +564,7 @@ export function ScriptDetailShell({
             manuscript={manuscript}
             navigate={navigate}
             onClose={closePanel}
+            openMaterial={editDocument}
             onOpenDocument={openDocument}
             onTab={setTab}
             onToggleExpanded={toggleExpanded}
@@ -594,6 +600,7 @@ export function ScriptDetailShell({
           <Button onClick={reload}>{t('detailReload')}</Button>
         </div>
       ) : null}
+      {unavailable && <div className={styles.notice} role="alert">{t('contentUnavailable')}</div>}
       {contextError && <div className={styles.notice} role="alert">{t('writingContextError')}</div>}
       {missingModel && <div className={styles.notice} role="status">{stepModel.model} · {t('missingModel')}</div>}
       {focused ? (

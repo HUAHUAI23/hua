@@ -74,6 +74,7 @@ function Review({ meta, session, actions, t }: Omit<Props, 'locale'> & { meta: E
   const [attempt, retry] = useState(0)
   const [snapshot, update] = useState<ChainSnapshot>()
   const names = useAssetNames(actions, snapshot?.run.scope)
+  const [unavailable, setUnavailable] = useState(false)
   const [failed, fail] = useState(false)
   const [stale, setStale] = useState(false)
   const [busy, lock] = useState(false)
@@ -123,6 +124,10 @@ function Review({ meta, session, actions, t }: Omit<Props, 'locale'> & { meta: E
       lock(false)
     }
   }
+  const openDocument = async (id: Parameters<DocumentCardActions['openDocument']>[0], version?: number) => {
+    const canvasId = run.targetCanvasId ?? (run.scope.kind === 'canvas' ? run.scope.id : undefined)
+    setUnavailable(!await actions.openDocument(id, version, { sessionId: session, ...(canvasId && { canvasId }) }))
+  }
   const plan = candidate?.chain === 'shots_compile'
   const adjust = async () => {
     const next = await actions.adjustDurations(session, id)
@@ -145,6 +150,7 @@ function Review({ meta, session, actions, t }: Omit<Props, 'locale'> & { meta: E
   const style = candidate?.chain === 'style' ? candidate : undefined
   const receipts = outcome?.receipts ?? []
   return <article>
+    {unavailable && <p role="alert">{t('documentUnavailable')}</p>}
     <strong>{t(status[run.status])} · {run.progress.completed}/{run.progress.total}</strong>
     {run.status === 'running' && <>
       {run.stage === 'repair' && t('chainRepair')}
@@ -156,7 +162,7 @@ function Review({ meta, session, actions, t }: Omit<Props, 'locale'> & { meta: E
     {outcome?.diagnostics.map((d, i) => <p key={i}>{d.shotId && items.some(item => item.identity.shotId === d.shotId) && shotName(d.shotId, i) + ' · '}{meta.chain === 'shots_compile' ? t(shotGuidance(d.code)) : d.message}</p>)}
     {candidate && 'content' in candidate && <>
       {candidate.basisRefs.map(ref => <button type="button" key={ref.documentId} disabled={busy}
-        onClick={() => { void perform(() => actions.openDocument(ref.documentId, ref.version)) }}>{t('openInEditor')} v{ref.version}</button>)}
+        onClick={() => { void perform(() => openDocument(ref.documentId, ref.version)) }}>{t('openInEditor')} v{ref.version}</button>)}
       <p className={css.chainText}>{candidate.chain === 'storyboard' ? names.display(candidate.content) : candidate.content}</p>
     </>}
     {candidate?.chain === 'storyboard' && candidate.shots.map((shot, i) =>
@@ -206,7 +212,7 @@ function Review({ meta, session, actions, t }: Omit<Props, 'locale'> & { meta: E
       const timing = shotTiming(report)
       const display = shotReport(t, report)
       return <article key={identity.shotId}>
-        <button type="button" disabled={busy} onClick={() => { void perform(() => actions.openDocument(identity.documentId)) }}>{shotLabel(t, i + 1, item)}</button>
+        <button type="button" disabled={busy} onClick={() => { void perform(() => openDocument(identity.documentId)) }}>{shotLabel(t, i + 1, item)}</button>
         {display.mode && ' · ' + display.mode}
         {!receipts.length && display.status && ' · ' + display.status}
         {timing && <small>{t('shotTiming', { requested: timing.requested, options: display.options })}
@@ -218,7 +224,7 @@ function Review({ meta, session, actions, t }: Omit<Props, 'locale'> & { meta: E
     })}
     {stale && <p role="alert">{t('shotStale')}</p>}
     {receipts.map((r, i) => r.kind === 'document' ? <button type="button" key={i} disabled={busy}
-      onClick={() => { void perform(() => actions.openDocument(r.documentId, r.version)) }}>{t('openInEditor')} v{r.version}</button>
+      onClick={() => { void perform(() => openDocument(r.documentId, r.version)) }}>{t('openInEditor')} v{r.version}</button>
       : r.kind === 'asset' ? <button type="button" key={i} disabled={busy}
         onClick={() => { void perform(() => actions.locateAsset({ scope: run.scope, ref: r.refKey, assetId: r.assetId })) }}>{names.labels.get(r.refKey) ?? t('openAssetBoard')}</button>
         : r.kind === 'plan' ? r.result.items.map((item, index) => item.nodes.map(node => <button type="button" key={node.nodeId} disabled={busy}

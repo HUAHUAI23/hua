@@ -57,21 +57,38 @@ function mediaKind(mime: string) {
   return 'image'
 }
 
+export type ReadFailure = (id: string, error: unknown, canvasId?: CanvasId) => void
+
 function reference(row: Row, owner: string, id: string, role: string, scope: OwnerResolvers | undefined,
-  filter: Filter, tasks?: MediaTasks): Reference | undefined {
+  filter: Filter, failed: ReadFailure, tasks?: MediaTasks): Reference | undefined {
   if (owner === 'task' && role !== 'result') return
   if (owner === 'compose_job' && role !== 'output') return
   const canvasId = owner === 'canvas_node' ? CanvasIdSchema.safeParse(id.split(':', 1)[0]).data : undefined
   if (owner === 'canvas_node' && !canvasId) return
-  const projectId = scope?.resolve(id, role)
-  if (filter.projectId && projectId !== filter.projectId) return
+  if (canvasId && filter.canvasId && canvasId !== filter.canvasId) return
+  const kind = owner === 'compose_job' ? 'movie' : mediaKind(row.mime)
   const uploaded = owner === 'library_upload' || owner === 'chat_attachment' || role === 'upload'
-  const ref: Reference = { kind: mediaKind(row.mime), ...(projectId && { projectId }) }
+  const generated = owner === 'task' || owner === 'compose_job'
+  // Keep source attribution for other bindings of these bytes, even when details cannot match.
+  const excluded = (filter.kind && filter.kind !== kind)
+    || (filter.source === 'generated' && uploaded) || (filter.source === 'upload' && generated)
+  function lookup<T>(read: () => T): T | undefined {
+    try {
+      return read()
+    } catch (error) {
+      if (!excluded) failed(id, error, canvasId)
+      return undefined
+    }
+  }
+  const projectId = lookup(() => scope?.resolve(id, role))
+  if (filter.projectId && projectId !== filter.projectId) return
+  const ref: Reference = { kind, ...(projectId && { projectId }) }
   if (uploaded) ref.source = 'upload'
+  if (generated) ref.source = 'generated'
+  if (excluded) return ref
   if (owner === 'task') {
-    ref.source = 'generated'
     const parsed = GenTaskIdSchema.safeParse(id)
-    const task = parsed.success && tasks?.get(parsed.data)
+    const task = parsed.success && lookup(() => tasks?.get(parsed.data))
     if (task) {
       if (task.origin.canvasId) ref.canvasId = task.origin.canvasId
       const prompt = task.draft.params?.prompt
@@ -80,14 +97,13 @@ function reference(row: Row, owner: string, id: string, role: string, scope: Own
       ref.title = ref.prompt?.trim().slice(0, 160) ?? task.model
     }
   } else if (owner === 'compose_job') {
-    ref.kind = 'movie'
-    ref.source = 'generated'
-    const details = scope?.details?.(id, row.id)
+    const details = lookup(() => scope?.details?.(id, row.id))
     if (details) ref.canvasId = details.canvasId
     if (details?.title) ref.title = details.title
   } else if (canvasId) {
-    const details = scope?.details?.(id, row.id)
-    if (scope?.details && !details) return
+    // A missing binding is stale. An unreadable binding still owns the original.
+    const details = lookup(() => scope?.details?.(id, row.id) ?? null)
+    if (scope?.details && details === null) return
     ref.canvasId = canvasId
     if (details?.title) ref.title = details.title
   } else if (owner === 'library_upload') {
@@ -113,13 +129,14 @@ function resolveSources(refs: Reference[], purpose: string) {
 }
 
 function describe(db: SqliteSession, row: Row, filter: Filter,
-  scopes: ReadonlyMap<string, OwnerResolvers>, tasks?: MediaTasks): LibraryMedia | undefined {
+  scopes: ReadonlyMap<string, OwnerResolvers>, failed: ReadFailure, tasks?: MediaTasks): LibraryMedia | undefined {
+  if (filter.kind && filter.kind !== 'movie' && filter.kind !== mediaKind(row.mime)) return
   const refs: Reference[] = []
   const owners = db.all(`SELECT owner_kind,owner_id,role FROM media_refs WHERE media_id=? AND deleted_at IS NULL
     UNION ALL SELECT owner_kind,owner_id,role FROM media_runtime_refs WHERE media_id=? ORDER BY owner_kind,owner_id,role`, [row.id, row.id])
   for (const owner of owners) {
     const kind = String(owner.owner_kind)
-    const ref = reference(row, kind, String(owner.owner_id), String(owner.role), scopes.get(kind), filter, tasks)
+    const ref = reference(row, kind, String(owner.owner_id), String(owner.role), scopes.get(kind), filter, failed, tasks)
     if (ref) refs.push(ref)
   }
   // An original can still be available before its first binding or during the GC grace period.
@@ -156,28 +173,49 @@ function describe(db: SqliteSession, row: Row, filter: Filter,
 }
 
 /** Keyset pagination counts matches after resolving references, including shared originals only once. */
-export function listMedia(db: SqliteSession, input: MediaFilter, scopes: ReadonlyMap<string, OwnerResolvers>, tasks?: MediaTasks): MediaPage {
+export function listMedia(db: SqliteSession, input: MediaFilter, scopes: ReadonlyMap<string, OwnerResolvers>, tasks?: MediaTasks, warn?: ReadFailure): MediaPage {
+  const unreadable = new Set<CanvasId>()
+  let incomplete = false
+  const failed: ReadFailure = (id, error, canvasId) => {
+    if (canvasId) {
+      if (unreadable.has(canvasId)) return
+      unreadable.add(canvasId)
+    } else incomplete = true
+    warn?.(id, error, canvasId)
+  }
   const filter = query.parse(input)
   let time = filter.cursor ? z.int().parse(Number(filter.cursor.split(':')[0])) : Number.MAX_SAFE_INTEGER
   let key = filter.cursor ? MediaObjectIdSchema.parse(filter.cursor.split(':')[1]) : ''
   const items: LibraryMedia[] = []
+  const page = (): MediaPage => ({
+    items, ...(unreadable.size && { unreadableCanvasIds: [...unreadable] }), ...(incomplete && { incomplete }),
+  })
+  let skipped = 0
   let next = ''
   for (;;) {
     const rows = db.all(`SELECT m.id, m.created_at AS createdAt, m.mime, m.width, m.height, m.duration_ms AS durationMs, m.purpose, s.library_rev AS revision
       FROM media_objects m JOIN media_local_state s ON s.media_id=m.id
       WHERE m.status='ready' AND m.deleted_at IS NULL AND s.availability='available' AND s.library_hidden=0
       AND (m.mime LIKE 'image/%' OR m.mime LIKE 'video/%' OR m.mime LIKE 'audio/%')
-      AND (m.created_at,m.id)<(?,?) ORDER BY m.created_at DESC,m.id DESC LIMIT 128`, [time, key])
+      AND (m.created_at,m.id)<(?,?) ORDER BY m.created_at DESC,m.id DESC LIMIT 128 OFFSET ?`, [time, key, skipped])
     for (const raw of rows) {
-      const row = rowSchema.parse(raw)
+      const parsed = rowSchema.safeParse(raw)
+      if (!parsed.success) {
+        failed(String(raw.id), parsed.error)
+        // Skip malformed rows after the last valid key, even across a full batch.
+        skipped++
+        continue
+      }
+      skipped = 0
+      const row = parsed.data
       time = row.createdAt
       key = row.id
-      const item = describe(db, row, filter, scopes, tasks)
+      const item = describe(db, row, filter, scopes, failed, tasks)
       if (!item) continue
-      if (items.length === filter.limit) return { items, next }
+      if (items.length === filter.limit) return { ...page(), next }
       items.push(item)
       next = String(time) + ':' + key
     }
-    if (rows.length < 128) return { items }
+    if (rows.length < 128) return page()
   }
 }

@@ -28,7 +28,7 @@ export function locationLabel(view: ScriptView, position: Position | null, t: Tr
 export function BasisPath({ view, pending, navigate, openMaterial, t }: {
   pending: { current: DocumentContent, basis: BasisStaleness | undefined } | undefined
   view: ScriptView
-  openMaterial: (id: BasisRef['documentId']) => void
+  openMaterial: (id: BasisRef['documentId'], version?: number) => void
   navigate: (position: Position | null) => void
   t: TranslateFn
 }) {
@@ -44,8 +44,8 @@ export function BasisPath({ view, pending, navigate, openMaterial, t }: {
     !position && id !== view.source.documentId
       ? view.supplements?.find(item => item.documentId === id)?.title ?? t('supplementRemoved')
       : locationLabel(view, position, t)
-  function open(id: BasisRef['documentId'], position: Position | null) {
-    if (!position && id !== view.source.documentId) openMaterial(id)
+  function open(id: BasisRef['documentId'], position: Position | null, version?: number) {
+    if (!position) openMaterial(id, version)
     else navigate(position)
   }
   const direct = pending?.basis?.changes.map(change => ({ ...change, ...location(change.documentId) })) ?? []
@@ -61,7 +61,7 @@ export function BasisPath({ view, pending, navigate, openMaterial, t }: {
       </p>
       {changes.map((change, index) => (
         <button type="button" key={JSON.stringify([change.documentId, change.version, change.position])}
-          className={styles.detailStepButton} disabled={change.deletedEpisode} onClick={() => { open(change.documentId, change.position) }}>
+          className={styles.detailStepButton} disabled={change.deletedEpisode} onClick={() => { open(change.documentId, change.position, change.currentVersion ?? undefined) }}>
           {index === 0 && <strong>{t('firstChanged')} · </strong>}
           {change.deletedEpisode ? t('basisDeletedEpisode') : label(change.documentId, change.position)} · v{change.version} → {change.currentVersion === null ? t('unavailable') : `v${change.currentVersion}`}
         </button>
@@ -75,7 +75,7 @@ export function BasisPath({ view, pending, navigate, openMaterial, t }: {
         </button>
       ))}
     </>}
-    <button type="button" className={styles.detailStepButton} onClick={() => { navigate(null) }}>
+    <button type="button" className={styles.detailStepButton} onClick={() => { openMaterial(view.source.documentId, view.source.version) }}>
       {formatMessage(t('detailSourceRef'), { version: view.source.version })}
     </button>
     {pending?.basis && <>
@@ -92,7 +92,7 @@ export function BasisPath({ view, pending, navigate, openMaterial, t }: {
     const { position, deletedEpisode } = location(documentId)
     return (
       <button type="button" key={documentId} className={styles.detailStepButton} disabled={deletedEpisode}
-        onClick={() => { open(documentId, position) }}>
+        onClick={() => { openMaterial(documentId, version) }}>
         {deletedEpisode ? t('basisDeletedEpisode') : label(documentId, position)} · v{version}
       </button>
     )

@@ -6,11 +6,12 @@ import type { ChainCompletion } from '@hua/chains'
 import type { BasisRef } from '@hua/documents'
 import { newCanvasId, uuidv7 } from '@hua/ids'
 import { brandString } from '@deepseek-ai/dsh-brand'
-import { WRITING_SCOPE } from '@hua/playbooks/types'
+import { WRITING_SCOPE, writingSessionId } from '@hua/playbooks/types'
 import type { Position, RequestId, RunId, ScriptId } from '@hua/playbooks'
 import { UnconfirmedReferences } from '../src/client/handoffLibraries.ts'
 import { HandoffDialog } from '../src/client/HandoffDialog.tsx'
 import { QueryClientProvider } from '@tanstack/react-query'
+import { findDocumentOwner } from '../src/client/document-owner.ts'
 import { useManuscript } from '../src/client/useManuscript.ts'
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
@@ -1403,8 +1404,40 @@ describe('稿件', () => {
     expect(playbooks.read(work.id, at.outline).checkpoints).toHaveLength(1)
   })
 
-  it('从依据定位到最早变化的一集，也可在文档中打开', async () => {
-    const { open, adopt, work, playbooks, documents, openDocuments, scope } = setup({ method: SAMPLE_METHOD_DEF })
+  it('共用原文按作品或作品会话定位，归属不明、冲突或已删时不跳转', async () => {
+    const { actions, playbooks, scope, source, work } = setup()
+    const other = playbooks.create(scope, { title: work.title, methodId: work.methodId, source: work.source })
+    const documentId = source.id
+    const sessionId = writingSessionId(work.id)
+    for (const { id } of [work, other]) {
+      expect(await findDocumentOwner(actions, { documentId, sessionId: writingSessionId(id) })).toMatchObject({ scriptId: id })
+      expect(await findDocumentOwner(actions, { documentId, scriptId: id })).toMatchObject({ scriptId: id })
+    }
+    expect(await findDocumentOwner(actions, { documentId })).toBeUndefined()
+    expect(await findDocumentOwner(actions, { documentId, sessionId, scriptId: other.id })).toBeUndefined()
+    playbooks.remove({ scriptId: work.id, expectedRevision: work.revision })
+    expect(await findDocumentOwner(actions, { documentId, sessionId })).toBeUndefined()
+    expect(await findDocumentOwner(actions, { documentId, sessionId: brandString<SessionId>('writing-') })).toBeUndefined()
+    expect(await findDocumentOwner(actions, { documentId, scriptId: work.id })).toBeUndefined()
+    expect(await findDocumentOwner(actions, { documentId })).toMatchObject({ scriptId: other.id })
+  })
+
+  it('只打开仍属于作品的原文和跨集稿件，删除后保留文档但不跳转', async () => {
+    const { actions, adopt, documents, playbooks, source, work } = setup({ method: SAMPLE_METHOD_DEF })
+    await adopt(at.episode(1))
+    await adopt(at.episode(2))
+    const first = playbooks.read(work.id, at.episode(1))
+    const documentId = first.checkpoints[0]!.documentId
+    expect(await findDocumentOwner(actions, { documentId: source.id })).toMatchObject({ scriptId: work.id })
+    expect(await findDocumentOwner(actions, { documentId, version: 1 })).toMatchObject({ scriptId: work.id, position: first.focus })
+    expect(await findDocumentOwner(actions, { documentId, scriptId: uuidv7() })).toBeUndefined()
+    playbooks.remove({ scriptId: work.id, expectedRevision: first.revision })
+    expect(documents.read(documentId).content).toBe('稿件 1')
+    expect(await findDocumentOwner(actions, { documentId })).toBeUndefined()
+  })
+
+  it('从依据定位到最早变化的一集，也可打开编辑器', async () => {
+    const { open, adopt, work, playbooks, documents, openDocuments } = setup({ method: SAMPLE_METHOD_DEF })
     const [first, second] = [at.episode(1), at.episode(2)]
     await adopt(first)
     await adopt(second)
@@ -1413,12 +1446,14 @@ describe('稿件', () => {
     await open()
     await choose('writing-episode', /^第 2 集/)
     fireEvent.click(await screen.findByRole('tab', { name: `${zh.tabBasis} · 1` }))
+    fireEvent.click(button(/第 1 集 .* · v1$/))
+    expect(openDocuments).toHaveBeenCalledWith(work.id, id, 1)
     fireEvent.click(button(new RegExp(`^${zh.firstChanged}.*v1 → v2`)))
     await waitFor(() => { expect(screen.getByTestId('writing-episode').dataset.value).toBe('1') })
     await waitFor(() => { expect(editor().value).toBe('第一集改稿') })
     fireEvent.click(screen.getByRole('tab', { name: new RegExp(zh.tabBasis) }))
     fireEvent.click(await screen.findByRole('button', { name: zh.editDraft }))
-    expect(openDocuments).toHaveBeenCalledWith(scope, id)
+    expect(openDocuments).toHaveBeenCalledWith(work.id, id, undefined)
   })
 
   it('已删除分集的依据不能跳转，原稿可以重写', async () => {
@@ -1452,7 +1487,7 @@ describe('稿件', () => {
   })
 
   it('恢复的旧稿依据已过期时先去文档核对，不能直接采用', async () => {
-    const { open, adopt, work, playbooks, documents, source, openDocuments, scope } = setup()
+    const { open, adopt, work, playbooks, documents, source, openDocuments } = setup()
     await adopt(at.outline)
     documents.save(source.id, '新原文', { expectedVersion: 1, author: 'person' })
     await adopt(at.outline)
@@ -1461,7 +1496,7 @@ describe('稿件', () => {
     await open()
     fireEvent.click(steps()[0]!)
     fireEvent.click(await screen.findByRole('button', { name: zh.barSync }))
-    expect(openDocuments).toHaveBeenCalledWith(scope, id)
+    expect(openDocuments).toHaveBeenCalledWith(work.id, id, undefined)
     expect(playbooks.read(work.id, at.outline).checkpoints).toHaveLength(2)
   })
 
@@ -1885,12 +1920,12 @@ describe('位置与资料', () => {
   })
 
   it('故事资料列出原文和方法，Esc 关闭', async () => {
-    const { open, source, scope, openDocuments } = setup()
+    const { open, source, work, openDocuments } = setup()
     await open()
     fireEvent.click(button(zh.materials))
     const dialog = await screen.findByRole('dialog', { name: zh.materials })
     fireEvent.click(within(dialog).getByRole('button', { name: new RegExp(zh.materialsOpen) }))
-    expect(openDocuments).toHaveBeenCalledWith(scope, source.id)
+    expect(openDocuments).toHaveBeenCalledWith(work.id, source.id, undefined)
     fireEvent.keyDown(document.activeElement ?? dialog, { key: 'Escape' })
     await waitFor(() => { expect(screen.queryByRole('dialog', { name: zh.materials })).toBeNull() })
   })
@@ -2047,7 +2082,7 @@ describe('交给助手制作', () => {
 })
 
 it('添加并勾选作品资料，写作读取它，更新后标出依据变化且不重写', async () => {
-  const { open, work, playbooks, execute, documents, adopt, openDocuments, scope } = setup()
+  const { open, work, playbooks, execute, documents, adopt, openDocuments } = setup()
   await open()
   fireEvent.click(button(zh.materials))
   const dialog = within(await screen.findByRole('dialog', { name: zh.materials }))
@@ -2079,7 +2114,7 @@ it('添加并勾选作品资料，写作读取它，更新后标出依据变化�
   fireEvent.keyDown(document.activeElement ?? field, { key: 'Escape' })
   fireEvent.click(await screen.findByRole('tab', { name: `${zh.tabBasis} · 1` }))
   fireEvent.click(button(/渡口 · v1 → v2/))
-  expect(openDocuments).toHaveBeenCalledWith(scope, documentId)
+  expect(openDocuments).toHaveBeenCalledWith(work.id, documentId, 2)
   expect(documents.read(documentId).content).toBe('两盏红灯')
   expect(execute).toHaveBeenCalledTimes(1)
 })

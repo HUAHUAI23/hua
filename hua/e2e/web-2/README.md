@@ -7,7 +7,7 @@
 | 导航 | 侧栏进入画布、文字创作和资产 | 同左，当前连接在浏览器中切换面板 | `asset-library.electron.ts`、浏览器全流程 |
 | 设置 | 可改语言、主题、模型，提供原生配置文件操作 | 可改语言、主题、模型，隐藏打开本机配置文件的操作 | `settings.electron.ts`、通用设置 |
 | 画布 | 节点编辑、撤销、重做 | 每个已登录设备分别维护撤销记录，重新加载后重新连接 | `canvas.electron.ts`、画布复制和撤销 |
-| 文字创作 | 作品、方法、文档，稿件支持自动保存 | 同一工作台，可在文档中保存编辑 | `playbooks.electron.ts`、新建文档 |
+| 文字创作 | 作品、方法，稿件支持自动保存 | 同一工作台，可在作品中编辑和保存原文 | `playbooks.electron.ts`、新建文档 |
 | 资产 | 全局库按工作区导入和引用 | 上传和拖入共用当前工作区，名称相同、内容不同的原件可同时保留 | `asset-library.electron.ts`、两份同名 PNG |
 | 生成 | 画布发起生图，任务列表显示结果 | 相同提示词和模型，下载成片不增加生成请求 | `canvas.electron.ts`、回放请求计数 |
 | 成片 | 在本机剪辑、合成，重启后可继续查看和保存 | 在服务器合成，浏览器预览、下载同一 MP4 | `agent-video.electron.ts`、两段 MP4 合成 |
@@ -29,7 +29,7 @@
 
 | 页面 | 浅色 | 深色 |
 |---|---|---|
-| 文档已保存 | [查看](writing-light.png) | [查看](writing-dark.png) |
+| 作品原文已保存 | [查看](writing-light.png) | [查看](writing-dark.png) |
 | 画布快捷键 | [查看](shortcuts-light.png) | [查看](shortcuts-dark.png) |
 | 生图完成与任务通知 | [查看](generation-light.png) | [查看](generation-dark.png) |
 | 最近成片与下载 | [查看](movie-light.png) | [查看](movie-dark.png) |

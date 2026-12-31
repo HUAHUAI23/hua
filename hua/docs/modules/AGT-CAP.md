@@ -23,6 +23,7 @@
 
 | Host 方法 | 分类 | 工具 | 覆盖依据、例外理由或待补产出 |
 | --- | --- | --- | --- |
+| `canvas.listForLibrary` | 已有工具 | `list_canvases` | 资产页只读目录，跳过损坏项并返回其 ID |
 | `canvas.list` | 已有工具 | `list_canvases` | 返回可访问画布的 ID、标题、项目与当前项 |
 | `canvas.create` | 已有工具 | `create_canvas` | 用标题建空画布，返回 ID 并选中 |
 | `canvas.preview` | 纯显示状态 | — | 列表卡片展示节点数、近期图片和布局位置 |
@@ -85,11 +86,11 @@
 | `taskQueue.pausedByVendors` | 纯显示状态 | — | 插件页停用厂商前提示会暂停几个任务，任务明细见 `list_tasks` |
 | `documents.list` | 已有工具 | `doc_list` | 摘要和版本 |
 | `documents.read` | 已有工具 | `doc_read` | 可传 version 读历史正文 |
-| `documents.create` | 已有工具 | `doc_create` | 返回文档 ID 与第 1 版 |
 | `documents.save` | 已有工具 | `doc_save` | 按 expectedVersion 追加 |
 | `documents.history` | 已有工具 | `list_doc_versions` | D1 · 版本、时间、作者和上游依据 |
 | `documents.restoreVersion` | 已有工具 | `restore_doc_version` | D1 · 校验当前版本，返回恢复后的新版本 |
 | `documents.staleness` | 已有工具 | `check_doc_sources` | D1 · 上游已变更的文档和版本差异 |
+| `storyAssets.listForLibrary` | 已有工具 | `asset_list` | 资产页按作用域读取可用故事资产并报告缺失 |
 | `storyAssets.list` | 已有工具 | `asset_list` | 分类筛选，返回引用 |
 | `storyAssets.get` | 已有工具 | `asset_read` | 资产、状态与图片详情 |
 | `storyAssets.upsert` | 已有工具 | `create_asset`、`update_asset` | 新建和按引用修改基本字段 |

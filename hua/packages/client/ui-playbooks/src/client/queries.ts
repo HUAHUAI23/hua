@@ -141,7 +141,7 @@ export interface PlaybooksActions {
   ensureWritingSession?(scriptId: ScriptId, signal: AbortSignal): Promise<{ readonly sessionId: SessionId }>
   retainSession?(sessionId: SessionId): SessionReference
   openCanvas(canvasId?: CanvasId): void
-  openDocuments?(scope?: DocumentScope, documentId?: DocumentId): void
+  openDocuments?(scriptId: ScriptId, documentId: DocumentId, version?: number): Promise<boolean>
   onNavigate?(listener: (target: PlaybookNavigateTarget) => void): () => void
   onReset?(listener: () => void): () => void
 }

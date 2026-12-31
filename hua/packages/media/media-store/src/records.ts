@@ -1,5 +1,5 @@
 import type { LibrarySelection } from './library-types.ts'
-import { listMedia, type MediaFilter, type MediaTasks, type OwnerResolvers } from './library.ts'
+import { listMedia, type ReadFailure, type MediaFilter, type MediaTasks, type OwnerResolvers } from './library.ts'
 import { MediaObjectIdSchema } from '@hua/contracts'
 import type { HuaDb, SqliteSession } from '@hua/db'
 import { uuidv7, type MediaObjectId, type ProjectId } from '@hua/ids'
@@ -29,7 +29,7 @@ export class References {
   readonly #kinds = new Map<string, 'backup' | 'local'>()
   readonly #active = new Set<string>()
   readonly #scopes = new Map<string, OwnerResolvers>()
-  constructor(readonly database: HuaDb) {}
+  constructor(readonly database: HuaDb, private readonly warn?: ReadFailure) {}
 
   registerOwnerScope(kind: string, resolve: MediaOwnerScope, details?: MediaOwnerDetails) {
     if (!kind.trim() || this.#scopes.has(kind)) throw new MediaError('HUA_MEDIA_REFERENCE_CONFLICT')
@@ -41,7 +41,7 @@ export class References {
   }
 
   list(filter: MediaFilter, tasks?: MediaTasks) {
-    return this.database.read(db => listMedia(db, filter, this.#scopes, tasks))
+    return this.database.read(db => listMedia(db, filter, this.#scopes, tasks, this.warn))
   }
 
   removeFromLibrary(items: readonly LibrarySelection[]): void {

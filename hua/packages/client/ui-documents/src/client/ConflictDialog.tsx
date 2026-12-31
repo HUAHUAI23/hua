@@ -27,7 +27,7 @@ function authorLabelKey(author: DocumentAuthor): DocumentsLocaleKey {
 }
 
 /**
- * Modal comparing local unsaved edits against the newer remote document version after `HUA_DOC_VERSION_CONFLICT`.
+ * Modal comparing a draft or selected historical version against the newer remote document version after `HUA_DOC_VERSION_CONFLICT`.
  * Allows refreshing to the latest version, saving local edits as a new version (`remoteVersion + 1`), or returning to edit.
  * @param props - Conflict details, translator, and resolution handlers.
  * @returns Rendered modal dialog.
@@ -64,7 +64,7 @@ export function ConflictDialog({
             {t('conflictTitle')}
           </h3>
           <p id="hua-doc-conflict-desc" className={styles.modalDescription}>
-            {t('conflictDescription', {
+            {t(conflict.restoreVersion === undefined ? 'conflictDescription' : 'conflictRestoreDescription', {
               expectedVersion: conflict.expectedVersion,
               remoteVersion: conflict.remoteVersion,
               author: authorName,
@@ -82,7 +82,9 @@ export function ConflictDialog({
           <div className={styles.conflictColumns}>
             <section className={styles.conflictPane}>
               <h4 className={styles.conflictPaneTitle}>
-                {t('conflictLocalHeading', { expectedVersion: conflict.expectedVersion })}
+                {conflict.restoreVersion === undefined
+                  ? t('conflictLocalHeading', { expectedVersion: conflict.expectedVersion })
+                  : t('conflictRestoreHeading', { version: conflict.restoreVersion })}
               </h4>
               <pre className={styles.conflictPre} data-testid="conflict-local-content">
                 {conflict.localContent}
@@ -131,7 +133,7 @@ export function ConflictDialog({
             disabled={isResolving}
             onClick={onKeepEditing}
           >
-            {t('conflictKeepEditingAction')}
+            {t(conflict.restoreVersion === undefined ? 'conflictKeepEditingAction' : 'kitCancel')}
           </Button>
           <Button
             disabled={isResolving}
