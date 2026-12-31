@@ -1,6 +1,6 @@
 /** 连接与备案空间的绑定。只把非密钥设置和钥匙串引用交给 SQLite。 */
 import { credentialRef, type CredentialProvider } from '@deepseek-ai/dsh-credentials'
-import type { ConnectionRecord, ConnectionsService, VendorPluginView } from '@hua/connections'
+import { ConnectionRecordSchema, type ConnectionRecord, type ConnectionsService, type VendorPluginView } from '@hua/connections'
 import { ConnectionIdSchema } from '@hua/contracts'
 import type { HuaDb } from '@hua/db'
 import { reviewTransport } from '@hua/generation-route'
@@ -40,6 +40,17 @@ export interface Registration {
 
 function connectionSettings({ settings }: ConnectionRecord) {
   return settings && Object.keys(settings).sort().map(key => [key, settings[key]])
+}
+
+const connectionFields = ConnectionRecordSchema.shape
+const savedIdentity = z.tuple([
+  ConnectionIdSchema, connectionFields.baseUrl, connectionFields.vendor.nullable(), connectionFields.format,
+  connectionFields.secretRef.nullable(), connectionFields.upstream, z.array(z.tuple([z.string(), z.string()])).nullable(),
+])
+
+function relayConnection(binding: Binding): ReviewConnection {
+  const [id, baseUrl, vendor, format, , upstream] = savedIdentity.parse(JSON.parse(binding.identity))
+  return { id, baseUrl, format, upstream, ...(vendor && { vendor }) }
 }
 
 function identity(record: ConnectionRecord) {
@@ -121,28 +132,55 @@ export class Bindings {
     return entry.relay
   }
 
-  route(name: string) {
-    const row = this.host.database.read(db => db.get('SELECT binding,fallback,cleanup FROM media_review_routes WHERE name=?', [name]))
-    if (!row) return
-    return { binding: bindingSchema.parse(JSON.parse(z.string().parse(row.binding))), fallback: row.fallback === 1, cleanup: row.cleanup === 1 }
+  current(binding: Pick<Binding, 'adapter' | 'space'>, original?: ReviewConnection) {
+    const connections = this.host.connections.list('video')
+    const matches = this.all().filter(row => row.adapter === binding.adapter && row.space === binding.space
+      && connections.some(connection => this.matches(row, connection) && (!original || connection.baseUrl === original.baseUrl)))
+    return matches.find(row => row.connection_id === original?.id) ?? matches[0]
   }
 
-  // 提交前固定连接与存储代次。即使按名称核对后需要重新上传，也不重新选择桶。
-  pin(name: string, entry: Registration, binding: Binding) {
+  route(name: string) {
+    const row = this.host.database.read(db => db.get('SELECT * FROM media_review_routes WHERE name=?', [name]))
+    if (!row) return
+    return {
+      name, binding: bindingSchema.parse(JSON.parse(z.string().parse(row.binding))), fallback: row.fallback === 1,
+      cleanup: row.cleanup === 1, refresh: row.refresh === 1, reviewId: z.string().nullable().parse(row.review_id),
+    }
+  }
+
+  #reviewKey(id: string) {
+    const row = this.host.database.read(db => db.get('SELECT name FROM media_review_routes WHERE review_id=?', [id]))
+    return row && z.string().parse(row.name)
+  }
+
+  // 手动重试只有在按名称确认未受理后才换中转。旧文件独立清理，不能复用它的键。
+  pin(key: string, entry: Registration, binding: Binding, reviewId: string | null = null) {
+    const name = reviewId ? this.#reviewKey(reviewId) ?? key : key
     const route = this.route(name)
     if (route) {
-      if (route.cleanup || route.binding.adapter !== binding.adapter || route.binding.space !== binding.space) {
+      if (route.cleanup || route.reviewId !== reviewId || route.binding.adapter !== binding.adapter || route.binding.space !== binding.space) {
         throw new ReviewError('space_unavailable')
       }
-      return route
+      if (!route.refresh) return route
     }
     if (entry.adapter.source === 'file') return
     const ref = binding.shared ? this.storage.current()?.ref : null
     if (ref === undefined) throw new ReviewError('source_unreachable')
     const fallback = !binding.shared && !entry.relay
-    this.host.database.transaction(db => db.run('INSERT INTO media_review_routes(name,binding,ref,fallback) VALUES (?,?,?,?)',
-      [name, JSON.stringify(binding), ref, Number(fallback)]))
-    return { binding, fallback, cleanup: false }
+    const next = route ? 'hua-' + uuidv7() : name
+    // 共享存储有独立凭据，通用中转自行释放文件，两者都不需要保留备案密钥。
+    const saved = binding.shared || fallback ? { ...binding, secrets: '' } : binding
+    this.host.database.transaction(db => {
+      if (route) db.run('UPDATE media_review_routes SET cleanup=1,review_id=NULL WHERE name=?', [name])
+      db.run('INSERT INTO media_review_routes(name,binding,ref,fallback,review_id) VALUES (?,?,?,?,?)',
+        [next, JSON.stringify(saved), ref, Number(fallback), reviewId])
+    })
+    return { name: next, binding: saved, fallback, cleanup: false, refresh: false, reviewId }
+  }
+
+  async removeReviewSource(id: string, signal: AbortSignal) {
+    const key = this.#reviewKey(id)
+    if (key) await this.removeSource(key, signal)
   }
 
   readonly #removing = new Map<string, Promise<void>>()
@@ -153,6 +191,28 @@ export class Bindings {
     const work = this.#removeSource(name, signal).finally(() => { this.#removing.delete(name) })
     this.#removing.set(name, work)
     return work
+  }
+
+  // 专属中转的自有凭据只用于原地址，不读取或转发生成连接的密钥。
+  async dedicated(binding: Binding, adapter: ReviewAdapter, signal: AbortSignal): Promise<ReviewOperation> {
+    const connection = relayConnection(binding)
+    if (adapter.credential === 'connection') {
+      const current = this.current(binding, connection)
+      if (!current) throw new ReviewError('space_unavailable')
+      return (await this.open({ ...current, settings: binding.settings }, adapter, signal)).context
+    }
+    const [space] = spaceSchema.parse(JSON.parse(binding.space))
+    const fields = resolveSettings(adapter, { ...values.parse(JSON.parse(binding.settings)), ...await this.#secrets(binding) })
+    signal.throwIfAborted()
+    const transport: HttpTransport = {
+      request: async (input, init) => {
+        signal.throwIfAborted()
+        const request = new Request(input, { ...init, redirect: 'error' })
+        if (new URL(request.url).protocol !== 'https:') throw new ReviewError('space_unavailable')
+        return this.host.transport.request(request, { signal: AbortSignal.any([signal, request.signal]) })
+      },
+    }
+    return { connection, space, settings: { ...fields.settings, ...fields.secrets }, transport, signal }
   }
 
   async #removeSource(name: string, signal: AbortSignal) {
@@ -166,8 +226,17 @@ export class Bindings {
       const entry = this.registrations.get(binding.adapter)
       if (!entry?.relay) return
       const bounded = AbortSignal.any([signal, entry.lifetime.signal])
-      const { context } = await this.open(binding, entry.adapter, bounded)
-      await entry.relay.remove(context, name)
+      const { relay, adapter } = entry
+      try {
+        await relay.remove(await this.dedicated(binding, adapter, bounded), name)
+      } catch (error) {
+        bounded.throwIfAborted()
+        const failure = safeFailure(error).failure
+        if (adapter.credential !== 'own' || (failure !== 'auth_failed' && failure !== 'permission_denied')) throw error
+        const current = this.current(binding, relayConnection(binding))
+        if (!current || current.secrets === binding.secrets) throw error
+        await relay.remove(await this.dedicated({ ...binding, secrets: current.secrets }, adapter, bounded), name)
+      }
       bounded.throwIfAborted()
     }
     signal.throwIfAborted()

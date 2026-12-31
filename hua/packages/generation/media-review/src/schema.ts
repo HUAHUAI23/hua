@@ -52,7 +52,8 @@ export const MEDIA_REVIEW_MIGRATIONS: readonly ModuleMigration[] = [{
       CREATE UNIQUE INDEX media_review_active_storage ON media_review_storage(active) WHERE active=1;
       CREATE TABLE media_review_routes (
         name TEXT PRIMARY KEY NOT NULL, binding TEXT NOT NULL, ref TEXT REFERENCES media_review_storage(ref),
-        fallback INTEGER NOT NULL, cleanup INTEGER NOT NULL DEFAULT 0
+        fallback INTEGER NOT NULL, cleanup INTEGER NOT NULL DEFAULT 0,
+        review_id TEXT UNIQUE, refresh INTEGER NOT NULL DEFAULT 0
       ) STRICT;
       CREATE TABLE media_review_objects (
         name TEXT PRIMARY KEY NOT NULL, ref TEXT NOT NULL REFERENCES media_review_storage(ref),
