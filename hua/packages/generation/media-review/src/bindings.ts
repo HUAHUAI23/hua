@@ -7,10 +7,11 @@ import { reviewTransport } from '@hua/generation-route'
 import { uuidv7, type ConnectionId } from '@hua/ids'
 import type { MediaStoreHost } from '@hua/media-store'
 import type { HttpTransport } from '@hua/provider-callers'
+import { RelayStorage } from './storage.ts'
 import { z } from 'zod'
 import {
   resolveSettings, ReviewError, safeFailure, validateAdapter,
-  type MediaRelay, type ReviewAdapter, type ReviewConnection, type ReviewOperation,
+  type MediaRelay, type ReviewAdapter, type ReviewConnection, type ReviewOperation, type ReviewRelay,
 } from './adapter.ts'
 
 export interface ReviewHost {
@@ -26,7 +27,7 @@ export interface ReviewHost {
 const pendingKey = 'key_replaced'
 const values = z.record(z.string(), z.string())
 const bindingSchema = z.object({
-  connection_id: ConnectionIdSchema, adapter: z.string(), identity: z.string(), space: z.string().min(1),
+  connection_id: ConnectionIdSchema, shared: z.number(), adapter: z.string(), identity: z.string(), space: z.string().min(1),
   settings: z.string(), secrets: z.string().regex(/^(HUA_REVIEW_[A-F0-9_]+)?$/), failure: z.string().nullable(),
 })
 export type Binding = z.infer<typeof bindingSchema>
@@ -101,14 +102,24 @@ export async function untilAbort<T>(signal: AbortSignal, run: () => Promise<T>):
 
 export function checkedId(value: unknown, secrets: Record<string, string>): string {
   if (typeof value !== 'string' || !value.trim() || value !== value.trim() || value.length > 1024
-    || Object.values(secrets).some(secret => value.includes(secret))) throw new ReviewError('space_unavailable')
+    || /[?&]X-Amz-(Credential|Signature)=/i.test(value) || Object.values(secrets).some(secret => value.includes(secret))) throw new ReviewError('space_unavailable')
   return value
 }
 
 export class Bindings {
   readonly registrations = new Map<string, Registration>()
   readonly #saving = new Map<ConnectionId, AbortController>()
-  constructor(readonly host: ReviewHost, readonly timeoutMs: number) {}
+  readonly storage: RelayStorage
+  fallback: ReviewRelay | undefined
+  constructor(readonly host: ReviewHost, readonly timeoutMs: number) {
+    this.storage = new RelayStorage(host, timeoutMs)
+  }
+
+  relay(entry: Registration, binding: Binding) {
+    if (entry.adapter.source === 'file') return
+    if (binding.shared) return this.storage.relay
+    return entry.relay
+  }
 
   register(input: ReviewAdapter, relay?: MediaRelay) {
     const adapter = validateAdapter(input)
@@ -133,10 +144,12 @@ export class Bindings {
     const connection = this.host.connections.list('video').find(item => item.id === id)
     const saved = this.all().find(item => item.connection_id === id)
     const adapters = [...this.registrations.values()].filter(entry => connection && applicable(entry.adapter, connection))
-      .map(({ adapter: { id, name, helpUrl, instructions, settings, source, supports, reviews, limits, credential } }) =>
-        structuredClone({ id, name, helpUrl, instructions, settings, source, supports, reviews, limits, credential }))
+      .map(({ relay, adapter: { id, name, helpUrl, instructions, settings, source, supports, reviews, limits, credential } }) =>
+        structuredClone({ ...(source === 'url' && { dedicated: !!relay }), id, name, helpUrl, instructions, settings, source, supports, reviews, limits, credential }))
     return {
       adapters,
+      ...(adapters.some(item => item.source === 'url') && { storage: this.storage.settings() }),
+      ...(saved?.shared && { shared: true }),
       ...(saved && {
         adapterId: saved.adapter, canRecheck: !!connection && saved.identity === identity(connection), values: values.parse(JSON.parse(saved.settings)),
         failure: saved.failure === pendingKey ? null : saved.failure,
@@ -179,12 +192,16 @@ export class Bindings {
       && (!adapter || applicable(adapter, connection))
   }
 
-  async configure(id: ConnectionId, adapterId: string, input?: Readonly<Record<string, string>>, createBucket = false) {
+  async configure(id: ConnectionId, adapterId: string, input?: Readonly<Record<string, string>>, createBucket = false, shared?: boolean) {
     const entry = this.registrations.get(adapterId)
     const record = this.host.connections.list('video').find(item => item.id === id)
     if (this.#saving.has(id) || !entry || !record || !applicable(entry.adapter, record)) throw new ReviewError('space_unavailable')
     const old = this.all().find(item => item.connection_id === id)
     const { adapter, lifetime } = entry
+    const selected = shared ?? (old?.adapter === adapterId && !!old.shared)
+    if (selected && (adapter.source !== 'url' || createBucket)) throw new ReviewError('space_unavailable')
+    const useShared = adapter.source === 'url' && (selected || (!entry.relay && (!this.fallback || !!this.storage.current())))
+    if (useShared && !this.storage.current()) throw new ReviewError('source_unreachable')
     if (!input && (!old || old.adapter !== adapterId || old.identity !== identity(record))) throw new ReviewError('space_unavailable')
     const saving = new AbortController()
     const signal = AbortSignal.any([lifetime.signal, saving.signal, AbortSignal.timeout(this.timeoutMs)])
@@ -206,7 +223,7 @@ export class Bindings {
         const context = { connection: view(record), settings: { ...settings, ...secrets }, signal, transport }
         const result = await adapter.setup(context)
         signal.throwIfAborted()
-        await entry.relay?.setup(context)
+        if (!useShared) await entry.relay?.setup(context)
         return result
       }), secrets)
       // 创建授权只适用于这一次检查，重新检查时不自动开通。
@@ -223,10 +240,10 @@ export class Bindings {
       if (!this.host.connections.list('video').some(item => item.enabled && identity(item) === identity(record))) throw new ReviewError('space_unavailable')
       const now = Date.now()
       this.host.database.transaction(db => {
-        db.run(`INSERT INTO media_review_bindings(connection_id,adapter,identity,settings,secrets,space,created_at,updated_at)
-          VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(connection_id) DO UPDATE SET adapter=excluded.adapter,identity=excluded.identity,
-          settings=excluded.settings,secrets=excluded.secrets,space=excluded.space,failure=NULL,updated_at=excluded.updated_at`,
-        [id, adapterId, identity(record), JSON.stringify(settings), ref, space, now, now])
+        db.run(`INSERT INTO media_review_bindings(connection_id,adapter,identity,settings,secrets,space,shared,created_at,updated_at)
+          VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(connection_id) DO UPDATE SET adapter=excluded.adapter,identity=excluded.identity,
+          shared=excluded.shared,settings=excluded.settings,secrets=excluded.secrets,space=excluded.space,failure=NULL,updated_at=excluded.updated_at`,
+        [id, adapterId, identity(record), JSON.stringify(settings), ref, space, Number(useShared), now, now])
       })
     } catch (error) {
       if (stored) await this.#forget(ref)

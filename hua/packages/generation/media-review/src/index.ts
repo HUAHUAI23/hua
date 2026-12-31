@@ -12,11 +12,12 @@ import { checkMedium, ReviewError, safeFailure, type MediaRelay, type ReviewAdap
 import { Bindings, reviewsVendor, untilAbort, type Binding, type ReviewHost } from './bindings.ts'
 import { deletionRefusal, Records, type ReviewRecord } from './records.ts'
 import { Config, publicUrl, Scheduler, type Upload } from './scheduler.ts'
+import type { RelayCheck, RelayFailure, RelayInput, RelaySettings } from './settings.ts'
 import { MEDIA_REVIEW_MIGRATIONS } from './schema.ts'
 
 export { S3Client } from './s3.ts'
 export { Config, MEDIA_REVIEW_MIGRATIONS, ReviewError }
-export type { ReviewHost }
+export type { ReviewHost, RelayCheck, RelayInput, RelaySettings }
 export type { Inspection, MediaRelay, ReviewAdapter, ReviewConnection, ReviewContext, ReviewFailure, ReviewOperation, ReviewRelay, ReviewUpload } from './adapter.ts'
 
 function supportsInputs(adapter: ReviewAdapter, model: string, requiresImage: boolean) {
@@ -25,7 +26,10 @@ function supportsInputs(adapter: ReviewAdapter, model: string, requiresImage: bo
 
 /** 安全的连接设置视图，停用后仍可读取已保存的普通字段。 */
 export interface ReviewSettings {
-  adapters: Pick<ReviewAdapter, 'id' | 'name' | 'helpUrl' | 'instructions' | 'settings' | 'source' | 'supports' | 'reviews' | 'limits' | 'credential'>[]
+  adapters: (Pick<ReviewAdapter, 'id' | 'name' | 'helpUrl' | 'instructions' | 'settings' | 'source' | 'supports' | 'reviews' | 'limits' | 'credential'> & { dedicated?: boolean })[]
+  storage?: RelaySettings
+  storageFailure?: RelayFailure
+  shared?: boolean
   adapterId?: string
   values?: Record<string, string>
   failure?: string | null
@@ -145,9 +149,22 @@ export class MediaReviewService implements TaskMediaReview {
 
   /** @param relay 仅用于声明 url 的适配器。@returns 移除该中转的函数。 */
   registerRelay(relay: ReviewRelay): () => void {
-    if (this.#scheduler.relay) throw new ReviewError('space_unavailable')
-    this.#scheduler.relay = relay
-    return () => { if (this.#scheduler.relay === relay) this.#scheduler.relay = undefined }
+    if (this.#bindings.fallback) throw new ReviewError('space_unavailable')
+    this.#bindings.fallback = relay
+    return () => {
+      if (this.#bindings.fallback !== relay) return
+      this.#bindings.fallback = undefined
+    }
+  }
+
+  /** @param input 用户填写的中转目标与密钥。@returns 已检查的非密钥配置或失败类别。 */
+  async configureRelay(input: RelayInput): Promise<RelayCheck> {
+    const result = await this.#bindings.storage.configure(input, this.lifetime)
+    if (result.ok) {
+      this.recheckWaiting()
+      this.#bindings.host.changed?.()
+    }
+    return result
   }
 
   /**
@@ -182,10 +199,11 @@ export class MediaReviewService implements TaskMediaReview {
    * @param adapterId 适用于该连接的适配器。
    * @param values 按声明输入的完整设置。省略时仅复查同一连接和适配器已保存的设置。
    * @param createBucket 本次检查已确认新建私有桶的费用。
+   * @param shared 有专属中转时，是否改用已检查的共享存储。
    * @returns 通过检查后保存的安全视图。
    */
-  configure(id: ConnectionId, adapterId: string, values?: Readonly<Record<string, string>>, createBucket?: boolean): Promise<ReviewSettings> {
-    return this.#bindings.configure(id, adapterId, values, createBucket)
+  configure(id: ConnectionId, adapterId: string, values?: Readonly<Record<string, string>>, createBucket?: boolean, shared?: boolean): Promise<ReviewSettings> {
+    return this.#bindings.configure(id, adapterId, values, createBucket, shared)
   }
 
   /**
@@ -280,10 +298,12 @@ export class MediaReviewService implements TaskMediaReview {
     const binding = bindings.all().find(row => bindings.matches(row, connection))
     if (!binding) return
     const entry = bindings.registrations.get(binding.adapter)
-    if (!entry?.relay || !entry.adapter.supports.includes(model) || !entry.adapter.limits.video) return
-    const { adapter, lifetime, relay } = entry
+    if (!entry || !entry.adapter.supports.includes(model) || !entry.adapter.limits.video) return
+    const { adapter, lifetime } = entry
+    const relay = bindings.relay(entry, binding)
+    if (!relay) return
     const current = () => !lifetime.signal.aborted && bindings.all().some(row => row.adapter === binding.adapter
-      && row.space === binding.space && row.secrets === binding.secrets && row.settings === binding.settings
+      && row.shared === binding.shared && row.space === binding.space && row.secrets === binding.secrets && row.settings === binding.settings
       && bindings.matches(row, connection)
       && bindings.host.connections.list('video').some(item => bindings.matches(row, item)))
     const execute = async <T>(signal: AbortSignal, run: (context: ReviewOperation, upload: Upload) => Promise<T>) => {
@@ -308,7 +328,11 @@ export class MediaReviewService implements TaskMediaReview {
           if (!file.stream.locked) await file.stream.cancel()
         }
       }),
-      remove: key => execute(lifetime.signal, context => relay.remove(context, key)),
+      remove: key => this.#scheduler.timed(lifetime.signal, async signal => {
+        if (!await bindings.storage.remove(key, signal) && !binding.shared) {
+          await execute(signal, context => relay.remove(context, key))
+        }
+      }),
     }
   }
 
@@ -552,10 +576,19 @@ export class ReviewController extends TypertRemoteService {
     return this.ctx.mediaReview.settings(ConnectionIdSchema.parse(id))
   }
 
-  /** @param input 连接、适配器与完整字段，省略字段时复查原配置。@returns 安全的检查结果。 */
+  /** @param input 连接及适配器。relay 单独检查并保存共享存储，省略 values 则复查备案。@returns 不含密钥的检查结果。 */
   @Remote('configure')
-  async configure(input: { id: string; adapterId: string; values?: Record<string, string>; createBucket?: boolean }): Promise<ReviewSettings> {
-    return this.ctx.mediaReview.configure(ConnectionIdSchema.parse(input.id), input.adapterId, input.values, input.createBucket === true)
+  async configure(input: { id: string; adapterId: string; relay?: RelayInput; values?: Record<string, string>; createBucket?: boolean; shared?: boolean }): Promise<ReviewSettings> {
+    if (input.relay !== undefined) {
+      const id = ConnectionIdSchema.parse(input.id)
+      const service = this.ctx.mediaReview
+      if (!service.settings(id).adapters.some(item => item.id === input.adapterId && item.source === 'url')) {
+        throw new ReviewError('space_unavailable')
+      }
+      const result = await service.configureRelay(input.relay)
+      return { ...service.settings(id), ...(!result.ok && { storageFailure: result.failure }) }
+    }
+    return this.ctx.mediaReview.configure(ConnectionIdSchema.parse(input.id), input.adapterId, input.values, input.createBucket === true, input.shared)
   }
 }
 

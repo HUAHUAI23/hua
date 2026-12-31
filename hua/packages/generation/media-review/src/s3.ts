@@ -1,5 +1,5 @@
 /** S3 兼容中转的请求签名、私有桶校验和临时对象操作。 */
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { AwsV4Signer } from 'aws4fetch'
 import { XMLParser } from 'fast-xml-parser'
 import { z } from 'zod'
@@ -29,6 +29,14 @@ function parseXml(text: string): unknown {
 }
 
 type File = Parameters<MediaRelay['put']>[2]
+const responseError = z.object({ Error: z.object({ Code: z.string() }) })
+
+/** 只保留受控的失败类别，不转发存储端的响应。 */
+export class StorageError extends ReviewError {
+  constructor(readonly reason: 'bucket' | 'unsupported' | 'conflict' | 'read' | 'delete') {
+    super(reason === 'read' ? 'source_unreachable' : 'space_unavailable')
+  }
+}
 
 /** Node 的文件流与 fetch 的 Web 流使用不同的字节类型。 */
 function streamBody(file: File) {
@@ -53,14 +61,15 @@ export class S3Client {
   }
 
   /** @returns 签名请求的响应正文，指定的缺失错误返回空字符串。 */
-  async request(method: string, url: string, body?: string | File, missing?: string) {
+  async request(method: string, url: string, body?: string | File, missing?: string, exclusive = false) {
     const { signal, transport } = this.context
     signal.throwIfAborted()
     const headers = new Headers()
-    if (typeof body === 'string') {
+    if (exclusive) headers.set('if-none-match', '*')
+    if (typeof body === 'string' && !exclusive) {
       headers.set('content-type', 'application/xml')
       headers.set('content-md5', createHash('md5').update(body).digest('base64'))
-    } else if (body) {
+    } else if (body && typeof body !== 'string') {
       headers.set('content-type', body.object.mime)
       headers.set('content-length', String(body.object.bytes))
     }
@@ -74,11 +83,14 @@ export class S3Client {
     const response = await transport.request(signed.url, init)
     const text = await response.text()
     if (response.ok) return text
-    if (response.status === 404 && missing) {
-      const parsed = z.object({ Error: z.object({ Code: z.string() }) }).safeParse(parseXml(text))
-      if (parsed.data?.Error.Code === missing) return ''
+    const code = responseError.safeParse(parseXml(text)).data?.Error.Code
+    if (response.status === 404 && missing && code === missing) return ''
+    if (code === 'NoSuchBucket') throw new StorageError('bucket')
+    if (response.status === 501 || code === 'NotImplemented') throw new StorageError('unsupported')
+    if (response.status === 412) throw new StorageError('conflict')
+    if (response.status === 401 || ['InvalidAccessKeyId', 'SignatureDoesNotMatch', 'InvalidSecurity'].includes(code ?? '')) {
+      throw new ReviewError('auth_failed')
     }
-    if (response.status === 401) throw new ReviewError('auth_failed')
     if (response.status === 403) throw new ReviewError('permission_denied')
     if (response.status === 429 || response.status >= 500) throw new ReviewError('transient', response.status === 429)
     throw new ReviewError('space_unavailable')
@@ -91,21 +103,38 @@ export class S3Client {
 
   /** 仅允许桶主独占、未启用版本控制的桶。 */
   async verifyPrivate(url: string, ownerId?: string) {
-    const policy = acl.parse(parseXml(await this.request('GET', url + '?acl'))).AccessControlPolicy
-    if ((ownerId !== undefined && ownerId !== policy.Owner.ID) || policy.AccessControlList.Grant.some(grant => grant.Grantee.ID !== policy.Owner.ID)) {
-      throw new ReviewError('permission_denied')
+    // 部分兼容端点没有桶管理接口。此时每次上传原件前另用随机探针验证匿名读被拒绝。
+    let incomplete = false
+    const read = async (field: string, missing?: string) => {
+      try {
+        return await this.request('GET', url + '?' + field, undefined, missing)
+      } catch (error) {
+        if (ownerId || !(error instanceof StorageError) || error.reason !== 'unsupported') throw error
+        incomplete = true
+        return undefined
+      }
     }
-    if (await this.request('GET', url + '?policy', undefined, 'NoSuchBucketPolicy')) throw new ReviewError('permission_denied')
-    const versioning = parseXml(await this.request('GET', url + '?versioning'))
-    if (!z.object({ VersioningConfiguration: z.literal('') }).safeParse(versioning).success) throw new ReviewError('space_unavailable')
+    const grants = await read('acl')
+    if (grants !== undefined) {
+      const policy = acl.parse(parseXml(grants)).AccessControlPolicy
+      if ((ownerId !== undefined && ownerId !== policy.Owner.ID)
+        || policy.AccessControlList.Grant.some(grant => grant.Grantee.ID !== policy.Owner.ID)) {
+        throw new ReviewError('permission_denied')
+      }
+    }
+    if (await read('policy', 'NoSuchBucketPolicy')) throw new ReviewError('permission_denied')
+    const versioning = await read('versioning')
+    if (versioning !== undefined && !z.object({ VersioningConfiguration: z.literal('') }).safeParse(parseXml(versioning)).success) {
+      throw new ReviewError('space_unavailable')
+    }
+    return incomplete
   }
 
   /** 只在配置时为中转前缀追加规则。 */
-  async lifecycle(url: string, prefix: string, setup: boolean) {
+  async lifecycle(url: string, prefix: string, setup: boolean, ruleId = 'hua-temporary-media') {
     const target = url + '?lifecycle'
     const current = await this.request('GET', target, undefined, 'NoSuchLifecycleConfiguration')
     const rules = current ? lifecycle.parse(parseXml(current)).LifecycleConfiguration.Rule : []
-    const ruleId = 'hua-temporary-media'
     const found = rules.find(rule => rule.ID === ruleId)
     if (found) {
       const filter = z.strictObject({ Prefix: z.literal(prefix) }).safeParse(found.Filter)
@@ -124,11 +153,35 @@ export class S3Client {
   }
 
   /** @returns 上传后有效一小时的临时读取地址。 */
-  async put(prefix: string, key: string, file: File) {
+  async put(prefix: string, key: string, file: File | string, exclusive = false) {
     const url = prefix + objectKey(key)
-    await this.request('PUT', url, file)
+    await this.request('PUT', url, file, undefined, exclusive)
     const signed = await new AwsV4Signer({ ...this.credentials, url: url + '?X-Amz-Expires=3600', signQuery: true, method: 'GET' }).sign()
     return signed.url.href
+  }
+
+  /** 用无敏感信息的对象检查匿名访问、签名下载和删除。 */
+  async probe(prefix: string) {
+    const key = 'check-' + randomUUID()
+    const content = randomUUID()
+    const signed = await this.put(prefix, key, content, true)
+    const get = (url: string) => this.context.transport.request(url, {
+      signal: this.context.signal, redirect: 'error', credentials: 'omit',
+    })
+    try {
+      const anonymous = await get(prefix + key)
+      await anonymous.body?.cancel()
+      if (![401, 403, 404].includes(anonymous.status)) throw new ReviewError('permission_denied')
+      const response = await get(signed)
+      if (!response.ok || await response.text() !== content) throw new StorageError('read')
+    } finally {
+      try {
+        const cleanup = new S3Client({ ...this.context, signal: AbortSignal.timeout(10_000) }, this.credentials)
+        await cleanup.remove(prefix, key)
+      } catch {
+        throw new StorageError('delete')
+      }
+    }
   }
 
   /** 删除本次中转的对象，允许重复删除。 */

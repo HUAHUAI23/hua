@@ -1,7 +1,7 @@
 /** 单机 Host 共享每份备案的在途请求。重启后的工作依据 SQLite 中的状态继续。 */
 import { z } from 'zod'
 import { type MediaInput } from '@hua/generation'
-import { failures, ReviewError, safeFailure, type ReviewAdapter, type ReviewFailure, type ReviewOperation, type ReviewRelay } from './adapter.ts'
+import { failures, ReviewError, safeFailure, type ReviewAdapter, type ReviewFailure, type ReviewOperation } from './adapter.ts'
 import { Bindings, checkedId, untilAbort, type Binding, type Registration } from './bindings.ts'
 import { deletionRefusal, Records, type ReviewRecord } from './records.ts'
 
@@ -30,7 +30,6 @@ export type Upload = <T>(run: () => Promise<T>) => Promise<T>
 export class Scheduler {
   readonly #pending = new Map<string, { work: Promise<void>; controller: AbortController; users: number }>()
   readonly #cooldown = new Map<string, number>()
-  relay: ReviewRelay | undefined
 
   constructor(readonly bindings: Bindings, readonly records: Records, readonly config: z.output<typeof Config>) {}
 
@@ -99,8 +98,11 @@ export class Scheduler {
           const { context, secrets } = await this.bindings.open(binding, adapter, signal)
           if (!this.records.active(item.id)) return
           const name = 'hua-' + item.id
+          const scoped = this.bindings.relay(entry, binding)
           const removeSource = async () => {
-            await entry.relay?.remove(context, name).catch(warnRelay)
+            await this.bindings.storage.remove(name, signal).then(async removed => {
+              if (!removed && !binding.shared) await scoped?.remove(context, name)
+            }).catch(warnRelay)
           }
           if (item.remote_id) {
             const result = await adapter.inspect(context, item.remote_id)
@@ -130,7 +132,7 @@ export class Scheduler {
               this.records.save(item, { state: 'failed', failure: item.failure ?? 'transient' })
               return
             }
-            const relay = this.relay
+            const relay = this.bindings.fallback
             const file = await this.bindings.host.mediaStore.open(item.media_id, undefined, signal)
             try {
               const info = { name, kind, mime: file.object.mime, bytes: file.object.bytes }
@@ -143,8 +145,7 @@ export class Scheduler {
               if (adapter.source === 'file') {
                 send()
                 remote = await upload(() => adapter.submit(context, { ...info, source: 'file', stream: file.stream }))
-              } else if (entry.relay) {
-                const scoped = entry.relay
+              } else if (scoped) {
                 const url = publicUrl(await upload(() => scoped.put(context, name, file)))
                 signal.throwIfAborted()
                 try {
@@ -220,6 +221,7 @@ export class Scheduler {
   busy(id: string) { return this.#pending.has(id) }
 
   async cleanup() {
+    await this.bindings.storage.cleanup()
     const connections = this.bindings.host.connections.list('video')
     const active = this.bindings.all().filter(row => this.bindings.registrations.has(row.adapter)
       && connections.some(connection => this.bindings.matches(row, connection)))
@@ -247,7 +249,7 @@ export class Scheduler {
         const { adapter, lifetime } = entry
         const removeAsset = adapter.remove && (item.remote_id || item.attempts || item.state === 'submitting')
         // 上传与写入 submitting 之间也可能退出。中转键不依赖厂商回执。
-        const relay = item.state === 'ready' ? undefined : entry.relay
+        const relay = item.state === 'ready' ? undefined : this.bindings.relay(entry, binding)
         if (removeAsset || relay) {
           const signal = AbortSignal.any([lifetime.signal, AbortSignal.timeout(this.config.requestTimeoutMs)])
           await untilAbort(signal, async () => {
@@ -260,7 +262,9 @@ export class Scheduler {
               throw failure
             })
             if (removeAsset) await removeCopy(adapter, context, item)
-            await relay?.remove(context, 'hua-' + item.id)
+            if (relay && !await this.bindings.storage.remove('hua-' + item.id, signal) && !binding.shared) {
+              await relay.remove(context, 'hua-' + item.id)
+            }
           })
         }
         if (!lifetime.signal.aborted) this.records.finishRemoval(item.id)

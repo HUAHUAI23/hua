@@ -1,3 +1,4 @@
+import { localS3, storageInput } from './local-s3.ts'
 import { ReadableStream } from 'node:stream/web'
 import { Context } from '@deepseek-ai/cordis'
 import * as plugin from '../src/index.ts'
@@ -147,6 +148,7 @@ it('rechecks only the saved identity and keeps secrets on the Host', async () =>
   const { service, id } = fixture()
   const setup = vi.fn(own.setup)
   service.register({ ...own, setup })
+  service.registerRelay(async () => ({ url: 'https://test.invalid', dispose: async () => {} }))
   service.register(adapter)
   await expect(service.configure(id, own.id)).rejects.toThrow(ReviewError)
   const saved = await service.configure(id, own.id, { token: 'private-token' })
@@ -783,7 +785,7 @@ it('installs the Host service twice and applies each migration once and preserve
       await ctx.fiber.dispose()
     }
   }
-  expect(db.database.read(tx => tx.all("SELECT version FROM hua_migrations WHERE module='media_review' ORDER BY version"))).toEqual([{ version: 1 }, { version: 2 }, { version: 3 }])
+  expect(db.database.read(tx => tx.all("SELECT version FROM hua_migrations WHERE module='media_review' ORDER BY version"))).toEqual([{ version: 1 }, { version: 2 }, { version: 3 }, { version: 4 }])
 })
 
 it.each([0, -1, 1.5, 2_147_483_648, null])('rejects an invalid upload timeout %s', uploadTimeoutMs => {
@@ -1233,4 +1235,129 @@ it('shows review for the vendors an adapter declares it applies to, and keeps it
   await mount('@local/river-review', reviewPlugin)
   expect(ctx.mediaReview.reviewedVendors()).toEqual(river)
   await ctx.fiber.dispose()
+})
+
+it.each(['virtual', 'path'] as const)('checks a private %s bucket through a signed GET without credentials', async style => {
+  const { service, id, host, vault, database } = fixture()
+  const mock = await localS3(host)
+  cleanup.push(mock.close)
+  service.register(adapter)
+  expect(service.settings(id)).not.toHaveProperty('storage')
+  service.register(own)
+  expect(service.settings(id).storage?.presets.map(item => item.id)).toEqual(['oss', 'cos', 'r2', 'tos', 'minio', 'custom'])
+  await expect(service.configure(id, own.id, { token: 'test' })).rejects.toMatchObject({ failure: 'source_unreachable' })
+  mock.state.error = 'lifecycle'
+  const pending = service.configureRelay({ ...storageInput, style })
+  expect(await service.configureRelay(storageInput)).toEqual({ ok: false, failure: 'busy' })
+  expect(await pending).toMatchObject({ ok: true, settings: { warnings: ['private_network', 'no_expiration'], saved: { style } } })
+  const prefix = style === 'virtual' ? 'pictures.objects.local:9000/' : 'objects.local:9000/pictures/'
+  expect(mock.calls.some(call => call.startsWith('PUT ' + prefix + 'hua-relay/') && call.includes('/check-'))).toBe(true)
+  expect(mock.state.reads).toBe(1)
+  expect([...mock.objects]).toEqual([['user-file', 'untouched']])
+  const data = JSON.stringify([service.settings(id), database.read(db => db.all('SELECT * FROM media_review_storage'))])
+  expect(data).not.toContain(storageInput.accessKeyId)
+  expect(data).not.toContain(storageInput.secretAccessKey)
+  expect(vault.size).toBe(2)
+})
+
+it('keeps the last checked destination on invalid settings, wrong credentials, unreadable or undeletable probes', async () => {
+  const { service, id, host, vault } = fixture()
+  const mock = await localS3(host)
+  cleanup.push(mock.close)
+  service.register(own)
+  expect(await service.configureRelay(storageInput)).toMatchObject({ ok: true })
+  const previous = service.settings(id)
+  for (const [field, value, failure] of [
+    ['endpoint', 'https://user:pass@example.org', 'endpoint'], ['region', '', 'endpoint'], ['bucket', '../bucket', 'bucket'],
+    ['accessKeyId', ' ', 'credentials'], ['secretAccessKey', 'incorrect', 'credentials'],
+  ] as const) {
+    expect(await service.configureRelay({ ...storageInput, [field]: value })).toEqual({ ok: false, failure })
+  }
+  for (const [error, failure] of [['bucket', 'bucket'], ['permission', 'permission'], ['read', 'read'], ['public', 'permission'],
+    ['conflict', 'endpoint'], ['delete', 'delete']] as const) {
+    mock.state.error = error
+    expect(await service.configureRelay({ ...storageInput, bucket: 'other' })).toEqual({ ok: false, failure })
+    if (error !== 'delete') expect(mock.objects.size).toBe(1)
+    if (error === 'conflict') expect(mock.calls.at(-1)).toMatch(/^PUT /)
+  }
+  expect(service.settings(id)).toEqual(previous)
+  expect(vault.size).toBe(2)
+})
+
+it.each([true, false])('recovers the original shared bucket across replacement and restart (dedicated relay %s)', async dedicated => {
+  const { service, input, id, host, start, vault } = fixture()
+  const mock = await localS3(host)
+  cleanup.push(mock.close)
+  mock.state.error = 'unsupported'
+  expect(await service.configureRelay(storageInput)).toMatchObject({ ok: true })
+  const scoped = dedicated ? { setup: vi.fn<MediaRelay['setup']>().mockRejectedValue(new Error('unused')), put: vi.fn(), remove: vi.fn() } : undefined
+  const submit = vi.fn(own.submit)
+  const controller = new AbortController()
+  const inspect = vi.fn(own.inspect).mockImplementationOnce(async () => {
+    controller.abort()
+    return { state: 'processing' }
+  })
+  const plugin = { ...own, submit, inspect }
+  service.register(plugin, scoped)
+  expect(await service.configure(id, own.id, { token: 'adapter-key' }, false, dedicated)).toMatchObject({ shared: true })
+  await service.prepare({ ...input, signal: controller.signal }).catch(() => undefined)
+  expect(submit).toHaveBeenCalledOnce()
+  const upload = submit.mock.calls[0]![1]
+  expect(upload.source === 'url' && upload.url).toContain('X-Amz-Signature=')
+  expect(mock.objects.size).toBe(2)
+  expect(await service.configureRelay({ ...storageInput, bucket: 'replacement' })).toMatchObject({ ok: true })
+  expect(vault.size).toBe(4)
+  service.dispose()
+  const resumed = start()
+  resumed.register(plugin, scoped)
+  await resumed.prepare(input)
+  expect(submit).toHaveBeenCalledOnce()
+  expect(mock.calls.at(-1)).toMatch(/^DELETE pictures\.objects\.local/)
+  expect(mock.objects.size).toBe(1)
+  expect(vault.size).toBe(3)
+  expect(JSON.stringify(resumed.list())).not.toContain('X-Amz')
+  if (scoped) expect(scoped.setup).not.toHaveBeenCalled()
+})
+
+it('retries a failed shared object deletion after restart without submitting again', async () => {
+  const { service, start, id, input, host, database } = fixture({ cleanupMs: 60_000 })
+  const mock = await localS3(host)
+  cleanup.push(mock.close)
+  const submit = vi.fn(own.submit)
+  const warn = vi.spyOn(process, 'emitWarning').mockImplementation(() => {})
+  cleanup.push(() => { warn.mockRestore() })
+  service.register({ ...own, submit })
+  expect(await service.configureRelay(storageInput)).toMatchObject({ ok: true })
+  await service.configure(id, own.id, { token: 'adapter-key' })
+  mock.state.error = 'delete'
+  await service.prepare(input)
+  expect(service.list()[0]?.state).toBe('ready')
+  expect(mock.objects.size).toBe(2)
+  expect(JSON.stringify(warn.mock.calls)).not.toContain(storageInput.secretAccessKey)
+  service.dispose()
+  mock.state.error = ''
+  await start().cleanup()
+  expect(mock.objects.size).toBe(1)
+  expect(submit).toHaveBeenCalledOnce()
+  expect(database.read(db => db.all('SELECT * FROM media_review_objects'))).toEqual([])
+})
+
+it('shares the checked store with reference videos and leaves direct file adapters independent', async () => {
+  const { service, connection, id, mediaObjectId, host, input } = fixture()
+  const mock = await localS3(host)
+  cleanup.push(mock.close)
+  service.register({ ...own, limits: { ...limits, video: { formats: ['image/png'], maxBytes: 32 } } })
+  expect(await service.configureRelay({ ...storageInput, style: 'path' })).toMatchObject({ ok: true })
+  await service.configure(id, own.id, { token: 'adapter-key' })
+  const relay = service.videoRelay(connection, model)!
+  expect(await relay.put('video-test', mediaObjectId, input.signal)).toContain('/pictures/hua-relay/')
+  await service.configureRelay({ ...storageInput, bucket: 'another' })
+  await relay.remove('video-test')
+  expect(mock.calls.at(-1)).toMatch(/^DELETE objects\.local:9000\/pictures\//)
+  service.register(adapter)
+  await expect(service.configure(id, adapter.id, {}, false, true)).rejects.toThrow(ReviewError)
+  const before = mock.calls.length
+  await service.configure(id, adapter.id, {})
+  await service.prepare(input)
+  expect(mock.calls).toHaveLength(before)
 })
