@@ -4,7 +4,8 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { _electron, expect, test } from 'playwright/test'
-import { desktopProject } from './fixtures.ts'
+import { dataVersionStatus } from '../packages/foundation/db/src/data-version.ts'
+import { desktopProject, waitForInitialSession } from './fixtures.ts'
 
 test('旧测试数据可以整目录保留后重新开始', async ({}, info) => {
   const root = await mkdtemp(join(await realpath(tmpdir()), 'hua-version-'))
@@ -27,6 +28,7 @@ test('旧测试数据可以整目录保留后重新开始', async ({}, info) => 
       args: ['--disable-gpu', '--disable-background-networking', '--user-data-dir=' + userData, desktop],
       env: {
         ...process.env, HOME: root, XDG_CONFIG_HOME: join(root, '.config'), HUA_HOME: home, DSH_HOME: join(home, 'dsh'),
+        HUA_MODEL_MODE: 'mock',
         DSH_DESKTOP_USER_DATA_DIR: userData, DSH_DESKTOP_DSH_DIR: projectDir, DSH_DESKTOP_PRIMARY_RUNTIME_DIR: join(root, 'primary-runtime'),
         DSH_DESKTOP_OPEN_DEVTOOLS: '0', DSH_DESKTOP_HOST_STDERR: '1', HUA_DESKTOP_PROFILE_DIR: join(home, 'profiles/hua'),
       },
@@ -80,17 +82,14 @@ test('旧测试数据可以整目录保留后重新开始', async ({}, info) => 
     }
     const next = await launch()
     try {
-      await expect.poll(async () => {
-        if (!(await readdir(home)).includes('hua.db')) return false
-        const fresh = new DatabaseSync(path, { readOnly: true })
-        try {
-          if (!fresh.prepare("SELECT 1 FROM sqlite_schema WHERE name='hua_meta'").get()) return false
-          return Boolean(fresh.prepare("SELECT value FROM hua_meta WHERE key='data_version'").get())
-        } finally { fresh.close() }
-      }).toBe(true)
+      const page = await next.firstWindow()
+      await page.waitForURL('dsh-app://app/', { waitUntil: 'commit' })
+      await waitForInitialSession(page)
     } finally {
       await next.close()
     }
+    // Host 初始化 SQLite 时文件已存在，等它退出后再核对落盘版本。
+    expect(dataVersionStatus(path)).toBe('current')
   } finally {
     await rm(root, { recursive: true, force: true, maxRetries: 5 })
   }
