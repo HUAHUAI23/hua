@@ -331,6 +331,21 @@ describe('AssetLibrary workspace copies', () => {
     expect(alert.textContent).toContain(canvas.title)
   })
 
+  it('keeps the media filter empty state alongside an unreadable directory entry', async () => {
+    const { actions } = createFakeActions([])
+    const broken = newCanvasId()
+    const t = createTranslator('en')
+    const view = renderLibrary('en', {
+      ...actions,
+      libraryDirectory: async () => ({ items: [], views: [], unreadableIds: [broken] }),
+    })
+    expect(await view.findByText(t('libraryError'))).toBeTruthy()
+    fireEvent.click(view.getByRole('button', { name: t('audio') }))
+    expect((await view.findByTestId('hua-assets-empty')).textContent).toContain(t('emptyFilteredTitle'))
+    expect(view.queryByText(t('libraryError'))).toBeNull()
+    expect(view.getByRole('alert').textContent).toContain(broken)
+  })
+
   it('keeps other workspaces visible and retries only through the library controls', async () => {
     const { actions, store } = createFakeActions([])
     const working = newProjectId()

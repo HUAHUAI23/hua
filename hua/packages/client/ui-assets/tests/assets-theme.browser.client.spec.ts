@@ -123,6 +123,7 @@ const actions = {
         { id: canvasId, projectId: scope.id, title: '主画布 · 第一集', createdAt: now, updatedAt: now },
         { id: emptyCanvas, title: '空画布', createdAt: now, updatedAt: now },
       ],
+      unreadableIds: params.has('brokenDirectory') ? ['broken-canvas'] : [],
       currentProjectId: destination,
       workspaces: [{ projectId: scope.id, title: '海边来信' }, { projectId: destination, title: '雪原' }],
     }
@@ -173,6 +174,7 @@ function App() {
       queryClient: createStoryAssetsQueryClient(),
       listMedia: async ({ kind, cursor, limit, canvasId: selected }) => {
         if (offline) throw new Error('HUA_STORAGE_FAILED')
+        if (params.has('brokenDirectory')) return { items: [] }
         if (selected === emptyCanvas || (params.has('offline') && kind === 'audio')) return { items: [] }
         if (kind !== 'audio') return { items: [], unreadableCanvasIds: [canvasId] }
         const start = Number(cursor ?? 0)
@@ -315,6 +317,16 @@ describe.skipIf(!chromium)('AssetLibrary real theme browser acceptance', () => {
         await page.click('button:text-is("音频")')
         await page.waitForSelector('[data-testid="hua-assets-empty"]')
         expect(await page.evaluate(() => document.querySelector('[role=alert]'))).toBeNull()
+        await page.goto(`http://127.0.0.1:${address.port}/?theme=${theme}&brokenDirectory`, { waitUntil: 'networkidle' })
+        await page.click('button:text-is("音频")')
+        await page.waitForSelector('[data-testid="hua-assets-empty"] h2:text-is("没有匹配的资产")')
+        await page.click('[role=alert] summary:text-is("有 1 张画布无法读取")')
+        await page.waitForSelector('details li:text-is("broken-canvas")')
+        await page.click('button:text-is("全部")')
+        await page.waitForSelector('text=林晚')
+        await page.click('button[aria-label^="来源"]')
+        await page.click('[role=menuitem] span:text-is("生成")')
+        await page.waitForSelector('[data-testid="hua-assets-empty"] h2:text-is("没有匹配的资产")')
         expect(pageErrors).toEqual([])
         await page.close?.()
       }

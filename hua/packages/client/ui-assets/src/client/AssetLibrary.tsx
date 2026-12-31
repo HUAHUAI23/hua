@@ -273,6 +273,8 @@ function LibraryContent({ actions, library, listMedia, openStory, queryClient, t
   const loading = directory.isPending || (showStory && scopes.length > 0 && stories.isPending) || (tab !== 'drawerTitle' && media.isLoading)
   const pages = tab === 'drawerTitle' ? [] : media.data?.pages ?? []
   const unreadable = new Set<string>(pages.flatMap(page => page.unreadableCanvasIds ?? []))
+  const mediaFailure = tab !== 'drawerTitle' && (media.isError || pages.some(page => page.incomplete))
+  const completeMediaOnly = !showStory && media.isSuccess && !mediaFailure && unreadable.size === 0
   if (!selected) {
     for (const id of directory.data?.unreadableIds ?? []) unreadable.add(id)
   }
@@ -283,8 +285,8 @@ function LibraryContent({ actions, library, listMedia, openStory, queryClient, t
   if (unreadable.size) problems.push(t('libraryCanvasFailure', { count: String(unreadable.size) }))
   if (failedStories.length || (showStory && stories.isError)) problems.push(t('libraryStoryFailure'))
   if (directory.isError) problems.push(t('libraryDirectoryFailure'))
-  if (tab !== 'drawerTitle' && (media.isError || pages.some(page => page.incomplete))) problems.push(t('libraryMediaFailure'))
-  const error = problems.length > 0
+  if (mediaFailure) problems.push(t('libraryMediaFailure'))
+  const showError = !loading && !entries.length && problems.length > 0 && !(directory.isSuccess && completeMediaOnly)
   const message = problems.join(' · ')
   const reload = useCallback(() => {
     void queryClient.invalidateQueries({ queryKey: storyAssetsKeys.all })
@@ -368,17 +370,17 @@ function LibraryContent({ actions, library, listMedia, openStory, queryClient, t
       close={closeDetail} removed={removed} />}
     <div className={css.scroll} key={filterKey + String(index)}>
       {!!upload.data?.length && <p role="alert">{t('libraryFailed', { name: upload.data.join(', ') })}</p>}
-      {error && !loading && !entries.length && <div role="alert"><EmptyState
+      {showError && <div role="alert"><EmptyState
         icon={<IconLayersOutlineRegular />} title={t('libraryError')} description={message} action={<>
           {failedNames.length > 0 && <details><summary>{t('libraryFailedNames')}</summary>
             {failedNames.join(', ')}</details>}
           {retry}
         </>} /></div>}
-      {error && entries.length > 0 && <div className={css.warning} role="alert">
+      {problems.length > 0 && !showError && (!loading || entries.length > 0) && <div className={css.warning} role="alert">
         {failures}{retry}
       </div>}
       {loading && !entries.length && <div role="status" className={css.grid}>{tabs.map(key => <span className={css.frame} key={key} />)}</div>}
-      {!loading && !error && !entries.length && <EmptyState testId="hua-assets-empty"
+      {!loading && !showError && !entries.length && <EmptyState testId="hua-assets-empty"
         icon={filtered ? <IconSearchOutlineRegular /> : <IconLayersOutlineRegular />}
         title={t(filtered ? 'emptyFilteredTitle' : 'libraryEmpty')} description={t(filtered ? 'emptyFilteredDescription' : 'libraryHint')}
         action={filtered ? <Button onClick={reset}>{t('libraryReset')}</Button> : undefined} />}
