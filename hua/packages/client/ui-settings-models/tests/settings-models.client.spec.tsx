@@ -234,12 +234,15 @@ function vendorUpdates() {
 }
 
 async function row(name: string): Promise<HTMLElement> {
-  if (!screen.queryByRole('heading', { name })) {
+  if (!screen.queryByRole('heading', { name, level: 3 })) {
     const target = await screen.findByText(name)
     const service = target.closest('button[aria-expanded=false]')
-    if (service) fireEvent.click(service)
+    if (service) {
+      fireEvent.click(service)
+      fireEvent.click(screen.getByRole('button', { name: /Advanced settings|高级设置/ }))
+    }
   }
-  const heading = await screen.findByRole('heading', { name })
+  const heading = await screen.findByRole('heading', { name, level: 3 })
   return heading.closest('li')!
 }
 
@@ -346,8 +349,8 @@ describe('ModelsSettingsSection', () => {
     const token = screen.getByLabelText('Studio key') as HTMLInputElement
     expect(token.type).toBe('password')
     fireEvent.change(token, { target: { value: 'sample' } })
+    fireEvent.click(screen.getByRole('button', { name: en.generationNav }))
     const service = screen.getByRole('button', { name: new RegExp(en.serviceReview) })
-    fireEvent.click(service)
     expect(service.getAttribute('aria-expanded')).toBe('false')
     fireEvent.click(service)
     expect(screen.getByLabelText<HTMLInputElement>('Studio key').value).toBe('sample')
@@ -422,6 +425,7 @@ describe('ModelsSettingsSection', () => {
     expect(screen.queryByRole('heading', { name: en.sectionSourcesTitle })).toBeNull()
     expect(screen.queryByRole('tab')).toBeNull()
     expect(screen.queryByText(en.priceSectionTitle)).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: en.generationNav }))
     expect(screen.getByRole('button', { name: new RegExp(en.sectionCatalogTitle, 'u') }).getAttribute('aria-expanded')).toBe('false')
   })
 
@@ -509,7 +513,7 @@ describe('ModelsSettingsSection', () => {
     const actions = createActions()
     renderSection('assistant', actions)
     await row('OpenAI Gateway')
-    expect(screen.queryByRole('heading', { name: 'OpenAI Images' })).toBeNull()
+    expect(screen.queryByRole('heading', { name: 'OpenAI Images', level: 3 })).toBeNull()
     expect(actions.listModels).not.toHaveBeenCalled()
     expect(actions.getCapabilitySource).toHaveBeenCalledExactlyOnceWith('llm')
     expect(screen.getByRole('button', { name: new RegExp(en.priceSectionTitle, 'u') }).getAttribute('aria-expanded')).toBe('false')
@@ -572,7 +576,7 @@ describe('ModelsSettingsSection', () => {
     const { unmount } = renderSection('generation', actions, {
       t, billing,
     })
-    await row('OpenAI Images')
+    await screen.findByText('OpenAI Images')
     openFold(t('sectionCatalogTitle'))
     for (const model of sampleModels) {
       const item = await row(model.displayName)
@@ -612,7 +616,7 @@ describe('ModelsSettingsSection', () => {
 
   it('filters the model list by use and name once it is opened', async () => {
     renderSection('generation', createActions())
-    await row('OpenAI Images')
+    await screen.findByText('OpenAI Images')
     openFold(en.sectionCatalogTitle)
     expect(screen.getByRole('heading', { name: 'GPT Image 1' })).toBeTruthy()
 
@@ -1289,7 +1293,7 @@ describe('ModelsSettingsSection', () => {
       id: sampleConnections[1]!.id, kind: 'image', source: 'byok', upstream: 'OpenAI Images', format: 'openai-images', vendor: 'openai',
       models: [], weight: 1, enabled: false,
     })
-    expect(screen.queryByRole('heading', { name: 'OpenAI Images' })).toBeNull()
+    expect(screen.queryByRole('heading', { name: 'OpenAI Images', level: 3 })).toBeNull()
 
     fireEvent.click(group)
     const card = await row('OpenAI Images')
@@ -1316,6 +1320,7 @@ describe('ModelsSettingsSection', () => {
     const services = await screen.findAllByRole('button', { name: /^Studio/ })
     expect(services).toHaveLength(2)
     fireEvent.click(services[0]!)
+    fireEvent.click(screen.getByRole('button', { name: en.kitAdvanced }))
     const cards = await screen.findAllByRole('heading', { name: 'Studio' })
     const card = cards.find(item => item.closest('li')?.textContent?.includes(kind === 'image' ? 'Image generation' : 'Video generation'))!
     fireEvent.click(within(card.closest('li')!).getByRole('button', { name: en.actionManage }))
@@ -1325,7 +1330,7 @@ describe('ModelsSettingsSection', () => {
     type(dialog.getByLabelText(en.fieldName), 'Renamed')
     fireEvent.click(dialog.getByRole('button', { name: en.dialogSave }))
     fireEvent.click(await dialog.findByRole('button', { name: en.dialogDone }))
-    const renamed = await screen.findAllByRole('heading', { name: 'Renamed' })
+    const renamed = await screen.findAllByRole('heading', { name: 'Renamed', level: 3 })
     expect(renamed).toHaveLength(2)
     expect(tests.getSnapshot()[sibling.id]).toBeUndefined()
     expect(tests.getSnapshot().separate?.status).toBe('error')
@@ -1476,7 +1481,7 @@ describe('ModelsSettingsSection', () => {
       listConnections: vi.fn(async () => [...sampleConnections, cloudConnection('image'), cloudConnection('video')]),
     }))
     fireEvent.click(await screen.findByText(en.serviceCloud))
-    await screen.findByRole('heading', { name: en.sectionSourcesTitle })
+    expect(screen.queryByRole('heading', { name: en.sectionSourcesTitle })).toBeNull()
     // Cloud connections are not the person's rows.
     expect(screen.queryByRole('heading', { name: 'hua-cloud' })).toBeNull()
     expect(screen.queryByRole('group', { name: en.useLlm })).toBeNull()

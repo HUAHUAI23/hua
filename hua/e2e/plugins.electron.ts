@@ -218,6 +218,7 @@ test('生成厂商插件可即时启停，未提供测试和报价仍可保存�
     await captureThemes(page, 'ext-2-test')
     await dialog.getByRole('button', { name: '完成' }).click()
     await settings.getByRole('button', { name: /^River/ }).click()
+    await settings.getByRole('button', { name: '高级设置', exact: true }).click()
     const checkUnsupported = async (view: typeof page) => {
       const card = connectionCard(view, /^River/)
       await expect(card.getByText('此服务不支持测试', { exact: true })).toHaveCount(2)
@@ -225,6 +226,7 @@ test('生成厂商插件可即时启停，未提供测试和报价仍可保存�
     }
     await checkUnsupported(page)
     await captureThemes(page, 'river')
+    await settings.getByRole('button', { name: '生成服务', exact: true }).last().click()
     await settings.getByRole('button', { name: /模型清单/ }).click()
     const search = settings.getByRole('searchbox', { name: '按名称搜索模型…' })
     await search.fill('River')
@@ -271,8 +273,10 @@ test('生成厂商插件可即时启停，未提供测试和报价仍可保存�
     await stubSafeStorage(app.electron())
     const saved = await openModelsSettings(reopened)
     await saved.getByRole('button', { name: /^River/ }).click()
+    await saved.getByRole('button', { name: '高级设置', exact: true }).click()
     await expect(connectionCard(reopened, /^River/).first()).toContainText('••••test')
     await checkUnsupported(reopened)
+    await saved.getByRole('button', { name: '生成服务', exact: true }).last().click()
     await saved.getByRole('button', { name: /添加服务|Add service/ }).first().click()
     const add = reopened.getByTestId('connection-dialog')
     await expect(add.getByRole('radio', { name: /^River/ })).toBeVisible()
@@ -398,6 +402,7 @@ test('停用生成厂商插件后保留成片、连接和密钥，暂停任务�
     await expect(restored('image').locator('img')).toBeVisible()
     await openModelsSettings(reopened)
     await reopened.getByRole('button', { name: /^River/ }).click()
+    await reopened.getByRole('button', { name: '高级设置', exact: true }).click()
     const cards = connectionCard(reopened, /^River/)
     await expect(cards).toHaveCount(2)
     for (const card of await cards.all()) {
@@ -416,6 +421,7 @@ test('停用生成厂商插件后保留成片、连接和密钥，暂停任务�
 
     const again = await openModelsSettings(reopened)
     await again.getByRole('button', { name: /^River/ }).click()
+    await again.getByRole('button', { name: '高级设置', exact: true }).click()
     await expect(connectionCard(reopened, /^River/).getByText('模型不可用')).toHaveCount(0)
     await again.getByRole('button', { name: /River.*的更多操作/ }).first().click()
     await reopened.getByRole('menuitem', { name: '删除连接' }).click()

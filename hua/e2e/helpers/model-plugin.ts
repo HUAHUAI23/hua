@@ -188,6 +188,7 @@ export async function connectAndGenerate(page: Page, vendor: Vendor) {
   await captureThemes(page, 'ext-5-tested')
   await closeConnectionResult(dialog)
   await settings.getByRole('button', { name: /^River/ }).click()
+  await settings.getByRole('button', { name: '高级设置', exact: true }).click()
   await expect(connectionCard(page, /^River/)).toHaveCount(2)
   if (vendor.relay) {
     await settings.getByText('素材备案 · 未配置').click()
@@ -372,6 +373,7 @@ export async function resumeAndRemove(page: Page, vendor: Vendor, received: read
   await captureThemes(page, 'ext-5-removed')
   await openModelsSettings(page)
   await page.getByRole('button', { name: /^River/ }).click()
+  await page.getByRole('button', { name: '高级设置', exact: true }).click()
   const cards = connectionCard(page, /^River/)
   await expect(cards).toHaveCount(2)
   await expect(cards.first()).toContainText('••••test')

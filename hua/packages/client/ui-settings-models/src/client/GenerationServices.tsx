@@ -1,10 +1,11 @@
 /** 生成服务按共用密钥分组，展开后仍可单独管理每项能力。 */
-import { useEffect, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import type { ConnectionSettingsView, ConnectionVendorView } from '@hua/connections/types'
-import { IconChevronRightOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
-import { RadioCards, type RadioCardOption } from '@hua/ui-kit/client'
+import { IconCheckOutlineRegular, IconChevronRightOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { AdvancedSettings, Button, RadioCards, type RadioCardOption } from '@hua/ui-kit/client'
 import { kindLocaleKey } from './connection-form-domain.ts'
-import { healthNoticeKey, pluginUnavailable } from './connection-list-domain.ts'
+import { MediaReview } from './MediaReview.tsx'
+import { healthNoticeKey, keyTail, pluginUnavailable } from './connection-list-domain.ts'
 import { ConnectionList, type ConnectionListProps } from './ConnectionList.tsx'
 import styles from './settings-models.module.css'
 
@@ -57,24 +58,48 @@ export function ServicePicker({ vendors, selected, choose, language, t }: {
   </>
 }
 
-/** @param props 服务名、能力摘要、需处理的状态和管理入口。
- * @returns 可从键盘展开的服务行。
- */
-export function ServiceRow({ name, summary, vendor, warning, children, focus }: {
+export interface ServiceNavigation {
+  active: string | undefined
+  open: (id: string | undefined) => void
+}
+
+/** @param props 服务摘要与详情。@returns 返回列表后保留尚未提交的备案表单。 */
+export function ServiceRow({ name, summary, vendor, warning, children, actions, nav, id, t }: {
   name: string; summary: string; vendor?: ConnectionVendorView | undefined; warning?: string | undefined
-  children: ReactNode; focus?: string | undefined
+  children: ReactNode; actions?: ReactNode; nav: ServiceNavigation; id: string; t: Translate
 }) {
-  // 首次展开后保留备案表单，收起服务时不丢失尚未保存的输入。
-  const [open, setOpen] = useState<boolean | undefined>(focus ? true : undefined)
-  useEffect(() => { if (focus) setOpen(true) }, [focus])
-  return <div className={styles.service}>
-    <button className={styles.serviceRow} type="button" aria-expanded={!!open} onClick={() => { setOpen(!open) }}>
-      <Mark name={name} vendor={vendor} />
-      <span className={styles.serviceIdentity}><strong>{name}</strong><span>{summary}</span></span>
-      {warning && <span className={styles.serviceWarning}>{warning}</span>}
-      <IconChevronRightOutlineRegular aria-hidden="true" size={16} />
-    </button>
-    {open !== undefined && <div className={styles.serviceDetails} hidden={!open}>{children}</div>}
+  const open = nav.active === id
+  const [visited, visit] = useState(open)
+  const trigger = useRef<HTMLButtonElement>(null)
+  const back = useRef<HTMLButtonElement>(null)
+  const previous = useRef(open)
+  useEffect(() => {
+    if (open) { visit(true); if (!back.current?.parentElement?.contains(document.activeElement)) back.current?.focus() }
+    else if (previous.current && !nav.active) trigger.current?.focus()
+    previous.current = open
+  }, [open, nav.active])
+  return <div className={styles.service} hidden={!!nav.active && !open}>
+    <div hidden={open}>
+      <button ref={trigger} className={styles.serviceRow} type="button" aria-expanded={open} onClick={() => { nav.open(id) }}>
+        <Mark name={name} vendor={vendor} />
+        <span className={styles.serviceIdentity}><strong>{name}</strong><span>{summary}</span></span>
+        {warning && <span className={styles.serviceWarning}>{warning}</span>}
+        <IconChevronRightOutlineRegular aria-hidden="true" size={16} />
+      </button>
+    </div>
+    {(open || visited) && <div hidden={!open}>
+      <div className={styles.serviceDetails}>
+        <button type="button" className={styles.back} ref={back} onClick={() => { nav.open(undefined) }}>
+          <IconChevronRightOutlineRegular aria-hidden="true" size={14} />{t('generationNav')}
+        </button>
+        <div className={styles.detailHeader}>
+          <Mark name={name} vendor={vendor} />
+          <h1 className={styles.title} id={open ? 'hua-settings-models-title' : undefined}>{name}</h1>
+          {actions}
+        </div>
+        {children}
+      </div>
+    </div>}
   </div>
 }
 
@@ -90,13 +115,18 @@ function attention(items: readonly ConnectionSettingsView[], { t, vendors, tests
   }
 }
 
+interface ServiceListProps extends ConnectionListProps {
+  children: ReactNode
+  nav: ServiceNavigation
+  onStop: (items: ConnectionSettingsView[]) => void
+  onRemove: (items: ConnectionSettingsView[]) => void
+}
+
 /** @param props 已保存的生成能力、备案支持和云端入口。
  * @returns 每个服务只显示一行。
  */
-export function ServiceList({ children, ...props }: ConnectionListProps & {
-  children: ReactNode
-}) {
-  const { connections, vendors, t, focusId } = props
+export function ServiceList({ children, nav, onStop, onRemove, ...props }: ServiceListProps) {
+  const { connections, vendors } = props
   const { review, reviewRevision, vendorRevision } = props
   const [reviewIds, setReviewIds] = useState<readonly string[]>([])
   useEffect(() => {
@@ -110,19 +140,64 @@ export function ServiceList({ children, ...props }: ConnectionListProps & {
     return () => { active = false }
   }, [connections, review, reviewRevision, vendorRevision, vendors])
   const groups = Map.groupBy(connections, item => item.serviceId ?? item.id)
-  return <div className={styles.services}>
+  return <div className={nav.active ? styles.activeService : styles.services}>
     {Array.from(groups, ([id, items]) => {
       const first = items[0]
-      if (!first) return null
-      const vendor = vendors.find(item => item.id === first.vendor)
-      const kinds = ['image', 'video', 'audio'] as const
-      const summary = kinds.filter(kind => items.some(item => item.kind === kind)).map(kind => t(kindLocaleKey(kind)))
-      if (items.some(item => reviewIds.includes(item.id))) summary.push(t('serviceReview'))
-      return <ServiceRow name={first.upstream} key={id} vendor={vendor} summary={summary.join(' · ')}
-        warning={attention(items, props)} focus={items.find(item => item.id === focusId)?.id}>
-        <ConnectionList {...props} connections={items} />
-      </ServiceRow>
+      return first && <SavedService key={id} first={first} items={items} reviewIds={reviewIds} nav={nav}
+        onStop={onStop} onRemove={onRemove} {...props} />
     })}
     {children}
   </div>
+}
+
+function SavedService({ first, items, reviewIds, nav, onStop, onRemove, ...props }: Omit<ServiceListProps, 'children'> & {
+  first: ConnectionSettingsView
+  items: ConnectionSettingsView[]
+  reviewIds: readonly string[]
+}) {
+  const { vendors, t, focusId, review, reviewRevision, vendorRevision } = props
+  const vendor = vendors.find(item => item.id === first.vendor)
+  const kinds = ['image', 'video', 'audio'] as const
+  const summary = kinds.filter(kind => items.some(item => item.kind === kind)).map(kind => t(kindLocaleKey(kind)))
+  if (items.some(item => reviewIds.includes(item.id))) summary.push(t('serviceReview'))
+  const available = items.find(item => !pluginUnavailable(item, vendors))
+  const busy = !!props.busyId || items.some(item => props.tests[item.id]?.status === 'testing')
+  const toggle = useCallback(() => { onStop(items) }, [items, onStop])
+  const remove = useCallback(() => { onRemove(items) }, [items, onRemove])
+  const change = useCallback(() => { if (available) props.onManage(available) }, [available, props.onManage])
+  const actions = <>
+    {available && <Button disabled={busy} onClick={toggle}>
+      {t(items.some(item => item.enabled) ? 'extDisable' : 'extEnable')}
+    </Button>}
+    <Button variant="danger" disabled={busy} onClick={remove}>{t('extRemove')}</Button>
+  </>
+  return <ServiceRow name={first.upstream} id={first.serviceId ?? first.id} vendor={vendor} summary={summary.join(' · ')}
+    warning={attention(items, props)} actions={actions} nav={nav} t={t}>
+    <div className={styles.services}>
+      <div className={styles.capability}>
+        <strong>{t('serviceKey')}</strong>
+        <span>{first.maskedSecret ? keyTail(first.maskedSecret) : t(first.credentialConfigured ? 'reviewSaved' : 'credentialMissing')}</span>
+        {available && <Button disabled={busy} onClick={change}>{t('serviceChange')}</Button>}
+      </div>
+    </div>
+    <div className={styles.services}>
+      {items.map(item => {
+        const offer = vendor?.offers.find(value => value.kind === item.kind)
+        const names = offer?.models.filter(model => !item.models.length || item.models.includes(model.id)).map(model => model.name)
+        const status = attention([item], props)
+        return <div className={styles.capability} key={item.id}>
+          <strong>{t(kindLocaleKey(item.kind))}</strong>
+          <span>{names?.length ? names.join(' · ') : item.models.join(' · ')}</span>
+          {status ? <span className={styles.serviceWarning}>{status}</span>
+            : <IconCheckOutlineRegular size={16} aria-label={t('reviewReady')} />}
+        </div>
+      })}
+      {review && items.map(item => item.kind === 'video' && item.enabled && !pluginUnavailable(item, vendors)
+        ? <MediaReview key={JSON.stringify([item.id, item.baseUrl, item.format, item.vendor, vendorRevision])}
+          connection={item} revision={reviewRevision} actions={review} t={t} /> : null)}
+    </div>
+    <AdvancedSettings t={t} defaultOpen={items.some(item => item.id === focusId)}>
+      <ConnectionList {...props} review={undefined} connections={items} />
+    </AdvancedSettings>
+  </ServiceRow>
 }
