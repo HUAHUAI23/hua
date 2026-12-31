@@ -1068,9 +1068,7 @@ export class ConnectionsRemoteController extends TypertRemoteService {
    */
   @Remote('probeRelay')
   async probeRelay(input: RelayProbeInput): Promise<RelayProbeResult> {
-    const signal = AbortSignal.any([this.lifetime.signal, AbortSignal.timeout(this.timeoutMs)])
-    return probeRelay(input, this.ctx.connections.selector.vendors, signal)
-      .catch(() => ({ outcome: this.lifetime.signal.aborted ? 'cancelled' : 'unreachable' }))
+    return probeRelay(input, this.ctx.connections.selector.vendors, this.lifetime.signal, this.timeoutMs)
   }
 
   /** Create or update a connection. Moving a saved BYOK key to another origin requires a new secret. */

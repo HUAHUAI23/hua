@@ -2,7 +2,7 @@
 import { z } from 'zod'
 import { allowedByokUrl, pathContainsKey } from './byok.ts'
 import type { GenerationVendors } from './generation-vendors.ts'
-import { advertisedModels, mediaListing, parseReply, readText, rejected } from './probe.ts'
+import { advertisedModels, type ChatProbeResult, mediaListing, parseReply, readText, rejected } from './probe.ts'
 
 /** 高级路径相对服务地址。单独的备案密钥只用于查询素材组。 */
 export interface RelayProbeInput {
@@ -61,26 +61,54 @@ const groups = z.object({
   Result: z.object({ Items: z.array(z.object({ Id: z.string().min(1), Name: z.string() })) }),
 })
 
-async function checkReview(url: URL, key: string, signal: AbortSignal): Promise<Review> {
-  url.search = new URLSearchParams({ Action: 'ListAssetGroups', Version: '2024-01-01' }).toString()
-  try {
-    const response = await fetch(url, {
-      method: 'POST', headers: { authorization: 'Bearer ' + key, 'content-type': 'application/json' },
-      body: JSON.stringify({ ProjectName: 'default', Filter: { GroupType: 'AIGC' }, PageNumber: 1, PageSize: 1 }),
-      redirect: 'error', signal,
-    })
-    const text = await readText(response) ?? ''
-    if (response.ok && groups.safeParse(parseReply(text)).success) return 'available'
-    if (rejected(response.status, text).outcome === 'auth') return 'auth'
-    if ([404, 405].includes(response.status)) return 'unsupported'
-  } catch {
-    signal.throwIfAborted()
-  }
-  return 'first_generation'
+interface RequestScope {
+  readonly signal: AbortSignal
+  readonly timeoutMs: number
 }
 
-/** 只发送预定义的免费请求。模型目录和素材组列表均不触发生成或开通。 */
-export async function probeRelay(input: RelayProbeInput, vendors: GenerationVendors, signal: AbortSignal): Promise<RelayProbeResult> {
+async function request(url: string | URL, init: RequestInit, scope: RequestScope) {
+  if (scope.signal.aborted) return
+  const controller = new AbortController()
+  const signal = AbortSignal.any([scope.signal, controller.signal])
+  const timer = setTimeout(() => { controller.abort() }, scope.timeoutMs)
+  try {
+    const response = await fetch(url, { ...init, redirect: 'error', signal })
+    const text = await readText(response) ?? ''
+    if (!signal.aborted) return { ok: response.ok, status: response.status, text }
+  } catch {
+    // 没有读到完整响应时，只放弃本次请求。调用方单独判断整次检查是否已取消。
+    return undefined
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+async function checkReview(address: URL, key: string, scope: RequestScope) {
+  const url = new URL(address)
+  url.search = new URLSearchParams({ Action: 'ListAssetGroups', Version: '2024-01-01' }).toString()
+  const response = await request(url, {
+    method: 'POST', headers: { authorization: 'Bearer ' + key, 'content-type': 'application/json' },
+    body: JSON.stringify({ ProjectName: 'default', Filter: { GroupType: 'AIGC' }, PageNumber: 1, PageSize: 1 }),
+  }, scope)
+  if (!response) return 'unreachable'
+  if (response.ok && groups.safeParse(parseReply(response.text)).success) return 'available'
+  if ([404, 405].includes(response.status)) return 'unsupported'
+  return rejected(response.status, response.text).outcome
+}
+
+async function list(url: string, modelsField: boolean, secret: string, keyHeader: string | undefined, scope: RequestScope): Promise<ChatProbeResult> {
+  const headers = new Headers({ accept: 'application/json' })
+  if (keyHeader) headers.set(keyHeader, secret)
+  else headers.set('authorization', 'Bearer ' + secret)
+  const response = await request(url, { method: 'GET', headers }, scope)
+  if (!response) return { outcome: 'unreachable' }
+  const body = response.ok && parseReply(response.text)
+  if (body) return advertisedModels(body, modelsField, secret)
+  return { outcome: rejected(response.status, response.text).outcome }
+}
+
+/** 只发送预定义的免费请求。signal 取消整次检查，timeoutMs 分别限制每个请求和响应体的读取。 */
+export async function probeRelay(input: RelayProbeInput, vendors: GenerationVendors, signal: AbortSignal, timeoutMs: number): Promise<RelayProbeResult> {
   const parsed = draft.safeParse(input)
   if (!parsed.success) return { outcome: 'endpoint' }
   const { secret, reviewSecret = secret, reviewPath, baseUrl } = parsed.data
@@ -89,34 +117,12 @@ export async function probeRelay(input: RelayProbeInput, vendors: GenerationVend
   if (process.env.HUA_MODEL_MODE !== 'real') return { outcome: 'skipped' }
 
   const base = new URL(baseUrl).href.replace(/\/+$/u, '')
-  const requests = new Map<string, Promise<string[]>>()
-  const outcomes = new Set<string>()
-  async function list(url: string, modelsField: boolean, keyHeader?: string) {
-    const headers = new Headers({ accept: 'application/json' })
-    if (keyHeader) headers.set(keyHeader, secret)
-    else headers.set('authorization', 'Bearer ' + secret)
-    try {
-      const response = await fetch(url, { method: 'GET', headers, redirect: 'error', signal })
-      const text = await readText(response) ?? ''
-      const body = response.ok && parseReply(text)
-      if (body) {
-        const result = advertisedModels(body, modelsField, secret)
-        outcomes.add(result.outcome)
-        return result.models?.slice() ?? []
-      }
-      outcomes.add(rejected(response.status, text).outcome)
-    } catch {
-      signal.throwIfAborted()
-      outcomes.add('unreachable')
-    }
-    return []
-  }
-
-  const matches: RelayMatch[] = []
+  const scope = { signal, timeoutMs }
+  const requests = new Map<string, Promise<ChatProbeResult>>()
   const registrations = vendors.list().map(item => vendors.get(item.id)).filter(item => item !== undefined)
-  for (const plugin of registrations) {
+  const results = await Promise.all(registrations.map(async plugin => {
     const { probe, offers, keyHeader, vendor: { id: vendor } } = plugin
-    if (!probe || typeof probe === 'function' || probe.path !== '/models' || plugin.settings || !offers.image) continue
+    if (!probe || typeof probe === 'function' || probe.path !== '/models' || plugin.settings || !offers.image) return
     const { modelsField, urls } = mediaListing(plugin, base)
     const paths = new Set(urls)
     if (new URL(base).pathname === '/') {
@@ -124,28 +130,43 @@ export async function probeRelay(input: RelayProbeInput, vendors: GenerationVend
       const prefix = new URL(offers.image.baseUrl).pathname.replace(/\/+$/u, '')
       if (prefix) paths.add(base + prefix + probe.path)
     }
-    const ids = new Set<string>()
-    for (const path of paths) {
+    const listings = await Promise.all([...paths].map(path => {
       const url = new URL(path)
       if (probe.query) url.search = probe.query.replace(/=\d+$/u, '=1000')
-      signal.throwIfAborted()
       const id = JSON.stringify([modelsField, keyHeader, url.href])
-      const pending = requests.get(id) ?? list(url.href, modelsField, keyHeader)
+      const pending = requests.get(id) ?? list(url.href, modelsField, secret, keyHeader, scope)
       requests.set(id, pending)
-      for (const model of await pending) ids.add(model)
-    }
+      return pending
+    }))
+    const ids = new Set(listings.flatMap(result => result.models ?? []))
     const image = capability(plugin, 'image', ids)
     const video = capability(plugin, 'video', ids)
     const known = image.status === 'available' || video.status === 'available'
-    const review = probe.review && (known || !outcomes.has('auth'))
-      ? await checkReview(reviewUrl, reviewSecret, signal) : 'unsupported'
-    if (known || review === 'available') matches.push({ vendor, format: offers.image.format, image, video, review })
-  }
-  if (registrations.some(plugin => vendors.get(plugin.vendor.id) !== plugin)) return { outcome: 'cancelled' }
+    const outcomes = listings.map(result => result.outcome)
+    const listed = outcomes.includes('ok') || outcomes.includes('empty')
+    const rejectedKey = !listed && outcomes.includes('auth')
+    const canReview = probe.review && reviewUrl.protocol === 'https:' && reviewUrl.origin !== new URL(offers.image.baseUrl).origin
+    let review: Review = 'unsupported'
+    if (canReview && (!rejectedKey || reviewSecret !== secret)) {
+      const result = await checkReview(reviewUrl, reviewSecret, scope)
+      if (result === 'available') review = result
+      else {
+        outcomes.push(result)
+        review = result === 'auth' || result === 'unsupported' ? result : 'first_generation'
+      }
+    }
+    const match = known || review === 'available' ? { vendor, format: offers.image.format, image, video, review } : undefined
+    return { match, outcomes, listed, rejectedKey, review }
+  }))
+  if (signal.aborted || registrations.some(plugin => vendors.get(plugin.vendor.id) !== plugin)) return { outcome: 'cancelled' }
+  const formats = results.filter(result => result !== undefined)
+  const matches = formats.flatMap(result => result.match ?? [])
   if (matches.length) return { outcome: 'compatible', matches }
-  if (outcomes.has('ok') || outcomes.has('empty')) return { outcome: 'mismatch' }
-  if (outcomes.has('auth')) return { outcome: 'auth' }
-  if (outcomes.has('unreachable')) return { outcome: 'unreachable' }
-  if (['quota', 'rate_limited', 'unavailable'].some(value => outcomes.has(value))) return { outcome: 'unavailable' }
+  if (formats.some(result => result.review === 'auth')) return { outcome: 'auth' }
+  const reached = formats.filter(({ outcomes }) => outcomes.some(outcome => outcome !== 'unreachable'))
+  if (formats.length && !reached.length) return { outcome: 'unreachable' }
+  if (reached.length && reached.every(result => result.rejectedKey)) return { outcome: 'auth' }
+  if (reached.some(result => result.listed)) return { outcome: 'mismatch' }
+  if (reached.some(({ outcomes }) => outcomes.some(outcome => ['quota', 'rate_limited', 'unavailable'].includes(outcome)))) return { outcome: 'unavailable' }
   return { outcome: 'mismatch' }
 }
