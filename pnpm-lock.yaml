@@ -935,6 +935,9 @@ importers:
       '@electron/notarize':
         specifier: 2.5.0
         version: 2.5.0(supports-color@9.4.0)
+      '@hua/db':
+        specifier: workspace:*
+        version: link:../../hua/packages/foundation/db
       '@hua/restart-guard':
         specifier: workspace:*
         version: link:../../hua/packages/foundation/restart-guard
@@ -1735,6 +1738,9 @@ importers:
       '@deepseek-ai/schemastery':
         specifier: link:../../../vendor/schemastery
         version: link:../../../vendor/schemastery
+      '@hua/db':
+        specifier: workspace:^
+        version: link:../../packages/foundation/db
       semver:
         specifier: ^7.8.5
         version: 7.8.5

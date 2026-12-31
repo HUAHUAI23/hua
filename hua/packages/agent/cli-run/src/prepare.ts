@@ -140,6 +140,7 @@ export async function prepareHuaRun(args: readonly string[], patches: readonly s
     if (!huaDatabaseReady()) return fail('hua 的数据需要升级。请先打开一次桌面版，由它备份并升级后再运行。')
   } catch (error) {
     if (!(error instanceof HuaDbError)) throw error
+    if (error.code === 'HUA_DB_DATA_INCOMPATIBLE') return fail(error.message)
     if (error.code === 'HUA_DB_MODULE_TOO_NEW') return fail('hua 的数据来自更新的版本。请把桌面版和命令行更新到同一版本。')
     return fail(`无法打开 hua 的数据（${error.code}）。请打开桌面版查看并恢复。`)
   }

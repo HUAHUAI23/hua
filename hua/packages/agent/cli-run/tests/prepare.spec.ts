@@ -132,6 +132,15 @@ it('已有数据需要升级、来自更新版本或无法打开时不启动', a
   }
 })
 
+it('无版本号的旧库在进入工作区前提示手动改名', async () => {
+  writeFileSync(join(home, 'hua.db'), '')
+  await expect(prepareHuaRun(['--workspace', workspace, '画图'], [])).resolves.toEqual({ exitCode: 1 })
+  expect(stderr).toContain('改名保留')
+  expect(stderr).toContain('重新填写模型连接和密钥')
+  expect(stderr).toContain(home)
+  expect(process.cwd()).toBe(directory)
+})
+
 it('桌面版设置损坏时停止，不改用默认设置', async () => {
   mkdirSync(join(home, 'profiles/hua'), { recursive: true })
   writeFileSync(join(home, 'profiles/hua/cordis.patch.yml'), 'autonomy: full_auto\n')

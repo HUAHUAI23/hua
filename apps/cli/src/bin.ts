@@ -49,6 +49,15 @@ export async function runCli(options: RunCliOptions = {}): Promise<void> {
       return
     case 'profile': {
       let patchFiles = invocation.patches
+      if (invocation.profile === 'hua-web' || invocation.profile === 'hua') {
+        const { prepareHuaWeb } = await import('@hua/hua-web/prepare')
+        const failure = await prepareHuaWeb()
+        if (failure !== undefined) {
+          console.error(failure)
+          process.exitCode = 1
+          return
+        }
+      }
       if (invocation.profile === 'hua-run') {
         // Claims the Hua data directory and enters the workspace before any configuration is read.
         const { prepareHuaRun } = await import('@hua/cli-run/prepare')

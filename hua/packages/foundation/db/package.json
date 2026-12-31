@@ -8,6 +8,10 @@
       "types": "./lib/types/index.d.ts",
       "default": "./lib/index.js"
     },
+    "./recovery": {
+      "types": "./lib/types/recovery.d.ts",
+      "default": "./lib/types/recovery.js"
+    },
     "./package.json": "./package.json"
   },
   "files": [

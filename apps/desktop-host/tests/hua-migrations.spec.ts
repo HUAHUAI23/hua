@@ -62,7 +62,25 @@ it('reports the required backup space before loading plugins when the disk is fu
   }
 })
 
+it('refuses unversioned data before loading the profile or creating migration tables', async () => {
+  const db = new DatabaseSync(file)
+  db.exec('CREATE TABLE scripts (episodes_json TEXT)')
+  db.close()
+  await expect(loadDesktopProfile(join(home, 'hua'), 'anchor')).rejects.toMatchObject({
+    failure: { failureKind: 'hua-data', code: 'HUA_DB_DATA_INCOMPATIBLE' },
+  })
+  expect(loadProfileDirectory).not.toHaveBeenCalled()
+  const check = new DatabaseSync(file, { readOnly: true })
+  try {
+    expect(check.prepare('SELECT name FROM sqlite_schema').all()).toEqual([{ name: 'scripts' }])
+  } finally {
+    check.close()
+  }
+})
+
 it('rolls back earlier modules and stops before loading the profile on migration failure', async () => {
+  const { confirmHuaStartup } = await import('@hua/hua-base/migrations')
+  confirmHuaStartup('0.4.0')
   const db = new DatabaseSync(file)
   db.exec('CREATE TABLE asset_image_requests (original TEXT)')
   db.close()

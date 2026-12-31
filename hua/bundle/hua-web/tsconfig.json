@@ -3,6 +3,7 @@
   "compilerOptions": { "rootDir": "src", "outDir": "lib/types" },
   "include": ["src"],
   "references": [
+    { "path": "../../packages/foundation/db" },
     { "path": "../../packages/foundation/credentials-keychain" },
     { "path": "../../../vendor/cordis" },
     { "path": "../../../vendor/schemastery" },

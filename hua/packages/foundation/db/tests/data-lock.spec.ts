@@ -2,16 +2,17 @@ import { spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { Context } from '@deepseek-ai/cordis'
 import { beforeEach, expect, it, onTestFinished, vi } from 'vitest'
+import { planDataRestart } from '../src/recovery.ts'
 import * as db from '../src/index.ts'
 
 let path: string
 beforeEach(() => {
   const home = mkdtempSync(join(tmpdir(), 'hua-data-lock-'))
-  path = join(home, 'hua.db')
+  path = join(home, 'data', 'hua.db')
   onTestFinished(() => { rmSync(home, { recursive: true, force: true }) })
 })
 
@@ -41,6 +42,14 @@ async function mountPlugin() {
   await ctx.plugin(db, db.Config({ path }))
   return ctx
 }
+
+it('refuses to move data if another process claimed it while the recovery dialog was open', async () => {
+  const plan = planDataRestart(dirname(path))
+  const holder = await claimElsewhere('web')
+  expect(holder.output).toBe('held')
+  expect(plan.run()).toEqual({ status: 'busy' })
+  expect(existsSync(plan.archive)).toBe(false)
+})
 
 it('refuses a second process without touching the database, and is free again as soon as the holder is killed', async () => {
   const task = await claimElsewhere('cli')

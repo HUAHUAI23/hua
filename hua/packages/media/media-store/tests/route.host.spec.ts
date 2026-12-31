@@ -17,7 +17,7 @@ import * as Media from '../src/index.ts'
 import { mediaRoute } from '../src/route.ts'
 import { Store } from '../src/store.ts'
 
-async function fixture(video = false) {
+async function fixture(video = false, run = vi.fn<Ffmpeg['run']>()) {
   const env = await createTestEnvironment()
   const ctx = new Context()
   vi.stubEnv('HUA_HOME', env.home)
@@ -31,15 +31,18 @@ async function fixture(video = false) {
   await ctx.plugin(Connection).await()
   await ctx.plugin(Desktop, { readSecret: () => secret }).await()
   ctx.provide('huaDb', env.database)
-  const run = vi.fn<Ffmpeg['run']>()
   ctx.provide('ffmpeg', {
     resolve: vi.fn(),
     run,
     async probe() {
-      return { format: { duration: '1', format_name: 'mp4' }, streams: [{ codec_type: 'video', width: 40, height: 30 }] }
+      return { format: { duration: '1', format_name: 'mp4' }, streams: [{ codec_type: 'video', width: 40, height: 30, duration: '1' }] }
     },
   })
   await ctx.plugin(Media, {}).await()
+  const poster = Promise.withResolvers<Media.DerivedEvent>()
+  ctx.on('hua/media/derived', event => {
+    if (event.kind === 'poster') poster.resolve(event)
+  })
   const data = video ? Buffer.from('0000ftypmp42abcdefghij')
     : await sharp({ create: { width: 40, height: 30, channels: 3, background: 'pink' } }).png().toBuffer()
   const file = join(env.home, 'upload')
@@ -50,7 +53,7 @@ async function fixture(video = false) {
   const path = ctx.mediaStore.urlFor(object.id)
   const get = (headers: Record<string, string> = {}, method = 'GET', target = path) =>
     fetch(origin + target, { method, headers: { cookie, ...headers } })
-  return { ctx, data, object, origin, path, cookie, get, file, run }
+  return { ctx, data, object, origin, path, cookie, get, file, run, poster: poster.promise }
 }
 
 it('forwards a Desktop video range through Host source checks and private Cookie authentication', async () => {
@@ -144,21 +147,30 @@ it('serves only known IDs and revisions with separate thumbnail cache validators
   expect((await get({}, 'HEAD', url)).status).toBe(404)
 })
 
-it('serves the poster, tail frame and thumbnail of a video from shared, cached derivations', async () => {
-  const { ctx, object, get, origin, cookie, run, path } = await fixture(true)
+// Import schedules poster generation for the thumbnail, so the decoder must be ready before import.
+async function videoFixture(failFirstSample = false) {
   const png = await sharp({ create: { width: 40, height: 30, channels: 3, background: 'red' } }).png().toBuffer()
-  run.mockImplementation(async args => {
+  const samples: string[] = []
+  const run = vi.fn<Ffmpeg['run']>(async args => {
     const output = args.at(-1)
-    if (output === undefined) throw new Error('Missing output')
+    if (!output) throw new Error('Missing output')
     if (output === '-') return 'frame:0    pts:0       pts_time:0\nlavfi.signalstats.YAVG=255\n'
-    await writeFile(output, output.endsWith('.gray') ? Buffer.alloc(128 * 128, 128) : png)
+    if (output.endsWith('.gray')) {
+      samples.push(output)
+      if (failFirstSample && samples.length === 1) throw new HarnessError('FFmpeg failed', 'HUA_FFMPEG_FAILED')
+      await writeFile(output, Buffer.alloc(128 * 128, 128))
+    } else {
+      await writeFile(output, png)
+    }
     return ''
   })
-  const probe = vi.spyOn(ctx.ffmpeg, 'probe').mockResolvedValue({ format: { start_time: '0' }, streams: [{ duration: '1' }] })
-  onTestFinished(() => { probe.mockRestore() })
+  return { ...await fixture(true, run), png, samples }
+}
+
+it('serves the poster, tail frame and thumbnail of a video from shared, cached derivations', async () => {
+  const { ctx, object, get, origin, cookie, run, path, png } = await videoFixture()
   for (const variant of ['poster', 'tail_frame', 'thumb'] as const) {
     const url = ctx.mediaStore.urlFor(object.id, variant)
-    run.mockClear()
     const responses = await Promise.all([get({}, 'GET', url), get({}, 'GET', url), forwardWebRequest(new Request('dsh-app://app' + url), origin, cookie)])
     for (const response of responses) {
       expect(response.status, variant).toBe(200)
@@ -172,6 +184,7 @@ it('serves the poster, tail frame and thumbnail of a video from shared, cached d
     }
     // A search and a decode for each still; the thumbnail scales the poster it finds in the cache.
     expect(run, variant).toHaveBeenCalledTimes(variant === 'thumb' ? 0 : 2)
+    run.mockClear()
     const etag = responses[0].headers.get('etag')!
     expect(etag).toMatch(new RegExp(`^"sha256-${object.sha256}-${variant}-v\\d+"$`))
     expect((await get({ 'if-none-match': etag }, 'GET', url)).status).toBe(304)
@@ -184,26 +197,12 @@ it('serves the poster, tail frame and thumbnail of a video from shared, cached d
 })
 
 it('recovers a failed tail sample independently of a cached cover and keeps FFmpeg staging paths short', async () => {
-  const { ctx, object, get, run } = await fixture(true)
-  const png = await sharp({ create: { width: 40, height: 30, channels: 3, background: 'red' } }).png().toBuffer()
-  const probe = vi.spyOn(ctx.ffmpeg, 'probe').mockResolvedValue({ format: {}, streams: [{ duration: '1' }] })
-  onTestFinished(() => { probe.mockRestore() })
-  const samples: string[] = []
-  run.mockImplementation(async args => {
-    const output = args.at(-1)
-    if (!output) throw new Error('Missing output')
-    if (output === '-') return 'frame:0    pts:0       pts_time:0\nlavfi.signalstats.YAVG=255\n'
-    if (output.endsWith('.gray')) {
-      samples.push(output)
-      if (samples.length === 1) throw new HarnessError('FFmpeg failed', 'HUA_FFMPEG_FAILED')
-      await writeFile(output, Buffer.alloc(128 * 128, 128))
-    } else {
-      await writeFile(output, png)
-    }
-    return ''
-  })
+  const { ctx, object, get, run, poster, png, samples } = await videoFixture(true)
+  expect(await poster).toMatchObject({ mediaId: object.id, status: 'ready' })
+  run.mockClear()
   const cover = ctx.mediaStore.urlFor(object.id, 'poster')
   expect((await get({}, 'GET', cover)).status).toBe(200)
+  expect(run).not.toHaveBeenCalled()
   const tail = ctx.mediaStore.urlFor(object.id, 'tail_frame')
   const response = await get({}, 'GET', tail)
   expect(response.status).toBe(200)

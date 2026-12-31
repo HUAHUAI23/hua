@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     ".": { "types": "./lib/types/index.d.ts", "default": "./lib/types/index.js" },
+    "./prepare": { "types": "./lib/types/prepare.d.ts", "default": "./lib/types/prepare.js" },
     "./reset": { "types": "./lib/types/reset.d.ts", "default": "./lib/types/reset.js" },
     "./cordis.patch.yml": "./cordis.patch.yml",
     "./package.json": "./package.json"
@@ -23,6 +24,7 @@
     "@deepseek-ai/dsh-client-connection": "workspace:*",
     "@deepseek-ai/dsh-host-webserver": "workspace:*",
     "@deepseek-ai/schemastery": "workspace:~",
+    "@hua/db": "workspace:^",
     "semver": "^7.8.5"
   }
 }

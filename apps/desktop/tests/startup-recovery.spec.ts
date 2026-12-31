@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
 import { resolveDesktopLocale } from '../src/locale.ts'
-import { installationNotice, isDesktopBackup, recoveryDialog } from '../src/startup-recovery.ts'
+import { installationNotice, isDesktopBackup, recoverTestData, recoveryDialog } from '../src/startup-recovery.ts'
 
 const installation = { from: '1.0.0', to: '2.0.0', sha256: 'a'.repeat(64), startedAt: '2026-12-01T00:00:00Z' }
 
@@ -68,4 +68,17 @@ it('limits newer-data recovery to pre-update backups', () => {
   expect(isDesktopBackup('pre-update-1-2.db', true)).toBe(true)
   expect(isDesktopBackup('hua.db', false)).toBe(false)
   expect(isDesktopBackup('pre-update-1-2.db-wal', true)).toBe(false)
+})
+
+it.each(['zh-CN', 'en', 'ja', 'es', 'fr', 'de', 'ru', 'pt'])('offers only start over and exit for old test data in %s', async (locale) => {
+  const m = resolveDesktopLocale(locale).messages
+  const result = await recoverTestData(m, '/test/data', async (options) => {
+    expect(options).toMatchObject({
+      message: m.recoveryOldData, buttons: [m.recoveryStartOver, m.exitApplication], cancelId: 1, defaultId: 1,
+    })
+    expect(options.detail).toContain('Hua-')
+    expect(options.detail).not.toContain('{path}')
+    return { response: 1, checkboxChecked: false }
+  })
+  expect(result.response).toBe(0)
 })

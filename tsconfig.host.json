@@ -306,6 +306,7 @@
     "hua/bundle/*/tests/**/*.ts",
     "hua/packages/*/*/tests/**/*.ts",
     "hua/evals/**/*.ts",
+    "hua/scripts/check-data-version.ts",
     "hua/scripts/renderer-brand.ts",
     "hua/scripts/verify-brand.ts",
     "hua/scripts/verify-media-review.ts",

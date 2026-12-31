@@ -19,6 +19,16 @@ function fixture() {
 }
 
 describe('restoreDatabase', () => {
+  it('leaves the current database in place when a backup predates the development version', () => {
+    const { config, daily, path } = fixture()
+    const db = new DatabaseSync(daily)
+    db.exec("DELETE FROM hua_meta WHERE key='data_version'")
+    db.close()
+    const original = readFileSync(path)
+    expect(() => restoreDatabase(config, daily)).toThrow(expect.objectContaining({ code: 'HUA_DB_RESTORE_FAILED' }))
+    expect(readFileSync(path)).toEqual(original)
+  })
+
   it.each(['daily', 'update'] as const)('restores a %s backup and retains the damaged database and sidecars', kind => {
     const data = fixture()
     const { config, deviceId, path } = data
