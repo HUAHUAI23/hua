@@ -41,6 +41,8 @@ const offer = z.strictObject({
   format, families, baseUrl, ...(relayFormat && { relayFormat }), ...(formatName && { formatName }), ...(endpoints && { endpoints }),
 }))
 const listing = z.strictObject({
+  // 仅允许 Host 有只读实现的操作，插件不能指定任意请求体或操作名。
+  review: z.literal('ListAssetGroups').optional(),
   field: z.enum(['data', 'models']), path, fallback: path.optional(), root: path.optional(),
   query: z.string().regex(/^\w+=\d+$/u).optional(),
 })

@@ -126,7 +126,7 @@ export function arkVendor(callers: readonly ModelCaller[]): GenerationVendor {
         videoCreate: '/contents/generations/tasks', videoQuery: '/contents/generations/tasks/{id}',
       } } },
     },
-    probe: { field: 'data', path: '/models', fallback: '/v1/models' },
+    probe: { field: 'data', path: '/models', root: '/api/v3', fallback: '/v1/models', review: 'ListAssetGroups' },
     models: VOLCENGINE_ARK_MODEL_SPECS.map(spec => ({ spec, callers: callers.filter(caller => caller.key === spec.key) })),
   }
 }
