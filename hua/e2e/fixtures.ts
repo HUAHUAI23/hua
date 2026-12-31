@@ -137,8 +137,9 @@ export async function configureByok(home: string, options: ReplayOptions = {}) {
   const patch = join(home, 'providers.yml')
   const llmPatch = await readFile(join(root, 'hua/profiles/hua/mock.patch.yml'), 'utf8')
   const useAsyncProviders = options.asyncProviders !== undefined
-  const replay = join(import.meta.dirname, 'async-provider-plugin.mjs')
-  const imageModule = options.vendorOrigin ? '@hua/generation-openai-images' : join(import.meta.dirname, 'image-provider.mjs')
+  // 加载器只转换插入条目的路径，预留厂商的模块名也要使用同一个文件 URL。
+  const replay = new URL('./async-provider-plugin.mjs', import.meta.url).href
+  const imageModule = options.vendorOrigin ? '@hua/generation-openai-images' : new URL('./image-provider.mjs', import.meta.url).href
   await writeFile(patch, llmPatch + `
 - id: workspace-controller
   config:
