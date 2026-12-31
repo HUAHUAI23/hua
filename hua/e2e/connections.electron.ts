@@ -59,12 +59,19 @@ test('没有连接时新增火山方舟图片连接，只填密钥，画布即�
     await settings.getByRole('button', { name: '添加服务' }).press('Enter')
     const dialog = page.getByTestId('connection-dialog')
     const official = dialog.getByRole('radiogroup', { name: '官方' })
-    await expect(official.getByRole('radio', { name: /^OpenAI/ })).toBeFocused()
-    await expect(official.getByRole('radio', { name: /^Google AI Studio/ })).toBeVisible()
+    const openAI = official.getByRole('radio', { name: /^OpenAI/ })
+    const google = official.getByRole('radio', { name: /^Google AI Studio/ })
+    const volcengine = official.getByRole('radio', { name: /^火山引擎/ })
+    await expect(openAI).toBeFocused()
+    await expect(openAI).toBeChecked()
+    await expect(google).toBeVisible()
     await expect(dialog.getByRole('radiogroup', { name: '中转站' }).getByRole('radio', { name: '其他中转站' })).toBeVisible()
     await page.keyboard.press('ArrowDown')
+    await expect(google).toBeFocused()
+    await expect(google).toBeChecked()
     await page.keyboard.press('ArrowDown')
-    await expect(official.getByRole('radio', { name: /^火山引擎/ })).toBeChecked()
+    await expect(volcengine).toBeFocused()
+    await expect(volcengine).toBeChecked()
     await shot('vendor')
     await dialog.getByRole('button', { name: '继续' }).press('Enter')
 
@@ -129,17 +136,7 @@ test('没有连接时新增火山方舟图片连接，只填密钥，画布即�
     await choose('image/volcengine/doubao-seedream-5-5-261028')
     await expect(missing).toHaveCount(0)
     await shot('canvas')
-  }, {
-    imageConnection: false,
-    // 回放插件以独立条目注册，官方分组需要产品配置中的内置条目。模拟模式仍禁止联网。
-    patch: `- id: hua-image-replay
-  disabled: true
-- id: hua-generation-vendor-openai-images
-  disabled: false
-- id: hua-generation-route
-  disabled: false
-`,
-  })
+  }, { builtInGeneration: true, imageConnection: false })
 })
 
 async function startRelay(server: ReturnType<typeof createServer>) {

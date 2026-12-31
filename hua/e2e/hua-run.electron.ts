@@ -213,18 +213,23 @@ test('命令行断开后桌面版继续轮询，重新接入只取回原结果',
   })
 })
 
-test('图片与异步回放插件按加载器的模块名注册预留厂商', async () => {
+test('内置、图片回放与异步回放插件按加载器的模块名注册预留厂商', async () => {
   const image = new URL('./image-provider.mjs', import.meta.url).href
   const replay = new URL('./async-provider-plugin.mjs', import.meta.url).href
-  for (const asyncProviders of [undefined, {}]) {
+  const ark = '@hua/generation-volcengine-ark'
+  for (const { options, openai, volcengine } of [
+    { options: { builtInGeneration: true }, openai: '@hua/generation-openai-images', volcengine: ark },
+    { options: {}, openai: image, volcengine: ark },
+    { options: { asyncProviders: {} }, openai: replay, volcengine: replay },
+  ]) {
     await withHome(async cli => {
       const result = await huaRun(['--json', '你好'], cli)
       expect(result.code, result.stderr).toBe(0)
       expect(rows(cli.home, "SELECT vendor_id, module FROM hua_vendor_plugins WHERE vendor_id IN ('openai', 'volcengine') ORDER BY vendor_id")).toEqual([
-        { vendor_id: 'openai', module: asyncProviders ? replay : image },
-        { vendor_id: 'volcengine', module: asyncProviders ? replay : '@hua/generation-volcengine-ark' },
+        { vendor_id: 'openai', module: openai },
+        { vendor_id: 'volcengine', module: volcengine },
       ])
-    }, { asyncProviders })
+    }, options)
   }
 })
 

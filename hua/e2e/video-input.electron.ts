@@ -296,6 +296,16 @@ test('视频拖到新的视频节点成为接续，一起运行时等待上一�
   }, { mediaImport: true, asyncProviders: { videoPollsBeforeSuccess: 1, videoClips: [1, 1, 2] } })
 })
 
+async function openMediaRegistration(page: Page, status: string) {
+  const settings = page.getByRole('dialog', { name: 'Settings' })
+  const service = settings.getByRole('button', { name: /^volcengine\b/ })
+  await expect(service).toContainText('Video · Asset review')
+  await service.click()
+  await expect(service).toHaveAttribute('aria-expanded', 'true')
+  await settings.getByText(`Media registration · ${status}`, { exact: true }).click()
+  return settings
+}
+
 test('素材备案：人脸被拦后配置，从原节点重试，重启后继续，停止与拒绝均不提交视频', async () => {
   test.setTimeout(180_000)
   const decision = test.info().outputPath('decision')
@@ -357,8 +367,7 @@ test('素材备案：人脸被拦后配置，从原节点重试，重启后继�
     await dock.getByTestId('node-run-button').click()
     const retry = video.getByRole('button', { name: 'Enable real person mode and retry' })
     await video.getByRole('button', { name: 'Set up media registration' }).click()
-    const settings = page.getByRole('dialog', { name: 'Settings' })
-    await settings.getByText(/Media registration ·/).click({ timeout: 15_000 })
+    const settings = await openMediaRegistration(page, 'Not configured')
     await settings.getByRole('button', { name: /^Registration provider / }).click()
     await page.getByRole('menuitem', { name: 'Studio', exact: true }).click()
     const more = settings.getByText('More settings', { exact: true })
@@ -451,8 +460,7 @@ test('素材备案：人脸被拦后配置，从原节点重试，重启后继�
     await toggle.click()
     await expect(toggle).toBeDisabled()
     await next.getByRole('dialog', { name: 'Canvas settings' }).getByRole('button', { name: 'Set up media registration' }).click()
-    const models = next.getByRole('dialog', { name: 'Settings' })
-    await models.getByText(/Media registration · Unavailable. Check service/).click()
+    const models = await openMediaRegistration(next, 'Unavailable. Check service and storage permissions.')
     await expect(models.getByRole('button', { name: /^Registration provider / })).toHaveText('Studio')
     await models.getByRole('button', { name: 'Check again' }).click()
     await expect(models.getByText('Media registration · Available')).toBeVisible()
