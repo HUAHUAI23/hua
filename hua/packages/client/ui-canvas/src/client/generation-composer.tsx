@@ -417,7 +417,7 @@ export function GenerationComposer(props: CanvasComposerProps) {
       }
       if (downstream && !downstreamPrice.ready()) return
       const runHandle = downstream && flows.runDownstream
-        ? await flows.runDownstream({ nodeId: targetId })
+        ? await flows.runDownstream({ nodeId: targetId, ...(confirmation && { confirmation }) })
         : await flows.run({ nodeId: targetId, ...(confirmation && { confirmation }) })
       if (activeNodeIdRef.current === targetId) {
         const latest = runtimeRef.current

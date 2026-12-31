@@ -1485,8 +1485,8 @@ function register(ctx: Context) {
       return { ...estimate, direct }
     },
     runNode: (canvasId, nodeId, reviewRetry, confirmation) => ctx.remote.canvasImages.runNode({ canvasId, nodeId, ...(confirmation && { confirmation }), ...(reviewRetry && { reviewRetry }) }).then(unwrap),
-    runDownstream: (canvasId, nodeId, until) => ctx.remote.canvasImages.runDownstream({
-      canvasId, nodeId, ...(until !== undefined ? { until } : {}),
+    runDownstream: (canvasId, nodeId, until, confirmation) => ctx.remote.canvasImages.runDownstream({
+      canvasId, nodeId, ...(confirmation && { confirmation }), ...(until !== undefined ? { until } : {}),
     }).then(unwrap),
     runGroup: (canvasId, groupId, memberIds) => ctx.remote.canvasImages.runGroup({ canvasId, groupId, ...(memberIds ? { memberIds } : {}) }).then(unwrap),
     retryNodeDownload: (canvasId, nodeId, runId) => ctx.remote.canvasImages.retryDownload({

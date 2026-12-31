@@ -507,6 +507,8 @@ describe('Host CanvasImages dynamic params and flow orchestration', () => {
     if (!confirmation) throw new Error('Missing preview')
     expect(() => host.runNode({ canvasId, nodeId, confirmation: { ...confirmation, fingerprint: 'stale' } }))
       .toThrow(expect.objectContaining({ code: 'HUA_FLOW_INPUT_CHANGED' }))
+    expect(() => host.runDownstream({ canvasId, nodeId, confirmation: { ...confirmation, fingerprint: 'stale' } }))
+      .toThrow(expect.objectContaining({ code: 'HUA_FLOW_INPUT_CHANGED' }))
     ctx.connections.remove(alternate.id)
     expect(() => host.runNode({ canvasId, nodeId, confirmation })).toThrow(expect.objectContaining({ code: 'HUA_GEN_CONNECTION_MISSING' }))
     expect(create).not.toHaveBeenCalled()

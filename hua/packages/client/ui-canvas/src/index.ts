@@ -640,13 +640,16 @@ export class CanvasImages extends TypertRemoteService {
       if (this.reviewStatus(node.data.model) !== 'ready') throw new GenerationError('Review unavailable', 'HUA_GEN_CONNECTION_MISSING')
       this.ctx.canvas.apply(canvasId, [{ op: 'set_real_person_mode', enabled: true }], origin)
     }
-    const confirmation = request.confirmation
-    if (confirmation !== undefined) {
-      const latest = this.previewService(canvasId, nodeId, confirmation.serviceId)
-      if (latest.reviewMissing || !isDeepStrictEqual(confirmation, latest.confirmation)) throw new FlowError('HUA_FLOW_INPUT_CHANGED')
-    }
-    const run = flows.run(canvasId, { nodeId, ...(confirmation && { selectedServiceId: ConnectionIdSchema.parse(confirmation.serviceId) }) }, origin)
+    const run = flows.run(canvasId, this.confirmedTarget(canvasId, nodeId, request.confirmation), origin)
     return { id: run.id, createdAt: run.createdAt }
+  }
+
+  private confirmedTarget(canvasId: RunCanvasNodeRequest['canvasId'], nodeId: RunCanvasNodeRequest['nodeId'], confirmation: RunCanvasNodeRequest['confirmation']) {
+    if (confirmation === undefined) return { nodeId }
+    const selectedServiceId = ConnectionIdSchema.parse(confirmation.serviceId)
+    const latest = this.previewService(canvasId, nodeId, selectedServiceId)
+    if (latest.reviewMissing || !isDeepStrictEqual(confirmation, latest.confirmation)) throw new FlowError('HUA_FLOW_INPUT_CHANGED')
+    return { nodeId, selectedServiceId }
   }
 
   /** Start a node and sequentially rerun its reachable downstream DAG, or only the part leading to `until`. */
@@ -691,7 +694,7 @@ export class CanvasImages extends TypertRemoteService {
     const active = activePersonRun(flows, canvasId, { nodeId })
     if (active && plan.order.length > 1) throw new FlowError('HUA_FLOW_TARGET_INVALID')
     if (active) return active
-    const firstRun = flows.run(canvasId, { nodeId }, origin)
+    const firstRun = flows.run(canvasId, this.confirmedTarget(canvasId, nodeId, request.confirmation), origin)
     if (plan.order.length <= 1) {
       return { id: firstRun.id, createdAt: firstRun.createdAt }
     }

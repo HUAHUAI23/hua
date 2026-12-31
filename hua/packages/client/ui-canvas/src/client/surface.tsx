@@ -153,7 +153,7 @@ export interface CanvasGenerationBridge {
   disconnectEdge?(canvasId: CanvasId, edgeId: EdgeId): Promise<number>
   estimateNode?(canvasId: CanvasId, nodeId: NodeId, signal: AbortSignal, serviceId?: string): Promise<NodeEstimate>
   runNode(canvasId: CanvasId, nodeId: NodeId, reviewRetry?: string, confirmation?: ServiceConfirmation): Promise<CanvasFlowRunHandle>
-  runDownstream?(canvasId: CanvasId, nodeId: NodeId, until?: NodeId): Promise<CanvasFlowRunHandle>
+  runDownstream?(canvasId: CanvasId, nodeId: NodeId, until?: NodeId, confirmation?: ServiceConfirmation): Promise<CanvasFlowRunHandle>
   runGroup?(canvasId: CanvasId, groupId: NodeId, memberIds?: readonly NodeId[]): Promise<CanvasFlowRunHandle>
   retryNodeDownload?(canvasId: CanvasId, nodeId: NodeId, runId?: string): Promise<CanvasFlowRunHandle>
   retryNodeSave?(canvasId: CanvasId, nodeId: NodeId, runId?: string): Promise<CanvasNodeRunStateUpdate>
@@ -1046,7 +1046,7 @@ export function Surface({
         return reviewRetry ? generation.runNode(canvasId, nodeId, reviewRetry) : generation.runNode(canvasId, nodeId)
       },
       ...(generation.runDownstream ? {
-        runDownstream: async ({ nodeId, until }) => {
+        runDownstream: async ({ nodeId, until, confirmation }) => {
           if (!generation.runDownstream) throw new Error('HUA_FLOW_UNAVAILABLE')
           if (activeCanvasRef.current !== canvasId) {
             throw new Error('HUA_CANVAS_UNMOUNTED')
@@ -1080,6 +1080,7 @@ export function Surface({
           if (activeCanvasRef.current !== canvasId) {
             throw new Error('HUA_CANVAS_UNMOUNTED')
           }
+          if (confirmation) return generation.runDownstream(canvasId, nodeId, until, confirmation)
           return until ? generation.runDownstream(canvasId, nodeId, until) : generation.runDownstream(canvasId, nodeId)
         },
       } : {}),

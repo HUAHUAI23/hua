@@ -126,7 +126,7 @@ export interface CanvasFlowRunHandle {
 export interface CanvasFlowActions {
   estimate?(this: void, nodeId: NodeId, signal: AbortSignal, serviceId?: string): Promise<NodeEstimate>
   run(target: { readonly nodeId: NodeId; readonly confirmation?: ServiceConfirmation; readonly reviewRetry?: string }): Promise<CanvasFlowRunHandle> | CanvasFlowRunHandle
-  runDownstream?(target: { readonly nodeId: NodeId; readonly until?: NodeId }): Promise<CanvasFlowRunHandle> | CanvasFlowRunHandle
+  runDownstream?(target: { readonly nodeId: NodeId; readonly confirmation?: ServiceConfirmation; readonly until?: NodeId }): Promise<CanvasFlowRunHandle> | CanvasFlowRunHandle
   runGroup?(target: CanvasGroupRunTarget): Promise<CanvasFlowRunHandle> | CanvasFlowRunHandle
   retryDownload?(target: { readonly nodeId: NodeId; readonly runId?: string }): Promise<CanvasFlowRunHandle> | CanvasFlowRunHandle
   retrySave?(target: { readonly nodeId: NodeId; readonly runId?: string }): Promise<CanvasNodeRunStateUpdate> | CanvasNodeRunStateUpdate
@@ -219,6 +219,7 @@ export interface QuoteCanvasNodeRequest extends RunCanvasNodeRequest {
 
 /** Request payload for triggering a Host downstream flow rerun starting from a canvas node. */
 export interface RunCanvasDownstreamRequest {
+  readonly confirmation?: ServiceConfirmation
   readonly canvasId: CanvasId
   readonly nodeId: NodeId
   /** Run only the nodes on the way to this one, instead of everything downstream. */
