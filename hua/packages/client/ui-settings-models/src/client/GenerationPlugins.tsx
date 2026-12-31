@@ -4,6 +4,7 @@ import type { PluginEntryId, PluginInfo, ChangeResult } from '@deepseek-ai/dsh-a
 import { Switch } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { VendorPluginView } from '@hua/connections/types'
+import type { ReviewedVendor } from '@hua/media-review/types'
 import { Button, Dialog } from '@hua/ui-kit/client'
 import { VendorRow } from './VendorRow.tsx'
 import type { VendorFocus } from './vendor-plugins-domain.ts'
@@ -18,8 +19,8 @@ type LocalizedText = NonNullable<NonNullable<PluginInfo['meta']>['title']>
 /** 厂商行读取的声明与跳转。 */
 export interface VendorActions {
   readonly vendors: () => Promise<readonly VendorPluginView[]>
-  /** 提供素材备案的厂商 ID。 */
-  readonly reviewers: () => Promise<readonly string[]>
+  /** 支持素材备案的插件厂商。 */
+  readonly reviewers: () => Promise<readonly ReviewedVendor[]>
   /** 打开设置里的生成模型页。 */
   readonly open: (focus: VendorFocus) => void
   readonly subscribe: (refresh: () => void) => () => void
@@ -145,7 +146,7 @@ function Providers({ actions, t }: Pick<Props, 'actions' | 't'>) {
 function Provider({ row, vendors, reviewers, disabled, change, actions, t }: {
   row: PluginInfo
   vendors: readonly VendorPluginView[]
-  reviewers: readonly string[]
+  reviewers: readonly ReviewedVendor[]
   disabled: boolean
   change: (id: PluginEntryId, enabled: boolean, name: string, vendorIds: readonly string[]) => void
   actions: GenerationPluginActions

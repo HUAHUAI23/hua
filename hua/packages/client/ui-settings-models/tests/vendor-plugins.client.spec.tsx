@@ -28,16 +28,16 @@ const rows = [
 ]
 
 const declared: readonly VendorPluginView[] = [
-  { module: '@hua/ark', id: 'volcengine', name: 'Volcengine · 火山方舟', kinds: ['image', 'video'], families: ['Seedream', 'Seedance'], connectionIds: ['one', 'two'] },
-  { module: '@hua/openai', id: 'openai', name: 'OpenAI', kinds: ['image'], families: ['GPT Image'], connectionIds: [] },
-  { module: '@local/river', id: 'river', name: 'River', icon: 'data:image/png;base64,iVBORw0KGgo=', kinds: ['video'], families: ['Motion'], connectionIds: [] },
+  { module: '@hua/ark', id: 'volcengine', name: 'Volcengine · 火山方舟', kinds: ['image', 'video'], families: ['Seedream', 'Seedance'], active: true, connectionIds: ['one', 'two'] },
+  { module: '@hua/openai', id: 'openai', name: 'OpenAI', kinds: ['image'], families: ['GPT Image'], active: false, connectionIds: [] },
+  { module: '@local/river', id: 'river', name: 'River', icon: 'data:image/png;base64,iVBORw0KGgo=', kinds: ['video'], families: ['Motion'], active: true, connectionIds: [] },
 ]
 
 function actions(overrides: Partial<GenerationPluginActions> = {}) {
   return {
     list: vi.fn(async () => rows),
     vendors: vi.fn(async () => declared),
-    reviewers: vi.fn(async () => ['volcengine']),
+    reviewers: vi.fn(async () => [{ module: '@hua/ark', id: 'volcengine' }]),
     change: vi.fn<GenerationPluginActions['change']>(async () => 'applied'),
     pausedBy: vi.fn(async () => 0),
     resolveText: (text: Parameters<GenerationPluginActions['resolveText']>[0]) => typeof text === 'string' ? text : text.zh ?? text.en,

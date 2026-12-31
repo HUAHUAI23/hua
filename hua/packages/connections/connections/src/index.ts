@@ -296,6 +296,8 @@ export interface ConnectionsService {
   readonly selector: ConnectionSelector
   /** Register a BYOK vendor, its models and callers together. Return the plugin disposer. */
   readonly registerGenerationVendor: (vendor: GenerationVendor) => () => void
+  /** 生成厂商插件声明过的厂商与指向它们的连接，停用的插件也在内。 */
+  readonly vendorPlugins: () => readonly VendorPluginView[]
   /** Test a single saved connection without selecting a route or creating a task. */
   readonly test: (id: ConnectionId) => Promise<ConnectionTestResult>
   /** Return a safe snapshot of registered connections. */
@@ -708,7 +710,7 @@ declare module '@deepseek-ai/dsh-typert-protocol' {
 
 /** Typert methods used by the model and connection settings page. */
 export class ConnectionsRemoteController extends TypertRemoteService {
-  static inject = ['remoteAccess', 'typert', 'typertGateway', 'connections', 'credentials', 'modelCatalog', 'huaDb']
+  static inject = ['remoteAccess', 'typert', 'typertGateway', 'connections', 'credentials', 'modelCatalog']
 
   private readonly lifetime = new AbortController()
 
@@ -742,7 +744,7 @@ export class ConnectionsRemoteController extends TypertRemoteService {
   /** 列出生成厂商插件声明过的厂商与指向它们的连接，停用的插件也在内。 */
   @Remote('vendorPlugins')
   vendorPlugins(): readonly VendorPluginView[] {
-    return listVendorPlugins(this.ctx.huaDb, this.ctx.connections.list(), this.ctx.connections.selector.vendors)
+    return this.ctx.connections.vendorPlugins()
   }
 
   /** Resolve catalog matches using the saved address when the editor only has its mask. */
@@ -1087,6 +1089,7 @@ export function apply(ctx: Context, config?: Config): void {
     sourceFor('llm') === 'cloud' && options.provider !== HUA_CLOUD_LLM_PROVIDER ? rejectOtherSource() : next()
   ), { global: true, prepend: true })
   const cloud = new CloudConnectionRegistry(selector)
+  const vendorOwners = new Map<string, string>()
   const service: ConnectionsService & { readonly ctx: Context } = {
     ctx,
     selector,
@@ -1097,9 +1100,11 @@ export function apply(ctx: Context, config?: Config): void {
       // 调用方上下文给出注册厂商的插件模块。
       const module = this.ctx.fiber.entry?.options.name
       if (module !== undefined) {
+        vendorOwners.set(input.id, module)
         try {
           rememberVendorPlugin(ctx.huaDb, module, input.id, selector.vendors)
         } catch (error) {
+          vendorOwners.delete(input.id)
           remove()
           throw error
         }
@@ -1115,6 +1120,7 @@ export function apply(ctx: Context, config?: Config): void {
       return () => {
         if (!active) return
         active = false
+        vendorOwners.delete(input.id)
         remove()
         for (const record of selector.list()) {
           if (record.kind !== 'llm' && record.vendor === input.id) probes.get(record.id)?.abort()
@@ -1122,6 +1128,7 @@ export function apply(ctx: Context, config?: Config): void {
         notify(false)
       }
     },
+    vendorPlugins: () => listVendorPlugins(ctx.huaDb, selector.list(), selector.vendors, vendorOwners),
     registerCloudConnection: options => cloud.register(options),
     async test(id) {
       probes.get(id)?.abort()

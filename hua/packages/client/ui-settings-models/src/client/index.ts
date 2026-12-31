@@ -212,7 +212,7 @@ export async function apply(ctx: Context): Promise<() => Promise<void>> {
 function registerGenerationPlugins(ctx: Context, focus: PriceFocus<VendorFocus>): void {
   const vendorActions: VendorActions = {
     vendors: () => ctx.remote.connections.vendorPlugins().then(unwrap),
-    reviewers: () => ctx.remote.mediaReview.adapters().then(unwrap),
+    reviewers: () => ctx.remote.mediaReview.reviewedVendors().then(unwrap),
     open: request => {
       focus.request(request)
       ctx.emit('settings/open-section', HUA_GENERATION_MODELS_SECTION_ID)

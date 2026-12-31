@@ -644,7 +644,7 @@ it('installs the Host service twice and applies each migration once and preserve
       await ctx.fiber.dispose()
     }
   }
-  expect(db.database.read(tx => tx.all("SELECT version FROM hua_migrations WHERE module='media_review' ORDER BY version"))).toEqual([{ version: 1 }, { version: 2 }])
+  expect(db.database.read(tx => tx.all("SELECT version FROM hua_migrations WHERE module='media_review' ORDER BY version"))).toEqual([{ version: 1 }, { version: 2 }, { version: 3 }])
 })
 
 it.each([0, -1, 1.5, 2_147_483_648, null])('rejects an invalid upload timeout %s', uploadTimeoutMs => {
@@ -1047,4 +1047,51 @@ it('uploads a file with the bundled review template and recovers a lost response
   expect(uploads).toHaveLength(1)
   expect(uploads[0]?.headers.get('content-type')).toBe('image/png')
   expect(await uploads[0]?.bytes()).toEqual(Uint8Array.of(42))
+})
+
+it('shows review for the vendors an adapter declares it applies to, and keeps it with a disabled plugin', async () => {
+  const template = (file: string) => import(new URL(`../../../agent/skills/model-plugin/template/${file}`, import.meta.url).href) as Promise<{
+    inject: string[]
+    apply(ctx: Context): void
+  }>
+  const vendorPlugin = await template('index.js')
+  const reviewPlugin = await template('review.js')
+  const db = openTestDatabase()
+  const ctx = new Context()
+  cleanup.push(db.cleanup)
+  const generation = new HuaGenerationService(undefined, undefined, undefined, ctx)
+  ctx.provide('huaDb', db.database)
+  ctx.provide('generation', generation)
+  ctx.provide('credentials', {} as never)
+  ctx.provide('mediaStore', {} as never)
+  await ctx.plugin(connections)
+  await ctx.plugin(plugin)
+  /** 以一个配置条目的身份挂载，`fiber.entry` 在产品中由配置加载器写入。 */
+  const mount = (module: string, ...parts: { apply(ctx: Context): void }[]) => ctx.plugin({
+    inject: ['connections', 'generation', 'mediaReview'],
+    apply(child: Context) {
+      Object.assign(child.fiber, { entry: { options: { name: module } } })
+      for (const part of parts) part.apply(child)
+    },
+  })
+  const river = [{ module: '@local/river', id: 'river' }]
+
+  const bundled = await mount('@local/river', vendorPlugin, reviewPlugin)
+  expect(ctx.mediaReview.reviewedVendors()).toEqual(river)
+  await bundled.dispose()
+  expect(ctx.connections.vendorPlugins()).toMatchObject([{ id: 'river', active: false }])
+  expect(ctx.mediaReview.reviewedVendors()).toEqual(river)
+
+  // 独立安装的备案插件：厂商启用时跟随适配器，停用后仍适用时照常列出。
+  const vendor = await mount('@local/river', vendorPlugin)
+  expect(ctx.mediaReview.reviewedVendors()).toEqual([])
+  const review = await mount('@local/river-review', reviewPlugin)
+  expect(ctx.mediaReview.reviewedVendors()).toEqual(river)
+  await review.dispose()
+  expect(ctx.mediaReview.reviewedVendors()).toEqual([])
+  await vendor.dispose()
+  expect(ctx.mediaReview.reviewedVendors()).toEqual([])
+  await mount('@local/river-review', reviewPlugin)
+  expect(ctx.mediaReview.reviewedVendors()).toEqual(river)
+  await ctx.fiber.dispose()
 })

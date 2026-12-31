@@ -569,11 +569,11 @@ it('keeps the declaration and connections of a vendor plugin after it is disable
   const { ctx, controller } = await host()
   const fiber = await mountVendor(ctx, '@local/river', [vendor])
   const view = { module: '@local/river', id: 'river', name: 'River', icon: vendor.icon, kinds: ['image'], families: ['River'] }
-  expect(controller.vendorPlugins()).toEqual([{ ...view, connectionIds: [] }])
+  expect(controller.vendorPlugins()).toEqual([{ ...view, active: true, connectionIds: [] }])
   const { id } = await controller.upsert({ ...input, models: [key], secret: 'test-key' })
   await fiber.dispose()
   expect(controller.vendors().some(item => item.id === 'river')).toBe(false)
-  expect(controller.vendorPlugins()).toEqual([{ ...view, connectionIds: [id] }])
+  expect(controller.vendorPlugins()).toEqual([{ ...view, active: false, connectionIds: [id] }])
 })
 
 it('replaces what a plugin declared when it registers a different vendor', async () => {

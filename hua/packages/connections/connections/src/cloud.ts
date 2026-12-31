@@ -192,6 +192,11 @@ export class FakeConnectionsService implements ConnectionsService {
     return this.selector.vendors.register(input, this.generation)
   }
 
+  /** @returns 替身不持久化插件声明。 */
+  vendorPlugins(): [] {
+    return []
+  }
+
   registerCloudConnection(options: TrustedCloudConnectionOptions): CloudConnectionRegistration {
     return this.cloud.register(options)
   }
