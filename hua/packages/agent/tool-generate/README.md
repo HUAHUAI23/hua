@@ -70,3 +70,5 @@ Session 的 `tool/result` 保存 `hua.generate-image.v1` 或 `hua.generate-video
 连接工具的 `settings` 只接受厂商声明的普通配置。用户在设置页输入密钥，不通过工具传递。
 
 check_task 和 list_tasks 在生成任务已提交时返回实际服务名。
+
+助手单节点生成在审批前预览服务，执行前按同一服务重新核对，直接生成保留自动分流。

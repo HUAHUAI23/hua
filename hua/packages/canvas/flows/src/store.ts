@@ -1,7 +1,7 @@
 /** Local run and member transitions. Cancellation blocks task submission in the same transaction. */
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { CanvasOrigin } from '@hua/canvas'
-import { CanvasIdSchema, GenTaskIdSchema, MediaObjectIdSchema, ModelKeySchema, NodeIdSchema, NodeMediaSlotsSchema, PriceSpecSchema } from '@hua/contracts'
+import { CanvasIdSchema, ConnectionIdSchema, GenTaskIdSchema, MediaObjectIdSchema, ModelKeySchema, NodeIdSchema, NodeMediaSlotsSchema, PriceSpecSchema } from '@hua/contracts'
 import { consumeTaskRestore, type HuaDb, type SqliteRow, type SqliteSession } from '@hua/db'
 import { hasGenerationTask, type GenTasks } from '@hua/gen-tasks'
 import { UUID_V7_PATTERN, type CanvasId, type GenTaskId, type MediaObjectId, type NodeId } from '@hua/ids'
@@ -19,6 +19,7 @@ const reservationBudgetSchema = z.object({
 })
 const jsonParamsSchema = z.record(z.string(), z.unknown())
 const plannedInputSchema = z.object({
+  selectedServiceId: ConnectionIdSchema.optional(),
   model: ModelKeySchema.optional(),
   params: z.record(z.string(), z.union([z.string(), z.number()])),
   media: z.array(z.object({

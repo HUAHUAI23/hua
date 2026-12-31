@@ -26,6 +26,7 @@ import { assert, describe, expect, it, onTestFinished, vi } from 'vitest'
 import * as plugin from '../src/index.ts'
 
 const sessionId = SessionId('session-image')
+const serviceId = newConnectionId()
 const callId = ToolCallId('image-1')
 const canvasId = newCanvasId()
 const nodeId = newNodeId()
@@ -115,6 +116,7 @@ async function setup(status: GenTaskStatus = 'queued', kind: 'image' | 'video' =
   } else {
     const connections = new FakeConnectionsService()
     connections.resolveSource = resolveSource
+    connections.preview = ({ source }) => ({ serviceId, connectionId: serviceId, source, upstream: 'River' })
     ctx.provide('connections', connections)
   }
   ctx.provide('genTasks', { create, attachJob, retry, cancel, get: () => submitted, list: () => submitted ? [submitted] : [] })
@@ -290,6 +292,26 @@ it.each(['direct', 'confirm'] as const)('requires a first choice before %s appro
   expect(nodes[0]?.data).not.toHaveProperty('model')
 })
 
+describe.each(['image', 'video'] as const)('确认 %s 服务', kind => {
+  it('确认后服务变化必须重新申请，不创建任务', async () => {
+    const { ctx, approve, invokeTool, create } = await setup('queued', kind)
+    approve.mockImplementation(async () => {
+      vi.spyOn(ctx.connections, 'preview').mockReturnValue({ serviceId, connectionId: serviceId, source: 'byok', upstream: 'Delta' })
+      return true
+    })
+    expect((await invokeTool(`generate_${kind}`, { nodeId })).isError).toBe(true)
+    expect(create).not.toHaveBeenCalled()
+  })
+
+  it('直接生成不锁定服务', async () => {
+    const { ctx, invokeTool, create, removePolicy } = await setup('queued', kind)
+    removePolicy()
+    ctx.provide('huaSpendPolicy', { approve: async () => true, generationMode: () => 'direct' })
+    expect((await invokeTool(`generate_${kind}`, { nodeId })).isError).toBe(false)
+    expect(create.mock.calls[0]?.[0].selectedServiceId).toBeUndefined()
+  })
+})
+
 describe('generate_image', () => {
   it('uses the canvas draft and ModelSpec price for exactly one approved task and ends the turn', async () => {
     const { ctx, agent, registration, canvasForSession, approve, create, attachJob, invoke, resolveSource } = await setup()
@@ -305,7 +327,8 @@ describe('generate_image', () => {
     expect(approve).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ callId }), estimate)
     expect(approve).toHaveBeenCalledBefore(create)
     expect(create).toHaveBeenCalledExactlyOnceWith({
-      approvalDigest: taskApprovalDigest(draft, ctx.generation.validate(draft), estimate, 'byok'),
+      approvalDigest: taskApprovalDigest(draft, ctx.generation.validate(draft), estimate, 'byok', serviceId),
+      selectedServiceId: serviceId,
       draft, idempotencyKey: `${ctx.flows.nodeState(canvasId, nodeId)?.runId}:${nodeId}`, source: 'byok',
       origin: { kind: 'canvas_node', canvasId, nodeId, initiator: { author: 'agent', sessionId, callId } },
     })
@@ -664,7 +687,7 @@ describe.each(['image', 'video'] as const)('cloud %s generation', kind => {
     const spec = kind === 'image' ? { size: '1536x1024', quality: 'high' } : { resolution: '720p' }
     expect(quoter.mock.calls[0]?.[0]).toMatchObject({ kind, spec })
     expect(details).toMatchObject({
-      target: nodeId, quotaSource: 'cloud', spec,
+      target: nodeId, quotaSource: 'cloud', spec: { ...spec, service: 'River' },
       targets: { canvasId, title: '画布', nodes: [{ nodeId, name: kind === 'image' ? image.title : video.title, video: kind === 'video' }] },
     })
     expect(JSON.stringify(quoter.mock.calls)).not.toContain('private')
@@ -672,7 +695,7 @@ describe.each(['image', 'video'] as const)('cloud %s generation', kind => {
     const input = create.mock.calls[0]![0]
     expect(input).toMatchObject({ source: 'cloud', quote: { amount: 25, spec, cloud: { accountId: 'account-1', priceVersion: '3' } } })
     if (kind === 'image') {
-      expect(input.approvalDigest).toBe(taskApprovalDigest(input.draft, ctx.generation.validate(input.draft), input.quote!, 'cloud'))
+      expect(input.approvalDigest).toBe(taskApprovalDigest(input.draft, ctx.generation.validate(input.draft), input.quote!, 'cloud', serviceId))
     }
   })
 

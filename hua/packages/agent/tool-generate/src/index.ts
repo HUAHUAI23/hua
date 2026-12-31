@@ -47,14 +47,19 @@ function inputDigest(draft: GenerationTaskDraft, validated: ValidatedGeneration,
   return createHash('sha256').update(JSON.stringify({ draft, validated, source })).digest('hex')
 }
 
-async function price(ctx: Context, source: NodeTaskRequest['source'], validated: ValidatedGeneration, exec: ToolExecution, approved?: { readonly source: NodeTaskRequest['source'] }) {
+async function price(ctx: Context, source: NodeTaskRequest['source'], validated: ValidatedGeneration, exec: ToolExecution, approved?: { readonly source: NodeTaskRequest['source']; readonly selectedServiceId?: GenTask['selectedServiceId'] }, confirm = false) {
   if (approved && approved.source !== source) {
     throw new NodeInputError('HUA_SPEND_NOT_APPROVED', '计费来源已变化，请重新估价并申请审批。')
   }
   const estimate = await generationQuote(exec, ctx.generation, validated, source)
   exec.signal.throwIfAborted()
-  const spec = estimate.direct ? undefined : estimate.spec ?? ctx.generation.priceSpec(validated)
-  return { estimate, source, modelName: ctx.generation.spec(validated.model).displayName, ...(spec && { spec }) }
+  const params = estimate.direct ? undefined : estimate.spec ?? ctx.generation.priceSpec(validated)
+  const service = confirm && !estimate.direct ? ctx.connections.preview({
+    kind: validated.kind, model: validated.model, source,
+    ...(approved?.selectedServiceId && { selectedServiceId: approved.selectedServiceId }),
+  }) : undefined
+  const spec = service ? { ...params, service: service.upstream } : params
+  return { ...(service && { selectedServiceId: service.serviceId }), estimate, source, modelName: ctx.generation.spec(validated.model).displayName, ...(spec && { spec }) }
 }
 
 function sameQuote<T extends { readonly estimate: CostEstimate }>(approved: T, current: T): boolean {
@@ -87,7 +92,7 @@ async function quote(ctx: Context, args: { nodeId: string; userOverride?: boolea
     if (typeof input === 'function') throw new FlowError('HUA_FLOW_TARGET_INVALID')
     const { draft, source } = input.request
     const validated = ctx.generation.validate(draft)
-    const priced = await price(ctx, input.request.source, validated, exec, approved)
+    const priced = await price(ctx, input.request.source, validated, exec, approved, true)
     return { sessionId, callId: exec.callId, canvasId, nodeId, differences, targets: approvalTargets(ctx.canvas, snapshot, [{ id: nodeId, draft, settings: generationDetails(ctx.generation, validated) }]),
       digest: inputDigest(draft, validated, source), ...priced }
   } catch (error) {
@@ -169,7 +174,7 @@ async function quoteVideo(ctx: Context, args: { nodeId: string; userOverride?: b
       throw new NodeInputError('HUA_GEN_UNSUPPORTED', '请选择支持异步生成的视频模型。')
     }
     return { sessionId, canvasId, nodeId, input, config: validated.config, differences, targets: approvalTargets(ctx.canvas, snapshot, [{ id: nodeId, draft, settings: generationDetails(ctx.generation, validated) }]),
-      ...await price(ctx, input.request.source, validated, exec, approved) }
+      ...await price(ctx, input.request.source, validated, exec, approved, true) }
   } catch (error) {
     exec.signal.throwIfAborted()
     if (error instanceof ToolArgsError) throw error
@@ -307,13 +312,13 @@ export function apply(ctx: Context): void {
         // 每次 run 都会新建计费任务，同一次工具调用重入时复用已提交的任务。
         task = ctx.genTasks.list({ origin: { kind: 'canvas_node', canvasId, nodeId, initiator }, limit: 1 })[0]
         if (!task) {
-          const run = ctx.flows.run(canvasId, { nodeId }, initiator, ({ draft, source }) => {
+          const run = ctx.flows.run(canvasId, { nodeId, selectedServiceId: current.selectedServiceId }, initiator, ({ draft, source }) => {
             const validated = ctx.generation.validate(draft)
             if (inputDigest(draft, validated, source) !== previous.digest) return undefined
             const latest = current.estimate.cloud || current.estimate.direct ? current.estimate : ctx.generation.estimate(validated)
             if (!quoteStillValid(previous.estimate, latest)) return undefined
             const estimate = taskQuote(previous.estimate, latest)
-            return { approvalDigest: taskApprovalDigest(draft, validated, estimate, source), ...((estimate.cloud || estimate.direct) && { quote: estimate }) }
+            return { approvalDigest: taskApprovalDigest(draft, validated, estimate, source, current.selectedServiceId), ...((estimate.cloud || estimate.direct) && { quote: estimate }) }
           })
           const member = ctx.flows.status(run.id).nodes.find(node => node.nodeId === nodeId)
           task = member?.genTaskId ? ctx.genTasks.get(member.genTaskId) : undefined
@@ -383,7 +388,7 @@ export function apply(ctx: Context): void {
         const initiator = { author: 'agent', sessionId, callId: exec.callId } as const
         task = ctx.genTasks.list({ origin: { kind: 'canvas_node', canvasId, nodeId, initiator }, limit: 1 })[0]
         if (!task) {
-          const run = ctx.flows.run(canvasId, { nodeId }, initiator, {
+          const run = ctx.flows.run(canvasId, { nodeId, selectedServiceId: current.selectedServiceId }, initiator, {
             input: previous.input, config: previous.config, estimate: taskQuote(previous.estimate, current.estimate), signal: exec.signal,
           })
           const member = ctx.flows.status(run.id).nodes.find(node => node.nodeId === nodeId)
