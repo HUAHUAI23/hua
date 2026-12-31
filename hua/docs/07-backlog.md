@@ -364,7 +364,7 @@
 | SVC-3 | 生成服务首页与添加 [#1309](https://github.com/HUAHUAI23/hua/issues/1309) | 4 | SVC-2 |
 | SVC-3b | 服务详情与分流 [#1314](https://github.com/HUAHUAI23/hua/issues/1314) | 4 | SVC-3、SVC-1b、MRV-7 |
 | SVC-4 | 让助手接入格式不同的中转站 [#1310](https://github.com/HUAHUAI23/hua/issues/1310) | 4 | SVC-3、SVC-2b |
-| SVC-5 | 生成确认与任务详情显示实际服务 [#1311](https://github.com/HUAHUAI23/hua/issues/1311) | 3 | SVC-1b |
+| SVC-5 | 生成确认与任务详情显示实际服务 [#1311](https://github.com/HUAHUAI23/hua/issues/1311) | 3 | SVC-1 |
 | UI-ICON-1 | 知识库图标与用量图标区分开 [#1315](https://github.com/HUAHUAI23/hua/issues/1315) | 0.5 | — |
 | TST-FIX-20 | 收尾三处测试与恢复并发 [#1316](https://github.com/HUAHUAI23/hua/issues/1316) | 1.5 | — |
 | IMG-1 | 图片裁切 [#1162](https://github.com/HUAHUAI23/hua/issues/1162) | 3 | REL-2、UF-2 |
