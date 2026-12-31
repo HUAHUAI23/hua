@@ -6,6 +6,7 @@ import { z } from 'zod'
 import * as connections from '@hua/connections'
 import { ModelKeySchema } from '@hua/contracts'
 import { openTestDatabase } from '@hua/db'
+import { createGenerationRouteResolver } from '@hua/generation-route'
 import { HuaGenerationService } from '@hua/generation'
 import { newConnectionId, newGenTaskId, newMediaObjectId } from '@hua/ids'
 import { MEDIA_REVIEW_MIGRATIONS, MediaReviewService, ReviewError, type Inspection, type MediaRelay, type ReviewAdapter, type ReviewHost, type ReviewRequest } from '../src/index.ts'
@@ -267,6 +268,68 @@ it.each([true, false])('selects the image-capable space regardless of candidate 
   await expect(service.prepare({ ...input, candidates: () => [other] })).resolves.toMatchObject({ references: ready.references })
   await service.configure(other.id, video.id, {})
   await expect(service.prepare({ ...input, candidates: () => [other] })).rejects.toMatchObject({ failure: 'space_unavailable' })
+})
+
+it('uses one key for image, video and review, isolates failures and rechecks the space on rotation', async () => {
+  const { host, request, vault } = fixture()
+  const { database, cleanup: dispose } = openTestDatabase()
+  cleanup.push(dispose)
+  const ctx = new Context()
+  const vendor = await import(new URL('../../../agent/skills/model-plugin/template/index.js', import.meta.url).href) as {
+    inject: string[]
+    apply(ctx: Context): void
+  }
+  ctx.provide('huaDb', database)
+  ctx.provide('generation', new HuaGenerationService())
+  const resolve = vi.fn(host.credentials.resolve)
+  ctx.provide('credentials', { ...host.credentials, resolve, describe: async () => ({ configured: true }) })
+  ctx.provide('mediaStore', host.mediaStore)
+  try {
+    await ctx.plugin(connections, { failureThreshold: 1 })
+    await ctx.plugin(vendor)
+    await ctx.plugin(plugin)
+    const remote: unknown = ctx.get('connectionsRemote')
+    if (!(remote instanceof connections.ConnectionsRemoteController)) throw new Error('Missing connection controller')
+    const baseUrl = 'https://video.invalid/api'
+    const common = { upstream: 'River', baseUrl, vendor: 'river', format: 'river-v1', models: [], source: 'byok' } as const
+    const image = { ...common, models: [], kind: 'image' as const }
+    const saved = await remote.upsert({
+      ...image, companion: { kind: 'video', format: common.format, models: [] }, secret: 'first-token',
+    })
+    const video = ctx.connections.list('video')[0]!
+    const key = 'video/river/motion'
+    const setup = vi.fn<ReviewAdapter['setup']>(async () => 'first-space')
+    ctx.mediaReview.register({ ...adapter, supports: [key], appliesTo: item => item.vendor === 'river', setup })
+    await ctx.mediaReview.configure(video.id, adapter.id, {})
+    const select = (kind: 'image' | 'video') => ctx.connections.select({
+      kind, source: 'byok', model: kind === 'image' ? 'image/river/still' : key,
+    })
+    ctx.connections.selector.reportFailure(select('image'), 'HUA_GEN_CONNECTION_MISSING')
+    expect(() => select('image')).toThrow()
+    expect(select('video').health).toBe('healthy')
+    expect(ctx.mediaReview.settings(video.id).available).toBe(true)
+    setup.mockRejectedValueOnce(new ReviewError('permission_denied'))
+    await expect(ctx.mediaReview.configure(video.id, adapter.id)).rejects.toThrow()
+    expect(ctx.mediaReview.settings(video.id).available).toBe(false)
+    expect(select('video').health).toBe('healthy')
+    setup.mockResolvedValueOnce('new-space')
+    resolve.mockClear()
+    await remote.upsert({ ...image, id: saved.id, secret: 'next-token' })
+    expect(vault.has(video.secretRef!)).toBe(false)
+    expect(ctx.mediaReview.settings(video.id).available).toBe(true)
+    expect(setup).toHaveBeenCalledTimes(3)
+    expect(database.read(db => db.get('SELECT space FROM media_review_bindings')?.space)).toContain('new-space')
+    const resolver = createGenerationRouteResolver(ctx.connections, ctx.credentials, host.transport, new AbortController().signal)
+    for (const record of [select('image'), select('video')]) {
+      const route = await resolver.resolve(record, newGenTaskId(), 'test', new AbortController().signal)
+      await route.transport.request(baseUrl + '/test')
+    }
+    const current = select('video')
+    expect(resolve.mock.calls.map(([ref]) => ref)).toEqual([video.secretRef, current.secretRef, current.secretRef, current.secretRef])
+    expect(request.mock.calls.map(([input]) => new Request(input).headers.get('authorization'))).toEqual(['Bearer next-token', 'Bearer next-token'])
+  } finally {
+    await ctx.fiber.dispose()
+  }
 })
 
 it('shares a file review and applies connection authentication only to the allowed path', async () => {

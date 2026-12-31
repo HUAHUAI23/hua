@@ -1064,6 +1064,17 @@ const config = {
   models: [], baseUrl: 'https://private.invalid/v1', weight: 3,
 } as const
 
+it('adds two generation capabilities without letting the assistant supply a second credential', async () => {
+  const { invokeTool, remote } = await settingsHost()
+  const companion = { kind: 'video', format: config.format, models: [] }
+  expect((await invokeTool('create_connection', { ...config, companion: { ...companion, secret: 'private' } })).isError).toBe(true)
+  expect(await remote.list()).toEqual([])
+  await invokeTool('create_connection', { ...config, companion })
+  const [image] = await remote.list('image')
+  expect(image?.serviceId).toBeDefined()
+  expect(await remote.list('video')).toMatchObject([{ serviceId: image?.serviceId, credentialConfigured: false }])
+})
+
 it('uses settings for vendor discovery, creation and partial edits without accepting credentials', async () => {
   const { invokeTool, remote } = await settingsHost()
   expect((await invokeTool('list_vendors', {})).value).toEqual(remote.vendors())

@@ -168,6 +168,20 @@ export class MediaReviewService implements TaskMediaReview {
     }))
   }
 
+  /** @param previous 换密钥前的连接。仅复查绑定过该连接、沿用服务凭据的备案空间。 */
+  async recheckKey(previous: ConnectionRecord): Promise<void> {
+    const binding = this.#bindings.all().find(row => row.connection_id === previous.id)
+    if (!binding || !this.#bindings.sameIdentity(binding, previous)) return
+    const { adapters, values } = this.settings(previous.id)
+    if (!adapters.some(item => item.id === binding.adapter && item.credential === 'connection')) return
+    try {
+      await this.configure(previous.id, binding.adapter, values)
+    } catch (error) {
+      // 原绑定与新凭据不匹配时不可用，保留设置供用户重查。
+      if (!(error instanceof ReviewError)) throw error
+    }
+  }
+
   /** @param id 连接 ID。@returns 可用声明、非密钥值和检查结果。 */
   settings(id: ConnectionId): ReviewSettings { return this.#bindings.settings(id) }
 
@@ -503,6 +517,7 @@ export function apply(ctx: Context, config: Config = {}) {
     // 适配器可能先于厂商注册，这里补记一次。
     service.reviewedVendors()
   })
+  ctx.on('hua/connections/key-replaced', previous => service.recheckKey(previous))
   ctx.on('hua/connections/review-changed', () => { service.recheckWaiting() })
   new ReviewController(ctx)
   ctx.on('hua/generation/can-relay-video', model => {

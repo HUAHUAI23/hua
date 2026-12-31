@@ -166,6 +166,8 @@ export interface ConnectionHealthUpdate {
 /** A connection record contains a reference to a secret, never the secret itself. */
 export interface ConnectionRecord {
   readonly id: ConnectionId
+  /** 图片和视频按能力分配连接 ID，同一服务共享此 ID。 */
+  readonly serviceId?: ConnectionId
   readonly kind: ConnectionKind
   readonly source: 'byok' | 'cloud'
   readonly upstream: string
@@ -212,6 +214,7 @@ const ModelIdsSchema = z.array(z.string().trim().min(1).max(200)).max(1_000)
 /** Boundary schema for connection records loaded from durable storage. */
 export const ConnectionRecordSchema = z.strictObject({
   id: ConnectionIdSchema,
+  serviceId: ConnectionIdSchema.optional(),
   kind: z.enum(['llm', 'image', 'video', 'audio']),
   source: z.enum(['byok', 'cloud']),
   upstream: z.string().trim().min(1).max(200),
@@ -233,6 +236,24 @@ export const ConnectionRecordSchema = z.strictObject({
     .transform(health => health === 'unhealthy' ? 'open' : health),
   healthScore: z.number().min(0).max(1),
 })
+
+const shared = { serviceId: true, upstream: true, vendor: true, settings: true, baseUrl: true, secretRef: true } as const
+const StoredService = ConnectionRecordSchema.pick(shared).extend({
+  serviceId: ConnectionIdSchema,
+  vendor: VendorSchema,
+  capabilities: z.array(ConnectionRecordSchema.omit(shared).extend({
+    kind: z.enum(['image', 'video']), source: z.literal('byok'), pluginVendor: z.literal(true),
+  })).min(1).max(2),
+}).refine(({ capabilities }) => new Set(capabilities.map(item => item.kind)).size === capabilities.length)
+
+function storedService(records: readonly ConnectionRecord[]) {
+  const [first] = records
+  if (!first) throw new GenerationError('生成服务至少需要一项能力', 'HUA_GEN_INVALID_CONFIG')
+  const { serviceId, upstream, vendor, settings, baseUrl, secretRef } = first
+  const capabilities = records.map(({ serviceId: _id, upstream: _name, vendor: _vendor, settings: _settings,
+    baseUrl: _url, secretRef: _ref, ...capability }) => capability)
+  return StoredService.parse({ serviceId, upstream, vendor, settings, baseUrl, secretRef, capabilities })
+}
 
 export { CONNECTION_MIGRATIONS }
 
@@ -260,8 +281,20 @@ export const ConnectionSettingsInputSchema = z.strictObject({
   endpoints: EndpointsSchema.optional(),
   weight: z.number().int().positive().max(1_000).default(1),
   enabled: z.boolean().default(true),
-  secret: z.string().min(1).optional(),
+  /** 同时保存另一项生成能力。省略时保留已配置的能力。 */
+  companion: z.strictObject({
+    kind: z.enum(['image', 'video']),
+    format: z.string().trim().min(1).max(100),
+    models: ModelIdsSchema,
+    endpoints: EndpointsSchema.optional(),
+    modelAliases: ModelAliasesSchema.optional(),
+    weight: z.number().int().positive().max(1_000).default(1),
+    enabled: z.boolean().default(true),
+  }).optional(),
+  secret: z.string().min(1).refine(value => !!value.trim()).optional(),
   secrets: z.record(z.string(), z.string()).optional(),
+}).refine(value => !value.companion || ((value.kind === 'image' || value.kind === 'video') && value.companion.kind !== value.kind), {
+  message: '请选择另一项生成能力', path: ['companion'],
 }).refine(value => value.kind !== 'llm' || value.models.every(validChatId), {
   message: 'Invalid chat model ID', path: ['models'],
 }).refine(value => value.models.length > 0 || vendorHasModels(value.kind, value.vendor)
@@ -272,8 +305,9 @@ export const ConnectionSettingsInputSchema = z.strictObject({
 })
 
 /** Public connection view with a provider-generated credential mask. Its `vendor` is inferred for records saved without one. */
-export interface ConnectionSettingsView extends Omit<ConnectionRecord, 'secretRef' | 'id'> {
+export interface ConnectionSettingsView extends Omit<ConnectionRecord, 'secretRef' | 'id' | 'serviceId'> {
   readonly id: string
+  readonly serviceId?: string
   /** Absent on cloud connections. */
   readonly channel?: ConnectionChannel
   readonly credentialConfigured: boolean
@@ -304,8 +338,8 @@ export interface ConnectionsService {
   readonly list: (kind?: ConnectionKind) => readonly ConnectionRecord[]
   /** Register a Host-owned cloud connection. It stays in memory and cannot be edited through this service. */
   readonly registerCloudConnection: (options: TrustedCloudConnectionOptions) => CloudConnectionRegistration
-  /** Create or replace one BYOK connection record. */
-  readonly upsert: (input: ConnectionInput) => ConnectionRecord
+  /** 同一次写入保存主能力及可选的另一项生成能力。 */
+  readonly upsert: (input: ConnectionInput, companion?: Companion) => ConnectionRecord
   /** Remove a BYOK connection and unregister its LLM provider route. */
   readonly remove: (id: ConnectionId) => void
   /** Current source selected for one capability. */
@@ -345,13 +379,14 @@ export class ConnectionSelector {
   readonly #update: ((id: ConnectionId, record?: ConnectionRecord) => void) | undefined
 
   constructor(config?: Config, notify?: (event: ConnectionHealthEvent) => void, update?: (id: ConnectionId, record?: ConnectionRecord) => void,
-    private readonly onClear?: () => void) {
+    private readonly onClear?: () => void,
+    private readonly persistService?: (id: ConnectionId, records: readonly ConnectionRecord[]) => void) {
     this.#update = update
     this.#config = Config.parse(config)
     this.#notify = notify
   }
 
-  #entry(input: ConnectionInput): Entry {
+  #entry(input: ConnectionInput | ConnectionRecord): Entry {
     const record = normalizeConnection(ConnectionRecordSchema.parse(input))
     validateEndpoints(record, this.vendors, true)
     // A restored probe has no live request that can report its outcome.
@@ -378,10 +413,51 @@ export class ConnectionSelector {
     }
   }
 
+  /** 为同一生成服务更新所有能力，返回主能力的快照。 */
+  upsertGeneration(input: ConnectionInput, companion?: Companion): ConnectionRecord {
+    const candidate = bindVendor(input, this.vendors)
+    if (!pluginConnection(candidate)) throw new GenerationError('请指定生成服务', 'HUA_GEN_INVALID_CONFIG')
+    validateEndpoints(candidate, this.vendors)
+    const records = generationRecords(this, candidate, companion)
+    this.#saveService(records)
+    return cloneConnection(records[0])
+  }
+
+  /** 从数据库恢复一个生成服务，插件可在稍后注册。 */
+  restoreService(key: string, data: unknown): void {
+    const { capabilities, ...common } = StoredService.parse(data)
+    if (key !== 'service:' + common.serviceId) throw new GenerationError('服务标识与保存记录不符', 'HUA_GEN_INVALID_CONFIG')
+    this.#saveService(capabilities.map(item => normalizeConnection({ ...item, ...common })), true)
+  }
+
+  /** 一次提交服务下的所有能力。未改的能力保留冷却期限、失败计数与在途请求。 */
+  #saveService(records: readonly ConnectionRecord[], restoring = false): void {
+    const serviceId = records[0]?.serviceId
+    if (!serviceId || new Set(records.map(item => item.id)).size !== records.length
+      || records.some(item => item.serviceId !== serviceId || (this.#connections.has(item.id)
+        && this.#connections.get(item.id)?.record.serviceId !== serviceId))) {
+      throw new GenerationError('生成服务与连接不匹配', 'HUA_GEN_INVALID_CONFIG')
+    }
+    const changes = records.filter(item => !isDeepStrictEqual(this.#connections.get(item.id)?.record, item)).map(item => this.#entry(item))
+    const healthChanges = changes.filter(({ record }) => {
+      const previous = this.#connections.get(record.id)
+      return previous && previous.record.health !== record.health
+    })
+    if (!restoring) this.persistService?.(serviceId, records)
+    for (const entry of changes) {
+      const previous = this.#connections.get(entry.record.id)
+      if (previous) this.#resetRotation(previous.record)
+      this.#connections.set(entry.record.id, entry)
+      this.#resetRotation(entry.record)
+    }
+    for (const { record } of healthChanges) this.#notify?.({ connectionId: record.id, state: record.health })
+  }
+
   /** Register a connection and return its disposer. */
   register(input: ConnectionInput): () => void {
     const entry = this.#entry(input)
     const key = entry.record.id
+    if (entry.record.serviceId) throw new GenerationError('请通过服务保存生成能力', 'HUA_GEN_INVALID_CONFIG')
     if (this.#connections.has(key)) throw new GenerationError(`Connection is already registered: ${key}`, 'HUA_GEN_DUPLICATE_CONNECTION')
     this.#update?.(key, entry.record)
     this.#connections.set(key, entry)
@@ -400,6 +476,7 @@ export class ConnectionSelector {
     const key = entry.record.id
     const previous = this.#connections.get(key)
     if (!previous) throw new GenerationError(`Connection is not registered: ${key}`, 'HUA_GEN_CONNECTION_MISSING')
+    if (previous.record.serviceId || entry.record.serviceId) throw new GenerationError('请通过服务保存生成能力', 'HUA_GEN_INVALID_CONFIG')
     this.#update?.(key, entry.record)
     const changed = previous.record.health !== entry.record.health
     this.#resetRotation(previous.record)
@@ -414,7 +491,9 @@ export class ConnectionSelector {
   remove(id: ConnectionId): void {
     const entry = this.#connections.get(id)
     if (!entry) return
-    this.#update?.(id)
+    const { serviceId } = entry.record
+    if (serviceId) this.persistService?.(serviceId, this.list().filter(item => item.serviceId === serviceId && item.id !== id))
+    else this.#update?.(id)
     this.#connections.delete(id)
     this.#resetRotation(entry.record)
   }
@@ -560,6 +639,7 @@ function healthRank(value: ConnectionHealth): number {
 function cloneConnection(connection: ConnectionRecord): ConnectionRecord {
   return {
     id: connection.id,
+    ...(connection.serviceId && { serviceId: connection.serviceId }),
     kind: connection.kind,
     source: connection.source,
     upstream: connection.upstream,
@@ -605,8 +685,45 @@ function bindVendor(input: ConnectionInput, vendors: GenerationVendors) {
   return config.settings ? { ...bound, settings: config.settings } : bound
 }
 
+function serviceMembers(selector: ConnectionSelector, id: ConnectionId) {
+  const records = selector.list()
+  const primary = records.find(item => item.id === id)
+  const sibling = primary?.serviceId && records.find(item => item.serviceId === primary.serviceId && item.id !== id)
+  return { primary, sibling }
+}
+
+type Companion = z.output<typeof ConnectionSettingsInputSchema>['companion']
+
+function generationRecords(selector: ConnectionSelector, candidate: ConnectionRecord, companion?: Companion) {
+  const { primary, sibling } = serviceMembers(selector, candidate.id)
+  if (primary && (primary.kind !== candidate.kind || primary.source !== candidate.source)
+    || (sibling && sibling.vendor !== candidate.vendor)) {
+    throw new GenerationError('生成能力或厂商与原服务不符', 'HUA_GEN_INVALID_CONFIG')
+  }
+  const serviceId = primary?.serviceId ?? newConnectionId()
+  const rotated = primary && primary.secretRef !== candidate.secretRef
+  const records: [ConnectionRecord, ...ConnectionRecord[]] = [{ ...candidate, serviceId, health: rotated ? 'healthy' : candidate.health }]
+  const other = companion ?? sibling
+  if (other) {
+    if (other.kind !== (candidate.kind === 'image' ? 'video' : 'image')) {
+      throw new GenerationError('生成能力与服务不匹配', 'HUA_GEN_INVALID_CONFIG')
+    }
+    const id = sibling?.id ?? newConnectionId()
+    const { kind, format, models, weight, enabled, endpoints, modelAliases } = other
+    const { upstream, baseUrl, vendor, settings, secretRef } = candidate
+    const bound = bindVendor({
+      id, kind, source: 'byok', serviceId, upstream, baseUrl, vendor, settings, secretRef,
+      format, models: [...models], weight, enabled, endpoints, modelAliases,
+      health: rotated ? 'healthy' : sibling?.health ?? 'healthy', healthScore: sibling?.healthScore ?? 1,
+    }, selector.vendors)
+    validateEndpoints(bound, selector.vendors)
+    records.push({ ...bound, serviceId })
+  }
+  return records
+}
+
 function normalizeConnection(input: z.output<typeof ConnectionRecordSchema>) {
-  const { secretRef, settings, vendor, pluginVendor, endpoints, modelAliases, visionModels, includeCatalog, chatModelNames, ...base } = input
+  const { serviceId, secretRef, settings, vendor, pluginVendor, endpoints, modelAliases, visionModels, includeCatalog, chatModelNames, ...base } = input
   const route = { ...base, ...(vendor === undefined ? {} : { vendor }) }
   const selected = new Set(visionModels)
   const names = Object.entries(chatModelNames ?? {}).filter(([id]) => base.models.includes(id))
@@ -616,6 +733,7 @@ function normalizeConnection(input: z.output<typeof ConnectionRecordSchema>) {
     : []
   return {
     ...route,
+    ...(serviceId && { serviceId }),
     ...(settings && { settings }),
     ...(endpoints && Object.keys(endpoints).length > 0 && { endpoints }),
     ...((pluginVendor || pluginConnection(route)) && { pluginVendor: true as const }),
@@ -698,6 +816,12 @@ declare module '@deepseek-ai/cordis' {
      * @mode emit
      */
     'hua/connections/review-changed'(): void
+    /**
+     * 共享服务密钥替换后，使用连接凭据的备案适配器重新确认所属空间。
+     * @mode parallel
+     * @param previous 换密钥前的 Host 视频连接快照。
+     */
+    'hua/connections/key-replaced'(previous: ConnectionRecord): Promise<void>
   }
 }
 
@@ -794,7 +918,9 @@ export class ConnectionsRemoteController extends TypertRemoteService {
       throw new GenerationError('Cloud connections are read-only and managed by the Host', 'HUA_GEN_INVALID_CONFIG')
     }
     const id = parsed.id ?? newConnectionId()
-    const existing = this.ctx.connections.list().find(record => record.id === id)
+    const members = () => serviceMembers(this.ctx.connections.selector, id)
+    const before = members()
+    const { primary: existing, sibling } = before
     if (existing?.source === 'cloud') {
       throw new GenerationError('Cloud connections are read-only and managed by the Host', 'HUA_GEN_INVALID_CONFIG')
     }
@@ -848,17 +974,19 @@ export class ConnectionsRemoteController extends TypertRemoteService {
     }
     validateEndpoints(candidate, vendors)
     LlmRoutes.validate(candidate)
+    const { companion } = parsed
     if (candidate.kind === 'image' || candidate.kind === 'video') {
-      const paths = [new URL(candidate.baseUrl).pathname, ...Object.values(candidate.endpoints ?? {})]
+      const records = generationRecords(this.ctx.connections.selector, candidate, companion)
+      const paths = [new URL(candidate.baseUrl).pathname, ...records.flatMap(record => Object.values(record.endpoints ?? {}))]
       if (candidate.settings) paths.push(...Object.values(candidate.settings))
       if (secret) for (const key of Object.values(decodeKeys(candidate, secret))) rejectPathSecret(paths, key)
       const pathsChanged = existing && (baseUrl !== existing.baseUrl || !isDeepStrictEqual(candidate.endpoints, existing.endpoints)
-        || !isDeepStrictEqual(candidate.settings, existing.settings))
+        || !isDeepStrictEqual(candidate.settings, existing.settings) || !isDeepStrictEqual(records[1]?.endpoints, sibling?.endpoints))
       if (existing?.secretRef && (secret || pathsChanged)) {
         const key = savedKey(await this.ctx.credentials.resolve(credentialRef(existing.secretRef)))
         if (!key && !secret) throw new GenerationError('请重新填写连接密钥', 'HUA_GEN_INVALID_CONFIG')
         if (key) for (const saved of Object.values(decodeKeys(existing, key))) rejectPathSecret(paths, saved)
-        if (!isDeepStrictEqual(existing, this.ctx.connections.list().find(item => item.id === id))) {
+        if (!isDeepStrictEqual(before, members())) {
           throw new GenerationError('检查路径期间连接已变更，请重新打开连接设置', 'HUA_GEN_INVALID_CONFIG')
         }
         bindVendor(candidate, vendors)
@@ -874,10 +1002,10 @@ export class ConnectionsRemoteController extends TypertRemoteService {
     }
     let record: ConnectionRecord
     try {
-      if (vendors.resolve(candidate) !== plugin || !isDeepStrictEqual(existing, this.ctx.connections.list().find(item => item.id === id))) {
+      if (vendors.resolve(candidate) !== plugin || !isDeepStrictEqual(before, members())) {
         throw new GenerationError('连接或插件已变更，请重新打开连接设置', 'HUA_GEN_INVALID_CONFIG')
       }
-      record = this.ctx.connections.upsert(candidate)
+      record = this.ctx.connections.upsert(candidate, companion)
     } catch (error) {
       if (secret !== undefined && secretRef !== undefined) {
         await this.ctx.credentials.unset(credentialRef(secretRef))
@@ -885,7 +1013,15 @@ export class ConnectionsRemoteController extends TypertRemoteService {
       throw error
     }
     if (existing?.secretRef && secret !== undefined && secretRef !== existing.secretRef) {
-      await this.ctx.credentials.unset(credentialRef(existing.secretRef))
+      const video = existing.kind === 'video' ? existing : sibling?.kind === 'video' ? sibling : undefined
+      try {
+        if (video && video.baseUrl === record.baseUrl && video.vendor === record.vendor
+          && isDeepStrictEqual(video.settings, record.settings)) {
+          await this.ctx.parallel('hua/connections/key-replaced', video)
+        }
+      } finally {
+        await this.ctx.credentials.unset(credentialRef(existing.secretRef))
+      }
     }
     const { secretRef: _secretRef, ...safe } = record
     const info = record.source === 'byok' && record.secretRef
@@ -900,7 +1036,7 @@ export class ConnectionsRemoteController extends TypertRemoteService {
     }
   }
 
-  /** Remove a connection and its stored keychain value. */
+  /** 删除最后一项能力时一并删除服务密钥。 */
   @Remote('removeConnection')
   async removeConnection(id: string): Promise<void> {
     const connectionId = ConnectionIdSchema.parse(id)
@@ -909,7 +1045,9 @@ export class ConnectionsRemoteController extends TypertRemoteService {
       throw new GenerationError('Cloud connections are read-only and managed by the Host', 'HUA_GEN_INVALID_CONFIG')
     }
     this.ctx.connections.remove(connectionId)
-    if (record?.secretRef) await this.ctx.credentials.unset(credentialRef(record.secretRef))
+    if (record?.secretRef && !this.ctx.connections.list().some(item => item.secretRef === record.secretRef)) {
+      await this.ctx.credentials.unset(credentialRef(record.secretRef))
+    }
   }
 
   /** Test a connection without including upstream response data. */
@@ -1073,10 +1211,28 @@ export function apply(ctx: Context, config?: Config): void {
       probes.clear()
       routes.clear()
     },
+    (id, records) => {
+      const key = 'service:' + id
+      const before = selector.list().filter(item => item.serviceId === id)
+      ctx.huaDb.transaction(db => {
+        if (records.length) {
+          db.run('INSERT INTO hua_connections (id, record_json) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET record_json=excluded.record_json',
+            [key, JSON.stringify(storedService(records))])
+        } else db.run('DELETE FROM hua_connections WHERE id = ?', [key])
+      })
+      for (const item of before) {
+        if (!records.some(record => isDeepStrictEqual(record, item))) probes.get(item.id)?.abort()
+      }
+    },
   )
-  for (const row of ctx.huaDb.read(db => db.all('SELECT record_json FROM hua_connections ORDER BY id'))) {
-    const saved = ConnectionRecordSchema.parse(JSON.parse(String(row.record_json)))
-    if (saved.source === 'byok') selector.register(saved)
+  for (const row of ctx.huaDb.read(db => db.all('SELECT id, record_json FROM hua_connections ORDER BY id'))) {
+    const data: unknown = JSON.parse(String(row.record_json))
+    if (String(row.id).startsWith('service:')) {
+      selector.restoreService(String(row.id), data)
+    } else {
+      const saved = ConnectionRecordSchema.parse(data)
+      if (saved.source === 'byok') selector.register(saved)
+    }
   }
   ctx.inject(['piAiProviders', 'credentials'], child => {
     child.effect(() => routes.bind(child.piAiProviders, selector.list('llm'), sourceFor('llm')), 'hua-connections.llm')
@@ -1144,17 +1300,22 @@ export function apply(ctx: Context, config?: Config): void {
       }
     },
     list: kind => selector.list(kind),
-    upsert(input) {
+    upsert(input, companion) {
       cloud.assertEditable(input)
       if (!validGenerationAddress(input)) throw new GenerationError('请使用 HTTPS 或本机回环 HTTP 地址', 'HUA_GEN_INVALID_CONFIG')
+      if (input.kind === 'image' || input.kind === 'video') {
+        const saved = selector.upsertGeneration(input, companion)
+        if (selector.list('video').some(item => item.serviceId === saved.serviceId)) ctx.emit('hua/connections/review-changed')
+        return saved
+      }
       const candidate = bindVendor(input, selector.vendors)
       validateEndpoints(candidate, selector.vendors)
-      const current = selector.list().some(record => record.id === input.id)
+      const current = selector.list().find(record => record.id === input.id)
+      if (companion || current?.serviceId || candidate.serviceId) throw new GenerationError('请保留原服务的生成能力', 'HUA_GEN_INVALID_CONFIG')
       if (current) selector.replace(candidate)
       else selector.register(candidate)
       const saved = selector.list().find(record => record.id === input.id)
       if (!saved) throw new GenerationError('Connection could not be registered', 'HUA_GEN_CONNECTION_MISSING')
-      if (saved.kind === 'video') ctx.emit('hua/connections/review-changed')
       return saved
     },
     remove(id) {

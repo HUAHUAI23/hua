@@ -213,8 +213,11 @@ export class FakeConnectionsService implements ConnectionsService {
     return this.selector.list(kind)
   }
 
-  upsert(input: ConnectionInput): ConnectionRecord {
+  upsert(input: ConnectionInput, companion?: Parameters<ConnectionsService['upsert']>[1]): ConnectionRecord {
     this.cloud.assertEditable(input)
+    if (companion || this.selector.list().some(item => item.id === input.id && item.serviceId)) {
+      return this.selector.upsertGeneration(input, companion)
+    }
     const exists = this.selector.list().some(item => item.id === input.id)
     if (exists) this.selector.replace(input)
     else this.selector.register(input)

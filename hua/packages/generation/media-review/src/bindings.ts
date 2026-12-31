@@ -142,9 +142,13 @@ export class Bindings {
     }
   }
 
+  sameIdentity(binding: Binding, connection: ConnectionRecord) {
+    return binding.identity === identity(connection)
+  }
+
   matches(binding: Binding, connection: ConnectionRecord) {
     const adapter = this.registrations.get(binding.adapter)?.adapter
-    return !binding.failure && connection.enabled && binding.identity === identity(connection)
+    return !binding.failure && connection.enabled && this.sameIdentity(binding, connection)
       && (!adapter || applicable(adapter, connection))
   }
 

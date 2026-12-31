@@ -11,7 +11,7 @@ const text = { type: 'string' } as const
 const required = { ...text, required: true } as const
 const kind = { ...text, enum: ['llm', 'image', 'video', 'audio'] } as const
 const models = { type: 'array', items: text, description: '[] 选厂商全部模型' } as const
-const fields = {
+const connectionFields = {
   kind, upstream: text, format: text, vendor: text, baseUrl: text,
   settings: { type: 'object', additionalProperties: true, properties: {}, description: '仅非密钥项' },
   endpoints: {
@@ -23,6 +23,17 @@ const fields = {
   models, visionModels: { type: 'array', items: text },
   modelAliases: { type: 'object', additionalProperties: true, properties: {} },
   weight: { type: 'integer' }, enabled: { type: 'boolean' },
+} as const
+const fields = {
+  ...connectionFields,
+  companion: {
+    type: 'object', additionalProperties: false, description: '同一服务共享地址和密钥的另一项生成能力，省略保留原配置',
+    properties: {
+      kind: { ...required, enum: ['image', 'video'] }, format: required, models: { ...models, required: true },
+      endpoints: connectionFields.endpoints, modelAliases: connectionFields.modelAliases,
+      weight: connectionFields.weight, enabled: connectionFields.enabled,
+    },
+  },
 } as const
 const key = { provider: required, model: required }
 const rate = { type: 'number', required: true } as const
@@ -116,7 +127,7 @@ export function registerConnectionTools(ctx: Context): void {
         kind, source, upstream, format, vendor, models, includeCatalog, chatModelNames, visionModels, modelAliases, weight, enabled, ...args,
       })))
     })
-  instant('remove_connection', '删除连接及密钥。', 'draft', { id: required },
+  instant('remove_connection', '删除连接，最后一项能力删除时一并删除服务密钥。', 'draft', { id: required },
     async (remote, { id }) => {
       await remote.removeConnection(id)
       return { id }

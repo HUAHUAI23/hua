@@ -25,9 +25,10 @@ async function host() {
   ctx.provide('generation', generation)
   const set = vi.fn(async (_ref: string, _value: string) => {})
   const resolve = vi.fn(async () => ({ source: 'keychain', value: 'demo-key' }))
+  const unset = vi.fn(async (_ref: string) => {})
   ctx.provide('credentials', {
     resolve,
-    set, unset: vi.fn(async () => {}),
+    set, unset,
     describe: vi.fn(async () => ({ configured: true, writable: true, source: 'keychain', masked: '••••cret' })),
   } as never)
   await ctx.plugin(connections)
@@ -38,13 +39,72 @@ async function host() {
   await expect.poll(remote).toBeInstanceOf(ConnectionsRemoteController)
   const controller = remote()
   if (!(controller instanceof ConnectionsRemoteController)) throw new Error('Connections controller was not installed')
-  return { ctx, set, resolve, controller }
+  return { ctx, set, unset, resolve, controller }
 }
 
 const official: Parameters<ConnectionsRemoteController['upsert']>[0] = {
   kind: 'image', source: 'byok', upstream: 'Volcengine · 官方 · 图片', format: 'volcengine-ark', vendor: 'volcengine',
   baseUrl: 'https://ark.cn-beijing.volces.com/api/v3', models: [], secret: 'top-secret-value',
 }
+
+const both = { ...official, companion: { kind: 'video' as const, format: official.format, models: [] } }
+
+it('persists one service per save, even for identical names, and releases its key only after the last removal', async () => {
+  const { controller, ctx, set, unset } = await host()
+  const first = await controller.upsert(both)
+  const second = await controller.upsert(both)
+  expect(first.serviceId).toBeDefined()
+  expect(first.serviceId).not.toBe(second.serviceId)
+  const video = ctx.connections.list('video').find(item => item.serviceId === first.serviceId)!
+  const image = ctx.connections.list('image').find(item => item.id === first.id)!
+  expect(video.id).not.toBe(image.id)
+  expect(video.secretRef).toBe(image.secretRef)
+  expect(set).toHaveBeenCalledTimes(2)
+  const rows = ctx.huaDb.read(db => db.all('SELECT record_json FROM hua_connections'))
+  expect(rows).toHaveLength(2)
+  for (const row of rows) {
+    expect(String(row.record_json).match(/"baseUrl"/gu)).toHaveLength(1)
+    expect(String(row.record_json).match(/"secretRef"/gu)).toHaveLength(1)
+    expect(row.record_json).not.toContain(official.secret)
+  }
+  await controller.removeConnection(first.id)
+  expect(unset).not.toHaveBeenCalled()
+  expect(ctx.connections.list('video')).toContainEqual(video)
+  await controller.removeConnection(video.id)
+  expect(unset).toHaveBeenCalledExactlyOnceWith(video.secretRef)
+  expect(ctx.connections.list().map(item => item.serviceId)).toEqual([second.serviceId, second.serviceId])
+  const database = ctx.huaDb
+  const remaining = ctx.connections.list()
+  await ctx.fiber.dispose()
+  const restored = new Context()
+  restored.provide('huaDb', database)
+  await restored.plugin(connections)
+  expect(restored.connections.list()).toEqual(remaining)
+  await restored.fiber.dispose()
+})
+
+it('rejects malformed or conflicting changes before replacing either capability or its key', async () => {
+  const { controller, ctx, set, unset } = await host()
+  const { id } = await controller.upsert(both)
+  const before = ctx.connections.list()
+  for (const change of [{ secret: '  ' }, { companion: { ...both.companion, kind: 'image' as const } },
+    { companion: { ...both.companion, format: 'other' } }, { companion: { ...both.companion, models: [seedream] } }]) {
+    await expect(controller.upsert({ ...both, id, ...change })).rejects.toThrow()
+  }
+  expect(set).toHaveBeenCalledOnce()
+  expect(ctx.connections.list()).toEqual(before)
+  const pending = Promise.withResolvers<undefined>()
+  const entered = Promise.withResolvers<undefined>()
+  set.mockImplementationOnce(() => { entered.resolve(undefined); return pending.promise })
+  const stale = controller.upsert({ ...official, id, secret: 'second-secret' })
+  await entered.promise
+  const video = ctx.connections.list('video')[0]!
+  await controller.upsert({ ...official, id: video.id, kind: 'video', secret: 'latest-secret' })
+  pending.resolve(undefined)
+  await expect(stale).rejects.toMatchObject({ code: 'HUA_GEN_INVALID_CONFIG' })
+  expect(unset).toHaveBeenCalledWith(set.mock.calls[1]![0])
+  expect(ctx.connections.list().map(item => item.secretRef)).toEqual([set.mock.calls[2]![0], set.mock.calls[2]![0]])
+})
 
 it('lists vendors with addresses and models taken from the registries', async () => {
   const { controller } = await host()
