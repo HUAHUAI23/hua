@@ -307,6 +307,10 @@ function registerModelsSection(ctx: Context, tests: ConnectionTests, vendorFocus
       changed()
       return saved
     },
+    setModelShare: async (id, model, percent) => {
+      unwrap(await ctx.remote.connections.setModelShare(id, model, percent))
+      changed()
+    },
     removeConnection: async id => {
       unwrap(await ctx.remote.connections.removeConnection(id))
       changed()

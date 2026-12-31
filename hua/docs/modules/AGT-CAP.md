@@ -215,6 +215,7 @@
 | `connections.vendorPlugins` | 纯显示状态 | — | 插件页厂商行的声明与连接数，助手用 `list_vendors` 与 `list_connections` |
 | `connections.customChatModels` | 纯显示状态 | — | 仅决定连接编辑器为哪些目录外模型显示“支持看图”复选框，保存见 `connections.upsert` |
 | `connections.upsert` | 已有工具 | `create_connection`、`update_connection` | M3 · 非密钥配置分开建改，填密钥及跨源重新授权仅本人 |
+| `connections.setModelShare` | 已有工具 | `update_connection` | SVC-1b · 按图片或视频模型调整自备密钥服务的分流比例 |
 | `connections.removeConnection` | 已有工具 | `remove_connection` | M3 · 按 ID 移除，连带清理密钥由 Host 处理 |
 | `connections.probeChat` | 已有工具 | `test_connection` | UF-6 · listModels 读取已保存连接的模型名，填写密钥和批准单次付费测试仅限本人 |
 | `connections.test` | 已有工具 | `test_connection` | M2 · 只返回连通性与安全错误码 |

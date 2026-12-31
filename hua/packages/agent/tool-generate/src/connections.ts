@@ -22,11 +22,11 @@ const fields = {
   chatModelNames: { type: 'object', additionalProperties: true },
   models, visionModels: { type: 'array', items: text },
   modelAliases: { type: 'object', additionalProperties: true },
-  weight: { type: 'integer' }, enabled: { type: 'boolean' },
+  weight: { type: 'integer', description: '仅对话和音频' }, enabled: { type: 'boolean' },
   // 两个工具都随每轮请求发送，复用外层字段说明，保存前由 ConnectionSettingsInputSchema 严格校验。
   companion: {
     type: 'object', additionalProperties: true,
-    description: '共用地址和密钥的另一能力，省略保留。必填 kind(image/video)、format、models，可选 endpoints、modelAliases、weight、enabled。',
+    description: '共用地址和密钥的另一能力，省略保留。必填 kind(image/video)、format、models，可选 endpoints、modelAliases、enabled。',
   },
 } as const
 const key = { provider: required, model: required }
@@ -76,6 +76,9 @@ export function registerConnectionTools(ctx: Context): void {
         } catch (error) {
           exec.signal.throwIfAborted()
           const code = error instanceof HarnessError ? error.code : 'HUA_CONNECTIONS_FAILED'
+          if ('modelShare' in args) {
+            throw new HarnessError('请用 list_connections 核对生成连接与模型。单独设置 0 到 100 的整数比例，先调高备用项再调低最后一项。', code)
+          }
           if (name.includes('model_price')) {
             throw new HarnessError('请核对提供方与模型 ID，单价须为非负数，币种须为 CNY 或 USD。', code)
           }
@@ -113,7 +116,16 @@ export function registerConnectionTools(ctx: Context): void {
     baseUrl: required, models: { ...models, required: true },
   }, async (remote, args) => saved(await remote.upsert(ConnectionSettingsInputSchema.parse({ ...args, source: 'byok' }))))
   instant('update_connection', '局部更新连接，勿传密钥。', 'draft',
-    { id: required, ...fields }, async (remote, args) => {
+    { id: required, ...fields, modelShare: {
+      type: 'object', description: '图片或视频按模型分流，只与 id 同传。0 为备用，其余按比例调整。',
+      additionalProperties: false, properties: { model: required, percent: { type: 'integer', required: true } },
+    } }, async (remote, args) => {
+      if (args.modelShare !== undefined) {
+        if (Object.keys(args).some(key => key !== 'id' && key !== 'modelShare')) throw new ToolArgsError(['请单独设置分流比例。'])
+        const { model, percent } = args.modelShare
+        remote.setModelShare(args.id, model, percent)
+        return { id: args.id, model, percent }
+      }
       const current = ctx.connections.list().find(item => item.id === args.id)
       if (!current) throw new HarnessError('连接不存在。', 'HUA_GEN_CONNECTION_MISSING')
       const { kind, source, upstream, format, vendor, models, includeCatalog, chatModelNames, visionModels, modelAliases, weight, enabled } = current

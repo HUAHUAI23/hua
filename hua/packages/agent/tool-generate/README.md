@@ -10,6 +10,8 @@ Host 插件通过 `@hua/agent-kit` 注册 `generate_image` 和 `generate_video`�
 
 `list_vendors` 列厂商和协议，`list_connections` 查脱敏连接，`test_connection` 返回诊断码和耗时，传入 `listModels: true` 可免费读取自备密钥的对话连接所提供的模型名。单个模型的收费测试由用户在设置中发起。`create_connection`、`update_connection` 和 `remove_connection` 共用设置页的连接控制器。图片和视频用 `companion` 在同一服务下配置另一项能力，`serviceId` 相同的连接共享地址和密钥。
 
+`list_connections` 的 `modelShares` 是图片和视频各模型保存的百分比。调整时只传 `update_connection` 的 `id` 和 `modelShare: { model, percent }`。首项 100%，后续服务默认备用。先调高备用项才能调低唯一的非零项。云端不参与。
+
 `companion` 必填 `kind`、`format`、`models`，可选 `endpoints`、`modelAliases`、`weight`、`enabled`。省略时保留另一项能力。创建和更新都由 `ConnectionSettingsInputSchema` 校验，夹带密钥、重复能力或其他非法字段会使整次保存失败。
 
 图片和视频中转的 `endpoints` 按操作设置路径，修改时省略可保留路径，传空对象可恢复默认路径。设置页和助手共用的保存校验会拒绝包含当前或新密钥的地址前缀和接口路径，部分编码和小写百分号编码同样拒绝，普通路径可以列出和编辑。免费测试失败时返回脱敏路径和可用的 HTTP 状态码。云端连接只读。填写密钥和跨源换址的重新授权由用户完成。对话连接在「设置 → 助手模型 → 我的连接」，图片和视频连接在「设置 → 生成模型 → 我的连接」。

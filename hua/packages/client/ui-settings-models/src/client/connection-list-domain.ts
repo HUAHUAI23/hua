@@ -83,7 +83,7 @@ export function sharePercents(weights: readonly number[]): number[] {
 }
 
 /**
- * Share of requests of every enabled connection of the uses that take their own connections.
+ * Chat and audio use one weight per connection. Image and video percentages vary by model.
  * @param connections - Saved connection views that can take requests.
  * @param sources - Selected source per use.
  * @returns Percentage by connection ID; other connections are absent.
@@ -94,7 +94,7 @@ export function connectionShares(
 ): ReadonlyMap<string, number> {
   const shares = new Map<string, number>()
   for (const kind of PURPOSE_ORDER) {
-    if (sources[kind] !== 'byok') continue
+    if (kind === 'image' || kind === 'video' || sources[kind] !== 'byok') continue
     const pool = connections.filter(item => item.kind === kind && item.source === 'byok' && item.enabled)
     sharePercents(pool.map(item => item.weight)).forEach((share, index) => {
       const id = pool[index]?.id

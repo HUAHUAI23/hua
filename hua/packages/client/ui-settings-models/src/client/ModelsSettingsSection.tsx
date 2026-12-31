@@ -51,6 +51,7 @@ export interface ModelsSettingsActions extends ModelPriceActions {
   readonly customChatModels: ConnectionDialogProps['customChatModels']
   readonly listVendors: () => Promise<readonly ConnectionVendorView[]>
   readonly upsertConnection: (input: ConnectionUpsertPayload) => Promise<ConnectionSettingsView>
+  readonly setModelShare: (id: string, model: string, percent: number) => Promise<void>
   readonly removeConnection: (id: string) => Promise<void>
   readonly testConnection: (id: string) => Promise<ConnectionTestResult>
   readonly getCapabilitySource: (kind: ConnectionKind) => Promise<CapabilitySource>

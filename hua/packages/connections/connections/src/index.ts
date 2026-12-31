@@ -13,6 +13,7 @@ import { credentialRef } from '@deepseek-ai/dsh-credentials'
 import { LlmError, type StreamChunk } from '@deepseek-ai/dsh-llm'
 import type {} from '@hua/db'
 import { z } from 'zod'
+import { distribute, initialShares } from './shares.ts'
 import { LlmRoutes } from './llm.ts'
 import {
   bindLlmModelInfoCache,
@@ -192,6 +193,8 @@ export interface ConnectionRecord {
   readonly visionModels?: readonly string[]
   /** The upstream's own names for image and video models, by model key. */
   readonly modelAliases?: Readonly<Record<string, string>>
+  /** 生成服务按模型保存的分流比例，0 表示备用。 */
+  readonly modelShares?: Readonly<Record<string, number>>
   readonly weight: number
   readonly enabled: boolean
   readonly health: ConnectionHealth
@@ -230,6 +233,7 @@ export const ConnectionRecordSchema = z.strictObject({
   visionModels: ModelIdsSchema.optional(),
   modelAliases: ModelAliasesSchema.optional(),
   endpoints: EndpointsSchema.optional(),
+  modelShares: z.record(z.string().min(1), z.number().int().min(0).max(100)).optional(),
   weight: z.number().int().positive().max(1_000),
   enabled: z.boolean(),
   health: z.enum(['healthy', 'degraded', 'open', 'half_open', 'unhealthy'])
@@ -392,7 +396,7 @@ export class ConnectionSelector {
 
   constructor(config?: Config, notify?: (event: ConnectionHealthEvent) => void, update?: (id: ConnectionId, record?: ConnectionRecord) => void,
     private readonly onClear?: () => void,
-    private readonly persistService?: (id: ConnectionId, records: readonly ConnectionRecord[]) => void) {
+    private readonly persistServices?: (groups: ReadonlyMap<ConnectionId, readonly ConnectionRecord[]>) => void) {
     this.#update = update
     this.#config = Config.parse(config)
     this.#notify = notify
@@ -455,7 +459,7 @@ export class ConnectionSelector {
       const previous = this.#connections.get(record.id)
       return previous && previous.record.health !== record.health
     })
-    if (!restoring) this.persistService?.(serviceId, records)
+    if (!restoring) this.persistServices?.(new Map([[serviceId, records]]))
     for (const entry of changes) {
       const previous = this.#connections.get(entry.record.id)
       if (previous) this.#resetRotation(previous.record)
@@ -504,10 +508,36 @@ export class ConnectionSelector {
     const entry = this.#connections.get(id)
     if (!entry) return
     const { serviceId } = entry.record
-    if (serviceId) this.persistService?.(serviceId, this.list().filter(item => item.serviceId === serviceId && item.id !== id))
+    if (serviceId) this.persistServices?.(new Map([[serviceId, this.list().filter(item => item.serviceId === serviceId && item.id !== id)]]))
     else this.#update?.(id)
     this.#connections.delete(id)
     this.#resetRotation(entry.record)
+  }
+
+  /** 修改一个模型的分流，写入成功后才更新内存，不中断在途探测。 */
+  setModelShare(id: ConnectionId, model: string, percent: number): void {
+    const target = this.#connections.get(id)?.record
+    if (!target?.serviceId || !this.vendors.serves(target, model) || !Number.isInteger(percent) || percent < 0 || percent > 100) {
+      throw new GenerationError('请指定支持该模型的自备密钥服务和 0 到 100 的整数比例', 'HUA_GEN_INVALID_CONFIG')
+    }
+    const saved = this.list()
+    const members = saved.filter(item => item.serviceId && item.kind === target.kind
+      && (this.vendors.serves(item, model) || (item.modelShares?.[model] !== undefined && (!item.models.length || item.models.includes(model)))))
+    const shares = distribute(members, model, { id, percent })
+    const groups = new Map<ConnectionId, ConnectionRecord[]>()
+    const changes = new Map<Entry, ConnectionRecord>()
+    for (const entry of this.#connections.values()) {
+      const { id: connectionId, serviceId, modelShares } = entry.record
+      const share = shares.get(connectionId)
+      if (!serviceId || share === undefined || modelShares?.[model] === share) continue
+      const record = { ...entry.record, modelShares: { ...modelShares, [model]: share } }
+      changes.set(entry, record)
+      groups.set(serviceId, [record, ...saved.filter(item => item.serviceId === serviceId && item.id !== connectionId)])
+    }
+    if (!changes.size) return
+    this.persistServices?.(groups)
+    for (const [entry, record] of changes) entry.record = record
+    this.#rotations.delete(poolKey({ source: target.source, kind: target.kind, model }))
   }
 
   #eligible(request: SelectionRequest): Entry[] {
@@ -521,16 +551,33 @@ export class ConnectionSelector {
         && (record.pluginVendor || pluginModel
           ? this.vendors.serves(record, request.model)
           : connectionServes(record, request.model))
-        && (request.selectedServiceId === undefined || (record.serviceId ?? record.id) === request.selectedServiceId)
-        && (!request.allowedConnectionIds || request.allowedConnectionIds.includes(record.id))
         && !excluded.has(record.id)
         && record.health !== 'half_open' && (record.health !== 'open' || now >= retryAt))
-      .sort((left, right) => compareConnections(left.record, right.record))
+      .sort(({ record: left }, { record: right }) => {
+        if (left.serviceId && right.serviceId) {
+          const a = left.modelShares?.[request.model] ?? 0
+          const b = right.modelShares?.[request.model] ?? 0
+          if (!a || !b) return b - a || left.id.localeCompare(right.id)
+        }
+        return compareConnections(left, right)
+      })
+  }
+
+  #allowed(pool: Entry[], { allowedConnectionIds }: SelectionRequest): Entry[] {
+    return allowedConnectionIds ? pool.filter(entry => allowedConnectionIds.includes(entry.record.id)) : pool
   }
 
   /** Preview eligible routes without reserving a probe or advancing the rotation. */
   candidates(request: SelectionRequest): readonly ConnectionRecord[] {
-    return this.#eligible(request).map(({ record }) =>
+    const pool = this.#eligible(request)
+    const entries = this.#allowed(pool, request).filter(({ record }) => request.selectedServiceId === undefined
+      || (record.serviceId ?? record.id) === request.selectedServiceId)
+    if (entries.length > 1 && entries[0]?.record.serviceId) {
+      // 备案先从列表首项选择账号空间，再把允许的连接交给 select。
+      const next = this.#pick(request, false, pool)
+      entries.sort((a, b) => Number(b === next) - Number(a === next))
+    }
+    return entries.map(({ record }) =>
       cloneConnection(record.health === 'open' ? { ...record, health: 'half_open' } : record))
   }
 
@@ -549,41 +596,53 @@ export class ConnectionSelector {
     return selection
   }
 
-  /** Smooth weighted round robin within the highest available health and score tier. */
-  #pick(request: SelectionRequest, advance: boolean): Entry {
-    const { selectedServiceId, ...automatic } = request
-    const candidates = this.#eligible(automatic)
+  #pick(request: SelectionRequest, advance: boolean, pool = this.#eligible(request)): Entry {
+    const candidates = this.#allowed(pool, request)
+    const { selectedServiceId } = request
     const pinned = selectedServiceId === undefined ? undefined
       : candidates.find(({ record }) => (record.serviceId ?? record.id) === selectedServiceId)
-    const first = candidates[0]
-    if (!first || (selectedServiceId !== undefined && !pinned)) {
+    if (!candidates.length || (selectedServiceId !== undefined && !pinned)) {
       throw new GenerationError(
         `No enabled ${request.source} connection supports ${request.kind}/${request.model}`,
         'HUA_GEN_CONNECTION_MISSING',
       )
     }
-    if (first.record.health === 'open' || candidates.length === 1) return pinned ?? first
     const key = poolKey(request)
-    const current = this.#rotations.get(key)
-    const credits = advance && !pinned && current ? current : new Map(current)
+    // 备案限制了账号空间时，同一次筛选中的默认服务若仍允许，提交计入整个模型的轮询。
+    const full = pool.length !== candidates.length && candidates[0]?.record.serviceId
+      ? this.#rotation(request, pool, key) : undefined
+    const { winner, credits } = full && candidates.includes(full.winner) ? full : this.#rotation(request, candidates, key)
+    if (advance && credits && (!pinned || pinned === winner)) this.#rotations.set(key, credits)
+    return pinned ?? winner
+  }
+
+  /** 图片和视频先用所有可用的非零项。其他连接仍按健康等级和评分分组。 */
+  #rotation(request: SelectionRequest, candidates: Entry[], key: string): { winner: Entry; credits?: Map<ConnectionId, number> } {
+    const first = candidates[0]
+    if (!first) throw new GenerationError('没有可用的服务', 'HUA_GEN_CONNECTION_MISSING')
+    const generation = !!first.record.serviceId
+    if (first.record.health === 'open' || candidates.length === 1 || (generation && !first.record.modelShares?.[request.model])) {
+      return { winner: first }
+    }
+    const credits = new Map(this.#rotations.get(key))
     let winner = first
     let highest = Number.NEGATIVE_INFINITY
     let total = 0
     for (const entry of candidates) {
       const candidate = entry.record
-      if (candidate.health !== first.record.health || candidate.healthScore !== first.record.healthScore) break
-      const credit = (credits.get(candidate.id) ?? 0) + candidate.weight
+      if (!generation && (candidate.health !== first.record.health || candidate.healthScore !== first.record.healthScore)) break
+      const weight = generation ? candidate.modelShares?.[request.model] : candidate.weight
+      if (!weight) continue
+      const credit = (credits.get(candidate.id) ?? 0) + weight
       credits.set(candidate.id, credit)
-      total += candidate.weight
+      total += weight
       if (credit > highest) {
         winner = entry
         highest = credit
       }
     }
     credits.set(winner.record.id, highest - total)
-    // 确认默认选择时计入轮询。用户另选或已有并发提交时不扣其他服务的权重。
-    if (advance && (!pinned || pinned === winner)) this.#rotations.set(key, credits)
-    return pinned ?? winner
+    return { winner, credits }
   }
 
   /** Reset the failure streak. Duplicate, retired and pre-trip selections have no effect. */
@@ -679,6 +738,7 @@ function cloneConnection(connection: ConnectionRecord): ConnectionRecord {
     ...(connection.chatModelNames && { chatModelNames: { ...connection.chatModelNames } }),
     ...(connection.visionModels && { visionModels: [...connection.visionModels] }),
     ...(connection.modelAliases === undefined ? {} : { modelAliases: { ...connection.modelAliases } }),
+    ...(connection.modelShares && { modelShares: { ...connection.modelShares } }),
     weight: connection.weight,
     enabled: connection.enabled,
     health: connection.health,
@@ -745,11 +805,14 @@ function generationRecords(selector: ConnectionSelector, candidate: ConnectionRe
     validateEndpoints(bound, selector.vendors, !companion)
     records.push({ ...bound, serviceId })
   }
+  for (const [index, record] of records.entries()) {
+    records[index] = { ...record, modelShares: initialShares(record, selector.list(record.kind), selector.vendors) }
+  }
   return records
 }
 
 function normalizeConnection(input: z.output<typeof ConnectionRecordSchema>) {
-  const { serviceId, secretRef, settings, vendor, pluginVendor, endpoints, modelAliases, visionModels, includeCatalog, chatModelNames, ...base } = input
+  const { serviceId, secretRef, settings, vendor, pluginVendor, endpoints, modelAliases, modelShares, visionModels, includeCatalog, chatModelNames, ...base } = input
   const route = { ...base, ...(vendor === undefined ? {} : { vendor }) }
   const selected = new Set(visionModels)
   const names = Object.entries(chatModelNames ?? {}).filter(([id]) => base.models.includes(id))
@@ -760,6 +823,7 @@ function normalizeConnection(input: z.output<typeof ConnectionRecordSchema>) {
   return {
     ...route,
     ...(serviceId && { serviceId }),
+    ...(modelShares && { modelShares }),
     ...(settings && { settings }),
     ...(endpoints && Object.keys(endpoints).length > 0 && { endpoints }),
     ...((pluginVendor || pluginConnection(route)) && { pluginVendor: true as const }),
@@ -1062,6 +1126,12 @@ export class ConnectionsRemoteController extends TypertRemoteService {
     }
   }
 
+  /** 调整指定生成连接在一个模型中的百分比，其他服务按原比例分担。 */
+  @Remote('setModelShare')
+  setModelShare(id: string, model: string, percent: number): void {
+    this.ctx.connections.selector.setModelShare(ConnectionIdSchema.parse(id), z.string().trim().min(1).parse(model), percent)
+  }
+
   /** 删除最后一项能力时一并删除服务密钥。 */
   @Remote('removeConnection')
   async removeConnection(id: string): Promise<void> {
@@ -1237,17 +1307,20 @@ export function apply(ctx: Context, config?: Config): void {
       probes.clear()
       routes.clear()
     },
-    (id, records) => {
-      const key = 'service:' + id
-      const before = selector.list().filter(item => item.serviceId === id)
+    groups => {
+      const before = selector.list()
       ctx.huaDb.transaction(db => {
-        if (records.length) {
-          db.run('INSERT INTO hua_connections (id, record_json) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET record_json=excluded.record_json',
-            [key, JSON.stringify(storedService(records))])
-        } else db.run('DELETE FROM hua_connections WHERE id = ?', [key])
+        for (const [id, records] of groups) {
+          const key = 'service:' + id
+          if (records.length) {
+            db.run('INSERT INTO hua_connections (id, record_json) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET record_json=excluded.record_json',
+              [key, JSON.stringify(storedService(records))])
+          } else db.run('DELETE FROM hua_connections WHERE id = ?', [key])
+        }
       })
       for (const item of before) {
-        if (!records.some(record => isDeepStrictEqual(record, item))) probes.get(item.id)?.abort()
+        const records = item.serviceId && groups.get(item.serviceId)
+        if (records && !records.some(record => isDeepStrictEqual(record, item))) probes.get(item.id)?.abort()
       }
     },
   )

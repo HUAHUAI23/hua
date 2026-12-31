@@ -621,9 +621,11 @@ function Details({ switchChannel, language, manualModels, probeChat, customChatM
             ))}
           </div>
         ) : null}
-        <Field error={errorText(errors.weight)} hint={t('fieldWeightHint')} label={t('fieldWeight')}>
-          <TextInput inputMode="numeric" onChange={set.weight} value={draft.weight} />
-        </Field>
+        {draft.kind === 'image' || draft.kind === 'video' ? null : (
+          <Field error={errorText(errors.weight)} hint={t('fieldWeightHint')} label={t('fieldWeight')}>
+            <TextInput inputMode="numeric" onChange={set.weight} value={draft.weight} />
+          </Field>
+        )}
         <Field
           error={draft.format === CUSTOM_FORMAT ? undefined : errorText(errors.format)}
           hint={t('fieldFormatHint')}

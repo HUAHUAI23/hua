@@ -1422,3 +1422,19 @@ it('scopes registration tools to readable media and invalidates confirmation aft
   expect((await invokeTool('canvas_set_real_person_mode', { enabled: false })).isError).toBe(false)
   expect(apply).toHaveBeenCalledWith(canvasId, [{ op: 'set_real_person_mode', enabled: false }], expect.objectContaining({ author: 'agent' }))
 })
+
+it('edits a single generation model split through update_connection without rewriting either service', async () => {
+  const { invokeTool, remote } = await settingsHost()
+  await invokeTool('create_connection', config)
+  await invokeTool('create_connection', config)
+  const [a, b] = await remote.list('image')
+  assert(a?.modelShares && b)
+  const model = Object.keys(a.modelShares)[0]!
+  const modelShare = { model, percent: 30 }
+  expect((await invokeTool('update_connection', { id: a.id, modelShare: { model, percent: 0 } })).isError).toBe(true)
+  expect((await invokeTool('update_connection', { id: b.id, enabled: false, modelShare })).isError).toBe(true)
+  expect((await invokeTool('update_connection', { id: b.id, modelShare })).value).toEqual({ id: b.id, ...modelShare })
+  expect(await remote.list('image')).toMatchObject([
+    { id: a.id, modelShares: { [model]: 70 } }, { id: b.id, enabled: true, modelShares: { [model]: 30 } },
+  ])
+})
