@@ -120,6 +120,7 @@ M1 的 `canvases.session_id` 是可空的单个主会话引用，首次发送消
 | 生成任务（含 BYOK 与云端来源） | hua.db `gen_tasks`、`gen_task_resources`、`gen_task_attempts`、`gen_task_deliveries` | — 只属于这台电脑（结果媒体会备份） |
 | 模型连接（不含密钥） | hua.db `connections` | ✅ 只备份配置，恢复后需要重新填写密钥 |
 | 对话模型自定义价格 | hua.db `hua_llm_model_prices` | — 仅本机计价配置 |
+| 生成厂商插件声明（名称、图标、用途、模型系列） | hua.db `hua_vendor_plugins` | — 由本机已装插件注册时写入 |
 | 用量记录 | hua.db `usage_records` | — |
 | 故事资产（角色、场景、道具、变体、图片引用）与资产库 | hua.db | ✅ |
 | 本地知识库 | hua.db 中的 `knowledge_libraries`、`knowledge_references`、`knowledge_pins` 保存库信息、引用和每次都参考的资料路径。正文与回收站位于 [各库独立的应用数据目录](modules/KBL-1.md) | — 仅本机 |
