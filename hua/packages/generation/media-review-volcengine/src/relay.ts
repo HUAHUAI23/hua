@@ -65,6 +65,7 @@ async function guarded<T>(context: ReviewContext, endpoint: string | undefined, 
  */
 export function createS3Relay(endpoint?: string): MediaRelay {
   return {
+    storage: { label: { zh: '火山对象存储', en: 'Volcengine TOS' }, fields: ['bucket'] },
     setup: context => guarded(context, endpoint, async s3 => {
       const key = s3.origin
       while (pending.has(key)) await pending.get(key)

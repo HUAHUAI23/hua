@@ -319,10 +319,49 @@ describe('ModelsSettingsSection', () => {
     }
   })
 
+  it.each([['en', translateEn], ['zh', translateZh]] as const)('uses plugin storage labels and fields in %s', async (lang, t) => {
+    const video = { ...sampleConnections[1]!, kind: 'video' as const }
+    const label = { en: 'Studio storage', zh: '工作室存储' }
+    const container = { en: 'Container', zh: '容器' }
+    const project = { en: 'Project', zh: '项目' }
+    const adapter: import('@hua/media-review/types').ReviewSettings['adapters'][number] = {
+      id: 'studio', name: 'Studio', source: 'url', credential: 'connection', dedicated: { label, fields: ['container'] },
+      reviews: ['image'], supports: ['video/test/demo'], helpUrl: 'https://example.invalid/guide', limits: {},
+      settings: [
+        { type: 'text', key: 'container', label: container, default: 'auto' },
+        { type: 'text', key: 'bucket', label: project, default: 'default' },
+      ],
+    }
+    const storage = { presets: [], warnings: [], saved: {
+      endpoint: 'https://storage.example.org', region: 'test', bucket: 'images', style: 'virtual' as const,
+    } }
+    const view = { adapters: [adapter], storage }
+    const configure = vi.fn().mockResolvedValue({
+      ...view, adapterId: adapter.id, shared: true, canRecheck: true, values: { container: 'auto', bucket: 'studio' },
+    })
+    renderSection('generation', createActions({ listConnections: async () => [video], review: {
+      language: () => lang, settings: async () => view, configure,
+    } }), { t })
+    fireEvent.click(await screen.findByText(video.upstream))
+    await screen.findByText(label[lang])
+    fireEvent.click(screen.getByText(text => text.startsWith(t('registrationTitle') + ' ·')))
+    fireEvent.click(screen.getByText(t('reviewMore')))
+    type(screen.getByLabelText(container[lang]), '')
+    type(screen.getByLabelText(project[lang]), 'studio')
+    expect(screen.getByText(t('reviewSave')).closest('button')?.disabled).toBe(true)
+    fireEvent.click(screen.getByText(t('storageOther')))
+    expect(screen.queryByLabelText(container[lang])).toBeNull()
+    expect(screen.getByLabelText<HTMLInputElement>(project[lang]).value).toBe('studio')
+    fireEvent.click(screen.getByText(t('reviewSave')))
+    await screen.findByText(t('reviewAgain'))
+    expect(configure).toHaveBeenCalledExactlyOnceWith({ id: video.id, adapterId: adapter.id, shared: true,
+      values: { container: 'auto', bucket: 'studio' } })
+  })
+
   it('checks shared storage separately, then binds it without resending either key', async () => {
     const video = { ...sampleConnections[1]!, kind: 'video' as const, format: 'volcengine-ark', vendor: 'volcengine' }
     const adapter: import('@hua/media-review/types').ReviewSettings['adapters'][number] = {
-      id: 'studio', name: 'Studio', source: 'url', dedicated: true, credential: 'connection',
+      id: 'studio', name: 'Studio', source: 'url', dedicated: { fields: [] }, credential: 'connection',
       reviews: ['image'], supports: ['video/test/demo'], helpUrl: 'https://example.invalid/guide', limits: {}, settings: [],
     }
     const view = { adapters: [adapter], adapterId: adapter.id, available: true, canRecheck: true,

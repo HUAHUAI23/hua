@@ -10,7 +10,7 @@ import type { HttpTransport } from '@hua/provider-callers'
 import { RelayStorage } from './storage.ts'
 import { z } from 'zod'
 import {
-  resolveSettings, ReviewError, safeFailure, validateAdapter,
+  resolveSettings, ReviewError, safeFailure, validateAdapter, validateRelay,
   type MediaRelay, type ReviewAdapter, type ReviewConnection, type ReviewOperation, type ReviewRelay,
 } from './adapter.ts'
 
@@ -35,6 +35,7 @@ export type Binding = z.infer<typeof bindingSchema>
 export interface Registration {
   adapter: ReviewAdapter
   relay?: MediaRelay
+  dedicated?: MediaRelay['storage']
   lifetime: AbortController
 }
 
@@ -270,10 +271,7 @@ export class Bindings {
     const name = pluginNameKey(adapter.name)
     if (this.registrations.has(adapter.id) || [...this.registrations.values()].some(entry =>
       pluginNameKey(entry.adapter.name) === name)) throw new ReviewError('space_unavailable')
-    if (relay && (adapter.source !== 'url' || typeof relay.setup !== 'function' || typeof relay.put !== 'function' || typeof relay.remove !== 'function')) {
-      throw new ReviewError('space_unavailable')
-    }
-    const entry = { adapter, ...(relay && { relay }), lifetime: new AbortController() }
+    const entry = { adapter, ...(relay && { relay, dedicated: validateRelay(adapter, relay) }), lifetime: new AbortController() }
     this.registrations.set(adapter.id, entry)
     return () => {
       if (this.registrations.get(adapter.id) !== entry) return
@@ -290,8 +288,8 @@ export class Bindings {
     const connection = this.host.connections.list('video').find(item => item.id === id)
     const saved = this.all().find(item => item.connection_id === id)
     const adapters = [...this.registrations.values()].filter(entry => connection && this.#applicable(entry.adapter, connection))
-      .map(({ relay, adapter: { id, name, helpUrl, instructions, settings, source, supports, reviews, limits, credential } }) =>
-        structuredClone({ ...(source === 'url' && { dedicated: !!relay }), id, name, helpUrl, instructions, settings, source, supports, reviews, limits, credential }))
+      .map(({ dedicated, adapter: { id, name, helpUrl, instructions, settings, source, supports, reviews, limits, credential } }) =>
+        structuredClone({ ...(dedicated && { dedicated }), id, name, helpUrl, instructions, settings, source, supports, reviews, limits, credential }))
     return {
       adapters,
       ...(adapters.some(item => item.source === 'url') && { storage: this.storage.settings() }),

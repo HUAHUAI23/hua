@@ -100,6 +100,27 @@ it('rejects invalid declarations atomically, including duplicate fields, options
   expect(service.settings(id).adapters).toHaveLength(1)
 })
 
+it('publishes only valid, independent relay labels and defaulted field keys', () => {
+  const { service, id } = fixture()
+  const relay = trackedRelay()
+  const plugin: ReviewAdapter = { ...own, settings: [...own.settings, { type: 'text', key: 'project', label }] }
+  for (const storage of [
+    { label: { en: ' ', zh: '存储' }, fields: [] }, { fields: ['missing'] }, { fields: ['group', 'group'] },
+    { fields: ['token'] }, { fields: ['project'] },
+  ]) expect(() => service.register(plugin, { ...relay, storage })).toThrow(ReviewError)
+  expect(service.settings(id).adapters).toEqual([])
+  const storage = { label: { en: 'Studio storage', zh: '工作室存储' }, fields: ['group', 'region'] }
+  const unregister = service.register(plugin, { ...relay, storage })
+  storage.fields.push('token')
+  const dedicated = service.settings(id).adapters[0]?.dedicated
+  expect(dedicated).toEqual({ label: storage.label, fields: ['group', 'region'] })
+  dedicated?.fields.push('token')
+  expect(service.settings(id).adapters[0]?.dedicated?.fields).toEqual(['group', 'region'])
+  unregister()
+  service.register(plugin, relay)
+  expect(service.settings(id).adapters[0]?.dedicated).toEqual({ fields: [] })
+})
+
 it('checks own settings, keeps secrets in the keychain and never publishes raw exceptions', async () => {
   const { service, id, database, vault, input } = fixture()
   const secret = 'private-value-12'

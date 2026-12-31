@@ -95,15 +95,22 @@ function ReviewForm({ id, actions, t, view, adapter, setView, busy, setBusy, exp
   const [error, setError] = useState<ModelsSettingsLocaleKey>()
   const checking = useRef(false)
   const lang = actions.language()
-  const recheck = saved && view.canRecheck && adapter.settings.every(field => draft[field.key] === defaults[field.key])
-  const incomplete = !recheck && adapter.settings.some(field => !draft[field.key]?.trim())
+  const fields = adapter.settings.filter(field => !shared || (!adapter.dedicated?.fields.includes(field.key)
+    && !(field.type === 'select' && field.createBucket)))
+  const recheck = saved && view.canRecheck && fields.every(field => draft[field.key] === defaults[field.key])
+  const incomplete = !recheck && fields.some(field => !draft[field.key]?.trim())
   const check = useCallback(async (createBucket = false) => {
-    if (checking.current || incomplete || (missingStorage && adapter.dedicated)) return
+    if (checking.current || incomplete || (missingStorage && !!adapter.dedicated)) return
     checking.current = true
     setBusy(true)
     setError(undefined)
     try {
-      const next = await actions.configure({ id, adapterId: adapter.id, ...(storage && !missingStorage && { shared }), ...(createBucket && { createBucket }), ...(!recheck && { values: draft }) })
+      const values = { ...defaults }
+      for (const { key } of fields) values[key] = draft[key] ?? ''
+      const next = await actions.configure({
+        id, adapterId: adapter.id, ...(storage && !missingStorage && { shared }),
+        ...(createBucket && { createBucket }), ...(!recheck && { values }),
+      })
       setView(next)
       update(Object.fromEntries(adapter.settings.map(field => [field.key, next.values?.[field.key] ?? ''])))
     } catch (cause) {
@@ -114,7 +121,7 @@ function ReviewForm({ id, actions, t, view, adapter, setView, busy, setBusy, exp
       checking.current = false
       setBusy(false)
     }
-  }, [actions, adapter, changedStorage, draft, id, incomplete, missingStorage, recheck, setBusy, setView, shared, storage, view])
+  }, [actions, adapter, changedStorage, defaults, draft, fields, id, incomplete, missingStorage, recheck, setBusy, setView, shared, storage, view])
   const create = useCallback(() => { void check(true) }, [check])
   const consent = adapter.settings.find(field => field.type === 'select' && field.createBucket)
   const submit = useCallback(() => { void check() }, [check])
@@ -122,9 +129,8 @@ function ReviewForm({ id, actions, t, view, adapter, setView, busy, setBusy, exp
     setError(undefined)
     update(prev => ({ ...prev, [key]: next }))
   }, [])
-  const required = adapter.settings.filter(field => field.type === 'secret' || !field.default)
-  const more = adapter.settings.filter(field => field.type !== 'secret' && field.default
-    && !(shared && (field === consent || (adapter.id === 'volcengine' && field.key === 'bucket'))))
+  const required = fields.filter(field => field.type === 'secret' || !field.default)
+  const more = fields.filter(field => field.type !== 'secret' && field.default)
   const renderField = (field: typeof adapter.settings[number]) => <PluginField key={field.key} field={field}
     value={draft[field.key] ?? ''} busy={busy} change={change} lang={lang} t={t} saved={saved && !!view.canRecheck} />
   return <>
@@ -145,7 +151,7 @@ function ReviewForm({ id, actions, t, view, adapter, setView, busy, setBusy, exp
           <span>{consent.hint?.[lang]}</span>
         </div>}
         <div className={styles.rowActions}>
-          <Button variant="primary" busy={busy} disabled={incomplete || (missingStorage && adapter.dedicated)} onClick={submit}>
+          <Button variant="primary" busy={busy} disabled={incomplete || (missingStorage && !!adapter.dedicated)} onClick={submit}>
             {t(busy ? 'reviewChecking' : recheck && !changedStorage ? 'reviewAgain' : 'reviewSave')}
           </Button>
           {incomplete && <span>{t('reviewRequired')}</span>}
@@ -156,7 +162,7 @@ function ReviewForm({ id, actions, t, view, adapter, setView, busy, setBusy, exp
       <span>{t('storageNote')}</span>
       {adapter.dedicated && <RadioCards aria-label={t('storageTitle')} layout="row" disabled={busy}
         value={shared ? 'shared' : 'dedicated'} onChange={choose} options={[
-          { value: 'dedicated', label: adapter.id === 'volcengine' ? t('storageVolcano') : t('storageDedicated'), description: t('storageAuto') },
+          { value: 'dedicated', label: adapter.dedicated.label?.[lang] ?? t('storageDedicated'), description: t('storageAuto') },
           { value: 'shared', label: t('storageOther'), description: t('storageExamples') },
         ]} />}
       {shared && <ReviewStorage storage={storage} adapterId={adapter.id} {...{ id, actions, t, setView, busy, setBusy }} />}

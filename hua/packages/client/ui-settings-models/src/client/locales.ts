@@ -5,7 +5,7 @@ import { kitEn, kitZh } from '@hua/ui-kit/client'
 /** English copy dictionary (sentence case). */
 export const en = {
   storageNote: 'Temporary files are deleted after use', storageTitle: 'Object storage',
-  storageVolcano: 'Volcengine TOS', storageDedicated: 'Included storage', storageAuto: 'Automatic',
+  storageDedicated: 'Included storage', storageAuto: 'Automatic',
   storageOther: 'Other object storage', storageExamples: 'OSS · COS · R2',
   storageCost: 'Saving replaces shared storage for all services. Storage and traffic may incur fees.',
   storageRequired: 'Check and save storage before configuring registration.',
@@ -474,7 +474,7 @@ export type ModelsSettingsLocaleKey = keyof typeof en
 /** Chinese copy dictionary. */
 export const zh: Record<ModelsSettingsLocaleKey, string> = {
   storageNote: '素材暂存，用后即删', storageTitle: '对象存储',
-  storageVolcano: '火山对象存储', storageDedicated: '服务自带存储', storageAuto: '自动',
+  storageDedicated: '服务自带存储', storageAuto: '自动',
   storageOther: '其他对象存储', storageExamples: 'OSS · COS · R2',
   storageCost: '保存会替换所有服务共用的存储，可能产生存储和流量费用',
   storageRequired: '请先检查并保存对象存储，再配置备案', storageConfirm: '请展开素材备案，检查并保存后切换存储',
