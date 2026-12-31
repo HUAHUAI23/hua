@@ -263,6 +263,7 @@ export class TaskQueueRemote extends TypertRemoteService {
       .map(resource => this.projectMedia(resource.mediaId))
     return {
       taskId: task.id,
+      ...(task.serviceName && { serviceName: task.serviceName }),
       modelName: name && name !== task.model && name !== task.model.split('/').at(-1) ? name : null,
       ...(kind ? { kind } : {}),
       ...place(canvasId, nodeId),

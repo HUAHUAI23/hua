@@ -80,6 +80,7 @@ function generationRow(task: GenTask) {
   return {
     taskId: task.id, kind: 'generation', canvasId, nodeId, author: initiator.author,
     status: task.status, model: task.model, createdAt: task.createdAt, updatedAt: task.updatedAt,
+    ...(task.serviceName && { serviceName: task.serviceName }),
     attempt: task.attempt, ...(task.errorCode && { errorCode: task.errorCode }),
     ...(task.modelDisplay?.unavailable && { modelUnavailable: true }),
     ...(summary && { summary }),

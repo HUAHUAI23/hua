@@ -115,6 +115,8 @@ export interface GenTask {
   readonly source: ConnectionSource
   /** 用户确认的服务。未确认时按原规则自动选线。 */
   readonly selectedServiceId?: ConnectionId
+  /** 提交时保存的服务名，后续改名或移除服务不影响历史。 */
+  readonly serviceName?: string
   readonly connectionId?: string
   readonly providerTaskId?: string
   /** 仅当前尝试被明确整单拒绝，或轮询原任务确认失败且无产物时为真。 */
@@ -796,12 +798,13 @@ export class GenTasksService implements GenTasks {
       const deadlineAt = retryDownload ? now + this.#config.defaultDeadlineMs : this.#queuedDeadline(now, draft)
       const update = db.run(`UPDATE gen_tasks SET status=?,status_version=status_version+1,
         retry_approval_json=CASE WHEN ?='downloading' THEN retry_approval_json ELSE ? END,
+        service_name=CASE WHEN ?='downloading' THEN service_name ELSE NULL END,
         submission_token=CASE WHEN ?='downloading' THEN submission_token ELSE NULL END,
         provider_task_id=CASE WHEN ?='downloading' THEN provider_task_id ELSE NULL END,provider_failure_confirmed=0,
         provider_result_json=CASE WHEN ?='downloading' THEN provider_result_json ELSE NULL END,
         cloud_cancel_requested_at=NULL,error_code=NULL,error_detail=NULL,settled_at=NULL,next_poll_at=NULL,deadline_at=?,updated_at=? WHERE id=? AND status=? AND status_version=?`,
       [target, target, options.approval ? JSON.stringify(options.approval) : null,
-        target, target, target, deadlineAt, now, taskId, prior.status, integer(prior.status_version)])
+        target, target, target, target, deadlineAt, now, taskId, prior.status, integer(prior.status_version)])
       if (Number(update.changes) !== 1) throw new GenTaskError('HUA_TASK_STATE_CONFLICT')
       if (options.approval) {
         const { sessionId, callId } = options.approval.initiator
@@ -1347,8 +1350,8 @@ export class GenTasksService implements GenTasks {
       else if (review) deadlineAt = now + this.#config.defaultDeadlineMs
       const attempt = Number(current.attempt) + 1
       const result = db.run(`UPDATE gen_tasks SET status='submitting',status_version=status_version+1,attempt=?,
-        submission_token=?,connection_id=?,cloud_inputs_json=NULL,deadline_at=?,updated_at=? WHERE id=? AND status='queued' AND status_version=?`,
-      [attempt, submissionToken, connection.id, deadlineAt, now, id, task.statusVersion])
+        submission_token=?,connection_id=?,service_name=?,cloud_inputs_json=NULL,deadline_at=?,updated_at=? WHERE id=? AND status='queued' AND status_version=?`,
+      [attempt, submissionToken, connection.id, connection.upstream, deadlineAt, now, id, task.statusVersion])
       if (Number(result.changes) !== 1) return false
       recordSubmission(db, id, now, connection)
       return { approvalDigest: current.approval_digest }
@@ -1614,9 +1617,9 @@ export class GenTasksService implements GenTasks {
     this.dependencies.database.transaction(db => {
       db.run(`UPDATE gen_task_attempts SET state='failed',settled_at=?,error_code=? WHERE task_id=? AND attempt=? AND state='submitting'`,
         [now, error instanceof GenerationError ? error.code : 'HUA_GEN_CONNECTION_MISSING', task.id, task.attempt])
-      const changed = db.run(`UPDATE gen_tasks SET connection_id=?,submission_token=?,attempt=attempt+1,
+      const changed = db.run(`UPDATE gen_tasks SET connection_id=?,service_name=?,submission_token=?,attempt=attempt+1,
         status_version=status_version+1,deadline_at=?,updated_at=? WHERE id=? AND status='submitting' AND attempt=? AND status_version=?`,
-      [connection.id, token, deadlineAt, now, task.id, task.attempt, task.statusVersion])
+      [connection.id, connection.upstream, token, deadlineAt, now, task.id, task.attempt, task.statusVersion])
       if (Number(changed.changes) !== 1) throw new GenTaskError('HUA_TASK_STATE_CONFLICT')
       recordSubmission(db, task.id, now, connection)
     })
@@ -2603,6 +2606,7 @@ function readTask(db: SqliteSession, id: string, active: ReadonlyMap<GenTaskId, 
     draft: parseJson(row.draft_json) as GenerationTaskDraft, config: parseJson(row.config_json) as Record<string, unknown>,
     source: row.connection_source === 'cloud' ? 'cloud' as const : 'byok' as const,
     ...(row.selected_service_id != null && { selectedServiceId: ConnectionIdSchema.parse(row.selected_service_id) }),
+    ...(typeof row.service_name === 'string' && { serviceName: row.service_name }),
     ...(typeof row.connection_id === 'string' ? { connectionId: row.connection_id } : {}),
     ...(typeof row.provider_task_id === 'string' ? { providerTaskId: row.provider_task_id } : {}),
     ...(row.provider_failure_confirmed === 1 && { providerFailureConfirmed: true }),

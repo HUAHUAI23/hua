@@ -186,6 +186,7 @@ async function quoteVideo(ctx: Context, args: { nodeId: string; userOverride?: b
 function taskSummary(task: GenTask) {
   return {
     taskId: task.id, status: task.status, model: task.model,
+    ...(task.serviceName && { serviceName: task.serviceName }),
     createdAt: task.createdAt, updatedAt: task.updatedAt,
     ...(task.actualAmount !== undefined && { actualAmount: task.actualAmount }),
     estimate: { amount: task.estimate.amount, currency: task.estimate.currency },

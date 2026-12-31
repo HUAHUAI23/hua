@@ -673,7 +673,7 @@ describe('@hua/gen-tasks', () => {
         selectedServiceId: foreign.id, allowedConnectionIds: [foreign.id],
       }))
       expect(submit).toHaveBeenCalledOnce()
-      expect(tasks.get(id)).toMatchObject({ connectionId: foreign.id, selectedServiceId: foreign.id, attempt: 1 })
+      expect(tasks.get(id)).toMatchObject({ connectionId: foreign.id, serviceName: foreign.upstream, selectedServiceId: foreign.id, attempt: 1 })
     })
 
     it('shares all frame uses, dispatches only reviewed references and limits retries to the same space', async () => {
