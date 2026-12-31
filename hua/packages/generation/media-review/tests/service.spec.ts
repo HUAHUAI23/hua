@@ -167,17 +167,23 @@ it.each(['own', 'connection'] as const)('resumes only shared key checks after re
   const { service, start, id, connection, host, vault } = fixture()
   const spec = credential === 'own' ? own : adapter
   const setup = vi.fn(spec.setup)
-  service.register({ ...spec, setup })
+  function register(target: MediaReviewService) {
+    if (spec.source === 'url') {
+      target.registerRelay(async () => ({ url: 'https://test.invalid', dispose: async () => {} }))
+    }
+    target.register({ ...spec, setup })
+  }
+  register(service)
   await service.configure(id, spec.id, credential === 'own' ? { token: 'separate-token' } : {})
   vault.set('ROTATED', 'latest-token')
   const rotated = { ...connection, secretRef: 'ROTATED' }
   host.connections = { list: () => [{ ...rotated, enabled: false }] }
   await service.recheckKey(connection)
   expect(setup).toHaveBeenCalledOnce()
-  service.dispose()
+  await service.dispose()
   host.connections = { list: () => [rotated] }
   const restarted = start()
-  restarted.register({ ...spec, setup })
+  register(restarted)
   if (credential === 'own') {
     expect(restarted.settings(id)).toMatchObject({ available: false, canRecheck: false })
     expect(setup).toHaveBeenCalledOnce()
