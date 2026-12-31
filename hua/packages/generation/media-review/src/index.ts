@@ -10,7 +10,7 @@ import type { ConnectionId, GenTaskId, MediaObjectId } from '@hua/ids'
 import { createHttpTransport } from '@hua/provider-callers'
 import { checkMedium, ReviewError, safeFailure, type MediaRelay, type ReviewAdapter, type ReviewOperation, type ReviewRelay } from './adapter.ts'
 import { Bindings, untilAbort, type Binding, type ReviewHost } from './bindings.ts'
-import { Records, type ReviewRecord } from './records.ts'
+import { deletionRefusal, Records, type ReviewRecord } from './records.ts'
 import { Config, publicUrl, Scheduler, type Upload } from './scheduler.ts'
 import { MEDIA_REVIEW_MIGRATIONS } from './schema.ts'
 
@@ -44,6 +44,7 @@ export interface ReviewSummary {
   cleanupAt: number | null
   canRetry: boolean
   canDelete: boolean
+  deletionRefusal: 'auth_failed' | 'permission_denied' | null
   cleanupPaused: boolean
   remoteDeletion: boolean
 }
@@ -288,13 +289,15 @@ export class MediaReviewService implements TaskMediaReview {
       const idle = item.release_at !== null && !this.#scheduler.busy(item.id)
       const available = !!entry && bindings.some(row => row.adapter === item.adapter && row.space === item.space
         && connections.some(connection => this.#bindings.matches(row, connection)))
+      const refusal = deletionRefusal(item)
       const canRetry = available && idle && (item.state === 'failed' || item.state === 'rejected')
         && !records.some(row => row.media_id === item.media_id && row.adapter === item.adapter && row.space === item.space
           && row.state !== 'failed' && row.state !== 'rejected' && row.state !== 'deleting')
       return {
         id: item.id, mediaId: item.media_id, provider: entry?.adapter.name ?? item.adapter, accounts,
         state: item.state, failure: item.failure, tasks: item.tasks, cleanupAt: item.release_at, canRetry,
-        canDelete: idle, cleanupPaused: !available, remoteDeletion: available && !!entry.adapter.remove,
+        canDelete: idle, deletionRefusal: refusal, cleanupPaused: !available || refusal !== null,
+        remoteDeletion: available && !!entry.adapter.remove,
       }
     })
   }

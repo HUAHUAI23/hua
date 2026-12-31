@@ -1329,7 +1329,7 @@ it('scopes registration tools to readable media and invalidates confirmation aft
   const { ctx, invokeTool, create } = await setup()
   const item = {
     id: 'review', mediaId, provider: 'Studio', accounts: [], tasks: [], state: 'failed', failure: 'upload_timeout',
-    canRetry: true, canDelete: true, cleanupAt: 1, cleanupPaused: false, remoteDeletion: true as boolean,
+    canRetry: true, canDelete: true, cleanupAt: 1, deletionRefusal: null, cleanupPaused: false, remoteDeletion: true as boolean,
   } satisfies import('@hua/media-review').ReviewSummary
   const outside = { ...item, id: 'other', mediaId: newMediaObjectId() }
   const remove = vi.fn(async () => {})

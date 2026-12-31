@@ -98,7 +98,7 @@ it('rejects invalid declarations atomically, including duplicate fields, options
 it('checks own settings, keeps secrets in the keychain and never publishes raw exceptions', async () => {
   const { service, id, database, vault, input } = fixture()
   const secret = 'private-value-12'
-  const remove = vi.fn<NonNullable<ReviewAdapter['remove']>>().mockRejectedValueOnce(new ReviewError('auth_failed')).mockResolvedValue(undefined)
+  const remove = vi.fn<NonNullable<ReviewAdapter['remove']>>().mockRejectedValueOnce(new ReviewError('transient')).mockResolvedValue(undefined)
   const dispose = vi.fn(async () => {})
   service.registerRelay(async () => ({ url: 'https://temporary.invalid/?signature=secret', dispose }))
   const submit = vi.fn<ReviewAdapter['submit']>(async (ctx, upload) => {
@@ -134,7 +134,10 @@ it('checks own settings, keeps secrets in the keychain and never publishes raw e
   await service.cleanup()
   expect(remove).toHaveBeenCalledOnce()
   expect(service.settings(id).available).toBe(true)
-  vi.setSystemTime(Date.now() + 300_000)
+  vi.setSystemTime(Date.now() + 299_999)
+  await service.cleanup()
+  expect(remove).toHaveBeenCalledOnce()
+  vi.setSystemTime(Date.now() + 1)
   await service.cleanup()
   expect(service.list()).toEqual([])
 })
@@ -328,11 +331,11 @@ it.each(['failed', 'rejected'] as const)('starts a new review after %s while exi
   expect(service.list()).toMatchObject([{ state: 'ready', remote_id: 'new', tasks: [next.taskId] }])
 })
 
-it('starts a new review while deleting an older copy and retries only the old removal', async () => {
-  const { database, service, input, id, mediaObjectId } = fixture()
+it.each(['auth_failed', 'permission_denied'] as const)('pauses %s across restarts until explicit deletion of the old copy', async failure => {
+  const { database, service, input, id, mediaObjectId, start } = fixture()
   const submit = vi.fn<ReviewAdapter['submit']>().mockResolvedValueOnce('old').mockResolvedValue('new')
   const remove = vi.fn<NonNullable<ReviewAdapter['remove']>>()
-    .mockRejectedValueOnce(new ReviewError('permission_denied')).mockResolvedValue(undefined)
+    .mockRejectedValueOnce(new ReviewError(failure)).mockResolvedValue(undefined)
   service.register({ ...adapter, submit, remove })
   await service.configure(id, adapter.id, {})
   await service.prepare(input)
@@ -341,15 +344,23 @@ it('starts a new review while deleting an older copy and retries only the old re
   vi.setSystemTime(Date.now() + 600_000)
   await service.cleanup()
   const old = service.list()[0]!
-  expect(old).toMatchObject({ state: 'deleting', failure: 'permission_denied' })
+  expect(old).toMatchObject({ state: 'deleting', failure })
   const next = { ...input, taskId: newGenTaskId() }
   const prepared = await service.prepare(next)
   expect(prepared.references.get(mediaObjectId)).toBe('asset://new')
   expect(service.list().find(row => row.id === old.id)).toEqual(old)
   vi.setSystemTime(Date.now() + 300_000)
-  await service.cleanup()
-  expect(remove.mock.calls.map(([, remote]) => remote)).toEqual(['old', 'old'])
-  expect(service.list()).toMatchObject([{ state: 'ready', remote_id: 'new', tasks: [next.taskId] }])
+  service.dispose()
+  const restarted = start()
+  restarted.register({ ...adapter, submit, remove })
+  await restarted.cleanup()
+  expect(remove).toHaveBeenCalledOnce()
+  expect(restarted.registrations().find(row => row.id === old.id)).toMatchObject({
+    deletionRefusal: failure, cleanupPaused: true, remoteDeletion: true, canDelete: true,
+  })
+  await restarted.remove(old.id, failure === 'permission_denied')
+  expect(remove.mock.calls.map(([, remote]) => remote)).toEqual(failure === 'permission_denied' ? ['old', 'old'] : ['old'])
+  expect(restarted.list()).toMatchObject([{ state: 'ready', remote_id: 'new', tasks: [next.taskId] }])
 })
 
 it.each(['source_unreachable', 'permission_denied', 'rejected'] as const)('preserves %s on terminal rejection and keeps the copy for cleanup', async failure => {

@@ -3,7 +3,7 @@ import { z } from 'zod'
 import { type MediaInput } from '@hua/generation'
 import { failures, ReviewError, safeFailure, type ReviewAdapter, type ReviewFailure, type ReviewOperation, type ReviewRelay } from './adapter.ts'
 import { Bindings, checkedId, untilAbort, type Binding, type Registration } from './bindings.ts'
-import { Records, type ReviewRecord } from './records.ts'
+import { deletionRefusal, Records, type ReviewRecord } from './records.ts'
 
 const delay = z.int().min(1).max(2_147_483_647)
 /** Host 调度参数，时间单位为毫秒。 */
@@ -231,13 +231,14 @@ export class Scheduler {
     const entry = this.bindings.registrations.get(item.adapter)
     const binding = entry && this.binding(item)
     // 确认期间连接或插件可能变化，不能扩大或缩小已确认的删除范围。
-    if (immediate && confirmedRemote !== !!(binding && entry.adapter.remove)) throw new ReviewError('space_unavailable')
+    const localOnly = confirmedRemote === false && deletionRefusal(item) !== null
+    if (immediate && !localOnly && confirmedRemote !== !!(binding && entry.adapter.remove)) throw new ReviewError('space_unavailable')
     if (!immediate && !binding) return
     if (this.busy(item.id) || !this.records.claimRemoval(item, immediate)) {
       if (immediate) throw new ReviewError('space_unavailable')
       return
     }
-    if (!entry || !binding) {
+    if (localOnly || !entry || !binding) {
       this.records.finishRemoval(item.id)
       return
     }

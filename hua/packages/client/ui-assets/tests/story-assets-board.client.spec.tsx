@@ -1260,7 +1260,7 @@ it('shows shared failure guidance on each registration with a reason and explain
   onTestFinished(() => { queryClient.clear() })
   const row = {
     mediaId: newMediaObjectId(), provider: 'Studio', accounts: [], tasks: [],
-    cleanupAt: 1700000000000, canRetry: true, canDelete: true, cleanupPaused: false, remoteDeletion: false,
+    cleanupAt: 1700000000000, canRetry: true, canDelete: true, deletionRefusal: null, cleanupPaused: false, remoteDeletion: false,
   }
   const view = render(<AssetLibrary actions={actions} queryClient={queryClient} t={createTranslator('zh')} openStory={vi.fn()}
     listMedia={async () => ({ items: [] })}
@@ -1293,7 +1293,7 @@ it('shows account and usage, blocks removal while occupied and keeps failed dele
   const mediaId = newMediaObjectId()
   const row = {
     id: 'record', mediaId, state: 'ready', failure: null, provider: 'Studio', accounts: [], tasks: [],
-    cleanupAt: 1700000000000, canRetry: false, canDelete: true, cleanupPaused: true, remoteDeletion: false,
+    cleanupAt: 1700000000000, canRetry: false, canDelete: true, deletionRefusal: null, cleanupPaused: true, remoteDeletion: false,
   } satisfies import('@hua/media-review/types').ReviewSummary
   const remove = vi.fn().mockRejectedValue(new Error('offline'))
   const view = render(<AssetLibrary actions={actions} queryClient={queryClient} t={t} openStory={vi.fn()}
