@@ -648,6 +648,19 @@ describe('@hua/gen-tasks', () => {
       expect(submit).not.toHaveBeenCalled()
     })
 
+    it('registers media in the confirmed service space and never switches on rejection', async () => {
+      const { tasks, input, gate, select, submit, foreign, review } = await reviewHost('retry')
+      const { id } = tasks.create({ ...input, selectedServiceId: foreign.id })
+      gate.resolve({ state: 'ready', ref: 'asset://verified' })
+      await vi.waitFor(() => { expect(tasks.get(id)?.status).toBe('failed') })
+      expect(review.list()[0]?.space).toContain('other')
+      expect(select).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+        selectedServiceId: foreign.id, allowedConnectionIds: [foreign.id],
+      }))
+      expect(submit).toHaveBeenCalledOnce()
+      expect(tasks.get(id)).toMatchObject({ connectionId: foreign.id, selectedServiceId: foreign.id, attempt: 1 })
+    })
+
     it('shares all frame uses, dispatches only reviewed references and limits retries to the same space', async () => {
       const host = await reviewHost('retry')
       const { tasks, input, gate, inspect, select, holds, upload, submit, payloads, review, foreign } = host
@@ -1804,6 +1817,20 @@ describe('@hua/gen-tasks', () => {
         input: { ...agentInput('owner'), source: 'cloud' as const },
       }
     }
+
+    it('checks the confirmed cloud service against both approval and actual selection', async () => {
+      const { open, input, select, submit } = await cloudFixture()
+      const service = open()
+      const other = newConnectionId()
+      const approvalDigest = genTasksPlugin.taskApprovalDigest(input.draft, validate(input.draft), quote, 'cloud', connectionId)
+      expect(() => service.create({ ...input, quote, approvalDigest, selectedServiceId: other })).toThrow('HUA_TASK_APPROVAL_REQUIRED')
+      expect(select).not.toHaveBeenCalled()
+      expect(() => service.create({ ...input, quote, selectedServiceId: other })).toThrow('HUA_TASK_ROUTE_UNAVAILABLE')
+      expect(service.list()).toHaveLength(0)
+      const task = service.create({ ...input, quote, approvalDigest, selectedServiceId: connectionId })
+      expect(task.connectionId).toBe(connectionId)
+      await vi.waitFor(() => { expect(submit).toHaveBeenCalledOnce() })
+    })
 
     it('rejects an approval for a different account before selecting any connection', async () => {
       const { open, input, select } = await cloudFixture()
@@ -3512,6 +3539,34 @@ describe('@hua/gen-tasks', () => {
       env.database.registerMigrations('gen_tasks', GEN_TASK_MIGRATIONS)()
       store.registerOwnerKind('task', 'local')()
     } finally { await context.fiber.dispose() }
+  })
+
+  it.each([true, false])('keeps a confirmed service across queued recovery (available %s)', async available => {
+    const { deps, service, media } = await fixture()
+    const connections = new FakeConnectionsService()
+    const requested = { kind: 'image', model, source: 'byok' } as const
+    const remove = connections.selector.register({ ...binding, models: [model] })
+    const selectedServiceId = connections.preview(requested).serviceId
+    const input = { draft: { model }, origin, source: 'byok' as const, idempotencyKey: 'confirmed', selectedServiceId }
+    const { id } = service.create(input)
+    service.dispose()
+    if (!available) remove()
+    const other = newConnectionId()
+    connections.selector.register({ ...binding, id: other, weight: 100, models: [model] })
+    const submit = vi.fn<GenTaskDependencies['submit']>().mockResolvedValue({ status: 'succeeded', outputs: [{ mediaObjectId: media.id }] })
+    const resumed = new GenTasksService({
+      ...deps, selectConnection: request => connections.select(request), listConnections: kind => connections.list(kind), submit,
+    })
+    try {
+      expect(resumed.create(input).id).toBe(id)
+      expect(() => resumed.create({ ...input, selectedServiceId: other })).toThrow()
+      await vi.waitFor(() => { expect(resumed.get(id)?.status).toBe(available ? 'succeeded' : 'failed') })
+      expect(resumed.get(id)?.selectedServiceId).toBe(selectedServiceId)
+      expect(submit).toHaveBeenCalledTimes(available ? 1 : 0)
+      if (available) expect(submit.mock.calls[0]?.[1].connectionId).toBe(binding.id)
+    } finally {
+      resumed.dispose()
+    }
   })
 
   it('deduplicates concurrent same-key creates and submits once', async () => {

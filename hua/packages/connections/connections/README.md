@@ -12,6 +12,8 @@ BYOK 与 cloud 是互斥来源。一次选择只返回请求来源的候选，�
 
 ## 选择与回报
 
+`ctx.connections.preview(request)` 返回将要使用的服务 ID、能力连接 ID、名称与来源。不推进轮询，不占用熔断探测。将结果的 `serviceId` 作为 `selectedServiceId` 交给 `select` 或 `ctx.genTasks.create`，可限制提交只用此服务。确认默认服务后提交才计入轮询，另选时不消耗其他服务的权重。没有独立服务记录的连接以连接 ID 标识服务。
+
 选择器按来源、能力和模型分别维护轮询进度。除到期探测外，优先选择 `healthy` 连接，其次是 `degraded` 连接。在同一健康状态下，只对 `healthScore` 最高的连接按 `weight` 平滑加权轮询。
 
 每次调用 `ctx.connections.select(request)` 后，调用方都要保留返回的原始快照 `selection`，并在请求结束时向同一个选择器回报一次。成功时调用 `ctx.connections.selector.reportSuccess(selection)`，请求失败时调用 `ctx.connections.selector.reportFailure(selection, errorCode)`。确认没有发送请求时调用 `ctx.connections.selector.release(selection)`，释放选择而不更改失败计数。释放半开探测会让连接立即重新可探测。

@@ -28,7 +28,9 @@ describe('ConnectionSelector', () => {
     const cycle = ['001', '002', '001', '003', '001'].map(id)
     for (const expected of [...cycle, ...cycle]) {
       expect(selector.candidates(request).map(item => item.id)).toEqual(['001', '002', '003'].map(id))
-      expect(selector.select(request).id).toBe(expected)
+      expect(selector.preview(request).connectionId).toBe(expected)
+      const preview = selector.preview(request)
+      expect(selector.select({ ...request, selectedServiceId: preview.serviceId }).id).toBe(expected)
       expect(selector.select({ ...request, model: 'other' }).id).toBe(expected)
     }
   })
@@ -42,6 +44,25 @@ describe('ConnectionSelector', () => {
     expect(selector.select(request).id).toBe(id('001'))
     remove()
     expect(selector.select(request).id).toBe(id('001'))
+  })
+
+  it('previews without reserving a probe and refuses a retired or excluded selection', () => {
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(0)
+    onTestFinished(() => { clock.mockRestore() })
+    const selector = new ConnectionSelector({ cooldownMs: 50 })
+    const remove = selector.register(connection('001', 'byok', { health: 'open', secretRef: 'PRIVATE' }))
+    selector.register(connection('002', 'byok'))
+    clock.mockReturnValue(51)
+    const preview = selector.preview(request)
+    expect(preview).toEqual({ serviceId: id('001'), connectionId: id('001'), upstream: 'openai', source: 'byok' })
+    expect(selector.list()[0]?.health).toBe('open')
+    const pinned = { ...request, selectedServiceId: preview.serviceId }
+    expect(() => selector.select({ ...pinned, allowedConnectionIds: [id('002')] })).toThrow()
+    expect(selector.select(pinned).health).toBe('half_open')
+    expect(() => selector.select(pinned)).toThrow()
+    remove()
+    expect(() => selector.select(pinned)).toThrow()
+    expect(selector.select(request).id).toBe(id('002'))
   })
 
   it('keeps BYOK selection isolated from cloud', () => {

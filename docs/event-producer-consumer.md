@@ -68,6 +68,7 @@ Application listeners are outside this package matrix. Desktop Host subscribes t
 | `hua/chains/progress` | `emit` | [`hua/packages/content/chains/src/jobs.ts`](../hua/packages/content/chains/src/jobs.ts) | `chains` (`emit`) | `chains` |
 | `hua/chains/settled` | `emit` | [`hua/packages/content/chains/src/jobs.ts`](../hua/packages/content/chains/src/jobs.ts) | `chains` (`emit`) | `chains`, `playbooks`, `tool-chains` |
 | `hua/cloud/billing-changed` | `emit` | [`hua/packages/account/entitlement/src/index.ts`](../hua/packages/account/entitlement/src/index.ts) | `entitlement` (`emit`), `generation-cloud` (`emit`), `llm-cloud` (`emit`) | `entitlement` |
+| `hua/connections/key-replaced` | `parallel` | [`hua/packages/connections/connections/src/index.ts`](../hua/packages/connections/connections/src/index.ts) | `connections` (`parallel`) | `media-review` |
 | `hua/connections/review-changed` | `emit` | [`hua/packages/connections/connections/src/index.ts`](../hua/packages/connections/connections/src/index.ts) | `connections` (`emit`), `media-review` (`emit`) | `connections`, `media-review` |
 | `hua/connections/source-changed` | `emit` | [`hua/packages/connections/connections/src/index.ts`](../hua/packages/connections/connections/src/index.ts) | `connections` (`emit`) | `connections`, `llm-cloud` |
 | `hua/connections/vendor-changed` | `emit` | [`hua/packages/connections/connections/src/index.ts`](../hua/packages/connections/connections/src/index.ts) | `connections` (`emit`) | `connections`, `gen-tasks`, `media-review` |

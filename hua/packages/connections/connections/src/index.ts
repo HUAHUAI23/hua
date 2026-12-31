@@ -319,10 +319,20 @@ export interface SelectionRequest {
   readonly kind: ConnectionKind
   readonly model: string
   readonly source: 'byok' | 'cloud'
+  /** 已确认的服务。失效时禁止回退到其他服务。 */
+  readonly selectedServiceId?: ConnectionId
   /** 素材备案限定的连接。空列表禁止选线，未传时不限制。 */
   readonly allowedConnectionIds?: readonly ConnectionId[]
   /** Connections already attempted for this task submission. */
   readonly excludedConnectionIds?: readonly ConnectionId[]
+}
+
+/** 提交前可展示的服务信息，不包含地址或凭据。 */
+export interface ServicePreview {
+  readonly serviceId: ConnectionId
+  readonly connectionId: ConnectionId
+  readonly upstream: string
+  readonly source: 'byok' | 'cloud'
 }
 
 /** Host-facing connection service. */
@@ -348,6 +358,8 @@ export interface ConnectionsService {
   readonly resolveSource: (kind: ConnectionKind, model: string) => 'byok' | 'cloud'
   /** Select BYOK or cloud for one capability and update the saved LLM routes when LLM changes. */
   readonly setSourceFor: (kind: ConnectionKind, source: 'byok' | 'cloud') => void
+  /** 只读预览，不消耗轮询权重或占用探测。确认后把 serviceId 传给任务的 selectedServiceId。 */
+  readonly preview: (request: SelectionRequest) => ServicePreview
   /** Choose an enabled connection without crossing the requested source. */
   readonly select: (request: SelectionRequest) => ConnectionRecord
   /** List all user-saved chat model price overrides. */
@@ -509,6 +521,7 @@ export class ConnectionSelector {
         && (record.pluginVendor || pluginModel
           ? this.vendors.serves(record, request.model)
           : connectionServes(record, request.model))
+        && (request.selectedServiceId === undefined || (record.serviceId ?? record.id) === request.selectedServiceId)
         && (!request.allowedConnectionIds || request.allowedConnectionIds.includes(record.id))
         && !excluded.has(record.id)
         && record.health !== 'half_open' && (record.health !== 'open' || now >= retryAt))
@@ -521,9 +534,15 @@ export class ConnectionSelector {
       cloneConnection(record.health === 'open' ? { ...record, health: 'half_open' } : record))
   }
 
+  /** 使用与提交相同的选择规则，不改变轮询进度或熔断状态。 */
+  preview(request: SelectionRequest): ServicePreview {
+    const { id, serviceId, upstream, source } = this.#pick(request, false).record
+    return { connectionId: id, serviceId: serviceId ?? id, upstream, source }
+  }
+
   /** Reserve one due probe before normal traffic. Report the outcome with this exact snapshot. */
   select(request: SelectionRequest): ConnectionRecord {
-    const entry = this.#pick(request)
+    const entry = this.#pick(request, true)
     if (entry.record.health === 'open') this.#transition(entry, 'half_open')
     const selection = cloneConnection(entry.record)
     entry.pending.add(selection)
@@ -531,19 +550,22 @@ export class ConnectionSelector {
   }
 
   /** Smooth weighted round robin within the highest available health and score tier. */
-  #pick(request: SelectionRequest): Entry {
-    const candidates = this.#eligible(request)
+  #pick(request: SelectionRequest, advance: boolean): Entry {
+    const { selectedServiceId, ...automatic } = request
+    const candidates = this.#eligible(automatic)
+    const pinned = selectedServiceId === undefined ? undefined
+      : candidates.find(({ record }) => (record.serviceId ?? record.id) === selectedServiceId)
     const first = candidates[0]
-    if (!first) {
+    if (!first || (selectedServiceId !== undefined && !pinned)) {
       throw new GenerationError(
         `No enabled ${request.source} connection supports ${request.kind}/${request.model}`,
         'HUA_GEN_CONNECTION_MISSING',
       )
     }
-    if (first.record.health === 'open' || candidates.length === 1) return first
+    if (first.record.health === 'open' || candidates.length === 1) return pinned ?? first
     const key = poolKey(request)
-    const credits = this.#rotations.get(key) ?? new Map<ConnectionId, number>()
-    this.#rotations.set(key, credits)
+    const current = this.#rotations.get(key)
+    const credits = advance && !pinned && current ? current : new Map(current)
     let winner = first
     let highest = Number.NEGATIVE_INFINITY
     let total = 0
@@ -559,7 +581,9 @@ export class ConnectionSelector {
       }
     }
     credits.set(winner.record.id, highest - total)
-    return winner
+    // 确认默认选择时计入轮询。用户另选或已有并发提交时不扣其他服务的权重。
+    if (advance && (!pinned || pinned === winner)) this.#rotations.set(key, credits)
+    return pinned ?? winner
   }
 
   /** Reset the failure streak. Duplicate, retired and pre-trip selections have no effect. */
@@ -1349,6 +1373,7 @@ export function apply(ctx: Context, config?: Config): void {
       if (kind === 'llm' && source === 'cloud') routes.clear()
       ctx.emit('hua/connections/source-changed', { kind, source })
     },
+    preview: request => selector.preview(request),
     select: request => selector.select(request),
     listModelPrices: () => modelPrices.list(),
     getModelPrice: (provider, model) => modelPrices.get(provider, model),

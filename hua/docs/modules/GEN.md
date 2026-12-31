@@ -55,7 +55,7 @@ interface ModelCaller {
 }
 ```
 
-`ModelSpec` 只描述模型语义，不发 HTTP 请求。`ModelCaller` 只实现一种 API 格式与模型的请求、响应映射和厂商错误归一。`ConnectionSelector` 按任务创建时记录的来源筛选连接，再按健康状态和权重排序。提交阶段只在确定请求未被上游接收时排除失败连接并选择同来源候选。TSK 在每次尝试前事务性记录连接绑定。上游受理或结果未知后绑定不可变，后续 poll 和 cancel 只使用该连接。
+`ModelSpec` 只描述模型语义，不发 HTTP 请求。`ModelCaller` 只实现一种 API 格式与模型的请求、响应映射和厂商错误归一。`ConnectionSelector` 按任务创建时记录的来源筛选连接，再按健康状态和权重排序。通过 `ctx.connections.preview` 查询待提交的服务，不占用探测或推进轮询。确认后的 `selectedServiceId` 同时约束备案和提交，失效即停止。自动选线只在确定请求未被上游接收时排除失败连接并选择同来源候选。TSK 在每次尝试前事务性记录连接绑定。上游受理或结果未知后绑定不可变，后续 poll 和 cancel 只使用该连接。
 
 `validate` 在调用前完成模型 key、参数 schema、媒体槽位和能力上限校验。`estimate` 使用同一份 `ModelSpec.getPricingInput`，避免目录价格和运行时计费字段分叉。默认值在 `validate` 的显式解析步骤确定。
 

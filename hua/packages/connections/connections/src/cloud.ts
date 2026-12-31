@@ -250,6 +250,10 @@ export class FakeConnectionsService implements ConnectionsService {
     this.onSourceChanged?.({ kind, source })
   }
 
+  preview(request: SelectionRequest) {
+    return this.selector.preview(request)
+  }
+
   select(request: SelectionRequest): ConnectionRecord {
     return this.selector.select(request)
   }

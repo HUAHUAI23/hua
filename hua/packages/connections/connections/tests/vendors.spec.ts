@@ -55,6 +55,13 @@ it('persists one service per save, even for identical names, and releases its ke
   const second = await controller.upsert(both)
   expect(first.serviceId).toBeDefined()
   expect(first.serviceId).not.toBe(second.serviceId)
+  const request = { kind: 'image', model: seedream, source: 'byok' } as const
+  const preview = ctx.connections.preview(request)
+  expect(preview).toMatchObject({ serviceId: first.serviceId, connectionId: first.id })
+  ctx.connections.select(request)
+  expect(ctx.connections.preview(request).serviceId).toBe(second.serviceId)
+  expect(ctx.connections.select({ ...request, selectedServiceId: preview.serviceId }).id).toBe(first.id)
+  expect(ctx.connections.preview(request).serviceId).toBe(second.serviceId)
   const video = ctx.connections.list('video').find(item => item.serviceId === first.serviceId)!
   const image = ctx.connections.list('image').find(item => item.id === first.id)!
   expect(video.id).not.toBe(image.id)
