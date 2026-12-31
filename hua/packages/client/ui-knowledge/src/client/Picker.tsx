@@ -1,6 +1,6 @@
 /** 普通、画布和写作会话共用的知识库开关。 */
 import { useEffect, useRef, useState } from 'react'
-import { Switch, IconDatabaseOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { Switch, IconFolderOpenOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { Button, CloseButton, KnowledgeCover, PopoverPortal } from '@hua/ui-kit/client'
@@ -92,7 +92,7 @@ function SessionPicker({ sessionId: id, useSession, t, load, list, change, subsc
       aria-label={selected.length ? t('panel') + ' ' + String(selected.length) : t('panel')}
       className={css.trigger} title={t('panel')} onClick={() => { if (!open) refresh(); setOpen(!open) }}>
       {selected.length ? <span className={css.stack}>{selected.slice(0, 3).map(book =>
-        <KnowledgeCover key={book.id} cover={book.cover} width={16}/>)}</span> : <IconDatabaseOutlineRegular size={16}/>}
+        <KnowledgeCover key={book.id} cover={book.cover} width={16}/>)}</span> : <IconFolderOpenOutlineRegular size={16}/>}
       <span className={css.label}>{t('panel')}</span>{selected.length || null}
     </button>
     <PopoverPortal open={open} anchorRef={anchor} ariaLabel={t('pickBooks')} onClose={close}>
