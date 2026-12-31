@@ -6,6 +6,7 @@ import type { ConnectionKind, ConnectionSettingsView } from '@hua/connections/ty
 import { purposeHintLocaleKey, purposeLocaleKey } from './connection-form-domain.ts'
 import type { CapabilitySource, CapabilitySourceMap } from './connection-health-domain.ts'
 import type { ModelsSettingsLocaleKey } from './locales.ts'
+import { ServiceRow } from './GenerationServices.tsx'
 import styles from './settings-models.module.css'
 
 type Translate = (key: ModelsSettingsLocaleKey) => string
@@ -32,7 +33,7 @@ export function CapabilitySources({ billing, kinds, sources, connections, cloud,
   const status = useSyncExternalStore(billing?.subscribe ?? noSubscription, billing?.get ?? noBilling)?.cloud
   const choices = status?.disabled ? kinds.filter(kind => sources[kind] === 'cloud') : kinds
   if (!choices.length) return null
-  return (
+  const controls = (
     <section aria-labelledby="hua-sources-heading" className={styles.section}>
       <div className={styles.sectionHeader}>
         <h2 className={styles.sectionTitle} id="hua-sources-heading">{t('sectionSourcesTitle')}</h2>
@@ -60,6 +61,10 @@ export function CapabilitySources({ billing, kinds, sources, connections, cloud,
       </ul>
     </section>
   )
+  if (kinds.includes('llm')) return controls
+  return <ServiceRow name={t('serviceCloud')} summary={t('serviceQuota')} warning={status?.blocked}>
+    {controls}
+  </ServiceRow>
 }
 
 function SourceRow({ kind, source, own, showCloud, cloudAvailable, blocked, saving, t, onSelect }: {

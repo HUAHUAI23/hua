@@ -4,15 +4,12 @@ import type { PluginEntryId, PluginInfo, ChangeResult } from '@deepseek-ai/dsh-a
 import type { PluginPackageRef, PluginRowRef } from '@deepseek-ai/dsh-client-ui-plugin-manager/client'
 import { Switch } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
-import type { VendorPluginView } from '@hua/connections/types'
+import { BUILT_IN_VENDOR_PREFIX, type VendorPluginView } from '@hua/connections/types'
 import type { ReviewedVendor } from '@hua/media-review/types'
 import { Button } from '@hua/ui-kit/client'
 import { VendorRow } from './VendorRow.tsx'
 import type { VendorFocus } from './vendor-plugins-domain.ts'
 import styles from './settings-models.module.css'
-
-/** 内置厂商插件条目的 patch ID 前缀。 */
-export const BUILT_IN_VENDOR_PREFIX = 'hua-generation-vendor-'
 
 /** 插件清单里的本地化文字。 */
 type LocalizedText = NonNullable<NonNullable<PluginInfo['meta']>['title']>

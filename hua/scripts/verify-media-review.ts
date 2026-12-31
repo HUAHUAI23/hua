@@ -74,7 +74,7 @@ export function vendorReferences(path: string, source: string): string[] {
 
 /** @returns 通用服务、任务、连接和路由中新增的厂商依赖。 */
 export function checkReviewSources(): string[] {
-  return scopes.flatMap(scope => globSync(scope + '/src/**/*.{ts,tsx}', { cwd: root }))
+  return scopes.flatMap(scope => globSync(scope + '/src/**/*.{ts,tsx,css}', { cwd: root }))
     .flatMap(file => vendorReferences(file.replaceAll('\\', '/'), readFileSync(resolve(root, file), 'utf8')))
 }
 

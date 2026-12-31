@@ -41,6 +41,12 @@ export interface ConnectionVendorView {
   readonly name: string
   readonly keyUrl?: string
   readonly icon?: string
+  /** 生成服务的来源按宿主配置条目分组，插件只提供显示名和图标底色。 */
+  readonly service?: {
+    readonly group: ConnectionChannel
+    readonly label?: { readonly zh: string; readonly en: string }
+    readonly tone?: 'info' | 'success'
+  }
   readonly canTest?: boolean
   readonly offers: readonly VendorOfferView[]
 }
@@ -130,7 +136,13 @@ export function connectionServes(record: Pick<ConnectionRecord, 'kind' | 'models
 }
 
 function pluginDetails(plugin: ReturnType<GenerationVendors['get']>) {
-  return plugin ? { ...(plugin.icon && { icon: plugin.icon }), canTest: !!plugin.probe } : {}
+  if (!plugin) return {}
+  const { label, tone } = plugin.service ?? {}
+  const group: ConnectionChannel = plugin.builtIn ? 'official' : 'relay'
+  return {
+    service: { group, ...(label && { label }), ...(tone && { tone }) },
+    ...(plugin.icon && { icon: plugin.icon }), canTest: !!plugin.probe,
+  }
 }
 
 /**

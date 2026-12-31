@@ -81,6 +81,8 @@ Linux 使用工作区的 Electron 二进制和已构建的主进程、Host、Web
 
 新用例使用 `*.electron.ts` 文件。用 `withApp(async ({ openCanvas, reopenCanvas, chat, waitForNode, approveSpend, rejectSpend, openAssetsBoard, editDocument, selectNodeVersion, restart }) => { ... })` 启动独立应用。`openCanvas()` 从侧栏进入并新建画布，`reopenCanvas()` 重启后从画布列表重新打开已有画布，`chat(text)` 发送画布首条消息，`waitForNode(title)` 按卡片的无障碍名称查找唯一可见的生成节点，字符串精确匹配，默认标题可用正则匹配中英文，`approveSpend()` / `rejectSpend()` 处理费用审批条，`openAssetsBoard()` 打开故事资产板，`editDocument()` 在作品或画布中已打开的编辑器里修改和保存正文，`listNodeVersions()` / `selectNodeVersion()` 切换生成节点的生效版本，`restart()` 关闭当前 Electron 实例并用同一 `home` 与本地回环 mock 服务重新启动应用。回调还可读取 `page`、临时目录 `home` 和图片请求数组 `requests`。退出时关闭应用与服务器并清理目录。
 
+`data-version.electron.ts` 检查「重新开始」是否完整保留原数据库和媒体文件。重启后等默认工作区选中首个会话，关闭应用后再核对新库的数据版本，避免在 Host 初始化 SQLite 时读库。
+
 `plugins.electron.ts` 安装助手指南中的示例插件（`hua/packages/agent/skills/hua-plugin/example`），分别使用示例原有 ID 和与内置插件相同的 `hua-hello`，检查安装、停用、启用和卸载后当前页面标记与新会话工具表是否立即更新，并覆盖两个创建入口、回答中的官方插件推荐不显示卡片、后台创建的撤销与恢复、坏插件的原因提示，以及插件生图时的询问与直接生成。
 
 `model-plugin.electron.ts` 与 `tests/web.browser.ts` 的接入用例共用 `helpers/model-plugin.ts`。脚本化的助手收到接口文档后加载 `model-plugin` 指南，写入三个文件并安装。用例随后在设置中填密钥、测试连接，由助手生图，在画布上生视频，厂商完成前重启应用，再停用、启用和卸载。`fixtures/river-vendor.ts` 是本机模拟厂商，密钥不对返回 401，并记录每次提交，用来核对没有重复提交，助手收到的内容中没有密钥。`withApp` 与 `configureByok` 的 `vendorOrigin` 选项挂载 `vendor-route-plugin.mjs`，对话仍用回放，生成改走产品的密钥读取和路由，只放行该地址。完整应用截图见 [ext-5](ext-5/README.md)。
@@ -93,7 +95,7 @@ Linux 使用工作区的 Electron 二进制和已构建的主进程、Host、Web
 
 文字创作的服务、控制器与 Agent 工具全部来自产品 profile，夹具不挂载 `@hua/playbooks`。`playbooks.electron.ts` 先在没有文档和方法的画布上粘贴故事创建作品，逐步确认首阶段的稿件、修改稿件、进入下一阶段，重启后仍在原位置（输出 1440 与 1100 的浅色和深色截图），期间让写库失败，检查稿件放大、窄窗和收起时都能看到失败提示并再试；再由助手发布方法，从界面写作并确认，放弃下一集的候选稿，重启后由助手读取作品和续写下一集，最后检查作品列表保留「文档」入口。缺价用例用 `withApp` 的 `patch` 选项移除 mock 链路由价格，验证未设会话预算时可直接写作并显示 token 用量，对话也能保存风格。设置会话预算后，同一缺价模型在工作台和对话中均提示补价，填写价格并重启后可直接写作。
 
-桌面版、浏览器版和命令行共用 `configureByok` 生成的厂商补丁。加载器会将插入的本地插件路径转成文件 URL，预留厂商的 `module` 需与这个 URL 一致。图片回放只接管 OpenAI，异步回放同时接管 OpenAI 和火山方舟。指定 `vendorOrigin` 的本地厂商测试保留内置插件。
+桌面版、浏览器版和命令行共用 `configureByok` 生成的厂商补丁。加载器会将插入的本地插件路径转成文件 URL，预留厂商的 `module` 需与这个 URL 一致。图片回放只接管 OpenAI，异步回放同时接管 OpenAI 和火山方舟。指定 `vendorOrigin` 的本地厂商测试保留内置插件的模块名。离线添加官方服务时用 `builtInGeneration: true` 保留产品的生成插件、预留厂商和路由，对话仍用回放，密钥检查不会联网。
 
 M2 无外网回放夹具位于 `hua/e2e/fixtures/`：
 - `three-shot-llm.ts` 提供「三镜头短片」脚本化回放服务（`createThreeShotLlmServer`、`createScriptedLlmServer`）。回放通过 `doc_create` 在会话工作区创建分镜文档，引用该工作区内已有的角色和场景。

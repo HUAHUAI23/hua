@@ -36,7 +36,7 @@ test('macOS 设置导航在亮暗主题下延伸到窗口顶部，返回按钮�
       expect.soft(colors).toEqual([fill, fill])
       expect(await button('返回').evaluate(el => el.getBoundingClientRect().top)).toBeGreaterThanOrEqual(48)
     }
-    for (const group of ['助手', '助手模型', '生成模型', '账号']) {
+    for (const group of ['助手', '助手模型', '生成服务', '账号']) {
       await button(group).click()
       await expect(strip).toHaveCSS('-webkit-app-region', 'drag')
       expect(await strip.boundingBox()).toMatchObject({ x: 0, y: 0, width: 1440, height: 48 })
@@ -75,13 +75,14 @@ test('设置按用途分组，切换主题和模型分类后返回原会话', as
       await expect(settings.locator('[data-capability]')).toHaveCount(1)
       await expect(settings.locator('[data-capability="llm"]')).toBeVisible()
       await shot(`assistant-${mode}`)
-      await button('生成模型').click()
-      await expect(settings.getByText(/^用于生成图片和视频。/u)).toBeVisible()
+      await button('生成服务').click()
+      await expect(settings.getByRole('button', { name: '添加服务' })).toBeEnabled()
+      await shot(`generation-${mode}`)
+      await settings.getByText('hua 云端', { exact: true }).click()
       await expect(settings.locator('[data-capability]')).toHaveCount(2)
       await expect(settings.locator('[data-capability="image"]')).toBeVisible()
       await expect(settings.locator('[data-capability="video"]')).toBeVisible()
-      await expect(settings.getByText(/登录后查看会员与额度/u)).toHaveCount(1)
-      await shot(`generation-${mode}`)
+      await expect(settings.getByText(/登录后查看会员与额度/u).last()).toBeVisible()
     }
     await resizeWindow(1024, 720)
     await button('远程连接').click()

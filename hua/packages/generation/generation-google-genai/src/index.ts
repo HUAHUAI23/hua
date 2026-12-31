@@ -53,6 +53,7 @@ export function apply(ctx: Context): void {
     }
   })
   ctx.effect(() => ctx.connections.registerGenerationVendor({
+    service: { tone: 'success' },
     apiVersion: 1, id: 'google', name: 'Google AI Studio', qualifyModelNames: false,
     keyUrl: 'https://aistudio.google.com/api-keys', keyHeader: 'x-goog-api-key',
     offers: {

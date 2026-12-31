@@ -175,7 +175,7 @@ describe.each(['image', 'video'] as const)('example vendor %s', kind => {
       kind, vendor: 'river', format: 'river-v1', upstream: 'River', baseUrl: 'http://127.0.0.1:9234/v1', models: [],
     })
     expect(connection.isError).toBe(false)
-    expect(connection.value).toMatchObject({ next: '请用户在「设置 → 生成模型 → 我的连接」填写密钥，不要在对话中提供。' })
+    expect(connection.value).toMatchObject({ next: '请用户在「设置 → 生成服务」填写密钥，不要在对话中提供。' })
     expect((await invokeTool('list_models', { kind })).value).toContainEqual(expect.objectContaining({
       key: model, available: true, displayName: kind === 'image' ? 'Still · River' : 'Motion · River',
     }))
@@ -1155,12 +1155,12 @@ it('uses settings for vendor discovery, creation and partial edits without accep
   assert(view)
   const masked = { ...view, baseUrl: 'https://••••' }
   expect(created.value).toMatchObject(masked)
-  expect(created.value).toMatchObject({ next: '请用户在「设置 → 生成模型 → 我的连接」填写密钥，不要在对话中提供。' })
+  expect(created.value).toMatchObject({ next: '请用户在「设置 → 生成服务」填写密钥，不要在对话中提供。' })
   expect(JSON.stringify(created)).not.toContain('private.invalid')
   expect((await invokeTool('list_connections', { kind: 'image' })).value).toEqual([masked])
   const changed = await invokeTool('update_connection', { id: view.id, enabled: false })
   expect(changed.value).toMatchObject({ ...masked, enabled: false })
-  expect(changed.value).toMatchObject({ next: '请用户在「设置 → 生成模型 → 我的连接」填写密钥，不要在对话中提供。' })
+  expect(changed.value).toMatchObject({ next: '请用户在「设置 → 生成服务」填写密钥，不要在对话中提供。' })
   expect((await invokeTool('update_connection', { id: newConnectionId(), enabled: true })).isError).toBe(true)
   expect(await remote.list()).toEqual([{ ...view, enabled: false }])
   const endpoints = { imageGeneration: '/relay/{model}' }
@@ -1240,7 +1240,7 @@ it('keeps keys in settings, rejects origin changes and removes the saved credent
   expect((await invokeTool('update_connection', { id, secret: 'replacement' })).isError).toBe(true)
   const denied = await invokeTool('update_connection', { id, baseUrl: 'https://other.invalid' })
   expect(denied.isError).toBe(true)
-  expect(JSON.stringify(denied)).toContain('我的连接')
+  expect(JSON.stringify(denied)).toContain('设置 → 生成服务')
   expect(ctx.connections.list()[0]?.baseUrl).toBe(config.baseUrl)
   const endpoints = { imageGeneration: '/draw/{model}' }
   const refused = await invokeTool('update_connection', { id, endpoints: { imageGeneration: '/private-key/draw' } })

@@ -314,7 +314,10 @@ export function defaultEndpoint(address: URL, rules: EndpointRules | undefined, 
   return address.origin + (prefix || rules.root || '') + suffix + (custom ?? rules.defaults[operation] ?? '')
 }
 
-function addressError(address: string): ModelsSettingsLocaleKey | undefined {
+/** @param address 待识别或保存的地址。
+ * @returns 地址错误对应的提示。
+ */
+export function addressError(address: string): ModelsSettingsLocaleKey | undefined {
   const url = URL.parse(address)
   if (!url || !['http:', 'https:'].includes(url.protocol) || /[?#\s]/u.test(address) || url.username || url.password) {
     return 'errorBaseUrlInvalid'

@@ -7,5 +7,6 @@ it('keeps the review service and task preparation independent of a specific prov
     expect(vendorReferences('src/example.tsx', `if (model === '${name}')`)).toHaveLength(1)
   }
   expect(vendorReferences('connections/connections/src/llm.ts', "case 'google':\ncase 'google':")).toHaveLength(1)
+  expect(vendorReferences('src/services.css', ".mark[data-brand='volcengine'] {}")).toEqual(['src/services.css:1'])
   expect(checkReviewSources()).toEqual([])
 })

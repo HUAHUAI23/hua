@@ -70,6 +70,8 @@ interface ReplayOptions {
   asyncImage?: boolean
   /** `false` starts without any saved connection, for tests that add one themselves. */
   imageConnection?: boolean
+  /** 在模拟模式下保留产品的生成插件、预留厂商和路由，供离线添加官方服务。 */
+  builtInGeneration?: boolean
   mediaImport?: boolean
   downloadFile?: string
   /** Ordered save destinations for a batch of native downloads. */
@@ -140,11 +142,7 @@ export async function configureByok(home: string, options: ReplayOptions = {}) {
   // 加载器只转换插入条目的路径，预留厂商的模块名也要使用同一个文件 URL。
   const replay = new URL('./async-provider-plugin.mjs', import.meta.url).href
   const imageModule = options.vendorOrigin ? '@hua/generation-openai-images' : new URL('./image-provider.mjs', import.meta.url).href
-  await writeFile(patch, llmPatch + `
-- id: workspace-controller
-  config:
-    documentsDirectory: ${JSON.stringify(join(home, 'Documents'))}
-- id: hua-connections
+  const generationPatch = `- id: hua-connections
   config:
     reservedVendors:
       - { module: ${JSON.stringify(useAsyncProviders ? replay : '@hua/generation-volcengine-ark')}, id: volcengine, name: 'Volcengine · 火山方舟' }
@@ -167,7 +165,12 @@ ${useAsyncProviders ? `- id: hua-generation-vendor-volcengine-ark
 ` : `- insert:
     - id: hua-image-replay
       name: ${JSON.stringify(imageModule)}
-`}${options.patch ?? ''}`)
+`}`
+  await writeFile(patch, llmPatch + `
+- id: workspace-controller
+  config:
+    documentsDirectory: ${JSON.stringify(join(home, 'Documents'))}
+${options.builtInGeneration ? '' : generationPatch}${options.patch ?? ''}`)
 
   const apiKey = randomUUID()
   const connectionId = newConnectionId()

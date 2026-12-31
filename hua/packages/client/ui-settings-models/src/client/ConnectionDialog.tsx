@@ -1,4 +1,4 @@
-/** Dialog that adds a connection in three steps, edits a saved one, and shows the result of the test after saving. */
+/** 添加生成服务或助手连接，共用密钥保存和编辑流程。 */
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type RefObject } from 'react'
 import { endpointOperations } from '@hua/connections/types'
@@ -15,6 +15,9 @@ import {
 import { mapUpsertErrorKey, type ConnectionUpsertPayload } from './connection-form-domain.ts'
 import type { CapabilitySourceMap, ConnectionTestState } from './connection-health-domain.ts'
 import type { ModelsSettingsLocaleKey } from './locales.ts'
+import { OTHER_RELAY, ServicePicker, serviceName } from './GenerationServices.tsx'
+import { RelayCheck, useRelayCheck } from './RelayCheck.tsx'
+import type { ModelsSettingsActions } from './ModelsSettingsSection.tsx'
 import { ChatModels } from './ChatModels.tsx'
 import { PluginField } from './PluginField.tsx'
 import { ModelPicker } from './ModelPicker.tsx'
@@ -31,13 +34,15 @@ type Stage = 'form' | 'saving' | 'testing' | 'result'
 export interface ConnectionDialogProps {
   readonly language: 'zh' | 'en'
   readonly probeChat: (input: ChatProbeInput) => Promise<ChatProbeResult>
+  readonly probeRelay: ModelsSettingsActions['probeRelay']
+  readonly assist: (prompt: string) => boolean
   readonly initialModel?: string | undefined
   readonly customChatModels: (
     input: Pick<ConnectionUpsertPayload, 'id' | 'vendor' | 'upstream' | 'baseUrl' | 'models'>,
   ) => Promise<readonly string[]>
   /** Saved connection to edit; absent when adding one. */
   readonly connection?: ConnectionSettingsView | undefined
-  /** 新增连接时预选的厂商。只有一种用途时直接进入连接信息。 */
+  /** 插件入口预选的服务。 */
   readonly initialVendor?: string | undefined
   /** Use selected first when adding a connection. */
   readonly defaultKind: ConnectionKind
@@ -64,20 +69,13 @@ function kindName(kind: ConnectionKind, t: Translate): string {
   }
 }
 
-function kindDescription(kind: typeof NEW_CONNECTION_KINDS[number], t: Translate): string {
-  switch (kind) {
-    case 'llm': return t('useLlmDescription')
-    case 'image': return t('useImageDescription')
-    case 'video': return t('useVideoDescription')
-  }
-}
-
 function withoutSecrets(draft: ConnectionDraft): ConnectionDraft {
   return { ...draft, secret: '', ...(draft.secrets && { secrets: {} }) }
 }
 
 /** Name for a connection the person leaves unnamed. */
-function automaticName(draft: ConnectionDraft, vendor: ConnectionVendorView | undefined, t: Translate): string {
+function automaticName(draft: ConnectionDraft, vendor: ConnectionVendorView | undefined, language: 'zh' | 'en', t: Translate): string {
+  if (draft.kind !== 'llm') return draft.channel === 'relay' ? addressHost(draft.baseUrl) : vendor ? serviceName(vendor, language) : ''
   const parts = draft.channel === 'official'
     ? [vendor?.name, t(isModelRelay(vendor, draft.kind) ? 'channelRelayShort' : 'channelOfficial')]
     : [t('channelRelayShort'), addressHost(draft.baseUrl) || vendor?.name]
@@ -85,29 +83,46 @@ function automaticName(draft: ConnectionDraft, vendor: ConnectionVendorView | un
 }
 
 /**
- * Render the connection dialog. Adding starts at the use; editing opens the connection details.
+ * Render the connection dialog. Adding starts at the key source; editing opens the connection details.
  * @param props - Vendors, the edited connection, and Host operations.
  * @returns The open dialog.
  */
 export function ConnectionDialog({
-  language, probeChat, initialModel, initialVendor, customChatModels, connection: initialConnection, defaultKind, vendors, connections, sources, t, onSave, onTest, onUseOwn, onClose,
+  language, probeChat, probeRelay, assist, initialModel, initialVendor, customChatModels, connection: initialConnection, defaultKind, vendors, connections, sources, t, onSave, onTest, onUseOwn, onClose,
 }: ConnectionDialogProps) {
   const [connection, setConnection] = useState(initialConnection)
   const preset = useMemo(
-    // 预选厂商来自生成模型页，不含对话用途。
+    // 预选厂商来自生成服务页，不含对话用途。
     () => NEW_CONNECTION_KINDS.filter(kind => kind !== 'llm' && vendorsFor(vendors, kind).some(item => item.id === initialVendor)),
     [initialVendor, vendors],
   )
-  const [opened] = useState(() => connection ? editDraft(vendors, connection)
-    : createDraft(vendors, preset[0] ?? defaultKind, preset.length ? initialVendor : undefined))
+  const generation = defaultKind !== 'llm'
+  const [opened] = useState(() => {
+    if (connection) return editDraft(vendors, connection)
+    const kind = preset[0] ?? (generation && !vendorsFor(vendors, 'image').length ? 'video' : defaultKind)
+    const selected = preset.length ? initialVendor : generation && !vendorsFor(vendors, kind).length ? OTHER_RELAY : undefined
+    return createDraft(vendors, kind, selected)
+  })
   // The details step unmounts on Back and on the test result. Only saved choices start as explicit.
   const manualModels = useRef(new Map<string, boolean>(opened.models.map(id => [id, true])))
-  const [draft, setDraft] = useState<ConnectionDraft>(() => initialModel
+  const [input, setDraft] = useState<ConnectionDraft>(() => initialModel
     ? { ...opened, addition: { id: initialModel, name: '', vision: false } } : opened)
   const [saved, setSaved] = useState(opened)
-  const firstStep = defaultKind === 'llm' ? 1 : 0
-  const [step, setStep] = useState(connection || preset.length === 1 ? DETAILS_STEP : firstStep)
+  const firstStep = 1
+  const [step, setStep] = useState(connection || preset.length > 0 ? DETAILS_STEP : firstStep)
   const [stage, setStage] = useState<Stage>('form')
+  const other = !connection && input.vendor === OTHER_RELAY
+  const checking = other && step === DETAILS_STEP
+  const check = useRelayCheck(checking ? probeRelay : undefined, input.baseUrl, input.secret)
+  const [preferred, prefer] = useState('')
+  const matches = check.result?.outcome === 'compatible' ? check.result.matches : []
+  const match = matches.find(item => item.vendor === preferred) ?? matches[0]
+  const draft = useMemo<ConnectionDraft>(() => {
+    if (!match || !checking) return input
+    const kind = match.video.status === 'available' && match.image.status !== 'available' ? 'video' : 'image'
+    const capability = match[kind]
+    return { ...input, kind, vendor: match.vendor, models: capability.status === 'available' ? capability.models : [] }
+  }, [checking, input, match])
   const [errors, setErrors] = useState<ConnectionDraftErrors>({})
   const [saveError, setSaveError] = useState<ModelsSettingsLocaleKey | undefined>()
   const [result, setResult] = useState<ConnectionTestState | undefined>()
@@ -151,16 +166,17 @@ export function ConnectionDialog({
   const offer = draftOffer(vendors, draft)
   const defaultName = useMemo(
     () => connection?.upstream ?? uniqueName(
-      automaticName(draft, vendor, t),
+      automaticName(draft, vendor, language, t),
       connections.map(item => item.upstream),
     ),
-    [connection, connections, draft, t, vendor],
+    [connection, connections, draft, language, t, vendor],
   )
 
   const change = useCallback((patch: Partial<ConnectionDraft>): void => {
     setDraft(current => {
       const next = { ...current, ...patch }
       if (patch.baseUrl === undefined || patch.baseUrl === current.baseUrl) return next
+      if (current.vendor === OTHER_RELAY) next.endpoints = {}
       const previous = URL.parse(current.baseUrl)?.origin
       if (previous && previous !== 'null' && URL.parse(patch.baseUrl)?.origin === previous) return next
       return withoutSecrets(next)
@@ -173,7 +189,17 @@ export function ConnectionDialog({
     setSaveError(undefined)
   }, [])
 
+  const chooseMatch = useCallback((id: string) => {
+    prefer(id)
+    change({ endpoints: {} })
+  }, [change])
   const save = useCallback(async (): Promise<void> => {
+    if (checking && (!match || !vendor)) return
+    if (generation && draft.name.trim() && draft.name.trim() !== connection?.upstream
+      && connections.some(item => item.upstream === draft.name.trim())) {
+      setErrors({ name: 'serviceDuplicate' })
+      return
+    }
     const checked = validateDraft(draft, { vendors, connection, defaultName })
     if (!checked.ok) {
       setErrors(checked.errors)
@@ -184,7 +210,16 @@ export function ConnectionDialog({
     setStage('saving')
     let updated: ConnectionSettingsView
     try {
-      updated = await onSave(checked.payload)
+      const kind = draft.kind === 'image' ? 'video' : 'image'
+      const companion = !connection && generation && vendor?.offers.find(item => item.kind === kind)
+      const capability = match?.[kind]
+      updated = await onSave(companion && capability?.status !== 'unsupported' ? {
+        ...checked.payload,
+        companion: {
+          kind, format: checking ? companion.relayFormat : companion.format,
+          models: capability?.status === 'available' ? capability.models : [],
+        },
+      } : checked.payload)
     } catch (error) {
       if (closed()) return
       setSaveError(mapUpsertErrorKey(error))
@@ -204,7 +239,7 @@ export function ConnectionDialog({
     if (closed()) return
     setResult(outcome)
     setStage('result')
-  }, [closed, connection, defaultName, draft, onSave, onTest, vendors])
+  }, [checking, closed, connection, connections, defaultName, draft, generation, match, offer, onSave, onTest, vendor, vendors])
 
   const failed = result?.status === 'error'
   const submit = useCallback((): void => {
@@ -222,14 +257,16 @@ export function ConnectionDialog({
     setSaveError(undefined)
     setDraft(next)
   }, [])
-  const chooseKind = useCallback((kind: ConnectionKind): void => {
-    manualModels.current.clear()
-    setDraft(createDraft(vendors, kind, preset.some(item => item === kind) ? initialVendor : undefined))
-  }, [initialVendor, preset, vendors])
   const chooseVendor = useCallback((id: string): void => {
     manualModels.current.clear()
-    setDraft(current => ({ ...createDraft(vendors, current.kind, id), addition: current.addition }))
-  }, [vendors])
+    setErrors({})
+    setSaveError(undefined)
+    prefer('')
+    setDraft(current => {
+      const kind = !generation ? 'llm' : id === OTHER_RELAY || vendorsFor(vendors, 'image').some(item => item.id === id) ? 'image' : 'video'
+      return { ...createDraft(vendors, kind, id), addition: current.addition }
+    })
+  }, [generation, vendors])
   const back = useCallback((): void => {
     setErrors({})
     setSaveError(undefined)
@@ -243,36 +280,34 @@ export function ConnectionDialog({
       ? <Button disabled={stage !== 'form'} onClick={back}>{t('dialogBack')}</Button>
       : <Button disabled={stage === 'saving'} onClick={onClose}>{t('kitCancel')}</Button>
   const submitLabel = stage === 'result' ? t(failed ? 'dialogReturn' : 'dialogDone')
-    : t(step < DETAILS_STEP ? 'dialogContinue' : 'dialogSave')
+    : t(step < DETAILS_STEP ? 'dialogContinue' : checking ? 'serviceAdd' : 'dialogSave')
+  const picking = generation && step === firstStep
+  const title = picking ? t('serviceOrigin') : checking ? t('otherRelay')
+    : generation && !connection && vendor ? serviceName(vendor, language) : t(adding ? 'dialogCreateTitle' : 'dialogEditTitle')
 
   return (
     <Dialog
-      banner={adding ? <Steps current={step - firstStep} labels={[t('stepUse'), t('stepVendor'), t('stepDetails')].slice(firstStep)} t={t} /> : undefined}
+      banner={adding && !generation ? <Steps current={step - firstStep} labels={[t('stepUse'), t('stepVendor'), t('stepDetails')].slice(firstStep)} t={t} /> : undefined}
       busy={stage === 'saving'}
-      description={t('dialogDescription')}
+      description={picking || checking ? undefined : t('dialogDescription')}
       dirty={stage === 'form' && isDraftDirty(draft, saved)}
       footer={(
         <>
           {secondary}
-          <Button busy={stage === 'saving' || stage === 'testing'} disabled={step === DETAILS_STEP && !!draft.addition} ref={submitButton} type="submit" variant="primary">{submitLabel}</Button>
+          {(!checking || check.result?.outcome !== 'mismatch') && <Button busy={stage === 'saving' || stage === 'testing'} disabled={(step === DETAILS_STEP && !!draft.addition) || (checking && (!match || !vendor))} ref={submitButton} type="submit" variant="primary">{submitLabel}</Button>}
         </>
       )}
       onClose={onClose}
       onSubmit={submit}
       t={t}
       testId="connection-dialog"
-      title={t(adding ? 'dialogCreateTitle' : 'dialogEditTitle')}
+      title={title}
     >
       <div className={styles.connectionForm} ref={content}>
         {stage === 'result' && result && result.status !== 'testing' ? (
           <TestResult kind={draft.kind} onUseOwn={onUseOwn} result={result} source={sources[draft.kind]} t={t} />
-        ) : step === 0 ? (
-          <RadioCards
-            aria-label={t('stepUse')}
-            onChange={chooseKind}
-            options={NEW_CONNECTION_KINDS.filter(kind => kind !== 'llm').map(kind => ({ value: kind, label: kindName(kind, t), description: kindDescription(kind, t) }))}
-            value={draft.kind === 'audio' ? 'image' : draft.kind}
-          />
+        ) : picking ? (
+          <ServicePicker language={language} vendors={vendors} selected={input.vendor} choose={chooseVendor} t={t} />
         ) : step === 1 ? (
           <RadioCards
             aria-label={t('stepVendor')}
@@ -287,11 +322,13 @@ export function ConnectionDialog({
           />
         ) : (
           <fieldset className={styles.connectionForm} disabled={stage !== 'form'}>
-            <p className={styles.connectionSummary}>
+            {(!generation || connection) && <p className={styles.connectionSummary}>
               {vendor ? <><strong>{vendor.name}</strong><IconChevronRightOutlineRegular aria-hidden="true" size={14} /></> : null}
               <span>{kindName(draft.kind, t)}</span>
-            </p>
+            </p>}
             <Details
+              relayCheck={checking && <RelayCheck language={language} check={check} match={match} vendors={vendors} secret={input.secret}
+                choose={chooseMatch} assist={assist} t={t} />}
               switchChannel={switchChannel}
               language={language}
               manualModels={manualModels}
@@ -382,8 +419,9 @@ function VisionOptions({ baseUrl, change, customChatModels, draft, id, upstream,
   )
 }
 
-function Details({ switchChannel, language, manualModels, probeChat, customChatModels, draft, errors, vendor, vendors, offer, connection, defaultName, t, change }: {
+function Details({ relayCheck, switchChannel, language, manualModels, probeChat, customChatModels, draft, errors, vendor, vendors, offer, connection, defaultName, t, change }: {
   readonly language: 'zh' | 'en'
+  readonly relayCheck: import('react').ReactNode
   readonly switchChannel: (draft: ConnectionDraft) => void
   readonly manualModels: RefObject<Map<string, boolean>>
   readonly probeChat: ConnectionDialogProps['probeChat']
@@ -406,26 +444,18 @@ function Details({ switchChannel, language, manualModels, probeChat, customChatM
   const original = vendors.find(item => item.id === owner)
   const channelDrafts = useRef(new Map<string, ConnectionDraft>())
   const withVendor = (key: ModelsSettingsLocaleKey): string => t(key).replace('{vendor}', () => original?.name ?? '')
-  const models = new Set(draftOffer(vendors, { vendor: owner, kind: draft.kind })?.models.map(model => model.id))
   const channels = [
     { value: 'official', label: t(isModelRelay(original, draft.kind) ? 'channelDefault' : 'channelOfficial'),
       description: withVendor('channelOfficialDescription') },
     { value: 'relay', label: t('channelRelay'), description: withVendor('channelRelayDescription') },
-    ...(!connection && (draft.kind === 'image' || draft.kind === 'video') ? vendors.flatMap(item => {
-      const other = item.offers.find(entry => entry.kind === draft.kind)
-      if (item.id === owner || !other?.models.some(model => models.has(model.id) && model.id.startsWith(`${draft.kind}/${owner}/`))) return []
-      return [{ value: 'plugin/' + item.id, label: item.name, description: other.families }]
-    }) : []),
   ]
-  const selectedChannel = draft.vendor === owner ? draft.channel : 'plugin/' + draft.vendor
   const chooseChannel = useCallback((value: string) => {
-    if (value === selectedChannel) return
-    const id = value.startsWith('plugin/') ? value.slice('plugin/'.length) : owner
-    channelDrafts.current.set(selectedChannel, draft)
+    if (value === draft.channel) return
+    channelDrafts.current.set(draft.channel, draft)
     switchChannel(channelDrafts.current.get(value) ?? {
-      ...createDraft(vendors, draft.kind, id), channel: value === 'relay' ? 'relay' : 'official', addition: draft.addition,
+      ...createDraft(vendors, draft.kind, owner), channel: value === 'relay' ? 'relay' : 'official', addition: draft.addition,
     })
-  }, [draft, owner, selectedChannel, switchChannel, vendors])
+  }, [draft, owner, switchChannel, vendors])
   const set = useMemo(() => {
     const text = (field: 'secret' | 'baseUrl' | 'name' | 'weight' | 'customFormat') =>
       (event: ChangeEvent<HTMLInputElement>): void => { change({ [field]: event.target.value }) }
@@ -488,9 +518,38 @@ function Details({ switchChannel, language, manualModels, probeChat, customChatM
   const model = draft.aliases[modelKey]?.trim() || modelKey.split('/').at(-1) || ''
   const exampleUrl = `https://relay.example.com${(offer?.baseUrl ? URL.parse(offer.baseUrl)?.pathname : '/v1')?.replace(/\/$/u, '') ?? ''}`
 
+  const customPaths = operations.some(operation => draft.endpoints[operation]?.trim())
+  const endpointFields = operations.length > 0 && <>
+    <p className={styles.connectionNote}>{t('endpointHint')}</p>
+    {operations.map(operation => {
+      const value = draft.endpoints[operation] ?? ''
+      const fallback = base ? defaultEndpoint(base, rules, operation, modelKey.split('/').at(-1) ?? '') : ''
+      const custom = value.trim()
+      const preview = base && custom ? base.origin + custom : fallback
+      const encoded = custom ? model.split('/').map(encodeURIComponent).join('/') : encodeURIComponent(model)
+      return (
+        <Field
+          key={operation}
+          label={t(operation)}
+          hint={preview ? <bdi className={styles.connectionNote}>{model ? preview.replaceAll('{model}', () => encoded) : preview}</bdi> : undefined}
+        >
+          <TextInput
+            autoComplete="off"
+            name={operation}
+            onChange={changeEndpoint}
+            placeholder={base ? fallback.slice(base.origin.length) : '/'}
+            spellCheck={false}
+            value={value}
+          />
+        </Field>
+      )
+    })}
+    {errors.endpoints ? <Notice tone="error">{t(errors.endpoints)}</Notice> : null}
+  </>
+
   return (
     <>
-      {offer?.baseUrl === undefined ? null : connection ? (
+      {draft.kind !== 'llm' || offer?.baseUrl === undefined ? null : connection ? (
         <div className={styles.connectionFixed}>
           <span className={styles.connectionFixedLabel}>{t('fieldChannel')}</span>
           <span>{relay ? t('channelRelayShort') : channels.find(channel => channel.value === draft.channel)?.label}</span>
@@ -498,15 +557,15 @@ function Details({ switchChannel, language, manualModels, probeChat, customChatM
         </div>
       ) : (
         <Field label={t('fieldChannel')}>
-          <RadioCards layout={channels.length > 2 ? 'stack' : 'row'} onChange={chooseChannel} options={channels}
-            value={selectedChannel} />
+          <RadioCards layout="row" onChange={chooseChannel} options={channels}
+            value={draft.channel} />
         </Field>
       )}
 
       {draft.channel === 'relay' ? (
         <Field
           error={errorText(errors.baseUrl)}
-          hint={connection ? t(operations.length ? 'fieldRelayAddressHint' : 'fieldBaseUrlSavedHint') : t('fieldBaseUrlHint')}
+          hint={relayCheck ? undefined : connection ? t(operations.length ? 'fieldRelayAddressHint' : 'fieldBaseUrlSavedHint') : t('fieldBaseUrlHint')}
           label={t('fieldBaseUrl')}
         >
           <TextInput
@@ -531,7 +590,7 @@ function Details({ switchChannel, language, manualModels, probeChat, customChatM
           {keyHint}
         </> : <Field
           error={errorText(errors.secret)}
-          hint={keyHint}
+          hint={relayCheck ? undefined : keyHint}
           label={t('fieldSecret')}
         >
           <SecretInput
@@ -549,6 +608,8 @@ function Details({ switchChannel, language, manualModels, probeChat, customChatM
         ) : null}
       </div>
 
+      {relayCheck}
+      {relayCheck && !offer ? null : <>
       {draft.kind === 'llm' ? <>
         <ChatModels draft={draft} manual={manualModels} connection={connection} offer={offer} change={change} error={errors.models} probeChat={probeChat} t={t} />
         {draft.models.length > 0 ? (
@@ -564,40 +625,16 @@ function Details({ switchChannel, language, manualModels, probeChat, customChatM
         ) : null}
       </> : !allowAll && modelField}
 
-      {operations.length > 0 ? (
-        <AdvancedSettings
-          customized={operations.some(operation => draft.endpoints[operation]?.trim())}
-          invalid={!!errors.endpoints}
-          t={endpointLabel}
-        >
-          <p className={styles.connectionNote}>{t('endpointHint')}</p>
-          {operations.map(operation => {
-            const value = draft.endpoints[operation] ?? ''
-            const fallback = base ? defaultEndpoint(base, rules, operation, modelKey.split('/').at(-1) ?? '') : ''
-            const custom = value.trim()
-            const preview = base && custom ? base.origin + custom : fallback
-            const encoded = custom ? model.split('/').map(encodeURIComponent).join('/') : encodeURIComponent(model)
-            return (
-              <Field
-                key={operation}
-                label={t(operation)}
-                hint={preview ? <bdi className={styles.connectionNote}>{model ? preview.replaceAll('{model}', () => encoded) : preview}</bdi> : undefined}
-              >
-                <TextInput
-                  autoComplete="off"
-                  name={operation}
-                  onChange={changeEndpoint}
-                  placeholder={base ? fallback.slice(base.origin.length) : '/'}
-                  spellCheck={false}
-                  value={value}
-                />
-              </Field>
-            )
-          })}
-          {errors.endpoints ? <Notice tone="error">{t(errors.endpoints)}</Notice> : null}
+      {!relayCheck && endpointFields && (
+        <AdvancedSettings customized={customPaths} invalid={!!errors.endpoints} t={endpointLabel}>
+          {endpointFields}
         </AdvancedSettings>
-      ) : null}
-      <AdvancedSettings customized={isCustomized(draft, offer, connection?.upstream)} invalid={hasAdvancedError(errors, offer)} t={t}>
+      )}
+      <AdvancedSettings
+        customized={relayCheck ? customPaths || !!draft.name.trim() : isCustomized(draft, offer, connection?.upstream)}
+        invalid={hasAdvancedError(errors, offer) || (!!relayCheck && !!errors.endpoints)}
+        t={t}
+      >
         <Field
           error={errorText(errors.name)}
           hint={t(connection ? 'fieldNameSavedHint' : 'fieldNameHint').replace('{name}', () => defaultName)}
@@ -605,57 +642,60 @@ function Details({ switchChannel, language, manualModels, probeChat, customChatM
         >
           <TextInput autoComplete="off" onChange={set.name} placeholder={defaultName} value={draft.name} />
         </Field>
-        {draft.kind !== 'llm' && allowAll ? modelField : null}
-        {renamed.length > 0 ? (
-          <div aria-label={t('fieldAliases')} className={styles.connectionAliases} role="group">
-            <span className={styles.connectionFixedLabel}>{t('fieldAliases')}</span>
-            <span className={styles.connectionNote}>{t('fieldAliasesHint')}</span>
-            {renamed.map(model => (
-              <AliasField
-                error={errorText(errors.aliases?.[model.id])}
-                key={model.id}
-                model={model}
-                onChange={setAlias}
-                value={draft.aliases[model.id] ?? ''}
-              />
-            ))}
-          </div>
-        ) : null}
-        {draft.kind === 'image' || draft.kind === 'video' ? null : (
-          <Field error={errorText(errors.weight)} hint={t('fieldWeightHint')} label={t('fieldWeight')}>
-            <TextInput inputMode="numeric" onChange={set.weight} value={draft.weight} />
-          </Field>
-        )}
-        <Field
-          error={draft.format === CUSTOM_FORMAT ? undefined : errorText(errors.format)}
-          hint={t('fieldFormatHint')}
-          label={t('fieldFormat')}
-        >
-          <Select
-            onChange={set.format}
-            options={[
-              ...(offer ? [{
-                value: AUTO_FORMAT,
-                label: t('formatAuto').replace('{format}', () => formatName(draftFormat(offer, { ...draft, format: AUTO_FORMAT }), vendors)),
-              }] : []),
-              ...formatChoices(vendors, draft.kind).map(format => ({ value: format, label: formatName(format, vendors) })),
-              { value: CUSTOM_FORMAT, label: t('formatCustom') },
-            ]}
-            value={draft.format}
-          />
-        </Field>
-        {draft.format === CUSTOM_FORMAT ? (
-          <Field error={errorText(errors.format)} label={t('fieldCustomFormat')}>
-            <TextInput
-              autoComplete="off"
-              onChange={set.customFormat}
-              placeholder="openai-compatible"
-              spellCheck={false}
-              value={draft.customFormat}
+        {relayCheck ? endpointFields : <>
+          {draft.kind !== 'llm' && allowAll ? modelField : null}
+          {renamed.length > 0 ? (
+            <div aria-label={t('fieldAliases')} className={styles.connectionAliases} role="group">
+              <span className={styles.connectionFixedLabel}>{t('fieldAliases')}</span>
+              <span className={styles.connectionNote}>{t('fieldAliasesHint')}</span>
+              {renamed.map(model => (
+                <AliasField
+                  error={errorText(errors.aliases?.[model.id])}
+                  key={model.id}
+                  model={model}
+                  onChange={setAlias}
+                  value={draft.aliases[model.id] ?? ''}
+                />
+              ))}
+            </div>
+          ) : null}
+          {draft.kind === 'image' || draft.kind === 'video' ? null : (
+            <Field error={errorText(errors.weight)} hint={t('fieldWeightHint')} label={t('fieldWeight')}>
+              <TextInput inputMode="numeric" onChange={set.weight} value={draft.weight} />
+            </Field>
+          )}
+          <Field
+            error={draft.format === CUSTOM_FORMAT ? undefined : errorText(errors.format)}
+            hint={t('fieldFormatHint')}
+            label={t('fieldFormat')}
+          >
+            <Select
+              onChange={set.format}
+              options={[
+                ...(offer ? [{
+                  value: AUTO_FORMAT,
+                  label: t('formatAuto').replace('{format}', () => formatName(draftFormat(offer, { ...draft, format: AUTO_FORMAT }), vendors)),
+                }] : []),
+                ...formatChoices(vendors, draft.kind).map(format => ({ value: format, label: formatName(format, vendors) })),
+                { value: CUSTOM_FORMAT, label: t('formatCustom') },
+              ]}
+              value={draft.format}
             />
           </Field>
-        ) : null}
+          {draft.format === CUSTOM_FORMAT ? (
+            <Field error={errorText(errors.format)} label={t('fieldCustomFormat')}>
+              <TextInput
+                autoComplete="off"
+                onChange={set.customFormat}
+                placeholder="openai-compatible"
+                spellCheck={false}
+                value={draft.customFormat}
+              />
+            </Field>
+          ) : null}
+        </>}
       </AdvancedSettings>
+      </>}
     </>
   )
 }

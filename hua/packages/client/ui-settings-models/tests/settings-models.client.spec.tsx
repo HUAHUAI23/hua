@@ -10,6 +10,7 @@ import type {
   ConnectionTestResult,
 } from '@hua/connections/types'
 import type { ModelInfo } from '@hua/generation/types'
+import { documentationLink } from '../src/client/RelayCheck.tsx'
 import { ConnectionList } from '../src/client/ConnectionList.tsx'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -233,6 +234,11 @@ function vendorUpdates() {
 }
 
 async function row(name: string): Promise<HTMLElement> {
+  if (!screen.queryByRole('heading', { name })) {
+    const target = await screen.findByText(name)
+    const service = target.closest('button[aria-expanded=false]')
+    if (service) fireEvent.click(service)
+  }
   const heading = await screen.findByRole('heading', { name })
   return heading.closest('li')!
 }
@@ -247,7 +253,7 @@ const openFold = (title: string) => { fireEvent.click(screen.getByRole('button',
 describe('ModelsSettingsSection', () => {
   it('hides command-line authorization without a desktop bridge', async () => {
     renderSection('generation', createActions())
-    await screen.findByText(en.sectionConnectionsTitle)
+    await screen.findByText('OpenAI Images')
     expect(screen.queryByRole('switch', { name: en.cliCredentials })).toBeNull()
   })
 
@@ -294,6 +300,7 @@ describe('ModelsSettingsSection', () => {
     renderSection('generation', createActions({ listConnections: async () => [video], review: {
       language: () => 'en', settings: async () => ({ adapters: [adapter] }), configure,
     } }))
+    await row(video.upstream)
     fireEvent.click(await screen.findByText(/Media registration ·/))
     expect(screen.getByText('Enable screening first')).toBeTruthy()
     const more = screen.getByText(en.reviewMore)
@@ -305,6 +312,11 @@ describe('ModelsSettingsSection', () => {
     const token = screen.getByLabelText('Studio key') as HTMLInputElement
     expect(token.type).toBe('password')
     fireEvent.change(token, { target: { value: 'sample' } })
+    const service = screen.getByRole('button', { name: new RegExp(en.serviceReview) })
+    fireEvent.click(service)
+    expect(service.getAttribute('aria-expanded')).toBe('false')
+    fireEvent.click(service)
+    expect(screen.getByLabelText<HTMLInputElement>('Studio key').value).toBe('sample')
     fireEvent.click(screen.getByText(en.reviewSave))
     expect(await screen.findByText(en.reviewPermission)).toBeTruthy()
     expect(screen.queryByText(en.reviewCreateBucket)).toBeNull()
@@ -492,10 +504,10 @@ describe('ModelsSettingsSection', () => {
     expect(listModels).toHaveBeenCalledTimes(2)
   })
 
-  it('shows one sentence and one button when nothing is connected', async () => {
+  it('shows only the add button when nothing is connected', async () => {
     renderSection('generation', createActions({ listConnections: vi.fn(async () => []) }))
-    expect(await screen.findByText(en.connectionsEmpty)).toBeTruthy()
-    expect(screen.getAllByRole('button').map(button => button.textContent)).toEqual([en.addConnection])
+    await waitFor(() => { expect(screen.getByText(en.addService).closest('button')?.disabled).toBe(false) })
+    expect(screen.getAllByRole('button').map(button => button.textContent)).toEqual([en.addService])
     expect(screen.queryByText(en.sectionConnectionsSubtitle)).toBeNull()
   })
 
@@ -583,16 +595,38 @@ describe('ModelsSettingsSection', () => {
 
   async function openNew(actions: ModelsSettingsActions, vendor = 'OpenAI') {
     renderSection('generation', actions)
-    await row('OpenAI Images')
-    fireEvent.click(screen.getByRole('button', { name: en.addConnection }))
-    const dialog = within(screen.getByRole('dialog'))
-    expect(document.activeElement).toBe(dialog.getByRole('radio', { name: /^Images/u }))
-    fireEvent.click(dialog.getByRole('button', { name: en.dialogContinue }))
+    await screen.findByText('OpenAI Images')
+    fireEvent.click(screen.getByRole('button', { name: en.addService }))
+    const dialog = within(screen.getByRole('dialog', { name: en.serviceOrigin }))
+    expect(document.activeElement).toBe(dialog.getAllByRole('radio')[0])
     fireEvent.click(dialog.getByRole('radio', { name: new RegExp(`^${vendor}`, 'u') }))
     fireEvent.click(dialog.getByRole('button', { name: en.dialogContinue }))
     return dialog
   }
   const type = (field: HTMLElement, value: string) => { fireEvent.change(field, { target: { value } }) }
+
+  it.each(['zh', 'en'] as const)('uses the declared service group, label and tone in %s even with duplicate names', async language => {
+    const copy = language === 'zh' ? zh : en
+    const label = { zh: '新服务', en: 'New service' }
+    const actions = createActions({
+      listConnections: async () => [],
+      review: { language: () => language, settings: async () => ({ adapters: [] }), configure: vi.fn() },
+      listVendors: async () => [
+        { ...vendors[0]!, id: 'new', service: { group: 'official', label, tone: 'success' } },
+        { ...vendors[1]!, name: label[language], service: { group: 'relay' } },
+      ],
+    })
+    renderSection('generation', actions, { t: language === 'zh' ? translateZh : translateEn })
+    fireEvent.click(await screen.findByRole('button', { name: copy.addService }))
+    const official = within(screen.getByRole('radiogroup', { name: copy.channelOfficial }))
+    const relays = within(screen.getByRole('radiogroup', { name: copy.serviceRelays }))
+    const choice = official.getByRole('radio', { name: new RegExp(label[language]) })
+    expect(choice.querySelector('[data-tone="success"]')).toBeTruthy()
+    expect(relays.getByRole('radio', { name: new RegExp(label[language]) })).toBeTruthy()
+    fireEvent.click(choice)
+    fireEvent.click(screen.getByRole('button', { name: copy.dialogContinue }))
+    expect(screen.getByRole('dialog', { name: label[language] })).toBeTruthy()
+  })
 
   it.each(['zh', 'en'] as const)('renders plugin fields in %s and saves credentials separately', async language => {
     const name = language === 'zh' ? '团队' : 'Team'
@@ -614,24 +648,14 @@ describe('ModelsSettingsSection', () => {
     })
     const dialog = await openNew(actions, 'OpenAI')
     type(dialog.getByLabelText(en.fieldSecret), 'official-only')
+    fireEvent.click(dialog.getByRole('button', { name: en.dialogBack }))
     fireEvent.click(dialog.getByRole('radio', { name: /^Bridge/ }))
+    fireEvent.click(dialog.getByRole('button', { name: en.dialogContinue }))
     expect(dialog.queryByLabelText(en.fieldSecret)).toBeNull()
     expect(dialog.getByText(language === 'zh' ? '西区' : 'West')).toBeTruthy()
     expect(dialog.getByLabelText<HTMLInputElement>(client).value).toBe('')
     expect(dialog.getByLabelText(token).getAttribute('type')).toBe('password')
     type(dialog.getByLabelText(client), 'private-key')
-    fireEvent.click(dialog.getByRole('radio', { name: /^Relay/ }))
-    type(dialog.getByLabelText(en.fieldBaseUrl), 'https://other.test/v1')
-    expect(dialog.getByLabelText<HTMLInputElement>(en.fieldSecret).value).toBe('')
-    type(dialog.getByLabelText(en.fieldSecret), 'relay-only')
-    fireEvent.click(dialog.getByRole('radio', { name: /^Official/ }))
-    expect(dialog.getByLabelText<HTMLInputElement>(en.fieldSecret).value).toBe('official-only')
-    fireEvent.click(dialog.getByRole('radio', { name: /^Relay/ }))
-    expect(dialog.getByLabelText<HTMLInputElement>(en.fieldSecret).value).toBe('relay-only')
-    type(dialog.getByLabelText(en.fieldBaseUrl), 'https://other.test:8443/v1')
-    expect(dialog.getByLabelText<HTMLInputElement>(en.fieldSecret).value).toBe('')
-    fireEvent.click(dialog.getByRole('radio', { name: /^Bridge/ }))
-    expect(dialog.getByLabelText<HTMLInputElement>(client).value).toBe('private-key')
     fireEvent.click(dialog.getByRole('button', { name: en.dialogSave }))
     expect(dialog.getByText(en.errorPluginSecrets)).toBeTruthy()
     expect(dialog.getByText(en.errorPluginSettings)).toBeTruthy()
@@ -651,7 +675,7 @@ describe('ModelsSettingsSection', () => {
     const actions = createActions({
       listConnections: async () => [saved],
       listVendors: async () => [{ id: 'river', name: 'River', offers: [{
-        kind: 'image', families: 'GPT', format: 'river', relayFormat: 'river', baseUrl: 'https://river.test',
+        kind: 'image', families: 'GPT', format: 'river', relayFormat: 'river',
         models: [{ id: 'image/openai/gpt-image-1', name: 'GPT Image 1' }],
         settings: [
           { key: 'client', type: 'secret', label: { zh: '客户密钥', en: 'Client key' } },
@@ -668,7 +692,6 @@ describe('ModelsSettingsSection', () => {
     const keys = () => ['Client key', 'Token'].map(label => dialog.getByLabelText<HTMLInputElement>(label).value)
     type(dialog.getByLabelText('Client key'), 'client-a')
     type(dialog.getByLabelText('Token'), 'token-a')
-    if (mode === 'create') fireEvent.click(dialog.getByRole('radio', { name: /^Relay/ }))
     type(dialog.getByLabelText(en.fieldBaseUrl), 'https://b.test/v1')
     expect(keys()).toEqual(['', ''])
     fireEvent.click(dialog.getByRole('button', { name: en.dialogSave }))
@@ -677,14 +700,67 @@ describe('ModelsSettingsSection', () => {
     type(dialog.getByLabelText('Token'), 'token-b')
     type(dialog.getByLabelText(en.fieldBaseUrl), 'https://b.test/v2')
     expect(keys()).toEqual(['client-b', 'token-b'])
-    if (mode === 'create') {
-      fireEvent.click(dialog.getByRole('radio', { name: /^Default address/ }))
-      expect(keys()).toEqual(['client-a', 'token-a'])
-      fireEvent.click(dialog.getByRole('radio', { name: /^Relay/ }))
-    }
     fireEvent.click(dialog.getByRole('button', { name: en.dialogSave }))
     await waitFor(() => { expect(actions.upsertConnection).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
       baseUrl: 'https://b.test/v2', secrets: { client: 'client-b', token: 'token-b' },
+    })) })
+  })
+
+  it('limits the assistant draft to a documentation link without the key', () => {
+    for (const url of ['http://docs.test', 'https://key@docs.test', 'https://docs.test/?token=x',
+      'https://docs.test/#token', 'https://docs.test/secret%252dkey', 'https://docs.test/secret-key',
+      'https://docs.test/path%xx', 'https://docs.test/ secret-key']) {
+      expect(documentationLink(url, 'secret-key')).toBeUndefined()
+    }
+    expect(documentationLink(' https://docs.test/guide ', 'secret-key')).toBe('https://docs.test/guide')
+  })
+
+  it('does not save a duplicate service name or lose the draft after validation', async () => {
+    const actions = createActions()
+    const dialog = await openNew(actions)
+    type(dialog.getByLabelText(en.fieldSecret), 'private')
+    fireEvent.click(dialog.getByRole('button', { name: en.kitAdvanced }))
+    type(dialog.getByLabelText(en.fieldName), ' OpenAI Images ')
+    fireEvent.click(dialog.getByRole('button', { name: en.dialogSave }))
+    expect(dialog.getByText(en.serviceDuplicate)).toBeTruthy()
+    expect(dialog.getByLabelText<HTMLInputElement>(en.fieldSecret).value).toBe('private')
+    expect(actions.upsertConnection).not.toHaveBeenCalled()
+  })
+
+  it('ignores a stale match after changing origin, retries auth and adds both capabilities once', async () => {
+    const pending = Promise.withResolvers<import('@hua/connections/types').RelayProbeResult>()
+    const probeRelay = vi.fn<NonNullable<ModelsSettingsActions['probeRelay']>>()
+      .mockReturnValueOnce(pending.promise)
+      .mockResolvedValueOnce({ outcome: 'auth' })
+      .mockResolvedValueOnce({ outcome: 'compatible', matches: [{
+        vendor: 'volcengine', format: 'volcengine-ark', image: { status: 'available', models: [seedream] },
+        video: { status: 'first_generation' }, review: 'available',
+      }] })
+    const actions = createActions({ probeRelay })
+    const dialog = await openNew(actions, en.otherRelay)
+    const key = dialog.getByLabelText<HTMLInputElement>(en.fieldSecret)
+    const address = dialog.getByLabelText(en.fieldBaseUrl)
+    const add = dialog.getByRole<HTMLButtonElement>('button', { name: en.serviceAdd })
+    expect(add.disabled).toBe(true)
+    type(address, 'https://first.test')
+    type(key, 'private')
+    await waitFor(() => { expect(probeRelay).toHaveBeenCalledOnce() })
+    type(address, 'https://second.test')
+    expect(key.value).toBe('')
+    type(key, 'new-key')
+    await dialog.findByText(en.testAuth)
+    await act(async () => { pending.resolve({ outcome: 'mismatch' }) })
+    expect(dialog.queryByLabelText(en.relayDocs)).toBeNull()
+    expect(add.disabled).toBe(true)
+    fireEvent.click(dialog.getByRole('button', { name: en.retry }))
+    await dialog.findByText(en.relayFirst)
+    expect(dialog.getByText(en.relaySameKey)).toBeTruthy()
+    expect(dialog.getByRole('status').textContent).toContain('Seedream 5.5')
+    expect(actions.upsertConnection).not.toHaveBeenCalled()
+    fireEvent.click(add)
+    await waitFor(() => { expect(actions.upsertConnection).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      upstream: 'second.test', baseUrl: 'https://second.test', secret: 'new-key', models: [seedream],
+      companion: { kind: 'video', format: 'volcengine-ark', models: [] },
     })) })
   })
 
@@ -703,24 +779,30 @@ describe('ModelsSettingsSection', () => {
     fireEvent.click(dialog.getByRole('button', { name: en.dialogSave }))
     expect((await dialog.findByTestId('connection-test-result')).textContent).toBe(en.testOk)
     expect(actions.upsertConnection).toHaveBeenCalledExactlyOnceWith({
-      kind: 'image', source: 'byok', upstream: 'Volcengine · 火山方舟 · Official · Images', format: 'volcengine-ark', vendor: 'volcengine',
+      kind: 'image', source: 'byok', upstream: 'Volcengine', companion: { kind: 'video', format: 'volcengine-ark', models: [] }, format: 'volcengine-ark', vendor: 'volcengine',
       baseUrl: 'https://ark.cn-beijing.volces.com/api/v3', models: [], weight: 1, enabled: true, secret: 'sk-super-secret',
     })
     expect(actions.testConnection).toHaveBeenCalledExactlyOnceWith('018f2f4e-7a50-7cc0-8a12-0d8d4ef00099')
     expect(document.activeElement).toBe(dialog.getByRole('button', { name: en.dialogDone }))
     fireEvent.click(dialog.getByRole('button', { name: en.dialogDone }))
     expect(screen.queryByRole('dialog')).toBeNull()
-    expect(screen.getByRole('heading', { name: 'Volcengine · 火山方舟 · Official · Images' })).toBeTruthy()
+    expect(actions.listConnections).toHaveBeenCalledTimes(2)
     expect(document.body.textContent).not.toContain('sk-super-secret')
   })
+
+  async function editRelay(actions: ModelsSettingsActions) {
+    const saved = { ...sampleConnections[1]!, id: '018f2f4e-7a50-7cc0-8a12-0d8d4ef00099', upstream: 'relay.example.test',
+      channel: 'relay' as const, baseUrl: 'https://relay.test/v1' }
+    renderSection('generation', { ...actions, listConnections: async () => [saved] })
+    fireEvent.click(within(await row(saved.upstream)).getByRole('button', { name: en.actionManage }))
+    return within(screen.getByRole('dialog', { name: en.dialogEditTitle }))
+  }
 
   it('previews both OpenAI relay paths and shows the failed request without the key', async () => {
     const actions = createActions({ testConnection: async () => ({
       ok: false, outcome: 'endpoint', message: '', status: 404, path: '/custom/draw', latencyMs: 5,
     }) })
-    const dialog = await openNew(actions)
-    expect(dialog.queryByRole('button', { name: en.endpointSettings })).toBeNull()
-    fireEvent.click(dialog.getByRole('radio', { name: /^Relay/u }))
+    const dialog = await editRelay(actions)
     type(dialog.getByLabelText(en.fieldBaseUrl), 'https://relay.test/v2')
     const toggle = dialog.getByRole('button', { name: en.endpointSettings })
     expect(toggle.getAttribute('aria-expanded')).toBe('false')
@@ -739,13 +821,12 @@ describe('ModelsSettingsSection', () => {
     }))
   })
 
-  it('keeps the new connection and its saved key when editing the prefix after a failed test', async () => {
+  it('keeps the edited service and its saved key when editing the prefix after a failed test', async () => {
     const testConnection = vi.fn<ModelsSettingsActions['testConnection']>()
       .mockResolvedValueOnce({ ok: false, outcome: 'unreachable', latencyMs: 5, message: '' })
       .mockResolvedValueOnce({ ok: true, outcome: 'unverified', latencyMs: 5, message: '' })
     const actions = createActions({ testConnection })
-    const dialog = await openNew(actions)
-    fireEvent.click(dialog.getByRole('radio', { name: /^Relay/u }))
+    const dialog = await editRelay(actions)
     type(dialog.getByLabelText(en.fieldBaseUrl), 'https://relay.example.test/v1')
     type(dialog.getByLabelText(en.fieldSecret), 'sk-relay')
     fireEvent.click(dialog.getByRole('button', { name: en.dialogSave }))
@@ -760,14 +841,13 @@ describe('ModelsSettingsSection', () => {
     fireEvent.click(dialog.getByRole('button', { name: en.dialogSave }))
     expect((await dialog.findByTestId('connection-test-result')).textContent).toBe(en.testUnverified)
     expect(actions.upsertConnection).toHaveBeenLastCalledWith(expect.objectContaining({
-      id: '018f2f4e-7a50-7cc0-8a12-0d8d4ef00099', upstream: 'Relay · relay.example.test · Images', baseUrl: 'https://relay.example.test/v2',
+      id: '018f2f4e-7a50-7cc0-8a12-0d8d4ef00099', upstream: 'relay.example.test', baseUrl: 'https://relay.example.test/v2',
     }))
   })
 
   it('clears a previously saved key on cross-origin changes after a failed relay test', async () => {
     const actions = createActions({ testConnection: async () => ({ ok: false, outcome: 'auth', latencyMs: 5, message: '' }) })
-    const dialog = await openNew(actions)
-    fireEvent.click(dialog.getByRole('radio', { name: /^Relay/u }))
+    const dialog = await editRelay(actions)
     type(dialog.getByLabelText(en.fieldBaseUrl), 'https://relay.test/v2')
     type(dialog.getByLabelText(en.fieldSecret), 'sk-test-only')
     fireEvent.click(dialog.getByRole('button', { name: en.dialogSave }))
@@ -1199,6 +1279,9 @@ describe('ModelsSettingsSection', () => {
       return rows.find(row => row.id === input.id)!
     })
     renderSection('generation', createActions({ listConnections: async () => rows, upsertConnection }), { tests })
+    const services = await screen.findAllByRole('button', { name: /^Studio/ })
+    expect(services).toHaveLength(2)
+    fireEvent.click(services[0]!)
     const cards = await screen.findAllByRole('heading', { name: 'Studio' })
     const card = cards.find(item => item.closest('li')?.textContent?.includes(kind === 'image' ? 'Image generation' : 'Video generation'))!
     fireEvent.click(within(card.closest('li')!).getByRole('button', { name: en.actionManage }))
@@ -1317,6 +1400,7 @@ describe('ModelsSettingsSection', () => {
       ...sampleConnections, cloudConnection('image'), { ...cloudConnection('video'), models: [] },
     ]) })
     renderSection('generation', actions, { billing })
+    fireEvent.click(await screen.findByText(en.serviceCloud))
     expect(await screen.findByText(/Pro · 0 credits available/u)).toBeTruthy()
     const video = screen.getByRole('group', { name: en.purposeVideo })
     expect(within(video).getByRole('button', { name: en.sourceCloud }).hasAttribute('disabled')).toBe(true)
@@ -1334,6 +1418,7 @@ describe('ModelsSettingsSection', () => {
     const billing = { DraftNotice: () => null, get: () => view, subscribe: () => () => {}, openModels: vi.fn(), openAccount: vi.fn() }
     const actions = createActions({ followHealth: channel.followHealth, listConnections: async () => [connection] })
     renderSection('generation', actions, { billing })
+    fireEvent.click(await screen.findByText(en.serviceCloud))
     const image = await screen.findByRole('group', { name: en.purposeImage })
     const button = within(image).getByRole('button', { name: en.sourceCloud })
     const update = (cloudModels: readonly string[]) => {
@@ -1356,6 +1441,7 @@ describe('ModelsSettingsSection', () => {
       setCapabilitySource,
       listConnections: vi.fn(async () => [...sampleConnections, cloudConnection('image'), cloudConnection('video')]),
     }))
+    fireEvent.click(await screen.findByText(en.serviceCloud))
     await screen.findByRole('heading', { name: en.sectionSourcesTitle })
     // Cloud connections are not the person's rows.
     expect(screen.queryByRole('heading', { name: 'hua-cloud' })).toBeNull()
@@ -1378,6 +1464,7 @@ describe('ModelsSettingsSection', () => {
 
   it('says that a chosen platform AI which is gone is not replaced by the own connections', async () => {
     renderSection('generation', createActions({ getCapabilitySource: vi.fn(async kind => (kind === 'image' ? 'cloud' : 'byok')) }))
+    fireEvent.click(await screen.findByText(en.serviceCloud))
     expect((await screen.findByRole('alert')).textContent).toBe(en.sourcePlatformUnavailable)
     const image = within(screen.getByRole('group', { name: en.purposeImage }))
     expect(image.getByRole('button', { name: en.sourceByok }).hasAttribute('disabled')).toBe(false)

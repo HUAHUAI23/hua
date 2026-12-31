@@ -21,18 +21,18 @@ export async function openSettings(page: Page): Promise<Locator> {
 }
 
 /**
- * Open Settings > generation models.
+ * Open Settings > generation services.
  * @param page - Main workspace window.
  * @returns The settings dialog.
  */
 export async function openModelsSettings(page: Page): Promise<Locator> {
   const settings = await openSettings(page)
-  await settings.getByRole('button', { name: /^(Generation models|生成模型)$/ }).click()
+  await settings.getByRole('button', { name: /^(Generation services|生成服务)$/ }).click()
   await settings.locator('#hua-settings-models-title').waitFor({ timeout: APPEAR_TIMEOUT_MS })
   return settings
 }
 
-/** What to enter in the three steps of the connection wizard. */
+/** Key source and optional service name. */
 export interface NewImageConnection {
   readonly vendor: RegExp
   readonly apiKey: string
@@ -43,9 +43,9 @@ export interface NewImageConnection {
 }
 
 /**
- * Add an image connection: use, vendor, then the API key, with the address when it goes through a relay. The
+ * Add a service with an official key or a relay address and key. The
  * connection is saved and tested when this returns, and the dialog still shows the result.
- * @param page - Main window showing generation models.
+ * @param page - Main window showing generation services.
  * @param connection - Vendor, key and optional name.
  * @returns The dialog showing `connection-test-result`.
  */
@@ -68,14 +68,12 @@ export async function addAssistantConnection(page: Page, connection: AssistantCo
 }
 
 async function addConnection(page: Page, connection: AssistantConnection | (NewImageConnection & { kind: 'image' })) {
-  await page.getByRole('button', { name: /^(Add connection|新增连接)$/ }).first().click()
-  const dialog = page.getByRole('dialog', { name: /^(Add connection|新增连接)$/ })
+  const media = connection.kind === 'image'
+  const add = media ? /^(Add service|添加服务)$/ : /^(Add connection|新增连接)$/
+  await page.getByRole('button', { name: add }).first().click()
+  const dialog = page.getByTestId('connection-dialog')
   const next = dialog.getByRole('button', { name: /^(Continue|继续)$/ })
-  if (connection.kind === 'image') {
-    await dialog.getByRole('radio', { name: /^(Images|图片)/ }).click()
-    await next.click()
-  }
-  const vendor = connection.kind === 'image' ? connection.vendor
+  const vendor = media ? connection.relayUrl ? /^(Other relay|其他中转站)/ : connection.vendor
     : connection.kind === 'compatible' ? /^OpenAI compatible/ : /^OpenAI GPT/
   await dialog.getByRole('radio', { name: vendor }).click()
   await next.click()
@@ -83,7 +81,7 @@ async function addConnection(page: Page, connection: AssistantConnection | (NewI
   if (connection.kind === 'compatible') {
     await address.fill(connection.baseUrl)
   } else if (connection.relayUrl !== undefined) {
-    await dialog.getByRole('radio', { name: /^(Relay|中转站)/ }).click()
+    if (!media) await dialog.getByRole('radio', { name: /^(Relay|中转站)/ }).click()
     await address.fill(connection.relayUrl)
   }
   await dialog.getByLabel(/^(API key|API 密钥)$/).fill(connection.apiKey)
@@ -93,11 +91,13 @@ async function addConnection(page: Page, connection: AssistantConnection | (NewI
     await dialog.getByRole('button', { name: /^(Confirm addition|确认添加)$/ }).click()
     await dialog.getByRole('checkbox', { name: connection.model, exact: true, checked: true }).waitFor()
   }
+  const relay = media && connection.relayUrl !== undefined
+  if (relay) await dialog.getByText(/Free check|免费检查/).waitFor()
   if (connection.name !== undefined) {
     await dialog.getByRole('button', { name: /^(Advanced settings|高级设置)/ }).click()
     await dialog.getByLabel(/^(Name|连接名称)$/).fill(connection.name)
   }
-  await dialog.getByRole('button', { name: /^(Save connection|保存连接)$/ }).click()
+  await dialog.getByRole('button', { name: relay ? /^(Add|添加)$/ : /^(Save connection|保存连接)$/ }).click()
   const result = dialog.getByTestId('connection-test-result')
   const failed = dialog.getByRole('alert')
   await result.or(failed).first().waitFor({ timeout: APPEAR_TIMEOUT_MS })
@@ -118,8 +118,8 @@ export async function closeConnectionResult(dialog: Locator): Promise<void> {
 }
 
 /**
- * The card of one saved connection in generation models.
- * @param page - Main window showing generation models.
+ * The card of one saved connection in generation services.
+ * @param page - Main window showing generation services.
  * @param name - Exact connection name, or a pattern for a generated one.
  * @returns The list item.
  */

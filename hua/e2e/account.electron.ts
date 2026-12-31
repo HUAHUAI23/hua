@@ -46,7 +46,8 @@ test('模型设置显式切换来源，对话和画布显示云端额度与报�
       await signIn(account, electron())
       await expect(account.getByText('78,800')).toBeVisible()
       const settings = page.getByRole('dialog', { name: '设置' })
-      await settings.getByRole('button', { name: '生成模型' }).click()
+      await settings.getByRole('button', { name: '生成服务' }).click()
+      await settings.getByText('hua 云端', { exact: true }).click()
       const source = (kind: string, name: string) =>
         settings.locator(`[data-capability="${kind}"]`).getByRole('button', { name, exact: true })
       await expect(settings.getByText(/专业版 · 可用 78,800 额度/u)).toBeVisible()
@@ -116,6 +117,7 @@ test('模型设置显式切换来源，对话和画布显示云端额度与报�
       await expect(runSelected).toHaveCount(0)
       await images.click({ position: { x: 18, y: 18 } })
       await composer.getByRole('button', { name: '切换来源' }).click()
+      await settings.getByText('hua 云端', { exact: true }).click()
       await source('image', '我的连接').click()
       await expect(source('image', '我的连接')).toHaveAttribute('aria-pressed', 'true')
       await page.keyboard.press('Escape')

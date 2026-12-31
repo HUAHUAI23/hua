@@ -3,6 +3,7 @@ import { GenerationError, type GenerationKind, type GenerationService, type Mode
 import { type ModelCatalog, CONNECTION_VENDORS, catalogEntryFromSpec, type ConnectionVendor } from '@hua/model-catalog'
 import type { HttpTransport } from '@hua/provider-callers'
 import { z } from 'zod'
+import { BUILT_IN_VENDOR_PREFIX } from './types.ts'
 import { authHeader } from './auth.ts'
 import { PluginSettingsSchema, type PluginSetting } from './plugin-settings.ts'
 import { allowedByokUrl } from './byok.ts'
@@ -58,6 +59,10 @@ const listing = z.strictObject({
 })
 const metadata = z.strictObject({
   shareProtocol: z.boolean().optional(),
+  service: z.strictObject({
+    label: z.strictObject({ zh: name, en: name }).optional(),
+    tone: z.enum(['info', 'success']).optional(),
+  }).optional(),
   qualifyModelNames: z.boolean().default(true),
   keyHeader: authHeader.optional(),
   settings: PluginSettingsSchema.optional(),
@@ -112,6 +117,8 @@ interface Registration {
   readonly protocol?: string
   readonly vendor: ConnectionVendor
   readonly offers: z.output<typeof metadata>['offers']
+  readonly builtIn: boolean
+  readonly service?: z.output<typeof metadata>['service']
   readonly icon?: string
   readonly keyHeader?: string
   readonly settings?: readonly PluginSetting[]
@@ -232,14 +239,14 @@ export class GenerationVendors {
     }
     const vendor = { id, name, offers, ...(keyUrl && { keyUrl }) }
     const entry: Registration = {
-      vendor, protocol, offers, ...(icon && { icon }), ...(owner.probe && { probe: owner.probe }),
+      vendor, protocol, builtIn: false, offers, ...(icon && { icon }), ...(owner.probe && { probe: owner.probe }),
       keys: owner.modelKeys, modelKeys: new Set(), active: key => !!this.get(protocol)?.modelKeys.has(key),
     }
     this.#registered.set(id, entry)
     return () => { if (this.#registered.get(id) === entry) this.#registered.delete(id) }
   }
 
-  register(input: GenerationVendor | GenerationRelay, generation: GenerationService, catalog?: ModelCatalog, module?: string): () => void {
+  register(input: GenerationVendor | GenerationRelay, generation: GenerationService, catalog?: ModelCatalog, module?: string, entryId?: string): () => void {
     if ('protocol' in input) return this.#relay(input)
     const { apiVersion, models, channels = [], sign, probe: test, ...data } = input
     // 先核对版本，其他版本的字段含义可能不同。插件是未经类型检查的 JavaScript。
@@ -250,7 +257,7 @@ export class GenerationVendors {
     }
     const parsed = metadata.safeParse(data)
     if (!parsed.success) invalid(`厂商配置无效：${parsed.error.issues[0]?.path.join('.')}`)
-    const { offers, icon, keyHeader, settings, authHeaders, qualifyModelNames, shareProtocol, ...fields } = parsed.data
+    const { offers, service, icon, keyHeader, settings, authHeaders, qualifyModelNames, shareProtocol, ...fields } = parsed.data
     const secrets = settings?.filter(field => field.type === 'secret') ?? []
     if (settings) {
       if (keyHeader || !secrets.length || (sign !== undefined && typeof sign !== 'function')
@@ -327,7 +334,8 @@ export class GenerationVendors {
         dispose.push(generation.registerCaller(caller.format, caller.key, caller))
       }
       if (catalog && entries.length) dispose.push(catalog.merge(entries.map(({ spec }) => catalogEntryFromSpec(spec))))
-      const registration: Registration = { vendor, offers, ...(shareProtocol && { shareProtocol }), ...(icon && { icon }), ...(keyHeader && { keyHeader }),
+      const builtIn = entryId?.startsWith(BUILT_IN_VENDOR_PREFIX) ?? false
+      const registration: Registration = { vendor, offers, builtIn, service, ...(shareProtocol && { shareProtocol }), ...(icon && { icon }), ...(keyHeader && { keyHeader }),
         ...(settings && { settings }), ...(authHeaders && { authHeaders }), ...(sign && { sign }), ...(checkedProbe && { probe: checkedProbe }), keys, modelKeys, active }
       this.#registered.set(vendor.id, registration)
       dispose.push(() => { this.#registered.delete(vendor.id) })

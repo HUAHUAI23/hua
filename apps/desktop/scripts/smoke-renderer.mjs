@@ -340,7 +340,7 @@ export async function captureBrandPages(app, page, directory) {
   await page.getByRole('button', { name: new RegExp(SETTINGS_LABEL, 'u') }).first().click({ timeout })
   const settings = page.getByRole('dialog', { name: new RegExp(SETTINGS_LABEL, 'u') })
   await settings.getByRole('button', { name: /^(Assistant models|助手模型)$/u }).waitFor({ state: 'visible', timeout })
-  await settings.getByRole('button', { name: /^(Generation models|生成模型)$/u }).waitFor({ state: 'visible', timeout })
+  await settings.getByRole('button', { name: /^(Generation services|生成服务)$/u }).waitFor({ state: 'visible', timeout })
   if (process.platform === 'darwin' || process.platform === 'win32') {
     await settings.getByRole('button', { name: /^(Computer use|电脑操作)$/u }).waitFor({ state: 'visible', timeout })
   }

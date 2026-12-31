@@ -142,6 +142,7 @@ async function addByok(page: Page) {
 
 async function expectCloudOnly(page: Page) {
   const settings = await openModelsSettings(page)
+  await settings.getByText('hua 云端', { exact: true }).click()
   for (const kind of ['image', 'video', 'llm']) {
     if (kind === 'llm') await settings.getByRole('button', { name: '助手模型' }).click()
     await expect(settings.locator(`[data-capability="${kind}"]`)).toHaveAttribute('data-source', 'cloud')
@@ -204,7 +205,10 @@ test('隔离云端逐笔核对对话和生成费用，重启取回视频，余�
     await settings.getByRole('button', { name: '助手模型' }).click()
     await expect(settings.getByText(/高级版 · 可用 100,000 额度/u)).toBeVisible()
     for (const kind of ['llm', 'image', 'video']) {
-      if (kind === 'image') await settings.getByRole('button', { name: '生成模型' }).click()
+      if (kind === 'image') {
+        await settings.getByRole('button', { name: '生成服务' }).click()
+        await settings.getByText('hua 云端', { exact: true }).click()
+      }
       const source = settings.locator(`[data-capability="${kind}"]`).getByRole('button', { name: '云端 AI', exact: true })
       await source.click()
       await expect(source).toHaveAttribute('aria-pressed', 'true')

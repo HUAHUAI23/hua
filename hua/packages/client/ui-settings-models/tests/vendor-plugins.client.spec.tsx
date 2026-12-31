@@ -264,6 +264,7 @@ function settings(request: VendorFocus) {
     listModels: async () => [],
     listConnections: async () => [saved],
     listVendors: async () => vendors,
+    review: { language: () => 'zh', settings: async () => ({ adapters: [] }), configure: vi.fn() },
     getCapabilitySource: async () => 'byok',
     followHealth: async function* () {},
     listChatModelPrices: async () => [],
@@ -275,16 +276,14 @@ function settings(request: VendorFocus) {
 
 it('opens a new connection with the vendor chosen', async () => {
   const focus = settings({ vendorId: 'volcengine' })
-  const dialog = await screen.findByRole('dialog', { name: zh.addConnection })
-  // 有两种用途时先选用途，厂商保持预选。
-  fireEvent.click(within(dialog).getByRole('button', { name: zh.dialogContinue }))
-  expect(within(dialog).getByRole('radio', { name: /Volcengine/u }).getAttribute('aria-checked')).toBe('true')
+  const dialog = await screen.findByRole('dialog', { name: '火山引擎' })
+  expect(within(dialog).getByLabelText(zh.fieldSecret)).toBeTruthy()
   expect(focus.getSnapshot()).toBeUndefined()
 })
 
 it('goes straight to the details when the vendor has one use', async () => {
   settings({ vendorId: 'openai' })
-  const dialog = await screen.findByRole('dialog', { name: zh.addConnection })
+  const dialog = await screen.findByRole('dialog', { name: 'OpenAI' })
   expect(within(dialog).getByRole('button', { name: zh.dialogSave })).toBeTruthy()
 })
 
@@ -292,7 +291,7 @@ it('shows and focuses the saved connection, including a disabled one', async () 
   const scroll = vi.fn()
   Element.prototype.scrollIntoView = scroll
   settings({ vendorId: 'volcengine', connectionId: saved.id })
-  await waitFor(() => { expect(document.activeElement?.textContent).toContain('方舟图片') })
+  await waitFor(() => { expect(document.activeElement?.closest('li')?.textContent).toContain('方舟图片') })
   expect(scroll).toHaveBeenCalled()
   expect(screen.queryByRole('dialog')).toBeNull()
 })

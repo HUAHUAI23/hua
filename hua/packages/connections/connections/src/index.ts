@@ -1434,7 +1434,7 @@ export function apply(ctx: Context, config?: Config): void {
       if (!generation) throw new GenerationError('注册厂商前请加载生成服务', 'HUA_GEN_INVALID_REGISTRATION')
       // 调用方上下文给出注册厂商的插件模块。
       const module = registrationModule(this.ctx)
-      const remove = selector.vendors.register(input, generation, ctx.get('modelCatalog'), module)
+      const remove = selector.vendors.register(input, generation, ctx.get('modelCatalog'), module, this.ctx.fiber.entry?.options.id)
       if (module !== undefined) {
         vendorOwners.set(input.id, module)
         try {

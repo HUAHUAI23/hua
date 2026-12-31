@@ -31,8 +31,8 @@ const rate = { type: 'number', required: true } as const
 const schema = { type: 'json' } as const
 function settings(kind: unknown): string {
   if (kind === 'llm') return '设置 → 助手模型 → 我的连接'
-  if (kind === 'image' || kind === 'video' || kind === 'audio') return '设置 → 生成模型 → 我的连接'
-  return '设置 → 助手模型或生成模型 → 我的连接'
+  if (kind === 'image' || kind === 'video' || kind === 'audio') return '设置 → 生成服务'
+  return '设置 → 助手模型 → 我的连接或设置 → 生成服务'
 }
 
 function connection({ maskedSecret: _mask, ...view }: ConnectionSettingsView) {

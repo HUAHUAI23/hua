@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { expect, test } from 'playwright/test'
 import { withApp } from './fixtures.ts'
 import { addImageConnection, closeConnectionResult, connectionCard, openModelsSettings } from './helpers/product-ui.ts'
-import { captureThemes } from './helpers/creation.ts'
+import { captureThemes, useChinese } from './helpers/creation.ts'
 import { stubSafeStorage } from './helpers/safe-storage.ts'
 
 const apiKey = 'e2e-connection-key-1234'
@@ -17,11 +17,9 @@ test('桌面版提示单独选择数据目录，不改写浏览器凭据并保�
   await withApp(async ({ page, home, electron }) => {
     await stubSafeStorage(electron())
     const settings = await openModelsSettings(page)
-    await settings.getByRole('button', { name: /^(Add connection|新增连接)$/ }).first().click()
-    const dialog = page.getByRole('dialog', { name: /^(Add connection|新增连接)$/ })
+    await settings.getByRole('button', { name: /^(Add service|添加服务)$/ }).first().click()
+    const dialog = page.getByTestId('connection-dialog')
     const next = dialog.getByRole('button', { name: /^(Continue|继续)$/ })
-    await dialog.getByRole('radio', { name: /^(Images|图片)/ }).click()
-    await next.click()
     await dialog.getByRole('radio', { name: /^Volcengine/ }).click()
     await next.click()
     const key = dialog.getByLabel(/^(API key|API 密钥)$/)
@@ -54,19 +52,26 @@ test('没有连接时新增火山方舟图片连接，只填密钥，画布即�
     await settings.getByRole('button', { name: /^(General|通用)$/ }).click()
     await settings.getByRole('button', { name: /^English$/ }).click()
     await page.getByRole('menuitem', { name: '中文' }).click()
-    await settings.getByRole('button', { name: '生成模型' }).click()
-    await expect(settings.getByText('还没有连接。添加自己的密钥后即可开始生成。')).toBeVisible()
+    await settings.getByRole('button', { name: '生成服务' }).click()
+    await expect(settings.getByRole('button', { name: '添加服务' })).toBeEnabled()
 
     // 全程只用键盘：方向键选择，回车继续。
-    await settings.getByRole('button', { name: '新增连接' }).first().click()
-    const dialog = page.getByRole('dialog', { name: '新增连接' })
-    await expect(dialog.getByRole('radio', { name: /^图片/ })).toBeFocused()
-    await shot('use')
-    await dialog.getByRole('button', { name: '继续' }).press('Enter')
-    await expect(dialog.getByRole('radio', { name: /^OpenAI/ })).toBeFocused()
+    await settings.getByRole('button', { name: '添加服务' }).press('Enter')
+    const dialog = page.getByTestId('connection-dialog')
+    const official = dialog.getByRole('radiogroup', { name: '官方' })
+    const openAI = official.getByRole('radio', { name: /^OpenAI/ })
+    const google = official.getByRole('radio', { name: /^Google AI Studio/ })
+    const volcengine = official.getByRole('radio', { name: /^火山引擎/ })
+    await expect(openAI).toBeFocused()
+    await expect(openAI).toBeChecked()
+    await expect(google).toBeVisible()
+    await expect(dialog.getByRole('radiogroup', { name: '中转站' }).getByRole('radio', { name: '其他中转站' })).toBeVisible()
     await page.keyboard.press('ArrowDown')
+    await expect(google).toBeFocused()
+    await expect(google).toBeChecked()
     await page.keyboard.press('ArrowDown')
-    await expect(dialog.getByRole('radio', { name: /^Volcengine/ })).toHaveAttribute('aria-checked', 'true')
+    await expect(volcengine).toBeFocused()
+    await expect(volcengine).toBeChecked()
     await shot('vendor')
     await dialog.getByRole('button', { name: '继续' }).press('Enter')
 
@@ -88,10 +93,13 @@ test('没有连接时新增火山方舟图片连接，只填密钥，画布即�
     await page.keyboard.press('Enter')
     await expect(dialog).toHaveCount(0)
 
-    const card = settings.getByRole('listitem').filter({ has: page.getByRole('heading', { name: /^Volcengine · 火山方舟 · 官方 · 图片$/ }) })
+    const service = settings.getByRole('button', { name: /^火山引擎/ })
+    await expect(service).toContainText('图片 · 视频 · 备案')
+    await shot('saved')
+    await service.press('Enter')
+    const card = connectionCard(page, '火山引擎').filter({ hasText: '图片生成' })
     await expect(card).toContainText('Volcengine · 火山方舟 · 官方 · 图片生成 · ••••1234')
     await expect(card).not.toContainText('占 100%')
-    await shot('saved')
     await expect(card).toContainText('未检查密钥')
     await expect(page.locator('body')).not.toContainText(apiKey)
     expect(await readFile(join(home, 'hua.db'))).not.toContain(apiKey)
@@ -105,7 +113,7 @@ test('没有连接时新增火山方舟图片连接，只填密钥，画布即�
     await editing.getByLabel('连接名称').fill('我的方舟')
     await editing.getByRole('button', { name: '保存连接' }).click()
     await editing.getByRole('button', { name: '完成' }).click()
-    await expect(settings.getByRole('heading', { name: '我的方舟', exact: true })).toBeVisible()
+    await expect(settings.getByRole('heading', { name: '我的方舟', exact: true })).toHaveCount(2)
     await page.keyboard.press('Escape')
     await expect(settings).toHaveCount(0)
 
@@ -128,32 +136,38 @@ test('没有连接时新增火山方舟图片连接，只填密钥，画布即�
     await choose('image/volcengine/doubao-seedream-5-5-261028')
     await expect(missing).toHaveCount(0)
     await shot('canvas')
-  }, { imageConnection: false })
+  }, { builtInGeneration: true, imageConnection: false })
 })
+
+async function startRelay(server: ReturnType<typeof createServer>) {
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  const address = server.address()
+  if (!address || typeof address === 'string') throw new Error('Missing relay port')
+  return 'http://127.0.0.1:' + address.port
+}
 
 test('中转测试失败后返回编辑，自动测试只把密钥发给当前地址', async () => {
   const requests: [string, string | undefined, string | undefined][] = []
   const relay = (name: string) => createServer((req, res) => {
     requests.push([name, req.url, req.headers.authorization])
-    if (req.url === '/offline/models') req.socket.destroy()
+    if (name === 'A' && req.url === '/first/models' && !requests.some(([, path]) => path === '/offline/models')) {
+      res.setHeader('content-type', 'application/json').end(JSON.stringify({ data: [{ id: 'doubao-seedream-5-5-261028' }] }))
+    } else if (req.url === '/offline/models') req.socket.destroy()
     else res.writeHead(403).end()
   })
   await using first = relay('A')
   await using second = relay('B')
-  const start = async (server: typeof first) => {
-    server.listen(0, '127.0.0.1')
-    await once(server, 'listening')
-    const address = server.address()
-    if (!address || typeof address === 'string') throw new Error('Missing relay port')
-    return 'http://127.0.0.1:' + address.port
-  }
-  const a = await start(first)
-  const b = await start(second)
+  const a = await startRelay(first)
+  const b = await startRelay(second)
   await withApp(async ({ page }) => {
     await openModelsSettings(page)
     const created = await addImageConnection(page, { vendor: /^Volcengine/, relayUrl: a + '/first', apiKey, name: 'Relay A' })
     await closeConnectionResult(created)
-    await connectionCard(page, 'Relay A').getByRole('button', { name: 'Manage', exact: true }).click()
+    expect(requests).toContainEqual(['A', '/first/models', 'Bearer ' + apiKey])
+    requests.length = 0
+    await page.getByRole('button', { name: /^Relay A/ }).click()
+    await connectionCard(page, 'Relay A').filter({ hasText: 'Image generation' }).getByRole('button', { name: 'Manage', exact: true }).click()
     const dialog = page.getByTestId('connection-dialog')
     const address = dialog.getByLabel('Address', { exact: true })
     const key = dialog.getByLabel('API key', { exact: true })
@@ -197,7 +211,6 @@ test('中转测试失败后返回编辑，自动测试只把密钥发给当前�
     }
     await closeConnectionResult(dialog)
     expect(requests).toEqual([
-      ['A', '/first/models', 'Bearer ' + apiKey],
       ['A', '/offline/models', 'Bearer ' + replacement],
       ['A', '/first/models', 'Bearer ' + apiKey],
       ['B', '/second/models', 'Bearer e2e-connection-key-5678'],
@@ -217,17 +230,16 @@ test('火山方舟视频连接的素材备案说明、空密钥和更多设置',
     await settings.getByRole('button', { name: 'General', exact: true }).click()
     await settings.getByRole('button', { name: 'English', exact: true }).click()
     await page.getByRole('menuitem', { name: '中文' }).click()
-    await settings.getByRole('button', { name: '生成模型' }).click()
-    await settings.getByRole('button', { name: '新增连接' }).first().click()
+    await settings.getByRole('button', { name: '生成服务' }).click()
+    await settings.getByRole('button', { name: '添加服务' }).first().click()
     const dialog = page.getByTestId('connection-dialog')
     const next = dialog.getByRole('button', { name: '继续' })
-    await dialog.getByRole('radio', { name: /^视频/ }).click()
-    await next.click()
-    await dialog.getByRole('radio', { name: /^Volcengine/ }).click()
+    await dialog.getByRole('radio', { name: /^火山引擎/ }).click()
     await next.click()
     await dialog.getByLabel('API 密钥', { exact: true }).fill(apiKey)
     await page.keyboard.press('Enter')
     await closeConnectionResult(dialog)
+    await settings.getByRole('button', { name: /^火山引擎/ }).click()
     await settings.getByText('素材备案 · 未配置').click()
     await expect(settings.getByText(/仅支持虚拟人像库/)).toBeVisible()
     await expect(settings.getByLabel('访问密钥 ID', { exact: true })).toHaveValue('')
@@ -251,6 +263,9 @@ test('火山方舟视频连接的素材备案说明、空密钥和更多设置',
 })
 
 test('视频中转预览、保存和重新编辑路径，换域名需要重新填写密钥', async () => {
+  await using server = createServer((_req, res) => {
+    res.setHeader('content-type', 'application/json').end(JSON.stringify({ data: [{ id: 'doubao-seedance-2-0-260128' }] }))
+  })
   await withApp(async ({ page, electron, resizeWindow }) => {
     await stubSafeStorage(electron())
     await resizeWindow(1440, 900)
@@ -259,34 +274,32 @@ test('视频中转预览、保存和重新编辑路径，换域名需要重新�
     await settings.getByRole('button', { name: 'General', exact: true }).click()
     await settings.getByRole('button', { name: 'English', exact: true }).click()
     await page.getByRole('menuitem', { name: '中文' }).click()
-    await settings.getByRole('button', { name: '生成模型' }).click()
-    await settings.getByRole('button', { name: '新增连接' }).first().click()
+    await settings.getByRole('button', { name: '生成服务' }).click()
+    await settings.getByRole('button', { name: '添加服务' }).first().click()
     const dialog = page.getByTestId('connection-dialog')
     const next = dialog.getByRole('button', { name: '继续' })
-    await dialog.getByRole('radio', { name: /^视频/ }).click()
+    await dialog.getByRole('radio', { name: /^其他中转站/ }).click()
     await next.click()
-    await dialog.getByRole('radio', { name: /^Volcengine/ }).click()
-    await next.click()
-    await dialog.getByLabel('API 密钥', { exact: true }).fill('official-only')
-    await dialog.getByRole('radio', { name: /^中转站/ }).click()
-    await expect(dialog.getByLabel('API 密钥', { exact: true })).toHaveValue('')
     const address = dialog.getByLabel('地址', { exact: true })
-    const base = 'https://relay.example.com/api/v3'
+    const base = await startRelay(server) + '/api/v3'
     await address.fill(base)
-    const expand = dialog.getByRole('button', { name: /^自定义接口路径/ })
-    await expect(expand).toHaveAttribute('aria-expanded', 'false')
-    await expand.click()
+    await dialog.getByLabel('API 密钥', { exact: true }).fill(apiKey)
+    await expect(dialog.getByText('兼容火山引擎')).toBeVisible()
+    const advanced = dialog.getByRole('button', { name: /^高级设置/ })
+    await expect(advanced).toHaveAttribute('aria-expanded', 'false')
+    await advanced.click()
     const submit = dialog.getByLabel('提交视频路径')
     const query = dialog.getByLabel('查询视频路径')
     await submit.fill('/v2/video/tasks')
     await expect(query).toHaveValue('/v2/video/tasks/{id}')
     await query.fill('/v2/status/{id}')
-    await expect(dialog.getByText('https://relay.example.com/v2/status/{id}')).toBeVisible()
-    await dialog.getByLabel('API 密钥', { exact: true }).fill(apiKey)
-    await dialog.getByRole('button', { name: '保存连接' }).click()
+    await expect(dialog.getByText(new URL(base).origin + '/v2/status/{id}')).toBeVisible()
+    await dialog.getByRole('button', { name: '添加', exact: true }).click()
     await closeConnectionResult(dialog)
-    await connectionCard(page, /relay\.example\.com/).getByRole('button', { name: '管理连接' }).click()
+    await settings.getByRole('button', { name: /^127\.0\.0\.1/ }).click()
+    await connectionCard(page, '127.0.0.1').filter({ hasText: '视频生成' }).getByRole('button', { name: '管理连接' }).click()
     await expect(address).toHaveValue(base)
+    const expand = dialog.getByRole('button', { name: /^自定义接口路径/ })
     await expect(expand).toHaveAttribute('aria-expanded', 'false')
     await expand.click()
     await expect(submit).toHaveValue('/v2/video/tasks')
@@ -296,7 +309,7 @@ test('视频中转预览、保存和重新编辑路径，换域名需要重新�
     await resizeWindow(1024, 700)
     const longPath = '/v2/' + 'video'.repeat(48) + '/{id}'
     await query.fill(longPath)
-    const preview = dialog.getByText('https://relay.example.com' + longPath, { exact: true })
+    const preview = dialog.getByText(new URL(base).origin + longPath, { exact: true })
     await expect(preview).toBeVisible()
     expect(await preview.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true)
     await expect(dialog.getByRole('button', { name: '保存连接' })).toBeInViewport()
@@ -307,7 +320,7 @@ test('视频中转预览、保存和重新编辑路径，换域名需要重新�
     await query.fill('/v2/video/status/{id}')
     await dialog.getByRole('button', { name: '保存连接' }).click()
     await closeConnectionResult(dialog)
-  }, { imageConnection: false })
+  }, { imageConnection: false, models: 'product' })
 })
 
 // 安装包验收用同一组操作保存密钥。
@@ -327,14 +340,16 @@ test('用向导保存的密钥在重启后仍显示已配置', async () => {
     await openModelsSettings(page)
     const dialog = await addImageConnection(page, { vendor: /^Volcengine/, apiKey, name: '验收连接' })
     await closeConnectionResult(dialog)
-    await expect(connectionCard(page, '验收连接')).toContainText('••••1234')
+    await page.getByRole('button', { name: /^验收连接/ }).click()
+    await expect(connectionCard(page, '验收连接').first()).toContainText('••••1234')
 
     await page.keyboard.press('Escape')
     await expect(draft).toHaveText('画一幅雨后山茶花')
     const reopened = await restart()
     await stubSafeStorage(electron())
     await openModelsSettings(reopened)
-    await expect(connectionCard(reopened, '验收连接')).toContainText('••••1234')
+    await reopened.getByRole('button', { name: /^验收连接/ }).click()
+    await expect(connectionCard(reopened, '验收连接').first()).toContainText('••••1234')
   }, { imageConnection: false })
 })
 
@@ -383,4 +398,70 @@ test('命令行密钥授权默认关闭，两页共用且重启后仍可撤销',
     await expect(saved).toBeEnabled()
     await expect(saved).not.toBeChecked()
   }, { imageConnection: false })
+})
+
+test('生成服务免费识别兼容中转站，格式不同只把文档链接交给助手', async () => {
+  const calls: string[] = []
+  let different = false
+  await using relay = createServer((req, res) => {
+    calls.push(req.method + ' ' + req.url)
+    const id = different ? 'other-model' : 'doubao-seedream-5-5-261028'
+    res.setHeader('content-type', 'application/json').end(JSON.stringify({ data: [{ id }] }))
+  })
+  const origin = await startRelay(relay)
+  await withApp(async ({ page, resizeWindow }) => {
+    await resizeWindow(1440, 900)
+    await useChinese(page)
+    const settings = await openModelsSettings(page)
+    const dialog = page.getByTestId('connection-dialog')
+    const add = settings.getByRole('button', { name: '添加服务' })
+    const key = dialog.getByLabel('API 密钥', { exact: true })
+    const address = dialog.getByLabel('地址', { exact: true })
+    const submit = dialog.getByRole('button', { name: '添加', exact: true })
+    const openRelay = async () => {
+      await expect(add).toBeEnabled()
+      await add.press('Enter')
+      await dialog.getByRole('radio', { name: '其他中转站' }).press('Space')
+      await expect(dialog.getByRole('radio', { name: '其他中转站' })).toBeChecked()
+    }
+    await openRelay()
+    await captureThemes(page, 'add')
+    await dialog.getByRole('button', { name: '继续' }).press('Enter')
+    await expect(address).toBeFocused()
+    await address.fill(origin)
+    await key.fill(apiKey)
+    await expect(dialog.getByText('兼容火山引擎')).toBeVisible()
+    await expect(dialog.getByText('首次生成时确认')).toBeVisible()
+    await expect(dialog.getByText('免费检查，未扣费')).toBeVisible()
+    await captureThemes(page, 'check')
+    await dialog.getByRole('button', { name: /^高级设置/ }).click()
+    await dialog.getByLabel('连接名称').fill('河流中转')
+    await submit.press('Enter')
+    await closeConnectionResult(dialog)
+    await expect(settings.getByRole('button', { name: /^河流中转/ })).toHaveCount(1)
+    await expect(settings).not.toContainText(/厂商|渠道|协议|适配器/)
+    await captureThemes(page, 'home')
+    different = true
+
+    await openRelay()
+    await dialog.getByRole('button', { name: '继续' }).press('Enter')
+    await address.fill(origin + '/different')
+    await key.fill(apiKey)
+    const docs = dialog.getByLabel('接口文档')
+    await docs.fill('https://docs.example.com/api')
+    await expect(submit).toHaveCount(0)
+    await captureThemes(page, 'mismatch')
+    await resizeWindow(1024, 700)
+    const assist = dialog.getByRole('button', { name: '让助手接入' })
+    await expect(assist).toBeInViewport()
+    expect(await dialog.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true)
+    await assist.press('Enter')
+    await expect(settings).toHaveCount(0)
+    const draft = page.getByRole('textbox').filter({ hasText: 'docs.example.com/api' })
+    await expect(draft).toBeVisible()
+    await expect(draft).not.toContainText(apiKey)
+    await expect(draft).not.toContainText(origin)
+    expect(calls.length).toBeGreaterThan(0)
+    expect(calls.every(call => /^GET .*\/models(?:\?|$)/u.test(call))).toBe(true)
+  }, { imageConnection: false, models: 'product' })
 })
