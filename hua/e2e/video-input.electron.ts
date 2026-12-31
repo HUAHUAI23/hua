@@ -301,7 +301,7 @@ async function openMediaRegistration(page: Page, status: string) {
   const service = settings.getByRole('button', { name: /^volcengine\b/ })
   await expect(service).toContainText('Video · Asset review')
   await service.click()
-  await expect(service).toHaveAttribute('aria-expanded', 'true')
+  await expect(settings.getByRole('heading', { name: 'volcengine', level: 1 })).toBeVisible()
   await settings.getByText(`Media registration · ${status}`, { exact: true }).click()
   return settings
 }

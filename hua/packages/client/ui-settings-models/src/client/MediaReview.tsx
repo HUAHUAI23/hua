@@ -41,6 +41,8 @@ export function MediaReview({ connection, revision, actions, t }: Omit<Props, 'i
   const id = connection.id
   const [view, setView] = useState<ReviewSettings>()
   const [selected, select] = useState<string>()
+  const [expanded, expand] = useState(false)
+  const selectAdapter = useCallback((next: string) => { select(next); expand(true) }, [])
   const [failed, fail] = useState(false)
   const [attempt, refresh] = useState(0)
   const [busy, setBusy] = useState(false)
@@ -60,8 +62,8 @@ export function MediaReview({ connection, revision, actions, t }: Omit<Props, 'i
     {view.adapters.length > 1 && <Select aria-label={t('reviewProvider')} disabled={busy}
       options={view.adapters.map(item => ({ value: item.id, label: view.adapters.some(other => other.id !== item.id && other.name === item.name)
         ? item.name + ' · ' + item.id : item.name }))}
-      onChange={select} value={adapter.id} />}
-    <ReviewForm key={JSON.stringify([adapter.id, view.canRecheck === false])} {...{ id, actions, t, view, adapter, setView, busy, setBusy }} />
+      onChange={selectAdapter} value={adapter.id} />}
+    <ReviewForm key={JSON.stringify([adapter.id, view.canRecheck === false])} {...{ id, actions, t, view, adapter, setView, busy, setBusy, expanded, expand }} />
   </div>
 }
 
@@ -69,10 +71,12 @@ function reviewStatus(view: ReviewSettings, t: Props['t']) {
   return view.failure ? t(reason(view.failure)) : view.available ? t('reviewReady') : t('reviewPending')
 }
 
-function ReviewForm({ id, actions, t, view, adapter, setView, busy, setBusy }: Props & {
+function ReviewForm({ id, actions, t, view, adapter, setView, busy, setBusy, expanded, expand }: Props & {
   view: ReviewSettings
   adapter: ReviewSettings['adapters'][number]
   setView: (view: ReviewSettings) => void
+  expanded: boolean
+  expand: (next: boolean) => void
   busy: boolean
   setBusy: (busy: boolean) => void
 }) {
@@ -80,6 +84,7 @@ function ReviewForm({ id, actions, t, view, adapter, setView, busy, setBusy }: P
   const storage = adapter.source === 'url' ? view.storage : undefined
   const [choice, choose] = useState<'shared' | 'dedicated'>()
   const shared = !!storage && (!adapter.dedicated || (choice ? choice === 'shared' : saved && !!view.shared))
+  // 没有专属存储时，Host 还可能注册了共用的临时地址服务。未保存 S3 时让 Host 选择。
   const missingStorage = shared && !storage.saved
   const changedStorage = !!storage && shared !== !!view.shared
   const status = saved ? reviewStatus(view, t) : t('reviewPending')
@@ -93,12 +98,12 @@ function ReviewForm({ id, actions, t, view, adapter, setView, busy, setBusy }: P
   const recheck = saved && view.canRecheck && adapter.settings.every(field => draft[field.key] === defaults[field.key])
   const incomplete = !recheck && adapter.settings.some(field => !draft[field.key]?.trim())
   const check = useCallback(async (createBucket = false) => {
-    if (checking.current || incomplete || missingStorage) return
+    if (checking.current || incomplete || (missingStorage && adapter.dedicated)) return
     checking.current = true
     setBusy(true)
     setError(undefined)
     try {
-      const next = await actions.configure({ id, adapterId: adapter.id, ...(storage && { shared }), ...(createBucket && { createBucket }), ...(!recheck && { values: draft }) })
+      const next = await actions.configure({ id, adapterId: adapter.id, ...(storage && !missingStorage && { shared }), ...(createBucket && { createBucket }), ...(!recheck && { values: draft }) })
       setView(next)
       update(Object.fromEntries(adapter.settings.map(field => [field.key, next.values?.[field.key] ?? ''])))
     } catch (cause) {
@@ -123,7 +128,7 @@ function ReviewForm({ id, actions, t, view, adapter, setView, busy, setBusy }: P
   const renderField = (field: typeof adapter.settings[number]) => <PluginField key={field.key} field={field}
     value={draft[field.key] ?? ''} busy={busy} change={change} lang={lang} t={t} saved={saved && !!view.canRecheck} />
   return <>
-    <details>
+    <details open={expanded} onToggle={event => { expand(event.currentTarget.open) }}>
       <summary>{t('registrationTitle')} · {busy ? t('reviewChecking') : status}</summary>
       <div className={styles.connectionForm}>
         <p className={styles.connectionNote}>{adapter.instructions?.[lang]}
@@ -140,7 +145,7 @@ function ReviewForm({ id, actions, t, view, adapter, setView, busy, setBusy }: P
           <span>{consent.hint?.[lang]}</span>
         </div>}
         <div className={styles.rowActions}>
-          <Button variant="primary" busy={busy} disabled={incomplete || missingStorage} onClick={submit}>
+          <Button variant="primary" busy={busy} disabled={incomplete || (missingStorage && adapter.dedicated)} onClick={submit}>
             {t(busy ? 'reviewChecking' : recheck && !changedStorage ? 'reviewAgain' : 'reviewSave')}
           </Button>
           {incomplete && <span>{t('reviewRequired')}</span>}
