@@ -1710,6 +1710,7 @@ test('生成工具条打开全屏与任务历史，切换版本恢复提示词�
     await toolbar.getByRole('button', { name: /history|历史/i }).click()
     const tasks = history.locator('[data-history-task]')
     await expect(tasks).toHaveCount(2)
+    await expect(tasks.locator('[data-history-service]')).toHaveCount(2)
     const previews = tasks.locator('img')
     await expect(previews).toHaveCount(2)
     await previews.evaluateAll(images => Promise.all(images.map(image => (image as HTMLImageElement).decode())))

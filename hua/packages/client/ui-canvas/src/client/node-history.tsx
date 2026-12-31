@@ -98,6 +98,7 @@ export function NodeHistoryRail({ node, canvasId, t, urlFor, load, runtime, sele
             <span><Icon size={12} />{t(task.status === 'failed' ? 'taskError' : task.status)}</span>
             {task.createdAt > 0 && <time dateTime={new Date(task.createdAt).toISOString()}>{new Date(task.createdAt).toLocaleString(document.documentElement.lang || undefined)}</time>}
           </header>
+          {task.serviceName && <small data-history-service>{t('generationService')} · {task.serviceName}</small>}
           {task.error && <div role="alert">{task.error}</div>}
           {output(pinned ?? 0)}
           {mediaIds.length > 1 && <div className={css.historyStrip}>{mediaIds.map((_, index) => output(index))}</div>}

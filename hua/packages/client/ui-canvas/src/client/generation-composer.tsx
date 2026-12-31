@@ -8,7 +8,7 @@ import { ExpandEditor, insertReference } from './expanded-editor.tsx'
 import { IconChevronDownOutlineRegular, Menu } from '@deepseek-ai/dsh-client-ui-primitives/client'
 
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import type { GenerationModelOption } from '../types.ts'
+import type { GenerationModelOption, NodeEstimate } from '../types.ts'
 import type { CanvasNode } from '@hua/contracts'
 import type { CanvasComposerProps, CanvasTranslate } from './node-registry.ts'
 import { isSettledNodeRunStatus, stoppedLocally } from './node-runtime.ts'
@@ -304,21 +304,29 @@ export function GenerationComposer(props: CanvasComposerProps) {
   const downstream = useMemo(() => hasDownstream && flows?.runDownstream && props.nodes && props.edges
     ? downstreamNodes(id, props.nodes, props.edges) : [], [hasDownstream, flows, id, props.nodes, props.edges])
   const downstreamPrice = useRunPrice(props, downstream, t, props.edges)
-  const [preview, setPreview] = useState<{ amount: number; currency: string } | null>()
+  const [selection, setSelection] = useState<{ key: string; id: string }>()
+  const [attempt, setAttempt] = useState(0)
+  const [result, setResult] = useState<{ key: string; value: NodeEstimate | null }>()
   const estimate = flows?.estimate
   const readyToPrice = !cloud && !blocked && !!data?.prompt.trim() && !!selectedModel && !busy
+  const inputKey = JSON.stringify([id, schemaValidationKey, data?.prompt, data?.mediaSlots, continuation, props.realPersonMode,
+    view?.vendorRevision, view?.reviewRevision, source])
+  const serviceId = selection?.key === inputKey ? selection.id : undefined
+  const estimateKey = JSON.stringify([inputKey, serviceId, attempt])
+  const preview = readyToPrice && result?.key === estimateKey ? result.value : undefined
   useEffect(() => {
-    setPreview(undefined)
+    setResult(undefined)
+    if (!readyToPrice) setSelection(undefined)
     if (!estimate || !readyToPrice) return
     const controller = new AbortController()
     const timer = setTimeout(() => {
-      void estimate(id, controller.signal).then(
-        value => { if (!controller.signal.aborted) setPreview(value) },
-        () => { if (!controller.signal.aborted) setPreview(null) },
+      void estimate(id, controller.signal, serviceId).then(
+        value => { if (!controller.signal.aborted) setResult({ key: estimateKey, value }) },
+        () => { if (!controller.signal.aborted) setResult({ key: estimateKey, value: null }) },
       )
     }, 300)
     return () => { clearTimeout(timer); controller.abort() }
-  }, [estimate, id, readyToPrice, schemaValidationKey, data?.prompt])
+  }, [estimate, id, readyToPrice, estimateKey, serviceId])
 
   const changePrompt = useCallback((shown: string) => {
     if (!data) return
@@ -363,7 +371,9 @@ export function GenerationComposer(props: CanvasComposerProps) {
   )
   const mediaError = media.error ?? (readiness?.mediaIssue && t(readiness.mediaIssue)
     .replace('{seconds}', String(selectedModel?.capabilities?.referenceDurationSeconds)))
-  const canRun = !conflict && !paramConflict && !choices.length && !controlsDisabled && !blocked && (!cloud || Boolean(price.quote))
+  const serviceReady = !estimate || source !== 'byok' || (!!preview && (preview.direct || !preview.reviewMissing))
+  const confirmation = cloud ? price.quote?.confirmation : preview?.direct ? undefined : preview?.confirmation
+  const canRun = serviceReady && !conflict && !paramConflict && !choices.length && !controlsDisabled && !blocked && (!cloud || Boolean(price.quote))
     && runStateReady && !isUnknownUnconfirmed && Boolean(flows) && (readiness?.canRun ?? false)
 
   const submission = runtime?.submission
@@ -408,7 +418,7 @@ export function GenerationComposer(props: CanvasComposerProps) {
       if (downstream && !downstreamPrice.ready()) return
       const runHandle = downstream && flows.runDownstream
         ? await flows.runDownstream({ nodeId: targetId })
-        : await flows.run({ nodeId: targetId })
+        : await flows.run({ nodeId: targetId, ...(confirmation && { confirmation }) })
       if (activeNodeIdRef.current === targetId) {
         const latest = runtimeRef.current
         const supersededByLatest = Boolean(
@@ -429,7 +439,8 @@ export function GenerationComposer(props: CanvasComposerProps) {
       }
     } catch (error) {
       if (activeNodeIdRef.current === targetId) {
-        setActionError(localizeGenerationError(error, t, isVideo))
+        const changed = confirmation && ['HUA_FLOW_INPUT_CHANGED', 'HUA_GEN_CONNECTION_MISSING'].includes(extractErrorCode(error) ?? '')
+        setActionError(changed ? t('serviceChanged') : localizeGenerationError(error, t, isVideo))
       }
     } finally {
       if (activeNodeIdRef.current === targetId) {
@@ -669,6 +680,18 @@ export function GenerationComposer(props: CanvasComposerProps) {
           <span>{view?.failed ? t('sourceFailed') : cloud
             ? [t('sourceCloud'), view?.cloud.summary].filter(Boolean).join(' · ')
             : t('sourceOwn')}</span>
+          {preview?.confirmation && preview.services && <>
+            <label>{t('generationService')} {preview.services.length > 1
+              ? <select aria-label={t('generationService')} value={preview.direct ? '' : preview.confirmation.serviceId}
+                  onChange={event => { setSelection({ key: inputKey, id: event.target.value }) }}>
+                  {preview.direct && <option value="">{t('autoService')}</option>}
+                  {preview.services.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+                </select>
+              : preview.services[0]?.name}</label>
+            {isVideo && <span>{t('reviewLabel')} · {preview.reviewMissing ? t('reviewSetup')
+              : preview.review ? t('reviewImages', { count: preview.review }) : t('noReview')}</span>}
+          </>}
+          {preview === null && <button type="button" onClick={() => { setSelection(undefined); setAttempt(value => value + 1) }}>{t('retryPrice')}</button>}
           {cloud && !blocked && <span>{t('sendsMedia')}</span>}
           {cloud && view?.cloud.blocked && <button type="button" onClick={billing?.openAccount}>{t('accountSettings')}</button>}
           {billing && <button type="button" onClick={billing.openModels}>{t('switchSource')}</button>}

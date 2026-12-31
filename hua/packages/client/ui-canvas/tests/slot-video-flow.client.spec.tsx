@@ -377,6 +377,7 @@ async function mountRegisteredSlot(options: {
       return ok(target ? validateModelParams(req.params, target.ui) : { valid: true, missingKeys: [], invalidKeys: [] })
     },
     updateNode: applyUpdateNode,
+    estimateNode: () => ok({ amount: 0.36, currency: 'USD' }),
     runNode: runNodeSpy,
     cancelRun: cancelRunSpy,
     nodeRunStates: () => (

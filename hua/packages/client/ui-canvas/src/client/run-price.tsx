@@ -2,6 +2,7 @@
 import { CanvasEdits } from './editor-draft.ts'
 import { useContext, useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import type { CanvasEdge, CanvasNode } from '@hua/contracts'
+import type { ServiceConfirmation } from '../types.ts'
 import type { NodeId } from '@hua/ids'
 import type { CanvasComposerProps, CanvasTranslate } from './node-registry.ts'
 import { missingRunInputs } from '@hua/canvas'
@@ -20,7 +21,7 @@ export function extractErrorCode(error: unknown): string | undefined {
   return undefined
 }
 
-type QuoteState = { key: string } & ({ amount: number; expiresAt: number } | { error: string })
+type QuoteState = { key: string } & ({ amount: number; expiresAt: number; confirmation?: ServiceConfirmation } | { error: string })
 
 /** 报价只属于本次选择。等待编辑保存后再询价，忽略取消后才到达的响应。 */
 export function useNodeQuote(
@@ -50,7 +51,8 @@ export function useNodeQuote(
           setResult({ key, error: 'priceFailed' })
           return
         }
-        setResult({ key, amount, expiresAt })
+        const confirmation = quotes.length === 1 && quotes[0]?.confirmation
+        setResult({ key, amount, expiresAt, ...(confirmation && { confirmation }) })
         expiry = setTimeout(retry, remaining)
       }).catch((error: unknown) => {
         if (!signal.aborted) setResult({ key, error: extractErrorCode(error) ?? 'priceFailed' })
