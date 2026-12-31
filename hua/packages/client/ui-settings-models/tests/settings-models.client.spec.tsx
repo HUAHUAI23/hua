@@ -251,6 +251,40 @@ function chooseFromMenu(card: HTMLElement, name: string, item: string): void {
 const openFold = (title: string) => { fireEvent.click(screen.getByRole('button', { name: new RegExp(`^${title}`, 'u') })) }
 
 describe('ModelsSettingsSection', () => {
+  it('previews proportional shares, reloads the saved group and rejects invalid or all-zero splits', async () => {
+    const model = String(sampleModels[0]!.key)
+    const rows = [60, 30, 10].map((percent, i) => ({
+      ...sampleConnections[1]!, id: 'c' + String(i), serviceId: 's' + String(i), upstream: 'Studio', modelShares: { [model]: percent },
+    }))
+    const setModelShare = vi.fn(async () => {
+      rows.forEach((row, i) => { row.modelShares[model] = i === 0 ? 100 : 0 })
+    })
+    renderSection('generation', createActions({ listConnections: async () => rows, setModelShare }))
+    const card = within(await screen.findByRole('region', { name: 'GPT Image 1' }))
+    const inputs = card.getAllByRole<HTMLInputElement>('textbox')
+    const first = inputs[0]!
+    fireEvent.change(first, { target: { value: '50' } })
+    expect(inputs.map(input => input.value)).toEqual(['50', '38', '12'])
+    fireEvent.change(first, { target: { value: '100' } })
+    fireEvent.blur(first)
+    await waitFor(() => { expect(card.getAllByText(en.connectionStandby)).toHaveLength(2) })
+    expect(setModelShare).toHaveBeenCalledWith('c0', model, 100)
+    for (const value of ['0', '', '-1', '1.5', '101']) {
+      fireEvent.change(first, { target: { value } })
+      expect(card.getByRole('alert').textContent).toBe(value === '0' ? en.splitLast : en.splitInvalid)
+      fireEvent.blur(first)
+      expect(first.value).toBe('100')
+    }
+    expect(setModelShare).toHaveBeenCalledTimes(1)
+  })
+
+  it('omits the split for a single service', async () => {
+    const item = { ...sampleConnections[1]!, serviceId: 'single', modelShares: { model: 100 } }
+    renderSection('generation', createActions({ listConnections: async () => [item] }))
+    await screen.findByText(item.upstream)
+    expect(screen.queryByText(en.splitTitle)).toBeNull()
+  })
+
   it('hides command-line authorization without a desktop bridge', async () => {
     renderSection('generation', createActions())
     await screen.findByText('OpenAI Images')

@@ -42,6 +42,7 @@ import {
 } from './connection-health-domain.ts'
 import { cloudKinds, connectionShares, isLastInUse, pluginUnavailable } from './connection-list-domain.ts'
 import type { ModelsSettingsLocaleKey } from './locales.ts'
+import { ModelShares } from './ModelShares.tsx'
 import styles from './settings-models.module.css'
 
 /** Host remote operations consumed by {@link ModelsSettingsSection}. */
@@ -258,6 +259,11 @@ export function ModelsSettingsSection({ page, close, actions, priceFocus, modelF
     return next
   }, [actions, connections, loadData, tests])
 
+  const saveShare = useCallback(async (id: string, model: string, percent: number) => {
+    await actions.setModelShare(id, model, percent)
+    await loadData(true)
+  }, [actions, loadData])
+
   const handleToggle = useCallback((connection: ConnectionSettingsView): void => {
     setBusyConnectionId(connection.id)
     setToggleFailed(false)
@@ -373,6 +379,8 @@ export function ModelsSettingsSection({ page, close, actions, priceFocus, modelF
             {sourceOptions}
           </> : <ServiceList {...listProps}>{sourceOptions}</ServiceList>}
 
+          {!assistant && <ModelShares connections={saved} models={catalogEntries} vendors={vendors} t={t}
+            save={saveShare} />}
           <CliCredentials t={t} />
 
           {showLists ? (
