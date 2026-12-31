@@ -1695,6 +1695,16 @@ test('生成工具条打开全屏与任务历史，切换版本恢复提示词�
     const node = page.locator('.react-flow__node-image_generation')
     for (const [index, text] of ['画一只猫', '画一只狗'].entries()) {
       await prompt.fill(text)
+      if (index === 0) {
+        const composer = page.getByTestId('generation-composer')
+        await expect(composer.getByText(/^服务 /)).toBeVisible()
+        await expect(composer.getByText(/^参考价 /)).toBeVisible()
+        for (const colorScheme of ['dark', 'light'] as const) {
+          await page.emulateMedia({ colorScheme })
+          await expect(page.locator('html')).toHaveCSS('color-scheme', colorScheme)
+          await page.screenshot({ animations: 'disabled', path: test.info().outputPath(`image-service-${colorScheme}.png`) })
+        }
+      }
       await page.getByTestId('node-run-button').click()
       if (index === 0) await expect(node.getByRole('img')).toBeVisible()
       else await expect(node.getByTestId(/^version-select-/)).toHaveCount(index + 1)

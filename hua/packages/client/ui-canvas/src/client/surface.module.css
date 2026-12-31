@@ -2043,6 +2043,26 @@ textarea.editorText {
   flex-basis: 100%;
 }
 
+.billing label {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.billing select {
+  min-width: 0;
+  max-width: 22ch;
+  border: 0.5px solid var(--dsw-alias-border-l3);
+  border-radius: var(--dsw-radius-md);
+  color: var(--ink);
+  background: var(--dsw-alias-bg-base);
+  padding: 4px 6px;
+  font: inherit;
+  cursor: pointer;
+}
+
 .canvasDock .billing button {
   padding: 0;
   height: auto;
