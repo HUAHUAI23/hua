@@ -1,5 +1,5 @@
 /** 数据目录独占锁：同一时间只有一个进程可以打开 `hua.db`。 */
-import { mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 
@@ -23,34 +23,90 @@ const heldByProcess = new Map<string, HeldLock>()
 
 const SQLITE_BUSY = 5
 
+function tryExclusive(path: string): DatabaseSync | undefined {
+  const connection = new DatabaseSync(path)
+  try {
+    connection.exec('PRAGMA journal_mode = MEMORY; PRAGMA busy_timeout = 0; BEGIN EXCLUSIVE')
+    return connection
+  } catch (error) {
+    connection.close()
+    if (error instanceof Error && 'errcode' in error && Number(error.errcode) % 256 === SQLITE_BUSY) return undefined
+    throw error
+  }
+}
+
+type DataLock = { readonly release: () => void } | { readonly release?: undefined; readonly holder: DataHolder | undefined }
+
+function restartPath(home: string): string {
+  return join(dirname(home), `.${basename(home)}.restart.lock`)
+}
+
 /**
- * 立即尝试取得数据库的独占锁。锁由系统持有，进程退出或崩溃时释放，不会留下需要清理的状态。
- * @param databasePath - `hua.db` 的完整路径，锁文件是同目录的 `hua.db.lock`。
- * @param program - 当前程序，供被拒绝的一方显示。
- * @param shared - 改名要求独占，不能与同进程已打开的数据库共享。
- * @returns 成功时返回可重复调用的释放函数。目录已改名时传入 true，避免清理新目录的占用提示。被其他进程占用时返回占用者，信息缺失或无效时 `holder` 为空。
- * @throws 目录或锁文件无法打开时抛出原始错误。
+ * @param home - 要改名的真实目录。
+ * @returns 占用时返回空。成功后先释放目录内的锁，再改名，最后关闭目录外的连接。
  */
-export function tryDataLock(databasePath: string, program: DataProgram, shared = true):
-  { readonly release: (moved?: boolean) => void } | { readonly release?: undefined; readonly holder: DataHolder | undefined } {
-  mkdirSync(dirname(databasePath), { recursive: true })
-  // 同一目录可能经符号链接传入，进程内按真实路径识别。
-  const path = join(realpathSync(dirname(databasePath)), `${basename(databasePath)}.lock`)
+export function tryRestartLock(home: string) {
+  const guard = tryExclusive(restartPath(home))
+  if (!guard) return undefined
+  try {
+    const lock = claim(join(home, 'hua.db.lock'), 'desktop', false)
+    if (lock.release) return { guard, release: lock.release }
+  } catch (error) {
+    guard.close()
+    throw error
+  }
+  guard.close()
+  return undefined
+}
+
+/**
+ * 立即尝试取得数据库的独占锁。进程退出或崩溃时系统释放锁。
+ * @param databasePath - `hua.db` 的完整路径。
+ * @param program - 当前程序，供被拒绝的一方显示。
+ * @returns 成功时返回可重复调用的释放函数。占用信息缺失或无效时 holder 为空。
+ */
+export function tryDataLock(databasePath: string, program: DataProgram): DataLock {
+  const home = resolveLockHome(dirname(databasePath))
+  const path = join(home, `${basename(databasePath)}.lock`)
+  const gate = restartPath(home)
+  // 首次恢复之前不要求普通启动有权在数据目录外创建文件。
+  if (!lstatSync(gate, { throwIfNoEntry: false })) {
+    const lock = claim(path, program, true)
+    if (!lock.release) return lock
+    // 若首次恢复恰好创建了外锁，原锁文件可能已随旧目录移走，必须重新取锁。
+    try {
+      if (!lstatSync(gate, { throwIfNoEntry: false })) return lock
+    } catch (error) {
+      lock.release()
+      throw error
+    }
+    lock.release()
+  }
+  const guard = tryExclusive(gate)
+  if (!guard) return { holder: undefined }
+  try {
+    return claim(path, program, true)
+  } finally {
+    guard.close()
+  }
+}
+
+// 改名到重建之间，原目录暂时不存在。先定位外锁，取锁前不能抢建这个目录。
+function resolveLockHome(home: string): string {
+  if (lstatSync(home, { throwIfNoEntry: false })) return realpathSync(home)
+  const parent = dirname(home)
+  mkdirSync(parent, { recursive: true })
+  return join(realpathSync(parent), basename(home))
+}
+
+function claim(path: string, program: DataProgram, shared: boolean): DataLock {
   const infoPath = `${path}.json`
   let held = heldByProcess.get(path)
   if (held && !shared) return { holder: readHolder(infoPath) }
   if (held === undefined) {
-    const connection = new DatabaseSync(path)
-    try {
-      // 锁文件不保存内容，不需要在磁盘上留下回滚日志。
-      connection.exec('PRAGMA journal_mode = MEMORY; PRAGMA busy_timeout = 0; BEGIN EXCLUSIVE')
-    } catch (error) {
-      connection.close()
-      if (error instanceof Error && 'errcode' in error && Number(error.errcode) % 256 === SQLITE_BUSY) {
-        return { holder: readHolder(infoPath) }
-      }
-      throw error
-    }
+    if (shared) mkdirSync(dirname(path), { recursive: true })
+    const connection = tryExclusive(path)
+    if (!connection) return { holder: readHolder(infoPath) }
     held = { connection, users: 0 }
     heldByProcess.set(path, held)
     writeHolder(infoPath, { program, pid: process.pid })
@@ -59,14 +115,14 @@ export function tryDataLock(databasePath: string, program: DataProgram, shared =
   lock.users += 1
   let released = false
   return {
-    release(moved = false) {
+    release() {
       if (released) return
       released = true
       lock.users -= 1
       if (lock.users > 0) return
       heldByProcess.delete(path)
       try {
-        if (!moved) rmSync(infoPath, { force: true })
+        rmSync(infoPath, { force: true })
       } finally {
         lock.connection.close()
       }

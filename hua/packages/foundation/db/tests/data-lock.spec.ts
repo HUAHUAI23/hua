@@ -12,7 +12,7 @@ import * as db from '../src/index.ts'
 let path: string
 beforeEach(() => {
   const home = mkdtempSync(join(tmpdir(), 'hua-data-lock-'))
-  path = join(home, 'hua.db')
+  path = join(home, 'data', 'hua.db')
   onTestFinished(() => { rmSync(home, { recursive: true, force: true }) })
 })
 

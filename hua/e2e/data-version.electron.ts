@@ -1,5 +1,5 @@
 /** 旧测试数据库在桌面 Host 加载插件之前进入启动恢复页。 */
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -7,13 +7,14 @@ import { _electron, expect, test } from 'playwright/test'
 import { desktopProject } from './fixtures.ts'
 
 test('旧测试数据可以整目录保留后重新开始', async ({}, info) => {
-  const root = await mkdtemp(join(tmpdir(), 'hua-version-'))
+  const root = await mkdtemp(join(await realpath(tmpdir()), 'hua-version-'))
   const home = join(root, 'data')
-  const userData = join(root, 'electron')
+  const userData = home
+  const profile = join(root, 'data-Electron')
   try {
     const { desktop, executablePath, projectDir } = desktopProject(root)
-    await mkdir(join(userData, 'desktop'), { recursive: true })
-    await writeFile(join(userData, 'desktop/locale-cache'), 'zh-CN')
+    await mkdir(join(profile, 'desktop'), { recursive: true })
+    await writeFile(join(profile, 'desktop/locale-cache'), 'zh-CN')
     await mkdir(home)
     const path = join(home, 'hua.db')
     const db = new DatabaseSync(path)
@@ -35,6 +36,8 @@ test('旧测试数据可以整目录保留后重新开始', async ({}, info) => 
     app.once('close', () => { exited = true })
     try {
       const page = await app.firstWindow()
+      expect(await app.evaluate(({ app: main }) => [main.getPath('userData'), main.getPath('sessionData')]))
+        .toEqual([profile, profile])
       await page.waitForURL('dsh-app://app/', { waitUntil: 'commit' })
       const dialogUrl = 'dsh-app://shell/update-dialog.html'
       const findDialog = () => app.context().pages().find(item => item.url() === dialogUrl)

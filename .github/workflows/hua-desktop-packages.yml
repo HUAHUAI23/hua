@@ -132,6 +132,10 @@ jobs:
           source hua/scripts/engineer-env.sh CI >/dev/null
           echo "$(date -u +%FT%TZ) Starting $PACKAGE_SCRIPT"
           pnpm run "$PACKAGE_SCRIPT"
+      - name: Verify desktop data restart on Windows
+        if: matrix.target == 'win-x64'
+        shell: bash
+        run: source hua/scripts/engineer-env.sh CI >/dev/null && pnpm --dir hua/e2e exec playwright test data-version.electron.ts --reporter=line
       # Saved before acceptance so that a later failure does not repeat the macOS source build.
       - name: Save FFmpeg downloads and finished macOS builds
         if: steps.ffmpeg-cache.outputs.cache-hit != 'true'

@@ -29,6 +29,7 @@ import {
   type IpcMainInvokeEvent,
   type MenuItemConstructorOptions,
 } from 'electron'
+import { configureElectronData } from './electron-data.ts'
 import { resolveDesktopPaths, resolveHuaHome } from './paths.ts'
 import { DesktopProjectManager } from './project-manager.ts'
 import { createDesktopSharedTextures } from './shared-texture/main.ts'
@@ -89,6 +90,7 @@ import { desktopStartupFailureScript } from './startup-failure-page.ts'
 
 app.setName(brand.productName)
 process.env.HUA_HOME = resolveHuaHome()
+configureElectronData(app, process.env.HUA_HOME)
 process.env.DSH_HOME = join(process.env.HUA_HOME, 'dsh')
 
 let focusPrimaryWindow = (): void => {}

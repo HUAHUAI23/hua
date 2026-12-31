@@ -5,7 +5,7 @@ import { WINDOWS_TITLEBAR_HEIGHT } from '../src/windows-layout.ts'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import type { IpcMainInvokeEvent } from 'electron'
 import { join } from 'node:path'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import type { MenuItemConstructorOptions, MessageBoxOptions } from 'electron'
 import { DESKTOP_IPC, type DesktopUpdateState } from '../src/ipc.ts'
@@ -193,6 +193,7 @@ const harness = await vi.hoisted(async () => {
   const app = Object.assign(new EventEmitter(), {
     isPackaged: true,
     setName: vi.fn(),
+    setPath: vi.fn(),
     name: 'Desktop test',
     whenReady: () => Promise.resolve(),
     getLocale: (): string => 'en-US',
@@ -365,7 +366,7 @@ vi.mock('../src/login-shell-environment.ts', async importOriginal => ({
   readDesktopLoginShellEnvironment: harness.loginShell,
 }))
 vi.mock('../src/runtime-tree.ts', () => ({ readDesktopRuntime: () => ({ release: { version: '1.0.0' } }) }))
-vi.mock('../src/paths.ts', () => ({ resolveHuaHome: () => harness.app.getPath('userData'), resolveDesktopPaths: () => ({ profile: 'desktop-test-profile' }) }))
+vi.mock('../src/paths.ts', () => ({ resolveHuaHome: () => process.env.HUA_HOME!, resolveDesktopPaths: () => ({ profile: 'desktop-test-profile' }) }))
 vi.mock('../src/project-manager.ts', () => ({
   DesktopProjectManager: class {
     readonly applyRelease = harness.applyRelease
@@ -481,7 +482,7 @@ beforeEach(() => {
   harness.dialog.showMessageBox.mockResolvedValue({ response: 1 })
   vi.useFakeTimers()
   harness.reset()
-  const userData = mkdtempSync(join(tmpdir(), 'dsh-main-user-data-'))
+  const userData = mkdtempSync(join(realpathSync.native(tmpdir()), 'dsh-main-user-data-'))
   onTestFinished(() => { rmSync(userData, { recursive: true, force: true }) })
   harness.app.getPath.mockImplementation(name => name === 'userData' ? userData : join(userData, `desktop-test-${name}`))
   vi.mocked(writeCrashReport).mockResolvedValue(join(harness.app.getPath('logs'), 'crash-test.log'))
@@ -493,7 +494,7 @@ beforeEach(() => {
   vi.spyOn(console, 'error').mockImplementation(() => {})
   vi.spyOn(console, 'info').mockImplementation(() => {})
   vi.spyOn(console, 'warn').mockImplementation(() => {})
-  vi.stubEnv('HUA_HOME', userData)
+  vi.stubEnv('HUA_HOME', join(userData, 'data'))
   vi.stubEnv('DSH_HOME', join(userData, 'dsh'))
   vi.stubEnv('HUA_MODEL_MODE', undefined)
   vi.stubEnv('DSH_DESKTOP_PNPM_ENTRY', 'test-pnpm')
@@ -3049,6 +3050,8 @@ describe('desktop main startup', () => {
     host.ready.reject(failure)
     await host.stopping.promise
     expect(existsSync(file)).toBe(true)
+    expect(harness.app.setPath.mock.calls).toEqual([['userData', home + '-Electron'], ['sessionData', home + '-Electron']])
+    expect(harness.app.setPath).toHaveBeenCalledBefore(harness.app.setAppLogsPath)
     host.exited.resolve()
     await harness.quitCompleted.promise
     expect(harness.dialog.showMessageBox.mock.calls[0]![0]).toMatchObject({ buttons: [en.recoveryStartOver, en.exitApplication] })
@@ -3057,9 +3060,9 @@ describe('desktop main startup', () => {
   })
 
   it('passes the backup only to the replacement Host and answers its keychain request before ready', async () => {
-    const backups = join(harness.app.getPath('userData'), 'backups')
+    const backups = join(process.env.HUA_HOME!, 'backups')
     const file = join(backups, 'pre-update-1-2.db')
-    mkdirSync(backups)
+    mkdirSync(backups, { recursive: true })
     writeFileSync(file, 'fake')
     harness.dialog.showOpenDialog.mockResolvedValue({ canceled: false, filePaths: [file] })
     harness.dialog.showMessageBox.mockResolvedValueOnce({ response: 0 }).mockResolvedValueOnce({ response: 0 })

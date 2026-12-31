@@ -1,8 +1,8 @@
 /** 桌面主进程只在用户确认后保留整份旧数据，不能加载 Host 插件。 */
-import { lstatSync, mkdirSync, realpathSync, renameSync } from 'node:fs'
+import { lstatSync, mkdirSync, realpathSync, renameSync, rmdirSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
-import { tryDataLock } from './data-lock.ts'
+import { tryRestartLock } from './data-lock.ts'
 import { dataVersionStatus } from './data-version.ts'
 
 type RestartResult = { status: 'ready' | 'busy' | 'changed' } | { status: 'failed' | 'preserved'; reason: string }
@@ -24,17 +24,30 @@ export function planDataRestart(home: string): { archive: string; run: () => Res
         if (!lstatSync(home).isDirectory() || dirname(home) === home || realpathSync(home) === realpathSync(homedir())) {
           return { status: 'changed' }
         }
-        const lock = tryDataLock(path, 'desktop', false)
-        if (!lock.release) return { status: 'busy' }
+        const lock = tryRestartLock(realpathSync(home))
+        if (!lock) return { status: 'busy' }
         try {
-          if (!lstatSync(path).isFile() || dataVersionStatus(path) !== 'incompatible') return { status: 'changed' }
+          try {
+            if (!lstatSync(path).isFile() || dataVersionStatus(path) !== 'incompatible') return { status: 'changed' }
+          } finally {
+            lock.release()
+          }
           // 独占创建父目录，避免 rename 在同名目录为空时覆盖它。
           mkdirSync(container, { mode: 0o700 })
-          renameSync(home, archive)
+          try {
+            renameSync(home, archive)
+          } catch (error) {
+            try {
+              rmdirSync(container)
+            } catch (_cleanupError) {
+              // 仅清理本次创建且仍为空的目录。失败时保留现场，向用户报告改名原因。
+            }
+            throw error
+          }
           moved = true
           mkdirSync(home, { mode: 0o700 })
         } finally {
-          lock.release(moved)
+          lock.guard.close()
         }
         return { status: 'ready' }
       } catch (error) {

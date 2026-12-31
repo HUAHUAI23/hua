@@ -1,9 +1,11 @@
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import { Config, HuaDatabase, resolveConfig } from '../src/index.ts'
+import { tryDataLock } from '../src/data-lock.ts'
 import { planDataRestart } from '../src/recovery.ts'
 
 vi.mock('node:fs', { spy: true })
@@ -41,6 +43,53 @@ it('按确认的日期路径保留整个旧目录，重开新库和重复确认�
   expect(readFileSync(workspace, 'utf8')).toBe('作品')
 })
 
+it('改名时目录内的 SQLite 锁已关闭，其他进程仍不能打开旧库', () => {
+  const { home, config, plan } = fixture()
+  const exec = vi.spyOn(DatabaseSync.prototype, 'exec')
+  onTestFinished(() => { exec.mockRestore() })
+  const module = new URL('../src/data-lock.ts', import.meta.url).href
+  vi.mocked(renameSync).mockImplementationOnce((from, to) => {
+    const locks = exec.mock.contexts.filter((connection, index): connection is DatabaseSync =>
+      connection instanceof DatabaseSync && Boolean(exec.mock.calls[index]?.[0].includes('BEGIN EXCLUSIVE')))
+    expect(locks).toHaveLength(2)
+    expect(locks.filter(connection => connection.isOpen).map(connection => connection.location()))
+      .toEqual([realpathSync(join(dirname(home), '.data.restart.lock'))])
+    expect(existsSync(config.path + '.lock.json')).toBe(false)
+    const result = execFileSync(process.execPath, ['--import', 'tsx/esm', '--input-type=module', '--eval', `
+      import { tryDataLock } from ${JSON.stringify(module)}
+      const lock = tryDataLock(process.argv[1], 'cli')
+      console.log(lock.release ? 'held' : 'busy')
+      lock.release?.()
+    `, config.path], { encoding: 'utf8' })
+    expect(result.trim()).toBe('busy')
+    process.getBuiltinModule('node:fs').renameSync(from, to)
+    expect(tryDataLock(config.path, 'web').release).toBeUndefined()
+    expect(existsSync(home)).toBe(false)
+  })
+  expect(plan.run()).toEqual({ status: 'ready' })
+  expect(readdirSync(home)).toEqual([])
+  expect(readFileSync(join(plan.archive, 'media', 'original'), 'utf8')).toBe('素材')
+})
+
+it('首次恢复锁出现在普通启动取锁期间时，启动方释放内锁并重新检查占用', () => {
+  const { home, config } = fixture()
+  let guard: DatabaseSync | undefined
+  vi.mocked(writeFileSync).mockImplementationOnce((...args) => {
+    process.getBuiltinModule('node:fs').writeFileSync(...args)
+    guard = new DatabaseSync(join(dirname(home), '.data.restart.lock'))
+    guard.exec('BEGIN EXCLUSIVE')
+  })
+  try {
+    expect(tryDataLock(config.path, 'web').release).toBeUndefined()
+    expect(existsSync(config.path + '.lock.json')).toBe(false)
+  } finally {
+    guard?.close()
+  }
+  const next = tryDataLock(config.path, 'desktop')
+  expect(next.release).toBeDefined()
+  next.release?.()
+})
+
 it('同名保留目录已存在时不覆盖、不移动', () => {
   const { config, plan } = fixture()
   mkdirSync(plan.archive, { recursive: true })
@@ -55,7 +104,19 @@ it('重命名本身失败时返回原因并保留原库', () => {
   const { config, plan } = fixture()
   vi.mocked(renameSync).mockImplementationOnce(() => { throw new Error('EBUSY') })
   expect(plan.run()).toEqual({ status: 'failed', reason: 'EBUSY' })
+  expect(existsSync(dirname(plan.archive))).toBe(false)
   expect(readFileSync(config.path).length).toBeGreaterThan(0)
+})
+
+it('改名失败时不删除保留目录中同时写入的内容', () => {
+  const { plan } = fixture()
+  const other = join(dirname(plan.archive), 'other')
+  vi.mocked(renameSync).mockImplementationOnce(() => {
+    writeFileSync(other, 'keep')
+    throw new Error('EBUSY')
+  })
+  expect(plan.run()).toEqual({ status: 'failed', reason: 'EBUSY' })
+  expect(readFileSync(other, 'utf8')).toBe('keep')
 })
 
 it('改名后新目录创建失败也保留旧数据', () => {
