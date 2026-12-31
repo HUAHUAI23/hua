@@ -5,23 +5,36 @@ import type { GenerationVendors } from './generation-vendors.ts'
 import type { ConnectionRecord } from './index.ts'
 
 /**
- * 新模型由最早提供它的服务承担，停用或插件暂时缺失不释放原比例。
- * @param record - 即将保存的能力。
- * @param saved - 已保存的同类能力，按列表顺序排列。
+ * 按列表顺序补全插件新增的模型。若没有非零比例，首项承担全部请求。
+ * @param records - 同一列表中的连接，含停用、熔断和插件暂时下线的服务。
  * @param vendors - 当前注册的模型和中转渠道。
- * @returns 本能力的各模型配置。
+ * @returns 仅包含需要补全比例的连接及其完整比例。
  */
-export function initialShares(record: ConnectionRecord, saved: readonly ConnectionRecord[], vendors: GenerationVendors): Record<string, number> {
-  const prior = saved.find(item => item.id === record.id)
-  const shares = Object.fromEntries(Object.entries(prior?.modelShares ?? {})
-    .filter(([key]) => !record.models.length || record.models.includes(key)))
-  const keys = record.models.length ? record.models : vendors.get(record.vendor)?.keys ?? []
-  for (const key of keys) {
-    if (!key.startsWith(record.kind + '/') || shares[key] !== undefined) continue
-    shares[key] = saved.some(item => item.id !== record.id && item.modelShares?.[key] !== undefined
-      && (!item.models.length || item.models.includes(key))) ? 0 : 100
+export function resolveShares(records: readonly ConnectionRecord[], vendors: GenerationVendors): Map<ConnectionId, Record<string, number>> {
+  const first = new Map<string, ConnectionRecord>()
+  const assigned = new Set<string>()
+  const changes = new Map<ConnectionId, Record<string, number>>()
+  function set(record: ConnectionRecord, key: string, share: number) {
+    const shares = changes.get(record.id) ?? { ...record.modelShares }
+    shares[key] = share
+    changes.set(record.id, shares)
   }
-  return shares
+  for (const record of records) {
+    if (!record.serviceId) continue
+    for (const [key, share] of Object.entries(record.modelShares ?? {})) {
+      if (share) assigned.add(key)
+    }
+    const keys = record.models.length ? record.models : vendors.get(record.vendor)?.keys ?? []
+    for (const key of keys) {
+      if (!vendors.serves(record, key)) continue
+      if (!first.has(key)) first.set(key, record)
+      if (record.modelShares?.[key] === undefined) set(record, key, 0)
+    }
+  }
+  for (const [key, record] of first) {
+    if (!assigned.has(key)) set(record, key, 100)
+  }
+  return changes
 }
 
 /**
@@ -37,7 +50,10 @@ export function distribute(members: readonly ConnectionRecord[], model: string, 
   const remaining = 100 - edit.percent
   const total = rest.reduce((sum, item) => sum + (item.modelShares?.[model] ?? 0), 0)
   if (!total && remaining) {
-    throw new GenerationError('请先调高另一项服务的比例', 'HUA_GEN_INVALID_CONFIG')
+    const standby = rest[0]
+    if (!edit.percent || !standby) throw new GenerationError('请先调高另一项服务的比例', 'HUA_GEN_INVALID_CONFIG')
+    for (const item of rest) result.set(item.id, item === standby ? remaining : 0)
+    return result
   }
   let extra = remaining
   const fractions = rest.map(({ id, modelShares }) => {

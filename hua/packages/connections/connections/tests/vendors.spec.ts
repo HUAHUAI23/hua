@@ -719,6 +719,90 @@ function distribution(ctx: Context, count: number, model: string = seedream) {
   return result
 }
 
+const addedModel = ModelKeySchema.parse('image/river/paint')
+const expandedVendor = {
+  ...vendor,
+  models: [...vendor.models, {
+    spec: { ...spec, key: addedModel, displayName: 'Paint' },
+    callers: [{ ...caller, key: addedModel }],
+  }],
+}
+
+it.each(['add', 'rename', 'adjust first', 'adjust standby'])('keeps the first provider of a new plugin model on %s', async action => {
+  const { ctx, controller } = await host()
+  const unregister = ctx.connections.registerGenerationVendor(vendor)
+  const a = await controller.upsert(input)
+  const standby = action === 'add' ? undefined : await controller.upsert(input)
+  unregister()
+  ctx.connections.registerGenerationVendor(expandedVendor)
+  const request = { ...splitRequest, model: addedModel }
+  expect(ctx.connections.preview(request).connectionId).toBe(a.id)
+  const before = (await controller.list('image')).map(item => item.modelShares?.[addedModel])
+  expect(before).toEqual(standby ? [100, 0] : [100])
+  const b = standby ?? await controller.upsert(input)
+  if (action === 'rename') await controller.upsert({ ...input, id: b.id, upstream: 'Backup' })
+  if (action === 'adjust first') controller.setModelShare(a.id, addedModel, 70)
+  if (action === 'adjust standby') controller.setModelShare(b.id, addedModel, 30)
+  const adjusted = action.startsWith('adjust')
+  const expected = adjusted ? [70, 30] : [100, 0]
+  const listed = await controller.list('image')
+  expect(listed.map(item => item.modelShares?.[addedModel])).toEqual(expected)
+  expect(listed.map(item => item.modelShares?.[key])).toEqual([100, 0])
+  expect(ctx.connections.selector.candidates(request).map(item => item.modelShares?.[addedModel])).toEqual(expected)
+  expect(distribution(ctx, 10, addedModel)).toEqual(adjusted ? { [a.id]: 7, [b.id]: 3 } : { [a.id]: 10 })
+})
+
+it.each(['remove', 'restrict models', 'change vendor'])('promotes the first remaining provider after losing the only positive share via %s', async action => {
+  const { ctx, controller } = await host()
+  ctx.connections.registerGenerationVendor(expandedVendor)
+  const a = await controller.upsert(input)
+  const b = await controller.upsert(input)
+  if (action === 'remove') await controller.removeConnection(a.id)
+  else if (action === 'change vendor') await controller.upsert({ ...official, id: a.id })
+  else await controller.upsert({ ...input, id: a.id, models: [key] })
+  expect(ctx.connections.list('image').find(item => item.id === a.id)?.modelShares?.[addedModel]).toBeUndefined()
+  const shares = async () => (await controller.list('image')).filter(item => item.id !== a.id).map(item => item.modelShares?.[addedModel])
+  expect(await shares()).toEqual([100])
+  if (action === 'restrict models') {
+    expect((await controller.upsert({ ...input, id: a.id })).modelShares?.[addedModel]).toBe(0)
+    expect(distribution(ctx, 10, addedModel)).toEqual({ [b.id]: 10 })
+    await controller.upsert({ ...input, id: a.id, models: [key] })
+  }
+  const c = await controller.upsert(input)
+  expect(await shares()).toEqual([100, 0])
+  expect(distribution(ctx, 10, addedModel)).toEqual({ [b.id]: 10 })
+  expect(() => { controller.setModelShare(b.id, addedModel, 0) }).toThrow()
+  controller.setModelShare(b.id, addedModel, 70)
+  expect(await shares()).toEqual([70, 30])
+  controller.setModelShare(c.id, addedModel, 40)
+  expect(distribution(ctx, 10, addedModel)).toEqual({ [b.id]: 6, [c.id]: 4 })
+})
+
+async function restart(ctx: Context) {
+  const database = ctx.huaDb
+  await ctx.fiber.dispose()
+  const restored = new Context()
+  onTestFinished(async () => { await restored.fiber.dispose() })
+  restored.provide('huaDb', database)
+  restored.provide('generation', new HuaGenerationService())
+  await restored.plugin(connections)
+  return restored
+}
+
+it('restores a new model before registration and preserves its first provider across edits and restart', async () => {
+  const { ctx, controller } = await host()
+  const unregister = ctx.connections.registerGenerationVendor(vendor)
+  const a = await controller.upsert(input)
+  const b = await controller.upsert(input)
+  unregister()
+  ctx.connections.registerGenerationVendor(expandedVendor)
+  await controller.upsert({ ...input, id: b.id, upstream: 'Backup' })
+  const restored = await restart(ctx)
+  expect(restored.connections.list('image').map(item => item.modelShares?.[addedModel])).toEqual([100, 0])
+  restored.connections.registerGenerationVendor(expandedVendor)
+  expect(distribution(restored, 10, addedModel)).toEqual({ [a.id]: 10 })
+})
+
 it('splits 100 automatic and confirmed submissions per model and retains the split after restart', async () => {
   const { ctx, controller } = await host()
   const a = await controller.upsert(both)
@@ -749,13 +833,7 @@ it('splits 100 automatic and confirmed submissions per model and retains the spl
   expect(reviewed.filter(id => id === videos[1]!.id)).toHaveLength(3)
   controller.setModelShare(videos[1]!.id, video, 100)
   expect(ctx.connections.select({ ...splitRequest, kind: 'video', model: video }).id).toBe(videos[1]!.id)
-  const database = ctx.huaDb
-  await ctx.fiber.dispose()
-  const restored = new Context()
-  onTestFinished(async () => { await restored.fiber.dispose() })
-  restored.provide('huaDb', database)
-  restored.provide('generation', new HuaGenerationService())
-  await restored.plugin(connections)
+  const restored = await restart(ctx)
   await restored.plugin(ark)
   expect(distribution(restored, 100)).toEqual({ [a.id]: 70, [b.id]: 30 })
   expect(restored.connections.list('video').map(item => item.modelShares?.[video])).toEqual([0, 100])
@@ -822,6 +900,8 @@ it('rolls back the entire split if saving a later service fails', async () => {
   ctx.huaDb.transaction(db => { db.exec(`CREATE TRIGGER reject_split BEFORE UPDATE ON hua_connections
     WHEN NEW.id = 'service:${b.serviceId}' BEGIN SELECT RAISE(ABORT, 'rejected'); END`) })
   expect(() => { controller.setModelShare(b.id, seedream, 30) }).toThrow()
+  await expect(controller.removeConnection(a.id)).rejects.toThrow()
+  await expect(controller.upsert({ ...official, id: a.id, models: [VOLCENGINE_SEEDREAM_SPECS[1]!.key] })).rejects.toThrow()
   expect(rows()).toEqual(before)
   expect(distribution(ctx, 5)).toEqual({ [a.id]: 5 })
 })

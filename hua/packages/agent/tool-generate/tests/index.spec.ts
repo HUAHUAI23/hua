@@ -1434,7 +1434,12 @@ it('edits a single generation model split through update_connection without rewr
   expect((await invokeTool('update_connection', { id: a.id, modelShare: { model, percent: 0 } })).isError).toBe(true)
   expect((await invokeTool('update_connection', { id: b.id, enabled: false, modelShare })).isError).toBe(true)
   expect((await invokeTool('update_connection', { id: b.id, modelShare })).value).toEqual({ id: b.id, ...modelShare })
-  expect(await remote.list('image')).toMatchObject([
+  expect((await invokeTool('list_connections', { kind: 'image' })).value).toMatchObject([
     { id: a.id, modelShares: { [model]: 70 } }, { id: b.id, enabled: true, modelShares: { [model]: 30 } },
+  ])
+  await invokeTool('update_connection', { id: a.id, modelShare: { model, percent: 100 } })
+  await invokeTool('remove_connection', { id: a.id })
+  expect((await invokeTool('list_connections', { kind: 'image' })).value).toMatchObject([
+    { id: b.id, modelShares: { [model]: 100 } },
   ])
 })

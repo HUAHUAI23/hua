@@ -13,7 +13,7 @@ import { credentialRef } from '@deepseek-ai/dsh-credentials'
 import { LlmError, type StreamChunk } from '@deepseek-ai/dsh-llm'
 import type {} from '@hua/db'
 import { z } from 'zod'
-import { distribute, initialShares } from './shares.ts'
+import { distribute, resolveShares } from './shares.ts'
 import { LlmRoutes } from './llm.ts'
 import {
   bindLlmModelInfoCache,
@@ -383,6 +383,11 @@ interface Entry {
   pending: WeakSet<ConnectionRecord>
 }
 
+interface Candidate {
+  readonly entry: Entry
+  readonly record: ConnectionRecord
+}
+
 /** Selects only enabled candidates from the requested source. */
 export class ConnectionSelector {
   readonly vendors: GenerationVendors = new GenerationVendors()
@@ -435,8 +440,7 @@ export class ConnectionSelector {
     if (!pluginConnection(candidate)) throw new GenerationError('请指定生成服务', 'HUA_GEN_INVALID_CONFIG')
     validateEndpoints(candidate, this.vendors)
     const records = generationRecords(this, candidate, companion)
-    this.#saveService(records)
-    return cloneConnection(records[0])
+    return cloneConnection(this.#saveService(records))
   }
 
   /** 从数据库恢复一个生成服务，插件可在稍后注册。 */
@@ -447,9 +451,12 @@ export class ConnectionSelector {
   }
 
   /** 一次提交服务下的所有能力。未改的能力保留冷却期限、失败计数与在途请求。 */
-  #saveService(records: readonly ConnectionRecord[], restoring = false): void {
+  #saveService(records: readonly ConnectionRecord[], restoring = false): ConnectionRecord {
     const serviceId = records[0]?.serviceId
-    if (!serviceId || new Set(records.map(item => item.id)).size !== records.length
+    const update = serviceId && !restoring ? this.#serviceShares(serviceId, records) : undefined
+    if (update) records = update.records
+    const primary = records[0]
+    if (!primary || !serviceId || new Set(records.map(item => item.id)).size !== records.length
       || records.some(item => item.serviceId !== serviceId || (this.#connections.has(item.id)
         && this.#connections.get(item.id)?.record.serviceId !== serviceId))) {
       throw new GenerationError('生成服务与连接不匹配', 'HUA_GEN_INVALID_CONFIG')
@@ -459,7 +466,7 @@ export class ConnectionSelector {
       const previous = this.#connections.get(record.id)
       return previous && previous.record.health !== record.health
     })
-    if (!restoring) this.persistServices?.(new Map([[serviceId, records]]))
+    if (update) this.#commitShares(update.peers, update)
     for (const entry of changes) {
       const previous = this.#connections.get(entry.record.id)
       if (previous) this.#resetRotation(previous.record)
@@ -467,6 +474,7 @@ export class ConnectionSelector {
       this.#resetRotation(entry.record)
     }
     for (const { record } of healthChanges) this.#notify?.({ connectionId: record.id, state: record.health })
+    return primary
   }
 
   /** Register a connection and return its disposer. */
@@ -508,8 +516,11 @@ export class ConnectionSelector {
     const entry = this.#connections.get(id)
     if (!entry) return
     const { serviceId } = entry.record
-    if (serviceId) this.persistServices?.(new Map([[serviceId, this.list().filter(item => item.serviceId === serviceId && item.id !== id)]]))
-    else this.#update?.(id)
+    if (serviceId) {
+      const remaining = this.list().filter(item => item.serviceId === serviceId && item.id !== id)
+      const update = this.#serviceShares(serviceId, remaining)
+      this.#commitShares(update.peers, update)
+    } else this.#update?.(id)
     this.#connections.delete(id)
     this.#resetRotation(entry.record)
   }
@@ -520,11 +531,9 @@ export class ConnectionSelector {
     if (!target?.serviceId || !this.vendors.serves(target, model) || !Number.isInteger(percent) || percent < 0 || percent > 100) {
       throw new GenerationError('请指定支持该模型的自备密钥服务和 0 到 100 的整数比例', 'HUA_GEN_INVALID_CONFIG')
     }
-    const saved = this.list()
-    const members = saved.filter(item => item.serviceId && item.kind === target.kind
+    const members = this.list(target.kind).filter(item => item.serviceId
       && (this.vendors.serves(item, model) || (item.modelShares?.[model] !== undefined && (!item.models.length || item.models.includes(model)))))
     const shares = distribute(members, model, { id, percent })
-    const groups = new Map<ConnectionId, ConnectionRecord[]>()
     const changes = new Map<Entry, ConnectionRecord>()
     for (const entry of this.#connections.values()) {
       const { id: connectionId, serviceId, modelShares } = entry.record
@@ -532,27 +541,51 @@ export class ConnectionSelector {
       if (!serviceId || share === undefined || modelShares?.[model] === share) continue
       const record = { ...entry.record, modelShares: { ...modelShares, [model]: share } }
       changes.set(entry, record)
-      groups.set(serviceId, [record, ...saved.filter(item => item.serviceId === serviceId && item.id !== connectionId)])
     }
     if (!changes.size) return
-    this.persistServices?.(groups)
-    for (const [entry, record] of changes) entry.record = record
+    this.#commitShares(changes)
     this.#rotations.delete(poolKey({ source: target.source, kind: target.kind, model }))
   }
 
-  #eligible(request: SelectionRequest): Entry[] {
+  // 先保留已有服务的比例，再为本次新增的模型分配默认值。移除模型和删除连接共用这一步。
+  #serviceShares(serviceId: ConnectionId, records: readonly ConnectionRecord[]) {
+    const peers = new Map<Entry, ConnectionRecord>()
+    const others = this.#ordered().filter(({ record }) => record.serviceId && record.serviceId !== serviceId)
+    const shares = resolveShares([...others.map(entry => entry.record), ...records], this.vendors)
+    for (const entry of others) {
+      const modelShares = shares.get(entry.record.id)
+      if (modelShares) peers.set(entry, { ...entry.record, modelShares })
+    }
+    return { serviceId, records: records.map(record => withShares(record, shares)), peers }
+  }
+
+  #commitShares(changes: Map<Entry, ConnectionRecord>, update?: { serviceId: ConnectionId; records: ConnectionRecord[] }) {
+    const groups = new Map<ConnectionId, ConnectionRecord[]>()
+    for (const { serviceId } of changes.values()) {
+      if (serviceId) groups.set(serviceId, [])
+    }
+    for (const entry of this.#connections.values()) {
+      const { serviceId } = entry.record
+      if (serviceId) groups.get(serviceId)?.push(changes.get(entry) ?? entry.record)
+    }
+    if (update) groups.set(update.serviceId, update.records)
+    this.persistServices?.(groups)
+    for (const [entry, record] of changes) entry.record = record
+  }
+
+  #eligible(request: SelectionRequest): Candidate[] {
     const now = Date.now()
     const excluded = new Set(request.excludedConnectionIds ?? [])
     const pluginModel = request.source === 'byok' && request.kind !== 'llm'
       && this.vendors.get(request.model.split('/')[1])?.keys.has(request.model)
-    return [...this.#connections.values()]
-      .filter(({ record, retryAt }) => record.enabled && record.source === request.source
-        && record.kind === request.kind && validGenerationAddress(record)
+    return this.#resolved(request.kind)
+      .filter(({ record, entry }) => record.enabled && record.source === request.source
+        && validGenerationAddress(record)
         && (record.pluginVendor || pluginModel
           ? this.vendors.serves(record, request.model)
           : connectionServes(record, request.model))
         && !excluded.has(record.id)
-        && record.health !== 'half_open' && (record.health !== 'open' || now >= retryAt))
+        && record.health !== 'half_open' && (record.health !== 'open' || now >= entry.retryAt))
       .sort(({ record: left }, { record: right }) => {
         if (left.serviceId && right.serviceId) {
           const a = left.modelShares?.[request.model] ?? 0
@@ -563,7 +596,7 @@ export class ConnectionSelector {
       })
   }
 
-  #allowed(pool: Entry[], { allowedConnectionIds }: SelectionRequest): Entry[] {
+  #allowed(pool: Candidate[], { allowedConnectionIds }: SelectionRequest): Candidate[] {
     return allowedConnectionIds ? pool.filter(entry => allowedConnectionIds.includes(entry.record.id)) : pool
   }
 
@@ -589,14 +622,14 @@ export class ConnectionSelector {
 
   /** Reserve one due probe before normal traffic. Report the outcome with this exact snapshot. */
   select(request: SelectionRequest): ConnectionRecord {
-    const entry = this.#pick(request, true)
+    const { entry, record } = this.#pick(request, true)
     if (entry.record.health === 'open') this.#transition(entry, 'half_open')
-    const selection = cloneConnection(entry.record)
+    const selection = cloneConnection(record.health === 'open' ? { ...record, health: entry.record.health } : record)
     entry.pending.add(selection)
     return selection
   }
 
-  #pick(request: SelectionRequest, advance: boolean, pool = this.#eligible(request)): Entry {
+  #pick(request: SelectionRequest, advance: boolean, pool = this.#eligible(request)): Candidate {
     const candidates = this.#allowed(pool, request)
     const { selectedServiceId } = request
     const pinned = selectedServiceId === undefined ? undefined
@@ -617,7 +650,7 @@ export class ConnectionSelector {
   }
 
   /** 图片和视频先用所有可用的非零项。其他连接仍按健康等级和评分分组。 */
-  #rotation(request: SelectionRequest, candidates: Entry[], key: string): { winner: Entry; credits?: Map<ConnectionId, number> } {
+  #rotation(request: SelectionRequest, candidates: Candidate[], key: string): { winner: Candidate; credits?: Map<ConnectionId, number> } {
     const first = candidates[0]
     if (!first) throw new GenerationError('没有可用的服务', 'HUA_GEN_CONNECTION_MISSING')
     const generation = !!first.record.serviceId
@@ -685,11 +718,19 @@ export class ConnectionSelector {
 
   /** Return a snapshot of all records without secret material. */
   list(kind?: ConnectionKind): readonly ConnectionRecord[] {
+    return this.#resolved(kind).map(({ record }) => cloneConnection(record))
+  }
+
+  #resolved(kind?: ConnectionKind): Candidate[] {
+    const entries = this.#ordered(kind)
+    const shares = resolveShares(entries.map(entry => entry.record), this.vendors)
+    return entries.map(entry => ({ entry, record: withShares(entry.record, shares) }))
+  }
+
+  #ordered(kind?: ConnectionKind): Entry[] {
     return [...this.#connections.values()]
-      .map(entry => entry.record)
-      .filter(connection => kind === undefined || connection.kind === kind)
-      .sort((left, right) => String(left.id).localeCompare(String(right.id)))
-      .map(cloneConnection)
+      .filter(({ record }) => kind === undefined || record.kind === kind)
+      .sort((left, right) => left.record.id.localeCompare(right.record.id))
   }
 
   /** Clear registered connections from memory without deleting saved records. */
@@ -717,6 +758,11 @@ function compareConnections(left: ConnectionRecord, right: ConnectionRecord): nu
 function healthRank(value: ConnectionHealth): number {
   // Only open circuits whose cooldown has elapsed reach the candidate list.
   return value === 'open' ? 3 : value === 'healthy' ? 2 : 1
+}
+
+function withShares(record: ConnectionRecord, shares: ReadonlyMap<ConnectionId, Record<string, number>>): ConnectionRecord {
+  const modelShares = shares.get(record.id)
+  return modelShares ? { ...record, modelShares } : record
 }
 
 function cloneConnection(connection: ConnectionRecord): ConnectionRecord {
@@ -806,7 +852,12 @@ function generationRecords(selector: ConnectionSelector, candidate: ConnectionRe
     records.push({ ...bound, serviceId })
   }
   for (const [index, record] of records.entries()) {
-    records[index] = { ...record, modelShares: initialShares(record, selector.list(record.kind), selector.vendors) }
+    const prior = index === 0 ? primary : sibling
+    const modelShares = Object.fromEntries(Object.entries(prior?.modelShares ?? {})
+      .filter(([key]) => prior?.vendor === record.vendor
+        ? !record.models.length || record.models.includes(key)
+        : selector.vendors.serves(record, key)))
+    records[index] = { ...record, modelShares }
   }
   return records
 }
