@@ -1,5 +1,8 @@
 /** Public Remote API types for connections and chat model pricing. */
 export { endpointIssue, endpointOperations, suggestedQueryEndpoint, type EndpointRules, type EndpointOperation, type ProviderEndpoints } from './endpoints.ts'
+/** 内置厂商插件条目的 patch ID 前缀。 */
+export const BUILT_IN_VENDOR_PREFIX = 'hua-generation-vendor-'
+
 export type { PluginSetting } from './plugin-settings.ts'
 export type {
   ChatModelLimitDefaults,

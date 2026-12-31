@@ -377,6 +377,8 @@ it('reserves built-ins, rejects audio and invalid addresses, and rolls back the 
   expect(() => register({ models: [{ spec: { ...spec, key: seedream }, callers: [caller] }] })).toThrow(seedream)
   expect(() => register({ offers: { audio: offer } })).toThrow('当前版本尚不支持音频生成')
   expect(() => register({ offers: { image: { ...offer, baseUrl: 'http://river.test' } } })).toThrow('baseUrl')
+  expect(() => register({ service: { label: { zh: '  ', en: 'River' } } })).toThrow('service.label.zh')
+  expect(() => register({ service: Object.assign({ tone: 'info' as const }, { group: 'official' }) })).toThrow('service')
   expect(() => register({ models: [] })).toThrow('至少一个模型')
   expect(() => register({ probe: { field: 'data', path: '//other.test/models' } })).toThrow('连接测试声明')
   expect(() => register({ offers: { video: { ...offer, endpoints: { defaults: { videoCreate: '/tasks' } } } } })).toThrow('接口路径')
@@ -656,17 +658,29 @@ it('signs a copy, rechecks the binding after signing and discards signer excepti
 })
 
 /** 以一个配置条目的身份挂载厂商插件，`fiber.entry` 在产品中由配置加载器写入。 */
-async function mountVendor(ctx: Context, module: string, declarations: readonly connections.GenerationVendor[]) {
+async function mountVendor(ctx: Context, module: string, declarations: readonly connections.GenerationVendor[], id?: string) {
   return ctx.plugin({
     inject: ['connections'],
     apply(child: Context) {
-      Object.assign(child.fiber, { entry: { options: { name: module } } })
+      Object.assign(child.fiber, { entry: { options: { name: module, id } } })
       for (const declaration of declarations) {
         child.effect(() => child.connections.registerGenerationVendor(declaration), 'test.vendor')
       }
     },
   })
 }
+
+it('groups a service by its loaded entry and releases its display metadata when unloaded', async () => {
+  const { ctx, controller } = await host()
+  const service = { label: { zh: '河流', en: 'River studio' }, tone: 'success' as const }
+  const view = () => controller.vendors().find(item => item.id === vendor.id)
+  const bundled = await mountVendor(ctx, '@hua/river', [{ ...vendor, service }], 'hua-generation-vendor-river')
+  expect(view()?.service).toEqual({ group: 'official', ...service })
+  await bundled.dispose()
+  expect(view()).toBeUndefined()
+  await mountVendor(ctx, '@local/river', [vendor], 'user-river')
+  expect(view()?.service).toEqual({ group: 'relay' })
+})
 
 it('keeps the declaration and connections of a vendor plugin after it is disabled', async () => {
   const { ctx, controller } = await host()

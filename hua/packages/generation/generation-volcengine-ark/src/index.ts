@@ -118,6 +118,7 @@ const ark = {
  */
 export function arkVendor(callers: readonly ModelCaller[]): GenerationVendor {
   return {
+    service: { label: { zh: '火山引擎', en: 'Volcengine' }, tone: 'info' },
     apiVersion: 1, id: 'volcengine', name: 'Volcengine · 火山方舟', qualifyModelNames: false, shareProtocol: true,
     keyUrl: 'https://console.volcengine.com/ark/apiKey',
     offers: {

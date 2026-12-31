@@ -86,7 +86,8 @@ function RelayDocs({ secret, assist, t }: { secret: string; assist: (prompt: str
 /** @param props 当前检查、匹配的服务和助手入口。
  * @returns 可确认的能力和待确认项，或原位接入表单。
  */
-export function RelayCheck({ check, match, vendors, choose, secret, assist, t }: {
+export function RelayCheck({ check, match, vendors, choose, secret, assist, language, t }: {
+  language: 'zh' | 'en'
   check: ReturnType<typeof useRelayCheck>; match: RelayMatch | undefined; vendors: readonly ConnectionVendorView[]
   choose: (id: string) => void; secret: string; assist: (prompt: string) => boolean; t: Translate
 }) {
@@ -101,7 +102,7 @@ export function RelayCheck({ check, match, vendors, choose, secret, assist, t }:
   </Notice>
   const options = result.matches.flatMap(item => {
     const found = vendors.find(v => v.id === item.vendor)
-    return found ? [{ value: found.id, label: t('serviceCompatible').replace('{name}', () => serviceName(found, t)) }] : []
+    return found ? [{ value: found.id, label: t('serviceCompatible').replace('{name}', () => serviceName(found, language)) }] : []
   })
   const vendor = vendors.find(item => item.id === match.vendor)
   const row = (label: ModelsSettingsLocaleKey, text: string, available: boolean) => {

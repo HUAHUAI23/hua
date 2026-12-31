@@ -74,8 +74,8 @@ function withoutSecrets(draft: ConnectionDraft): ConnectionDraft {
 }
 
 /** Name for a connection the person leaves unnamed. */
-function automaticName(draft: ConnectionDraft, vendor: ConnectionVendorView | undefined, t: Translate): string {
-  if (draft.kind !== 'llm') return draft.channel === 'relay' ? addressHost(draft.baseUrl) : vendor ? serviceName(vendor, t) : ''
+function automaticName(draft: ConnectionDraft, vendor: ConnectionVendorView | undefined, language: 'zh' | 'en', t: Translate): string {
+  if (draft.kind !== 'llm') return draft.channel === 'relay' ? addressHost(draft.baseUrl) : vendor ? serviceName(vendor, language) : ''
   const parts = draft.channel === 'official'
     ? [vendor?.name, t(isModelRelay(vendor, draft.kind) ? 'channelRelayShort' : 'channelOfficial')]
     : [t('channelRelayShort'), addressHost(draft.baseUrl) || vendor?.name]
@@ -166,10 +166,10 @@ export function ConnectionDialog({
   const offer = draftOffer(vendors, draft)
   const defaultName = useMemo(
     () => connection?.upstream ?? uniqueName(
-      automaticName(draft, vendor, t),
+      automaticName(draft, vendor, language, t),
       connections.map(item => item.upstream),
     ),
-    [connection, connections, draft, t, vendor],
+    [connection, connections, draft, language, t, vendor],
   )
 
   const change = useCallback((patch: Partial<ConnectionDraft>): void => {
@@ -283,7 +283,7 @@ export function ConnectionDialog({
     : t(step < DETAILS_STEP ? 'dialogContinue' : checking ? 'serviceAdd' : 'dialogSave')
   const picking = generation && step === firstStep
   const title = picking ? t('serviceOrigin') : checking ? t('otherRelay')
-    : generation && !connection && vendor ? serviceName(vendor, t) : t(adding ? 'dialogCreateTitle' : 'dialogEditTitle')
+    : generation && !connection && vendor ? serviceName(vendor, language) : t(adding ? 'dialogCreateTitle' : 'dialogEditTitle')
 
   return (
     <Dialog
@@ -307,7 +307,7 @@ export function ConnectionDialog({
         {stage === 'result' && result && result.status !== 'testing' ? (
           <TestResult kind={draft.kind} onUseOwn={onUseOwn} result={result} source={sources[draft.kind]} t={t} />
         ) : picking ? (
-          <ServicePicker vendors={vendors} selected={input.vendor} choose={chooseVendor} t={t} />
+          <ServicePicker language={language} vendors={vendors} selected={input.vendor} choose={chooseVendor} t={t} />
         ) : step === 1 ? (
           <RadioCards
             aria-label={t('stepVendor')}
@@ -327,7 +327,7 @@ export function ConnectionDialog({
               <span>{kindName(draft.kind, t)}</span>
             </p>}
             <Details
-              relayCheck={checking && <RelayCheck check={check} match={match} vendors={vendors} secret={input.secret}
+              relayCheck={checking && <RelayCheck language={language} check={check} match={match} vendors={vendors} secret={input.secret}
                 choose={chooseMatch} assist={assist} t={t} />}
               switchChannel={switchChannel}
               language={language}

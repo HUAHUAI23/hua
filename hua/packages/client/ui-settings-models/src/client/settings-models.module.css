@@ -1277,8 +1277,8 @@
   font-size: 16px;
   font-weight: 500;
 }
-.serviceMark[data-brand='volcengine'] { background: var(--dsw-alias-button-info-fill); }
-.serviceMark[data-brand='google'] { background: var(--dsw-alias-state-success-primary); }
+.serviceMark[data-tone='info'] { background: var(--dsw-alias-button-info-fill); }
+.serviceMark[data-tone='success'] { background: var(--dsw-alias-state-success-primary); }
 .serviceMark:has(img) { background: var(--dsw-alias-interactive-bg-hover); }
 
 .serviceChoices { gap: 12px; }

@@ -605,6 +605,29 @@ describe('ModelsSettingsSection', () => {
   }
   const type = (field: HTMLElement, value: string) => { fireEvent.change(field, { target: { value } }) }
 
+  it.each(['zh', 'en'] as const)('uses the declared service group, label and tone in %s even with duplicate names', async language => {
+    const copy = language === 'zh' ? zh : en
+    const label = { zh: '新服务', en: 'New service' }
+    const actions = createActions({
+      listConnections: async () => [],
+      review: { language: () => language, settings: async () => ({ adapters: [] }), configure: vi.fn() },
+      listVendors: async () => [
+        { ...vendors[0]!, id: 'new', service: { group: 'official', label, tone: 'success' } },
+        { ...vendors[1]!, name: label[language], service: { group: 'relay' } },
+      ],
+    })
+    renderSection('generation', actions, { t: language === 'zh' ? translateZh : translateEn })
+    fireEvent.click(await screen.findByRole('button', { name: copy.addService }))
+    const official = within(screen.getByRole('radiogroup', { name: copy.channelOfficial }))
+    const relays = within(screen.getByRole('radiogroup', { name: copy.serviceRelays }))
+    const choice = official.getByRole('radio', { name: new RegExp(label[language]) })
+    expect(choice.querySelector('[data-tone="success"]')).toBeTruthy()
+    expect(relays.getByRole('radio', { name: new RegExp(label[language]) })).toBeTruthy()
+    fireEvent.click(choice)
+    fireEvent.click(screen.getByRole('button', { name: copy.dialogContinue }))
+    expect(screen.getByRole('dialog', { name: label[language] })).toBeTruthy()
+  })
+
   it.each(['zh', 'en'] as const)('renders plugin fields in %s and saves credentials separately', async language => {
     const name = language === 'zh' ? '团队' : 'Team'
     const client = language === 'zh' ? '客户密钥' : 'Client key'

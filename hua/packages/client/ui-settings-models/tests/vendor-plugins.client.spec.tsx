@@ -264,6 +264,7 @@ function settings(request: VendorFocus) {
     listModels: async () => [],
     listConnections: async () => [saved],
     listVendors: async () => vendors,
+    review: { language: () => 'zh', settings: async () => ({ adapters: [] }), configure: vi.fn() },
     getCapabilitySource: async () => 'byok',
     followHealth: async function* () {},
     listChatModelPrices: async () => [],
@@ -275,7 +276,7 @@ function settings(request: VendorFocus) {
 
 it('opens a new connection with the vendor chosen', async () => {
   const focus = settings({ vendorId: 'volcengine' })
-  const dialog = await screen.findByRole('dialog', { name: zh.serviceVolcengine })
+  const dialog = await screen.findByRole('dialog', { name: '火山引擎' })
   expect(within(dialog).getByLabelText(zh.fieldSecret)).toBeTruthy()
   expect(focus.getSnapshot()).toBeUndefined()
 })

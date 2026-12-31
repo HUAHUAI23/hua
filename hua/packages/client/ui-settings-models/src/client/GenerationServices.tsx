@@ -14,23 +14,24 @@ type Translate = ConnectionListProps['t']
 export const OTHER_RELAY = '/relay'
 
 /** @param vendor 服务声明。
- * @param t 当前语言。
- * @returns 官方显示名或插件提供的原名。
+ * @param language 当前语言。
+ * @returns 本地化的服务名称，未声明时沿用插件名称。
  */
-export function serviceName(vendor: ConnectionVendorView, t: Translate): string {
-  return vendor.id === 'volcengine' ? t('serviceVolcengine') : vendor.name
+export function serviceName(vendor: ConnectionVendorView, language: 'zh' | 'en'): string {
+  return vendor.service?.label?.[language] ?? vendor.name
 }
 
-function Mark({ id, name, icon }: { id?: string | undefined; name: string; icon?: string | undefined }) {
-  return <span aria-hidden="true" className={styles.serviceMark} data-brand={id}>
-    {icon ? <img alt="" height={32} src={icon} width={32} /> : Array.from(name)[0]}
+function Mark({ vendor, name }: { vendor?: ConnectionVendorView | undefined; name: string }) {
+  return <span aria-hidden="true" className={styles.serviceMark} data-tone={vendor?.service?.tone}>
+    {vendor?.icon ? <img alt="" height={32} src={vendor.icon} width={32} /> : Array.from(name)[0]}
   </span>
 }
 
 /** @param props 启用的图片和视频服务与当前选择。
  * @returns 官方与中转站两组来源。
  */
-export function ServicePicker({ vendors, selected, choose, t }: {
+export function ServicePicker({ vendors, selected, choose, language, t }: {
+  language: 'zh' | 'en'
   vendors: readonly ConnectionVendorView[]; selected: string; choose: (id: string) => void; t: Translate
 }) {
   const official: RadioCardOption<string>[] = []
@@ -38,9 +39,9 @@ export function ServicePicker({ vendors, selected, choose, t }: {
   for (const vendor of vendors) {
     const offers = vendor.offers.filter(item => item.kind === 'image' || item.kind === 'video')
     if (!offers.length) continue
-    const label = serviceName(vendor, t)
-    const group = ['volcengine', 'google', 'openai'].includes(vendor.id) ? official : relays
-    group.push({ value: vendor.id, label, icon: <Mark name={label} id={vendor.id} icon={vendor.icon} />,
+    const label = serviceName(vendor, language)
+    const group = vendor.service?.group === 'official' ? official : relays
+    group.push({ value: vendor.id, label, icon: <Mark name={label} vendor={vendor} />,
       description: [...new Set(offers.map(item => item.families))].join(' · ') })
   }
   relays.push({ value: OTHER_RELAY, label: t('otherRelay'), icon: <Mark name="+" /> })
@@ -68,7 +69,7 @@ export function ServiceRow({ name, summary, vendor, warning, children, focus }: 
   useEffect(() => { if (focus) setOpen(true) }, [focus])
   return <div className={styles.service}>
     <button className={styles.serviceRow} type="button" aria-expanded={!!open} onClick={() => { setOpen(!open) }}>
-      <Mark id={vendor?.id} name={name} icon={vendor?.icon} />
+      <Mark name={name} vendor={vendor} />
       <span className={styles.serviceIdentity}><strong>{name}</strong><span>{summary}</span></span>
       {warning && <span className={styles.serviceWarning}>{warning}</span>}
       <IconChevronRightOutlineRegular aria-hidden="true" size={16} />

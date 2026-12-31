@@ -15,6 +15,7 @@ export const vendors: readonly ConnectionVendorView[] = [
   {
     id: 'openai',
     name: 'OpenAI',
+    service: { group: 'official' },
     keyUrl: 'https://platform.openai.com/api-keys',
     offers: [
       {
@@ -30,6 +31,7 @@ export const vendors: readonly ConnectionVendorView[] = [
   {
     id: 'volcengine',
     name: 'Volcengine · 火山方舟',
+    service: { group: 'official', label: { zh: '火山引擎', en: 'Volcengine' }, tone: 'info' },
     keyUrl: 'https://console.volcengine.com/ark/apiKey',
     offers: [{
       kind: 'image', format: 'volcengine-ark', relayFormat: 'volcengine-ark', families: 'Seedream', formatName: 'Volcengine Ark',

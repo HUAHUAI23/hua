@@ -7,8 +7,9 @@ import type {} from '@deepseek-ai/dsh-client-ui-workspace/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
 import type {} from '@deepseek-ai/dsh-client-ui-plugin-manager/client'
+import { BUILT_IN_VENDOR_PREFIX } from '@hua/connections/types'
 import {
-  BUILT_IN_VENDOR_PREFIX, GenerationPlugins, VendorBundleSection,
+  GenerationPlugins, VendorBundleSection,
   type GenerationPluginActions, type VendorActions, type VendorBundleActions,
 } from './GenerationPlugins.tsx'
 import { VendorStopDialog } from './VendorStopDialog.tsx'
