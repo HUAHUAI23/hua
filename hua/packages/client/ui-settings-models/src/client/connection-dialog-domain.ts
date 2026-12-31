@@ -99,11 +99,13 @@ export function draftOffer(
 /**
  * @param vendor 连接厂商。
  * @param kind 当前用途。
- * @returns 是否只提供其他厂商已注册的模型。
+ * @returns 是否为中转服务，包括自行提供新模型的用户插件。
  */
 export function isModelRelay(vendor: ConnectionVendorView | undefined, kind: ConnectionKind): boolean {
-  const offer = vendor?.offers.find(item => item.kind === kind)
-  return !!vendor && (kind === 'image' || kind === 'video') && !!offer?.models.length
+  if (!vendor || (kind !== 'image' && kind !== 'video')) return false
+  if (vendor.service) return vendor.service.group === 'relay'
+  const offer = vendor.offers.find(item => item.kind === kind)
+  return !!offer?.models.length
     && offer.models.every(model => !model.id.startsWith(`${kind}/${vendor.id}/`))
 }
 
