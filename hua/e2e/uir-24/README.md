@@ -22,15 +22,15 @@
 | 1440×900 暗色 | ![新建文件夹改动前](before-folder-1440-dark.png) | ![新建文件夹改动后](after-folder-1440-dark.png) |
 | 1024×700 亮色 | ![新建文件夹改动前](before-folder-1024-light.png) | ![新建文件夹改动后](after-folder-1024-light.png) |
 
-## 任务队列底栏
+## 任务完成提示（历史截图）
 
 在完整应用中向浏览器的任务订阅注入运行中与已完成两条测试事件，用于稳定复现完成提示。未调用生成服务。
 
 | 窗口 | 改动前 | 改动后 |
 | --- | --- | --- |
-| 1440×900 亮色 | ![任务队列底栏改动前](before-tasks-1440-light.png) | ![任务队列底栏改动后](after-tasks-1440-light.png) |
-| 1440×900 暗色 | ![任务队列底栏改动前](before-tasks-1440-dark.png) | ![任务队列底栏改动后](after-tasks-1440-dark.png) |
-| 1024×700 亮色 | ![任务队列底栏改动前](before-tasks-1024-light.png) | ![任务队列底栏改动后](after-tasks-1024-light.png) |
+| 1440×900 亮色 | ![任务完成提示改动前](before-tasks-1440-light.png) | ![任务完成提示改动后](after-tasks-1440-light.png) |
+| 1440×900 暗色 | ![任务完成提示改动前](before-tasks-1440-dark.png) | ![任务完成提示改动后](after-tasks-1440-dark.png) |
+| 1024×700 亮色 | ![任务完成提示改动前](before-tasks-1024-light.png) | ![任务完成提示改动后](after-tasks-1024-light.png) |
 
 ## 画布设置中的提示词包
 
