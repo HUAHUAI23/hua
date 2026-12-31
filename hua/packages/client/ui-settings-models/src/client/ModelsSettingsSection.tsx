@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import type {
   ChatProbeInput,
   ChatProbeResult,
+  RelayProbeInput, RelayProbeResult,
   ConnectionHealthUpdate,
   ConnectionKind,
   ConnectionSettingsView,
@@ -48,6 +49,7 @@ export interface ModelsSettingsActions extends ModelPriceActions {
   readonly listModels: () => Promise<readonly ModelInfo[]>
   readonly listConnections: () => Promise<readonly ConnectionSettingsView[]>
   readonly probeChat: (input: ChatProbeInput) => Promise<ChatProbeResult>
+  readonly probeRelay?: (input: RelayProbeInput) => Promise<RelayProbeResult>
   readonly customChatModels: ConnectionDialogProps['customChatModels']
   readonly listVendors: () => Promise<readonly ConnectionVendorView[]>
   readonly upsertConnection: (input: ConnectionUpsertPayload) => Promise<ConnectionSettingsView>

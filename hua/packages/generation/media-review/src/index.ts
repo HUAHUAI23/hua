@@ -18,6 +18,7 @@ import { MEDIA_REVIEW_MIGRATIONS } from './schema.ts'
 export { S3Client } from './s3.ts'
 export { Config, MEDIA_REVIEW_MIGRATIONS, ReviewError }
 export type { ReviewHost, RelayCheck, RelayInput, RelaySettings }
+export { relayReviewUrl } from '@hua/connections'
 export type { Inspection, MediaRelay, ReviewAdapter, ReviewConnection, ReviewContext, ReviewFailure, ReviewOperation, ReviewRelay, ReviewUpload } from './adapter.ts'
 
 function supportsInputs(adapter: ReviewAdapter, model: string, requiresImage: boolean) {

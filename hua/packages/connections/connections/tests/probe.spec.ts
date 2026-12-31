@@ -301,3 +301,188 @@ it('checks both custom Google operations without starting a task and reports onl
     return input.url
   })).toEqual(['https://gateway.example.test/submit/my/video', 'https://gateway.example.test/jobs/probe'])
 })
+
+const relay = { baseUrl: 'https://relay.example.test', secret }
+const image = ark.VOLCENGINE_SEEDREAM_SPECS[0]!.key
+const video = ark.VOLCENGINE_SEEDANCE_SPECS[0]!.key
+
+function expectReviewRequests(network: Awaited<ReturnType<typeof host>>['network'], expected: boolean) {
+  const posts = network.mock.calls.filter(([, init]) => init?.method === 'POST')
+  expect(posts.map(([url]) => new Request(url).url)).toEqual(expected ? [relay.baseUrl + '/?Action=ListAssetGroups&Version=2024-01-01'] : [])
+}
+
+it.each([
+  { listing: 404, review: 200, outcome: 'compatible' },
+  { listing: 200, review: 200, outcome: 'compatible' },
+  { listing: 404, review: 404, outcome: 'mismatch' },
+  { listing: 401, review: 200, outcome: 'auth' },
+])('checks Bearer listings ($listing) and review ($review) independently of Google rejection', async ({ listing, review, outcome }) => {
+  const { remote, network } = await host()
+  network.mockImplementation(async (url, init) => {
+    const headers = new Headers(init?.headers)
+    if (headers.has('x-goog-api-key') || headers.get('authorization') !== 'Bearer ' + secret) return new Response(null, { status: 401 })
+    if (init?.method === 'POST') return Response.json({ Result: { Items: [] } }, { status: review })
+    return Response.json({ data: [] }, { status: new Request(url).url.endsWith('/v1/models') ? listing : 404 })
+  })
+  const result = await remote.probeRelay(relay)
+  expectReviewRequests(network, listing !== 401)
+  expect(result.outcome).toBe(outcome)
+  if (outcome === 'compatible') expect(result).toMatchObject({ matches: [{ vendor: 'volcengine', review: 'available' }] })
+})
+
+it('reports a rejected review key when all model directories are missing', async () => {
+  const { remote, network } = await host()
+  network.mockImplementation(async (_url, init) => new Response(null, { status: init?.method === 'POST' ? 401 : 404 }))
+  expect(await remote.probeRelay(relay)).toEqual({ outcome: 'auth' })
+  expectReviewRequests(network, true)
+})
+
+it('keeps Google and a separate review key usable when Bearer listings reject the service key', async () => {
+  const { remote, network } = await host()
+  const reviewSecret = 'separate-test-only'
+  network.mockImplementation(async (_url, init) => {
+    const headers = new Headers(init?.headers)
+    if (headers.get('x-goog-api-key') === secret) return Response.json({ models: [{ name: 'models/gemini-3-pro-image-preview' }] })
+    if (init?.method === 'POST' && headers.get('authorization') === 'Bearer ' + reviewSecret) return Response.json({ Result: { Items: [] } })
+    return new Response(null, { status: 401 })
+  })
+  const result = await remote.probeRelay({ ...relay, reviewSecret })
+  expectReviewRequests(network, true)
+  if (result.outcome !== 'compatible') throw new Error(result.outcome)
+  expect(result.matches).toEqual(expect.arrayContaining([
+    expect.objectContaining({ vendor: 'google', image: { status: 'available', models: ['image/google/gemini-3-pro-image-preview'] } }),
+    expect.objectContaining({ vendor: 'volcengine', review: 'available' }),
+  ]))
+})
+
+function stalledRequest(init?: RequestInit): Promise<Response> {
+  return new Promise((_resolve, reject) => {
+    init?.signal?.addEventListener('abort', () => { reject(new Error(secret)) }, { once: true })
+  })
+}
+
+it.each(['review', 'google', 'fallback', 'slow'] as const)('retains confirmed relay capabilities with %s delays', async delay => {
+  const { remote, network } = await host()
+  vi.useFakeTimers()
+  network.mockImplementation(async (url, init) => {
+    const path = new URL(new Request(url).url).pathname
+    if ((delay === 'review' && init?.method === 'POST') || (delay === 'google' && path === '/v1beta/models')
+      || (delay === 'fallback' && path === '/api/v3/models')) return stalledRequest(init)
+    await new Promise(resolve => setTimeout(resolve, 150))
+    if (init?.method === 'POST') return Response.json({ Result: { Items: [] } })
+    if (path === '/v1/models') return Response.json({ data: [{ id: image.split('/')[2] }] })
+    return new Response(null, { status: 404 })
+  })
+  const pending = remote.probeRelay(relay)
+  expect(network).toHaveBeenCalledTimes(5)
+  await vi.advanceTimersByTimeAsync(650)
+  expect(await pending).toMatchObject({ outcome: 'compatible', matches: [{
+    vendor: 'volcengine', image: { status: 'available', models: [image] }, video: { status: 'first_generation' },
+    review: delay === 'review' ? 'first_generation' : 'available',
+  }] })
+  expectReviewRequests(network, true)
+  expect(network.mock.calls.filter(([, init]) => init?.signal?.aborted)).toHaveLength(delay === 'slow' ? 0 : 1)
+})
+
+it.each(['timeout', 'unload', 'missing'] as const)('distinguishes relay %s from complete network failure', async reason => {
+  const { remote, network, plugin } = await host()
+  vi.useFakeTimers()
+  network.mockImplementation(async (_url, init) => {
+    if (reason === 'missing' && init?.method === 'POST') return new Response(null, { status: 404 })
+    return stalledRequest(init)
+  })
+  const pending = remote.probeRelay(relay)
+  if (reason === 'unload') await plugin.dispose()
+  await vi.advanceTimersByTimeAsync(1000)
+  const outcomes = { timeout: 'unreachable', unload: 'cancelled', missing: 'mismatch' }
+  expect(await pending).toEqual({ outcome: outcomes[reason] })
+  expectReviewRequests(network, reason !== 'unload')
+  if (reason === 'unload') expect(network.mock.calls.every(([, init]) => init?.signal?.aborted)).toBe(true)
+})
+
+it.each(['http://127.0.0.1', 'https://ark.cn-beijing.volces.com/api/v3'])('skips relay review outside the adapter scope at %s', async baseUrl => {
+  const { remote, network } = await host()
+  network.mockImplementation(async (_url, init) => init?.method === 'POST'
+    ? Response.json({ Result: { Items: [] } }) : Response.json({ data: [{ id: image.split('/')[2] }] }))
+  expect(await remote.probeRelay({ ...relay, baseUrl })).toMatchObject({ outcome: 'compatible', matches: [
+    { vendor: 'volcengine', image: { status: 'available' }, review: 'unsupported' },
+  ] })
+  expectReviewRequests(network, false)
+})
+
+it.each([
+  { models: [image, video], status: 200, review: 'available' },
+  { models: [image], status: 404, review: 'unsupported' },
+  { models: [video], status: 401, review: 'auth' },
+  { models: [], status: 200, review: 'available' },
+  { models: [image], status: 503, review: 'first_generation' },
+])('identifies Ark from $models and review $status without creating a task or group', async ({ models, status, review }) => {
+  const { remote, network } = await host()
+  network.mockImplementation(async (url, init) => {
+    if (init?.method === 'POST') return Response.json({ Result: { Items: [] } }, { status })
+    if (new Request(url).url.endsWith('/api/v3/models')) return Response.json({ data: models.map(key => ({ id: key.split('/')[2] })) })
+    return new Response(null, { status: 404 })
+  })
+  const capability = (key: typeof image) => models.includes(key) ? { status: 'available', models: [key] } : { status: 'first_generation' }
+  expect(await remote.probeRelay(relay)).toEqual({ outcome: 'compatible', matches: [{
+    vendor: 'volcengine', format: 'volcengine-ark', image: capability(image), video: capability(video), review,
+  }] })
+  const requests = network.mock.calls.map(([input, init]) => new Request(input, init))
+  expect(requests.map(request => [request.method, request.url]).sort()).toEqual([
+    ['GET', relay.baseUrl + '/api/v3/models'], ['GET', relay.baseUrl + '/v1/models'],
+    ['GET', relay.baseUrl + '/models'], ['POST', relay.baseUrl + '/?Action=ListAssetGroups&Version=2024-01-01'],
+    ['GET', relay.baseUrl + '/v1beta/models?pageSize=1000'], ['GET', relay.baseUrl + '/models?pageSize=1000'],
+  ].sort())
+  expect(await requests.find(request => request.method === 'POST')?.json()).toEqual({ ProjectName: 'default', Filter: { GroupType: 'AIGC' }, PageNumber: 1, PageSize: 1 })
+  for (const request of requests) {
+    expect(request.redirect).toBe('error')
+    expect(request.headers.get('authorization') ?? request.headers.get('x-goog-api-key')).toBe(
+      request.url.includes('pageSize=') ? secret : 'Bearer ' + secret)
+  }
+})
+
+it('keeps the separate key on the custom review path and ignores unrelated or echoed model names', async () => {
+  const { remote, network } = await host()
+  const reviewSecret = 'separate-test-only'
+  network.mockImplementation(async (_url, init) => init?.method === 'POST'
+    ? Response.json({ Result: { Items: [] } })
+    : Response.json({ data: [{ id: 'gpt-image-1' }, { id: reviewSecret }, { id: secret }, null, { id: 'seedance' }] }))
+  const result = await remote.probeRelay({ ...relay, baseUrl: relay.baseUrl + '/api/', reviewSecret, reviewPath: '/review' })
+  if (result.outcome !== 'compatible') throw new Error(result.outcome)
+  expect(result.matches).toEqual(expect.arrayContaining([
+    expect.objectContaining({ vendor: 'volcengine', image: { status: 'first_generation' }, video: { status: 'first_generation' }, review: 'available' }),
+    expect.objectContaining({ vendor: 'openai', image: { status: 'available', models: ['image/openai/gpt-image-1'] }, video: { status: 'unsupported' } }),
+  ]))
+  expect(JSON.stringify(result)).not.toContain(secret)
+  expect(JSON.stringify(result)).not.toContain(reviewSecret)
+  for (const [input, init] of network.mock.calls) {
+    const request = new Request(input, init)
+    if (request.method === 'POST') {
+      expect(request.url).toBe(relay.baseUrl + '/api/review?Action=ListAssetGroups&Version=2024-01-01')
+      expect(request.headers.get('authorization')).toBe('Bearer ' + reviewSecret)
+    } else expect([...request.headers.values()]).not.toContain('Bearer ' + reviewSecret)
+  }
+})
+
+it('reports a different format, key rejection and Google model names separately', async () => {
+  const { remote, network } = await host()
+  network.mockImplementation(async () => Response.json({ data: [{ id: 'unrelated' }] }))
+  expect(await remote.probeRelay(relay)).toEqual({ outcome: 'mismatch' })
+  network.mockImplementation(async () => Response.json({ message: secret }, { status: 401 }))
+  expect(await remote.probeRelay(relay)).toEqual({ outcome: 'auth' })
+  network.mockImplementation(async () => Response.json({ models: [{ name: 'models/gemini-3-pro-image-preview' }] }))
+  expect(await remote.probeRelay(relay)).toMatchObject({ outcome: 'compatible', matches: [
+    { vendor: 'google', image: { status: 'available' }, review: 'unsupported' },
+  ] })
+})
+
+it('refuses unsafe or empty drafts and never sends a mock-mode request', async () => {
+  const { remote, network } = await host()
+  for (const patch of [{ secret: '' }, { reviewSecret: ' ' }, { baseUrl: 'http://external.test' },
+    { baseUrl: relay.baseUrl + '/' + secret }, ...['//other.test', '/a/../b', '/%2e', '/images/generations', '/?Action=CreateAsset', ''].map(reviewPath => ({ reviewPath }))]) {
+    expect(await remote.probeRelay({ ...relay, ...patch })).toEqual({ outcome: 'endpoint' })
+  }
+  vi.stubEnv('HUA_MODEL_MODE', 'mock')
+  expect(await remote.probeRelay(relay)).toEqual({ outcome: 'skipped' })
+  expect(network).not.toHaveBeenCalled()
+})
