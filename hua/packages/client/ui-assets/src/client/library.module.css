@@ -88,6 +88,16 @@
   color: var(--dsw-alias-label-primary);
 }
 
+.warning {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  margin-bottom: 12px;
+  overflow-wrap: anywhere;
+}
+
+.warning summary { cursor: pointer; }
+
 .scroll {
   overflow: auto;
   padding: 20px 24px 36px;

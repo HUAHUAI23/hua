@@ -204,6 +204,16 @@ describe('AssetActionsRemote (Host)', () => {
     check(true)
   })
 
+  it('blocks deletion when a canvas becomes unreadable after confirmation', () => {
+    const { service, canvas, removeFromLibrary } = createHostFixture()
+    const id = newMediaObjectId()
+    const previous = service.mediaUses([id])
+    vi.spyOn(canvas, 'read').mockImplementation(() => { throw new Error('corrupt snapshot') })
+    expect(() => service.mediaUses([id])).toThrow('corrupt snapshot')
+    expect(() => service.removeMedia([{ id, revision: 0 }], previous)).toThrow('corrupt snapshot')
+    expect(removeFromLibrary).not.toHaveBeenCalled()
+  })
+
   it('requires a new confirmation when canvas input or version usage changes', () => {
     const { service, removeFromLibrary, canvasId, nodes } = createHostFixture()
     const id = newMediaObjectId()

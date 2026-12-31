@@ -191,6 +191,29 @@ describe('global library canvas labels', () => {
   })
 })
 
+it('disables confirmation when the final usage check cannot read a canvas', async () => {
+  const { actions } = createFakeActions([])
+  const t = createTranslator('zh')
+  const fail = async (): Promise<never> => { throw new Error('HUA_CANVAS_STORAGE_FAILED') }
+  const uses = vi.fn<LibraryActions['uses']>().mockResolvedValueOnce([]).mockImplementation(fail)
+  const view = render(<AssetLibrary actions={actions} queryClient={createStoryAssetsQueryClient()} t={t} openStory={vi.fn()}
+    listMedia={async () => ({ items: [{
+      id: newMediaObjectId(), title: 'Pier.png', kind: 'image', mime: 'image/png', source: 'upload', revision: 0,
+      createdAt: 1, width: 1, height: 1, durationMs: null, projectIds: [], canvasIds: [],
+    }] })}
+    library={{ currentCanvas: () => undefined, reference: vi.fn(), uses, remove: fail,
+      add: vi.fn(), save: vi.fn(), view: vi.fn() }} />)
+  fireEvent.click(await view.findByRole('button', { name: 'Pier.png' }))
+  const details = within(await view.findByRole('dialog', { name: t('mediaDetails') }))
+  fireEvent.click(details.getByRole('button', { name: t('delete') }))
+  const dialog = within(await view.findByRole('dialog', { name: t('removeMedia', { count: '1' }) }))
+  const confirm = dialog.getByRole('button', { name: t('delete') })
+  await waitFor(() => { expect(confirm).toHaveProperty('disabled', false) })
+  fireEvent.click(confirm)
+  expect(await dialog.findByText(t('deletionBlocked'))).toBeTruthy()
+  expect(confirm).toHaveProperty('disabled', true)
+})
+
 describe('global library chat references', () => {
   it.each([true, false])('opens an original before the canvas directory refreshes (canvas selected: %s)', async selected => {
     const queryClient = createStoryAssetsQueryClient()
@@ -289,6 +312,47 @@ describe('AssetLibrary workspace copies', () => {
       }}
     />)
   }
+
+  it('keeps other workspaces visible and retries only through the library controls', async () => {
+    const { actions, store } = createFakeActions([])
+    const working = newProjectId()
+    const broken = newProjectId()
+    store.upsert({ kind: 'project', id: working }, { type: 'scene', name: '灯塔', description: '海边' }, { author: 'person' })
+    let unavailable = true
+    const view = renderLibrary('zh', {
+      ...actions,
+      directory: async () => ({ items: [], views: [], workspaces: [
+        { projectId: working, title: '海岛', registered: true },
+        { projectId: broken, title: '夜渡', registered: true },
+      ] }),
+      listAssets: async scope => {
+        if (scope.id === broken && unavailable) throw new Error('HUA_STORAGE_FAILED')
+        return store.list(scope)
+      },
+    })
+    expect(await view.findByText('灯塔')).toBeTruthy()
+    const alert = await view.findByRole('alert')
+    expect(alert.textContent).toContain('夜渡')
+    expect(alert.textContent).not.toContain('HUA_')
+    unavailable = false
+    fireEvent.click(within(alert).getByRole('button', { name: '重试' }))
+    await waitFor(() => { expect(view.queryByRole('alert')).toBeNull() })
+  })
+
+  it('shows the shared retry state when both the directory and media database fail', async () => {
+    const { actions } = createFakeActions([])
+    const t = createTranslator('en')
+    const offline = async (): Promise<never> => { throw new Error('HUA_STORAGE_FAILED') }
+    const view = render(<AssetLibrary queryClient={createStoryAssetsQueryClient()} t={t}
+      listMedia={offline} openStory={vi.fn()} actions={{ ...actions, directory: offline }}
+      library={{ currentCanvas: () => undefined, reference: vi.fn(), uses: async () => [],
+        add: vi.fn(), remove: vi.fn(), save: vi.fn(), view: vi.fn() }} />)
+    const alert = within(await view.findByRole('alert'))
+    expect(alert.getByRole('heading', { name: t('libraryError') })).toBeTruthy()
+    expect(alert.getByRole('button', { name: t('retry') })).toBeTruthy()
+    expect(view.container.textContent).not.toContain('HUA_')
+    expect(view.queryByTestId('hua-assets-empty')).toBeNull()
+  })
 
   it('copies from A to C after changing the default B and resolving a name conflict in C', async () => {
     const [source, current, destination] = [newProjectId(), newProjectId(), newProjectId()]

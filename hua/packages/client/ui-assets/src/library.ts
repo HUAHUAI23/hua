@@ -1,6 +1,6 @@
 /** User-directed reuse of local originals and deletion checks against live canvas snapshots. */
 import type { Context } from '@deepseek-ai/cordis'
-import type { CanvasOp, CanvasOrigin, CanvasService } from '@hua/canvas'
+import type { CanvasOp, CanvasOrigin } from '@hua/canvas'
 import { CanvasIdSchema, MediaObjectIdSchema, NodeIdSchema } from '@hua/contracts'
 import type { CanvasId, MediaObjectId } from '@hua/ids'
 import type { LibrarySelection } from '@hua/media-store/library-types'
@@ -20,11 +20,19 @@ export function validateSelection(items: LibrarySelection[]) {
 }
 
 /** Query once per canvas, even when a selection includes many versions of one node. */
-export function libraryUses(canvas: CanvasService, ids: MediaObjectId[]): MediaUse[] {
+export function libraryUses(ctx: Context, ids: MediaObjectId[]): MediaUse[] {
+  const { canvas } = ctx
   const selected = selection(ids)
   const uses: MediaUse[] = []
   for (const { id: canvasId, title: canvasTitle } of canvas.list()) {
-    for (const { id: nodeId, data } of canvas.read(canvasId).nodes) {
+    let snapshot
+    try {
+      snapshot = canvas.read(canvasId)
+    } catch (error) {
+      ctx.logger('ui-assets').warn('Could not check media usage', { canvasId, error })
+      throw error
+    }
+    for (const { id: nodeId, data } of snapshot.nodes) {
       const media = new Set<MediaObjectId>()
       if (data.nodeType === 'local_upload') {
         if (data.media) media.add(data.media.mediaObjectId)
