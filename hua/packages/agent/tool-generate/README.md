@@ -10,7 +10,7 @@ Host 插件通过 `@hua/agent-kit` 注册 `generate_image` 和 `generate_video`�
 
 `list_vendors` 列厂商和协议，`list_connections` 查脱敏连接，`test_connection` 返回诊断码和耗时，传入 `listModels: true` 可免费读取自备密钥的对话连接所提供的模型名。单个模型的收费测试由用户在设置中发起。`create_connection`、`update_connection` 和 `remove_connection` 共用设置页的连接控制器。图片和视频用 `companion` 在同一服务下配置另一项能力，`serviceId` 相同的连接共享地址和密钥。
 
-`list_connections` 的 `modelShares` 是图片和视频各模型的分流百分比。调整时只传 `update_connection` 的 `id` 和 `modelShare: { model, percent }`。首项 100%，后续服务默认备用。唯一非零项不能清零，调低到正数时由第一项备用服务承接余量。云端不参与。
+`list_connections` 的 `modelShares` 是图片和视频各模型的分流百分比。生成服务按首次保存顺序排列。调整时只传 `update_connection` 的 `id` 和 `modelShare: { model, percent }`。首项 100%，后续服务默认备用。唯一非零项不能清零，调低到正数时由第一项备用服务承接余量。云端不参与。
 
 `companion` 必填 `kind`、`format`、`models`，可选 `endpoints`、`modelAliases`、`weight`、`enabled`。省略时保留另一项能力。创建和更新都由 `ConnectionSettingsInputSchema` 校验，夹带密钥、重复能力或其他非法字段会使整次保存失败。
 

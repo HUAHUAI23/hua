@@ -378,6 +378,7 @@ export interface ConnectionsService {
 
 interface Entry {
   record: ConnectionRecord
+  readonly serviceOrder: number
   failures: number
   retryAt: number
   pending: WeakSet<ConnectionRecord>
@@ -392,6 +393,7 @@ interface Candidate {
 export class ConnectionSelector {
   readonly vendors: GenerationVendors = new GenerationVendors()
   readonly #connections = new Map<ConnectionId, Entry>()
+  #nextServiceOrder = 0
   readonly #rotations = new Map<string, Map<ConnectionId, number>>()
 
   readonly #config: z.output<typeof Config>
@@ -407,13 +409,14 @@ export class ConnectionSelector {
     this.#notify = notify
   }
 
-  #entry(input: ConnectionInput | ConnectionRecord): Entry {
+  #entry(input: ConnectionInput | ConnectionRecord, serviceOrder = Number.MAX_SAFE_INTEGER): Entry {
     const record = normalizeConnection(ConnectionRecordSchema.parse(input))
     validateEndpoints(record, this.vendors, true)
     // A restored probe has no live request that can report its outcome.
     const cooling = record.health === 'open' || record.health === 'half_open'
     return {
       record: cooling ? { ...record, health: 'open' } : record,
+      serviceOrder,
       failures: 0,
       retryAt: cooling ? Date.now() + this.#config.cooldownMs : 0,
       pending: new WeakSet(),
@@ -461,12 +464,16 @@ export class ConnectionSelector {
         && this.#connections.get(item.id)?.record.serviceId !== serviceId))) {
       throw new GenerationError('生成服务与连接不匹配', 'HUA_GEN_INVALID_CONFIG')
     }
-    const changes = records.filter(item => !isDeepStrictEqual(this.#connections.get(item.id)?.record, item)).map(item => this.#entry(item))
+    // 同毫秒生成的 UUIDv7 没有先后保证。新增的另一项能力沿用服务首次保存的位置。
+    const order = this.#connections.get(primary.id)?.serviceOrder ?? this.#nextServiceOrder
+    const changes = records.filter(item => !isDeepStrictEqual(this.#connections.get(item.id)?.record, item))
+      .map(item => this.#entry(item, order))
     const healthChanges = changes.filter(({ record }) => {
       const previous = this.#connections.get(record.id)
       return previous && previous.record.health !== record.health
     })
     if (update) this.#commitShares(update.peers, update)
+    if (order === this.#nextServiceOrder) this.#nextServiceOrder++
     for (const entry of changes) {
       const previous = this.#connections.get(entry.record.id)
       if (previous) this.#resetRotation(previous.record)
@@ -590,7 +597,7 @@ export class ConnectionSelector {
         if (left.serviceId && right.serviceId) {
           const a = left.modelShares?.[request.model] ?? 0
           const b = right.modelShares?.[request.model] ?? 0
-          if (!a || !b) return b - a || left.id.localeCompare(right.id)
+          if (!a || !b) return b - a
         }
         return compareConnections(left, right)
       })
@@ -730,13 +737,14 @@ export class ConnectionSelector {
   #ordered(kind?: ConnectionKind): Entry[] {
     return [...this.#connections.values()]
       .filter(({ record }) => kind === undefined || record.kind === kind)
-      .sort((left, right) => left.record.id.localeCompare(right.record.id))
+      .sort((left, right) => left.serviceOrder - right.serviceOrder || left.record.id.localeCompare(right.record.id))
   }
 
   /** Clear registered connections from memory without deleting saved records. */
   clear(): void {
     this.onClear?.()
     this.#connections.clear()
+    this.#nextServiceOrder = 0
     this.#rotations.clear()
   }
 }
@@ -752,7 +760,7 @@ function compareConnections(left: ConnectionRecord, right: ConnectionRecord): nu
   if (scoreDelta !== 0) return scoreDelta
   const weightDelta = right.weight - left.weight
   if (weightDelta !== 0) return weightDelta
-  return String(left.id).localeCompare(String(right.id))
+  return left.serviceId && right.serviceId ? 0 : String(left.id).localeCompare(String(right.id))
 }
 
 function healthRank(value: ConnectionHealth): number {
@@ -1375,7 +1383,8 @@ export function apply(ctx: Context, config?: Config): void {
       }
     },
   )
-  for (const row of ctx.huaDb.read(db => db.all('SELECT id, record_json FROM hua_connections ORDER BY id'))) {
+  // 服务首次插入后只原位更新，按行号恢复保存顺序。
+  for (const row of ctx.huaDb.read(db => db.all('SELECT id, record_json FROM hua_connections ORDER BY rowid'))) {
     const data: unknown = JSON.parse(String(row.record_json))
     if (String(row.id).startsWith('service:')) {
       selector.restoreService(String(row.id), data)

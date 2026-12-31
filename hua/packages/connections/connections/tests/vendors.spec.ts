@@ -4,7 +4,7 @@ import * as ark from '@hua/generation-volcengine-ark'
 import * as google from '@hua/generation-google-genai'
 import * as images from '@hua/generation-openai-images'
 import { HuaGenerationService } from '@hua/generation'
-import { ModelKeySchema } from '@hua/contracts'
+import { ConnectionIdSchema, ModelKeySchema } from '@hua/contracts'
 import { newConnectionId } from '@hua/ids'
 import { GOOGLE_GENAI_MODEL_SPECS } from '@hua/generation-google-genai'
 import { VOLCENGINE_SEEDREAM_SPECS } from '@hua/generation-volcengine-ark'
@@ -789,18 +789,41 @@ async function restart(ctx: Context) {
   return restored
 }
 
+// 同毫秒创建的能力 ID 故意与保存顺序相反。
+const firstId = ConnectionIdSchema.parse('01a2cbb2-d48f-7000-8000-000000000003')
+const secondId = ConnectionIdSchema.parse('01a2cbb2-d48f-7000-8000-000000000002')
+const thirdId = ConnectionIdSchema.parse('01a2cbb2-d48f-7000-8000-000000000001')
+
 it('restores a new model before registration and preserves its first provider across edits and restart', async () => {
   const { ctx, controller } = await host()
   const unregister = ctx.connections.registerGenerationVendor(vendor)
-  const a = await controller.upsert(input)
-  const b = await controller.upsert(input)
+  // 时钟回拨使服务 ID 也按反序排列。
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now())
+  onTestFinished(() => { clock.mockRestore() })
+  const a = await controller.upsert({ ...input, id: firstId })
+  clock.mockReturnValue(Date.now() - 1)
+  const b = await controller.upsert({ ...input, id: secondId })
   unregister()
   ctx.connections.registerGenerationVendor(expandedVendor)
+  expect(ctx.connections.preview({ ...splitRequest, model: addedModel }).connectionId).toBe(a.id)
   await controller.upsert({ ...input, id: b.id, upstream: 'Backup' })
   const restored = await restart(ctx)
-  expect(restored.connections.list('image').map(item => item.modelShares?.[addedModel])).toEqual([100, 0])
+  expect(restored.connections.list('image').map(item => [item.id, item.modelShares?.[addedModel]])).toEqual([[a.id, 100], [b.id, 0]])
   restored.connections.registerGenerationVendor(expandedVendor)
   expect(distribution(restored, 10, addedModel)).toEqual({ [a.id]: 10 })
+})
+
+it('keeps the service position when adding a companion and removing the original capability', async () => {
+  const { ctx, controller } = await host()
+  const a = await controller.upsert({ ...official, id: firstId })
+  const b = await controller.upsert({ ...both, id: secondId })
+  await controller.upsert({ ...both, id: a.id })
+  await controller.removeConnection(a.id)
+  const videos = ctx.connections.list('video')
+  const model = Object.keys(videos[0]!.modelShares!)[0]!
+  expect(videos.map(item => [item.serviceId, item.modelShares?.[model]])).toEqual([[a.serviceId, 0], [b.serviceId, 100]])
+  const restored = await restart(ctx)
+  expect(restored.connections.list('video')).toEqual(videos)
 })
 
 it('splits 100 automatic and confirmed submissions per model and retains the split after restart', async () => {
@@ -841,9 +864,9 @@ it('splits 100 automatic and confirmed submissions per model and retains the spl
 
 it('redistributes integer remainders, excludes disabled or removed services and preserves saved shares', async () => {
   const { ctx, controller } = await host()
-  const a = await controller.upsert(official)
-  const b = await controller.upsert(official)
-  const c = await controller.upsert(official)
+  const a = await controller.upsert({ ...official, id: firstId })
+  const b = await controller.upsert({ ...official, id: secondId })
+  const c = await controller.upsert({ ...official, id: thirdId })
   controller.setModelShare(b.id, seedream, 50)
   controller.setModelShare(c.id, seedream, 33)
   expect(distribution(ctx, 100)).toEqual({ [a.id]: 34, [b.id]: 33, [c.id]: 33 })
@@ -861,9 +884,9 @@ it('redistributes integer remainders, excludes disabled or removed services and 
 it('uses standby services in list order only while all positive routes are unavailable', async () => {
   const { ctx, controller } = await host()
   const { selector } = ctx.connections
-  const a = await controller.upsert(official)
-  const b = await controller.upsert(official)
-  const c = await controller.upsert(official)
+  const a = await controller.upsert({ ...official, id: firstId })
+  const b = await controller.upsert({ ...official, id: secondId })
+  const c = await controller.upsert({ ...official, id: thirdId })
   const [first, second, third] = ctx.connections.list('image')
   const cloud = newConnectionId()
   ctx.connections.registerCloudConnection({ id: cloud, kind: 'image', gatewayBaseUrl: 'https://gw.hua.example.test', models: [seedream] })
