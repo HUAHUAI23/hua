@@ -1,4 +1,5 @@
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
+import { once } from 'node:events'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -88,6 +89,55 @@ it('首次恢复锁出现在普通启动取锁期间时，启动方释放内锁�
   const next = tryDataLock(config.path, 'desktop')
   expect(next.release).toBeDefined()
   next.release?.()
+})
+
+it('首次恢复时另一进程在改名后先建出目录，该进程被拒绝，重建一次完成', async () => {
+  const { home, config, plan } = fixture()
+  const root = dirname(home)
+  const gate = join(realpathSync(root), '.data.restart.lock')
+  const go = join(root, 'go')
+  const done = join(root, 'done')
+  const module = new URL('../src/data-lock.ts', import.meta.url).href
+  // 子进程在外锁出现前完成检查后停住，改名完成才继续取锁，固定出两个进程的交错顺序。
+  const peer = spawn(process.execPath, ['--import', 'tsx/esm', '--input-type=module', '--eval', `
+    import fs from 'node:fs'
+    import { syncBuiltinESMExports } from 'node:module'
+    const [path, gate, go, done] = process.argv.slice(1)
+    const lstat = fs.lstatSync
+    let paused = false
+    fs.lstatSync = (target, options) => {
+      const found = lstat(target, options)
+      if (!paused && target === gate) {
+        paused = true
+        fs.writeSync(1, 'checked')
+        const sleeper = new Int32Array(new SharedArrayBuffer(4))
+        while (!fs.existsSync(go)) Atomics.wait(sleeper, 0, 0, 10)
+      }
+      return found
+    }
+    syncBuiltinESMExports()
+    const { tryDataLock } = await import(${JSON.stringify(module)})
+    const lock = tryDataLock(path, 'web')
+    fs.writeFileSync(done + '.part', lock.release ? 'held' : 'busy')
+    fs.renameSync(done + '.part', done)
+    lock.release?.()
+  `, config.path, gate, go, done], { stdio: ['ignore', 'pipe', 'inherit'] })
+  onTestFinished(() => { peer.kill() })
+  await once(peer.stdout, 'data')
+  vi.mocked(renameSync).mockImplementationOnce((from, to) => {
+    const fs = process.getBuiltinModule('node:fs')
+    fs.renameSync(from, to)
+    fs.writeFileSync(go, '')
+    const sleeper = new Int32Array(new SharedArrayBuffer(4))
+    const deadline = Date.now() + 3_000
+    while (!fs.existsSync(done) && Date.now() < deadline) Atomics.wait(sleeper, 0, 0, 10)
+    expect(readFileSync(done, 'utf8')).toBe('busy')
+    expect(existsSync(home)).toBe(true)
+  })
+  expect(plan.run()).toEqual({ status: 'ready' })
+  const db = HuaDatabase.open(config)
+  db.close()
+  expect(readFileSync(join(plan.archive, 'media', 'original'), 'utf8')).toBe('素材')
 })
 
 it('同名保留目录已存在时不覆盖、不移动', () => {

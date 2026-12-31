@@ -45,7 +45,8 @@ export function planDataRestart(home: string): { archive: string; run: () => Res
             throw error
           }
           moved = true
-          mkdirSync(home, { mode: 0o700 })
+          // 同时启动的进程可能先建出空目录。它取不到目录外的锁，不会打开数据库，直接沿用。同名文件仍会报错。
+          mkdirSync(home, { recursive: true, mode: 0o700 })
         } finally {
           lock.guard.close()
         }

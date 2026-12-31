@@ -275,6 +275,12 @@ export async function connectAndGenerate(page: Page, vendor: Vendor) {
     await confirmStop(page, '@local/river-generation', 'River')
     await reopenCanvas(page)
     await expect(node('video').getByTestId('node-run-bar')).toContainText('生成中')
+    await restartBundle(page, '@local/river-generation', 'River')
+    const polls = vendor.polled.length
+    await reopenCanvas(page)
+    await expect(node('video').getByTestId('node-run-bar')).toContainText('生成中')
+    await expect.poll(() => vendor.polled.length).toBeGreaterThan(polls)
+    expect(vendor.submissions.filter(({ path }) => path === '/v1/videos')).toHaveLength(1)
   }
 }
 
@@ -328,6 +334,22 @@ async function confirmStop(page: Page, bundle: string, vendor: string) {
   await page.getByRole('dialog', { name: `停用${vendor}？` }).getByRole('button', { name: '停用' }).click()
   await expect(row).not.toBeChecked()
   await row.click()
+  await expect(row).toBeChecked()
+}
+
+/** 有任务时从整包开关确认停用，再用同一开关启用。 */
+async function restartBundle(page: Page, bundle: string, vendor: string) {
+  const detail = await openBundle(page, bundle)
+  const toggle = detail.getByRole('switch', { name: /^启用 (?!组件)/ })
+  const row = detail.getByRole('region', { name: '生成厂商' }).getByRole('switch', { name: vendor })
+  await toggle.click()
+  const dialog = page.getByRole('dialog', { name: `停用${vendor}？` })
+  await expect(dialog).toContainText('会暂停 1 个任务')
+  await dialog.getByRole('button', { name: '停用' }).click()
+  await expect(toggle).not.toBeChecked()
+  await expect(row).not.toBeChecked()
+  await toggle.click()
+  await expect(toggle).toBeChecked()
   await expect(row).toBeChecked()
 }
 
