@@ -34,6 +34,10 @@ jobs:
         with:
           cache: true
       - run: pnpm install --frozen-lockfile
+      - name: Check development data version against merged migrations
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: source hua/scripts/engineer-env.sh CI >/dev/null && pnpm exec tsx hua/scripts/check-data-version.ts
       - name: Check Hua runtime package files
         run: source hua/scripts/engineer-env.sh CI >/dev/null && pnpm exec tsx hua/scripts/check-runtime-package-files.ts
       - name: Review gate regression tests
@@ -56,6 +60,7 @@ jobs:
               scripts/gen-third-party-notices.spec.ts \
               scripts/desktop-smoke-page-functions.spec.ts \
               scripts/hua-ci-workflow.spec.ts \
+              scripts/hua-data-version.spec.ts \
               scripts/persistence-schema.spec.ts \
               scripts/persistence-epoch-header.spec.ts \
               packages/boot/app-boot/tests/hua-profile-assembly.spec.ts \
