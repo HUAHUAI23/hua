@@ -47,9 +47,14 @@ async function setVideoVendor(page: Page, enabled: boolean) {
   await page.getByRole('button', { name: '插件', exact: true }).first().click()
   await page.locator('[data-plugin-item="hua-generation-vendors"]').getByRole('button').click()
   const toggle = page.locator('[data-plugin-item-detail="hua-generation-vendors"]')
-    .getByRole('switch', { name: 'Volcengine · 火山方舟' })
+    .getByRole('switch', { name: '火山方舟', exact: true })
   await expect(toggle).toBeChecked({ checked: !enabled })
   await toggle.click()
+  if (!enabled) {
+    const dialog = page.getByRole('dialog', { name: '停用火山方舟？', exact: true })
+    await expect(dialog).toContainText('会暂停 1 个任务')
+    await dialog.getByRole('button', { name: '停用', exact: true }).click()
+  }
   await expect(toggle).toBeChecked({ checked: enabled })
 }
 
