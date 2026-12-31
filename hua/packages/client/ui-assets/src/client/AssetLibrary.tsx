@@ -170,7 +170,7 @@ function LibraryContent({ actions, library, listMedia, openStory, queryClient, t
     setCanvas('')
   }, [])
   const picker = useRef<HTMLInputElement>(null)
-  const directory = useCanvasScopesQuery(actions, true)
+  const directory = useCanvasScopesQuery(actions, true, true)
   const projects = directory.data?.workspaces ?? []
   const canvases = directory.data?.items ?? []
   const projectId = projects.find(item => item.projectId === project)?.projectId
@@ -208,9 +208,14 @@ function LibraryContent({ actions, library, listMedia, openStory, queryClient, t
     queryKey: [...storyAssetsKeys.all, 'library', scopes],
     enabled: showStory && !!scopes.length,
     queryFn: async () => {
-      const results = await Promise.allSettled(scopes.map(async scope => actions.listAssets(scope)))
-      const assets = results.flatMap(result => result.status === 'fulfilled' ? result.value : [])
-      const failed = scopes.filter((_, index) => results[index]?.status === 'rejected')
+      const results = await Promise.allSettled(scopes.map(async scope => actions.libraryStories
+        ? actions.libraryStories(scope)
+        : { items: await actions.listAssets(scope), incomplete: false }))
+      const assets = results.flatMap(result => result.status === 'fulfilled' ? result.value.items : [])
+      const failed = scopes.filter((_, index) => {
+        const result = results[index]
+        return result?.status === 'rejected' || result?.value.incomplete
+      })
       return { assets, failed }
     },
   })
@@ -267,15 +272,16 @@ function LibraryContent({ actions, library, listMedia, openStory, queryClient, t
   const filtered = !!(term || canvas || project || source !== 'librarySources' || tab !== 'libraryAll')
   const loading = directory.isPending || (showStory && scopes.length > 0 && stories.isPending) || (tab !== 'drawerTitle' && media.isLoading)
   const pages = tab === 'drawerTitle' ? [] : media.data?.pages ?? []
-  const unreadable = new Set(pages.flatMap(page => page.unreadableCanvasIds ?? []))
-  const failedProjects: string[] = []
-  for (const scope of showStory ? stories.data?.failed ?? [] : []) {
-    if (scope.kind === 'canvas') unreadable.add(scope.id)
-    else failedProjects.push(names.get(scope.id) ?? scope.id)
+  const unreadable = new Set<string>(pages.flatMap(page => page.unreadableCanvasIds ?? []))
+  if (!selected) {
+    for (const id of directory.data?.unreadableIds ?? []) unreadable.add(id)
   }
+  const failedStories = (showStory ? stories.data?.failed ?? [] : []).map(scope => scope.kind === 'canvas'
+    ? destinations.find(option => option.value === scope.id)?.label ?? scope.id
+    : names.get(scope.id) ?? scope.id)
   const problems: string[] = []
   if (unreadable.size) problems.push(t('libraryCanvasFailure', { count: String(unreadable.size) }))
-  if (failedProjects.length || (showStory && stories.isError)) problems.push(t('libraryStoryFailure'))
+  if (failedStories.length || (showStory && stories.isError)) problems.push(t('libraryStoryFailure'))
   if (directory.isError) problems.push(t('libraryDirectoryFailure'))
   if (tab !== 'drawerTitle' && (media.isError || pages.some(page => page.incomplete))) problems.push(t('libraryMediaFailure'))
   const error = problems.length > 0
@@ -286,7 +292,7 @@ function LibraryContent({ actions, library, listMedia, openStory, queryClient, t
   const retry = <Button onClick={reload}>{t('retry')}</Button>
   const failedNames = [
     ...Array.from(unreadable, id => destinations.find(option => option.value === id)?.label || id),
-    ...failedProjects,
+    ...failedStories,
   ]
   const failures = failedNames.length ? <details>
     <summary>{message}</summary>

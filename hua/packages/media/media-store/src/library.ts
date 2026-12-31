@@ -65,21 +65,28 @@ function reference(row: Row, owner: string, id: string, role: string, scope: Own
   if (owner === 'compose_job' && role !== 'output') return
   const canvasId = owner === 'canvas_node' ? CanvasIdSchema.safeParse(id.split(':', 1)[0]).data : undefined
   if (owner === 'canvas_node' && !canvasId) return
+  if (canvasId && filter.canvasId && canvasId !== filter.canvasId) return
+  const kind = owner === 'compose_job' ? 'movie' : mediaKind(row.mime)
+  const uploaded = owner === 'library_upload' || owner === 'chat_attachment' || role === 'upload'
+  const generated = owner === 'task' || owner === 'compose_job'
+  // Keep source attribution for other bindings of these bytes, even when details cannot match.
+  const excluded = (filter.kind && filter.kind !== kind)
+    || (filter.source === 'generated' && uploaded) || (filter.source === 'upload' && generated)
   function lookup<T>(read: () => T): T | undefined {
     try {
       return read()
     } catch (error) {
-      failed(id, error, canvasId)
+      if (!excluded) failed(id, error, canvasId)
       return undefined
     }
   }
   const projectId = lookup(() => scope?.resolve(id, role))
   if (filter.projectId && projectId !== filter.projectId) return
-  const uploaded = owner === 'library_upload' || owner === 'chat_attachment' || role === 'upload'
-  const ref: Reference = { kind: mediaKind(row.mime), ...(projectId && { projectId }) }
+  const ref: Reference = { kind, ...(projectId && { projectId }) }
   if (uploaded) ref.source = 'upload'
+  if (generated) ref.source = 'generated'
+  if (excluded) return ref
   if (owner === 'task') {
-    ref.source = 'generated'
     const parsed = GenTaskIdSchema.safeParse(id)
     const task = parsed.success && lookup(() => tasks?.get(parsed.data))
     if (task) {
@@ -90,8 +97,6 @@ function reference(row: Row, owner: string, id: string, role: string, scope: Own
       ref.title = ref.prompt?.trim().slice(0, 160) ?? task.model
     }
   } else if (owner === 'compose_job') {
-    ref.kind = 'movie'
-    ref.source = 'generated'
     const details = lookup(() => scope?.details?.(id, row.id))
     if (details) ref.canvasId = details.canvasId
     if (details?.title) ref.title = details.title
@@ -125,6 +130,7 @@ function resolveSources(refs: Reference[], purpose: string) {
 
 function describe(db: SqliteSession, row: Row, filter: Filter,
   scopes: ReadonlyMap<string, OwnerResolvers>, failed: ReadFailure, tasks?: MediaTasks): LibraryMedia | undefined {
+  if (filter.kind && filter.kind !== 'movie' && filter.kind !== mediaKind(row.mime)) return
   const refs: Reference[] = []
   const owners = db.all(`SELECT owner_kind,owner_id,role FROM media_refs WHERE media_id=? AND deleted_at IS NULL
     UNION ALL SELECT owner_kind,owner_id,role FROM media_runtime_refs WHERE media_id=? ORDER BY owner_kind,owner_id,role`, [row.id, row.id])

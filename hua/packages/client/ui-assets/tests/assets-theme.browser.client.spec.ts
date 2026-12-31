@@ -60,6 +60,7 @@ const t = (key, values) => {
 }
 
 const canvasId = newCanvasId()
+const emptyCanvas = newCanvasId()
 const scope = { kind: 'project', id: newProjectId() }
 const destination = newProjectId()
 const now = Date.UTC(2026, 11, 22, 12, 0, 0)
@@ -118,7 +119,10 @@ const actions = {
   directory: async () => {
     if (offline) throw new Error('HUA_STORAGE_FAILED')
     return {
-      items: [{ id: canvasId, projectId: scope.id, title: '主画布 · 第一集', createdAt: now, updatedAt: now }],
+      items: [
+        { id: canvasId, projectId: scope.id, title: '主画布 · 第一集', createdAt: now, updatedAt: now },
+        { id: emptyCanvas, title: '空画布', createdAt: now, updatedAt: now },
+      ],
       currentProjectId: destination,
       workspaces: [{ projectId: scope.id, title: '海边来信' }, { projectId: destination, title: '雪原' }],
     }
@@ -167,8 +171,9 @@ function App() {
     React.createElement(AssetLibrary, {
       actions,
       queryClient: createStoryAssetsQueryClient(),
-      listMedia: async ({ kind, cursor, limit }) => {
+      listMedia: async ({ kind, cursor, limit, canvasId: selected }) => {
         if (offline) throw new Error('HUA_STORAGE_FAILED')
+        if (selected === emptyCanvas || (params.has('offline') && kind === 'audio')) return { items: [] }
         if (kind !== 'audio') return { items: [], unreadableCanvasIds: [canvasId] }
         const start = Number(cursor ?? 0)
         const end = start + limit
@@ -300,6 +305,16 @@ describe.skipIf(!chromium)('AssetLibrary real theme browser acceptance', () => {
         }
         await page.click('button:text-is("重试")')
         await page.waitForSelector('text=林晚')
+        await page.click('button[aria-label^="所属画布"]')
+        await page.click('[role=menuitem] span:text-is("空画布")')
+        await page.waitForSelector('[data-testid="hua-assets-empty"]')
+        expect(await page.evaluate(() => document.querySelector('[role=alert]'))).toBeNull()
+        await page.click('button[aria-label^="所属画布"]')
+        await page.click('[role=menuitem] span:text-is("全部画布")')
+        await page.waitForSelector('text=林晚')
+        await page.click('button:text-is("音频")')
+        await page.waitForSelector('[data-testid="hua-assets-empty"]')
+        expect(await page.evaluate(() => document.querySelector('[role=alert]'))).toBeNull()
         expect(pageErrors).toEqual([])
         await page.close?.()
       }

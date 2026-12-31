@@ -313,6 +313,24 @@ describe('AssetLibrary workspace copies', () => {
     />)
   }
 
+  it('distinguishes a skipped standalone story from an unreadable directory entry', async () => {
+    const canvas = { id: newCanvasId(), title: '岛屿', createdAt: 1, updatedAt: 1 }
+    const broken = newCanvasId()
+    const { actions, store } = createFakeActions([canvas])
+    store.upsert({ kind: 'canvas', id: canvas.id }, { type: 'scene', name: '灯塔' }, AGENT_ORIGIN)
+    const view = renderLibrary('zh', {
+      ...actions,
+      libraryDirectory: async () => ({ items: [canvas], views: [], unreadableIds: [broken] }),
+      libraryStories: async scope => ({ items: store.list(scope), incomplete: true }),
+    })
+    expect(await view.findByText('灯塔')).toBeTruthy()
+    const alert = await view.findByRole('alert')
+    expect(alert.textContent).toContain('有 1 张画布无法读取')
+    expect(alert.textContent).toContain('部分故事资产无法读取')
+    expect(alert.textContent).toContain(broken)
+    expect(alert.textContent).toContain(canvas.title)
+  })
+
   it('keeps other workspaces visible and retries only through the library controls', async () => {
     const { actions, store } = createFakeActions([])
     const working = newProjectId()
@@ -1149,6 +1167,7 @@ describe('@hua/ui-assets Cordis plugin registration', () => {
     ctx.provide('layout', layout as never)
 
     const storyAssetsRemoteService = {
+      listForLibrary: async (s: AssetScope) => ({ ok: true, value: hostCtx.storyAssetsRemote.listForLibrary(s) }),
       list: vi.fn(async (s: AssetScope, filter?: { readonly type?: 'character' | 'scene' | 'prop' }) =>
         ({ ok: true as const, value: hostCtx.storyAssetsRemote.list(s, filter) })),
       reservedRefs: vi.fn(async (s: AssetScope) =>
@@ -1162,16 +1181,14 @@ describe('@hua/ui-assets Cordis plugin registration', () => {
       get: async (id: AssetId) => ({ ok: true, value: hostCtx.storyAssets.get(id) }),
       watch: vi.fn((signal: AbortSignal) => hostCtx.storyAssetsRemote.watch(signal)),
     }
-    const canvasRemoteService = {
-      list: vi.fn(async () => ({
-        ok: true as const,
-        value: {
-          items: [{ id: canvasId, title: 'Episode 1', createdAt: 1, updatedAt: 1 }],
-          views: [],
-        },
-      })),
-    }
-
+    const listCanvases = vi.fn(async () => ({
+      ok: true as const,
+      value: {
+        items: [{ id: canvasId, title: 'Episode 1', createdAt: 1, updatedAt: 1 }],
+        views: [], unreadableIds: [],
+      },
+    }))
+    const canvasRemoteService = { list: listCanvases, listForLibrary: listCanvases }
     const mountRemote = vi.spyOn(runtime.remote, '$mount').mockResolvedValue(async () => {})
     runtime.remote.provideNamespaces({
       storyAssets: storyAssetsRemoteService,
