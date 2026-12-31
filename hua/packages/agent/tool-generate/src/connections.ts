@@ -11,28 +11,22 @@ const text = { type: 'string' } as const
 const required = { ...text, required: true } as const
 const kind = { ...text, enum: ['llm', 'image', 'video', 'audio'] } as const
 const models = { type: 'array', items: text, description: '[] 选厂商全部模型' } as const
-const connectionFields = {
+const fields = {
   kind, upstream: text, format: text, vendor: text, baseUrl: text,
-  settings: { type: 'object', additionalProperties: true, properties: {}, description: '仅非密钥项' },
+  settings: { type: 'object', additionalProperties: true, description: '仅非密钥项' },
   endpoints: {
     type: 'object', additionalProperties: false, properties: { imageGeneration: text, imageEdit: text, videoCreate: text, videoQuery: text },
     description: '中转路径',
   },
   includeCatalog: { type: 'boolean' },
-  chatModelNames: { type: 'object', additionalProperties: true, properties: {} },
+  chatModelNames: { type: 'object', additionalProperties: true },
   models, visionModels: { type: 'array', items: text },
-  modelAliases: { type: 'object', additionalProperties: true, properties: {} },
+  modelAliases: { type: 'object', additionalProperties: true },
   weight: { type: 'integer' }, enabled: { type: 'boolean' },
-} as const
-const fields = {
-  ...connectionFields,
+  // 两个工具都随每轮请求发送，复用外层字段说明，保存前由 ConnectionSettingsInputSchema 严格校验。
   companion: {
-    type: 'object', additionalProperties: false, description: '同一服务共享地址和密钥的另一项生成能力，省略保留原配置',
-    properties: {
-      kind: { ...required, enum: ['image', 'video'] }, format: required, models: { ...models, required: true },
-      endpoints: connectionFields.endpoints, modelAliases: connectionFields.modelAliases,
-      weight: connectionFields.weight, enabled: connectionFields.enabled,
-    },
+    type: 'object', additionalProperties: true,
+    description: '共用地址和密钥的另一能力，省略保留。必填 kind(image/video)、format、models，可选 endpoints、modelAliases、weight、enabled。',
   },
 } as const
 const key = { provider: required, model: required }

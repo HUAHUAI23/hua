@@ -1064,15 +1064,30 @@ const config = {
   models: [], baseUrl: 'https://private.invalid/v1', weight: 3,
 } as const
 
-it('adds two generation capabilities without letting the assistant supply a second credential', async () => {
+it('validates the other capability before creating or updating either connection', async () => {
   const { invokeTool, remote } = await settingsHost()
   const companion = { kind: 'video', format: config.format, models: [] }
-  expect((await invokeTool('create_connection', { ...config, companion: { ...companion, secret: 'private' } })).isError).toBe(true)
+  const invalid = [
+    { ...companion, secret: 'private' }, { ...companion, kind: 'image' },
+    { ...companion, weight: 0 }, { kind: 'video', format: config.format }, null,
+  ]
+  for (const value of invalid) {
+    expect((await invokeTool('create_connection', { ...config, companion: value })).isError).toBe(true)
+  }
   expect(await remote.list()).toEqual([])
   await invokeTool('create_connection', { ...config, companion })
   const [image] = await remote.list('image')
-  expect(image?.serviceId).toBeDefined()
-  expect(await remote.list('video')).toMatchObject([{ serviceId: image?.serviceId, credentialConfigured: false }])
+  assert(image?.serviceId)
+  expect(await remote.list('video')).toMatchObject([{ serviceId: image.serviceId, credentialConfigured: false }])
+  const before = await remote.list()
+  for (const value of invalid) {
+    expect((await invokeTool('update_connection', { id: image.id, enabled: false, companion: value })).isError).toBe(true)
+  }
+  expect(await remote.list()).toEqual(before)
+  await invokeTool('update_connection', { id: image.id, companion: { ...companion, weight: 7, enabled: false } })
+  expect(await remote.list('video')).toMatchObject([{
+    serviceId: image.serviceId, credentialConfigured: false, weight: 7, enabled: false,
+  }])
 })
 
 it('uses settings for vendor discovery, creation and partial edits without accepting credentials', async () => {
