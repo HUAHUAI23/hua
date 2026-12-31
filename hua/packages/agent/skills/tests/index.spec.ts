@@ -221,7 +221,7 @@ it('distinguishes local composition from an explicit editor handoff', async () =
 
 it.each([
   ['hua-plugin', 'example', 3, ['canvas_read', 'canvas_add_nodes', 'generate_image', 'plugin_manager', 'list_models', 'model-plugin']],
-  ['model-plugin', 'template', 2, ['channels', 'authHeaders', 'sign', 'settings', 'plugin_manager', 'install_bundle', 'list_models', 'canvas_add_nodes', 'generate_video', 'check_task']],
+  ['model-plugin', 'template', 3, ['ctx.mediaReview.register', 'setup', 'submit', 'find', 'inspect', 'remove', 'channels', 'authHeaders', 'sign', 'settings', 'plugin_manager', 'install_bundle', 'list_models', 'canvas_add_nodes', 'generate_video', 'check_task']],
 ] as const)('gives the assistant every %s file and its usage instructions', async (name, folder, revision, terms) => {
   const get = await directorGuides()
   const guide = await get(name)

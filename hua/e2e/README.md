@@ -85,7 +85,7 @@ Linux 使用工作区的 Electron 二进制和已构建的主进程、Host、Web
 
 `model-plugin.electron.ts` 与 `tests/web.browser.ts` 的接入用例共用 `helpers/model-plugin.ts`。脚本化的助手收到接口文档后加载 `model-plugin` 指南，写入三个文件并安装。用例随后在设置中填密钥、测试连接，由助手生图，在画布上生视频，厂商完成前重启应用，再停用、启用和卸载。`fixtures/river-vendor.ts` 是本机模拟厂商，密钥不对返回 401，并记录每次提交，用来核对没有重复提交，助手收到的内容中没有密钥。`withApp` 与 `configureByok` 的 `vendorOrigin` 选项挂载 `vendor-route-plugin.mjs`，对话仍用回放，生成改走产品的密钥读取和路由，只放行该地址。完整应用截图见 [ext-5](ext-5/README.md)。
 
-`model-plugin.electron.ts` 也用虚构中转站验证已有模型接入新渠道。两种入口、多密钥配置、停用后继续查询和蘑菇云备案夹具的验证记录见 [UPA-2](upa-2/README.md)。
+`model-plugin.electron.ts` 也用虚构中转站验证已有模型接入新渠道。两种入口、多密钥配置、停用后继续查询和蘑菇云备案夹具的验证记录见 [UPA-2](upa-2/README.md)。[MRV-5](mrv-5/README.md) 记录素材备案、暂停恢复及卸载后清理的验证结果。
 
 `playbooks.electron.ts` 的「文案方法」用例从空白开始创建不分集的方法，在作品里采纳初稿和改写稿，并检查第二步模型请求包含第一步的正文，并确认交给助手制作时直接使用整份定稿。
 

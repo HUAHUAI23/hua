@@ -7,13 +7,14 @@ const video = 'video/volcengine/doubao-seedance-2-0-260128'
 const imageFormat = 'mogu-openai'
 const videoFormat = 'mogu-volcengine'
 
-async function request(context, path, body) {
+async function request(context, path, body, allowMissing = false) {
   const url = (context.baseUrl ?? context.connection.baseUrl).replace(/\/+$/, '') + path
   const response = await context.transport.request(url, body ? {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...(context.submissionToken && { 'Idempotency-Key': context.submissionToken }) },
     body: JSON.stringify(body),
   } : { method: 'GET' })
+  if (allowMissing && response.status === 404) return { status: 'disabled' }
   if (!response.ok) throw new Error('中转站返回 HTTP ' + response.status)
   return response.json()
 }
@@ -79,6 +80,11 @@ const motion = {
 }
 
 const assetName = name => name.replace(/[^\p{L}\p{N}_-]/gu, '-')
+function assetId(id) {
+  if (typeof id !== 'string' || !id.trim() || id !== id.trim()) throw new Error('无效素材编号')
+  return id
+}
+
 const review = {
   apiVersion: 1, id: 'mogu', name: '蘑菇云', helpUrl: 'https://relay.example.invalid/assets',
   source: 'url', credential: 'connection', settings: [], supports: [video], reviews: ['image', 'video', 'audio'],
@@ -96,16 +102,20 @@ const review = {
     const result = await request(context, '/assets', {
       asset_type: upload.kind, source_url: upload.url, name: assetName(upload.name),
     })
-    if (!result.id) throw new Error('未收到素材编号')
-    return result.id
+    return assetId(result.id)
   },
   async find(context, name) {
     const exact = assetName(name)
     const result = await request(context, '/assets?page=1&page_size=20&name=' + encodeURIComponent(exact))
-    return result.items.find(item => item.name === exact && item.id)?.id
+    const matches = result.items.filter(item => item.name === exact)
+    if (matches.length > 1 || result.items.length >= 20 || result.total > result.items.length) {
+      throw new Error('无法确认唯一素材')
+    }
+    return matches.length ? assetId(matches[0].id) : undefined
   },
   async inspect(context, id) {
-    const item = await request(context, '/assets/' + encodeURIComponent(id))
+    const item = await request(context, '/assets/' + encodeURIComponent(id), undefined, true)
+    if (item.id !== undefined && item.id !== id) throw new Error('素材编号不匹配')
     if (item.status === 'active') return { state: 'ready', ref: item.uri ?? 'asset://' + id }
     if (item.status === 'failed' || item.status === 'disabled') return { state: 'rejected' }
     return { state: 'processing' }

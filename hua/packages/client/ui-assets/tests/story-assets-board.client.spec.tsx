@@ -1260,7 +1260,7 @@ it('shows shared failure guidance on each registration with a reason and explain
   onTestFinished(() => { queryClient.clear() })
   const row = {
     mediaId: newMediaObjectId(), provider: 'Studio', accounts: [], tasks: [],
-    cleanupAt: 1700000000000, canRetry: true, canDelete: true, remoteDeletion: false,
+    cleanupAt: 1700000000000, canRetry: true, canDelete: true, cleanupPaused: false, remoteDeletion: false,
   }
   const view = render(<AssetLibrary actions={actions} queryClient={queryClient} t={createTranslator('zh')} openStory={vi.fn()}
     listMedia={async () => ({ items: [] })}
@@ -1280,7 +1280,8 @@ it('shows shared failure guidance on each registration with a reason and explain
   expect(rows[0]?.textContent).toContain('备案被拒，请更换图片')
   expect(rows[1]?.textContent).toContain('厂商未说明原因')
   expect(rows[2]?.textContent).toContain('备案上传超时，请减小文件后重试')
-  expect(rows[3]?.textContent).toContain('请检查厂商权限和视频连接的素材备案设置')
+  expect(rows[3]?.textContent).toContain('清理未完成，稍后自动重试')
+  expect(rows[3]?.textContent).not.toContain('厂商权限')
   expect(rows[4]?.textContent).not.toContain('厂商未说明原因')
 })
 
@@ -1292,7 +1293,7 @@ it('shows account and usage, blocks removal while occupied and keeps failed dele
   const mediaId = newMediaObjectId()
   const row = {
     id: 'record', mediaId, state: 'ready', failure: null, provider: 'Studio', accounts: [], tasks: [],
-    cleanupAt: 1700000000000, canRetry: false, canDelete: true, remoteDeletion: false,
+    cleanupAt: 1700000000000, canRetry: false, canDelete: true, cleanupPaused: true, remoteDeletion: false,
   } satisfies import('@hua/media-review/types').ReviewSummary
   const remove = vi.fn().mockRejectedValue(new Error('offline'))
   const view = render(<AssetLibrary actions={actions} queryClient={queryClient} t={t} openStory={vi.fn()}
@@ -1306,13 +1307,13 @@ it('shows account and usage, blocks removal while occupied and keeps failed dele
   const dialog = within(await view.findByRole('dialog', { name: '备案管理' }))
   expect(await dialog.findAllByText(/远行 \/ 车站/)).toHaveLength(2)
   expect(dialog.getAllByText(/Studio · 连接不可用/)).toHaveLength(2)
-  const buttons = dialog.getAllByRole('button', { name: '删除' })
+  const buttons = dialog.getAllByRole('button', { name: '仅清理本机记录' })
   expect(buttons[1]).toHaveProperty('disabled', true)
   fireEvent.click(buttons[0]!)
   const confirmation = within(await view.findByRole('dialog', { name: '删除备案？' }))
-  expect(confirmation.getByText(/仅清理本机备案记录/)).toBeTruthy()
+  expect(confirmation.getByText(/厂商处的副本仍在，需要到厂商控制台删除/)).toBeTruthy()
   expect(remove).not.toHaveBeenCalled()
-  fireEvent.click(confirmation.getByRole('button', { name: '删除' }))
+  fireEvent.click(confirmation.getByRole('button', { name: '仅清理本机记录' }))
   expect(await confirmation.findByText(t('registrationError'))).toBeTruthy()
-  expect(remove).toHaveBeenCalledExactlyOnceWith(row.id)
+  expect(remove).toHaveBeenCalledExactlyOnceWith(row.id, false)
 })

@@ -2,8 +2,11 @@ import { ReadableStream } from 'node:stream/web'
 import { Context } from '@deepseek-ai/cordis'
 import * as plugin from '../src/index.ts'
 import { afterEach, expect, it, vi } from 'vitest'
+import { z } from 'zod'
+import * as connections from '@hua/connections'
 import { ModelKeySchema } from '@hua/contracts'
 import { openTestDatabase } from '@hua/db'
+import { HuaGenerationService } from '@hua/generation'
 import { newConnectionId, newGenTaskId, newMediaObjectId } from '@hua/ids'
 import { MEDIA_REVIEW_MIGRATIONS, MediaReviewService, ReviewError, type Inspection, type MediaRelay, type ReviewAdapter, type ReviewHost, type ReviewRequest } from '../src/index.ts'
 
@@ -403,7 +406,7 @@ it('rejects out-of-range inputs before acquiring or uploading any material', asy
   expect(service.list()).toEqual([])
 })
 
-it('resumes after adapter reactivation and looks up an interrupted submit without sending it twice', async () => {
+it.each([true, false])('recovers an interrupted submit when the plugin also owns the route: %s', async ownsRoute => {
   const { service, input, id } = fixture()
   const sent = Promise.withResolvers<undefined>()
   const late = Promise.withResolvers<string>()
@@ -413,16 +416,117 @@ it('resumes after adapter reactivation and looks up an interrupted submit withou
   })
   const disable = service.register({ ...adapter, submit })
   await service.configure(id, adapter.id, {})
-  const work = service.prepare(input)
+  let enabled = true
+  const work = service.prepare({ ...input, candidates: () => ownsRoute && !enabled ? [] : input.candidates() })
   await sent.promise
+  enabled = false
   disable()
   late.resolve('late')
   await new Promise(resolve => setImmediate(resolve))
   expect(service.progress(input.taskId).ready).toBe(0)
+  enabled = true
   service.register({ ...adapter, submit, find: async () => 'found' })
   expect([...(await work).references.values()]).toEqual(['asset://found'])
   expect(submit).toHaveBeenCalledOnce()
 })
+
+it.each(['channel only', 'restart', 'adapter first', 'channel first', 'deleted', 'disabled', 'invalid', 'unhealthy'])(
+  'rechecks the pinned space with a separate video channel: %s', async scenario => {
+    const { host, input, connection, id, mediaObjectId } = fixture()
+    const db = openTestDatabase()
+    const ctx = new Context()
+    const generation = new HuaGenerationService()
+    const key = ModelKeySchema.parse(model)
+    generation.models.register({
+      key, kind: 'video', displayName: 'Demo', apiFormats: ['direct'], paramsSchema: z.object({}),
+      capabilities: { outputKind: 'video' },
+      pricingProfile: { currency: 'USD', estimate: () => ({ currency: 'USD', amount: 1, metrics: {} }) },
+      prepareConfig: () => ({}), parseConfig: config => config, getTaskMode: () => 'sync',
+      getPricingInput: () => ({}), collectInputResources: () => [],
+    })
+    ctx.provide('huaDb', db.database)
+    ctx.provide('generation', generation)
+    ctx.provide('credentials', host.credentials)
+    ctx.provide('mediaStore', host.mediaStore)
+    const { format, baseUrl } = connection
+    const enableChannel = () => ctx.connections.registerGenerationVendor({
+      apiVersion: 1, id: 'relay', name: 'Relay', keyUrl: baseUrl, models: [],
+      offers: { video: { format, families: 'Video', baseUrl } }, channels: [{ key, format, start: vi.fn() }],
+    })
+    const candidates = () => ctx.connections.selector.candidates({ model, kind: 'video', source: 'byok' })
+    const inspecting = Promise.withResolvers<undefined>()
+    const result = Promise.withResolvers<Inspection>()
+    const submit = vi.fn(adapter.submit)
+    const setup = vi.fn(adapter.setup)
+    const inspect = vi.fn(adapter.inspect).mockImplementationOnce(() => {
+      inspecting.resolve(undefined)
+      return result.promise
+    })
+    const enableAdapter = () => ctx.mediaReview.register({ ...adapter, setup, submit, inspect })
+    let paused = Promise.withResolvers<undefined>()
+    const prepare = () => ctx.mediaReview.prepare({ ...input, candidates, onPause: () => { paused.resolve(undefined) } })
+    try {
+      await ctx.plugin(connections)
+      const review = await ctx.plugin(plugin, { pollMs: 5 })
+      const disableChannel = enableChannel()
+      const record = { ...connection, models: [model], vendor: 'relay' }
+      ctx.connections.upsert(record)
+      const disableAdapter = enableAdapter()
+      await ctx.mediaReview.configure(id, adapter.id, {})
+      let work = prepare()
+      await Promise.race([inspecting.promise, work])
+      expect(ctx.mediaReview.list()[0]?.state).toBe('processing')
+      if (scenario === 'unhealthy') {
+        ctx.connections.upsert({ ...record, health: 'half_open' })
+        result.resolve({ state: 'processing' })
+        await expect(work).rejects.toMatchObject({ failure: 'space_unavailable' })
+        return
+      }
+      disableChannel()
+      expect(candidates()).toEqual([])
+      if (scenario === 'adapter first' || scenario === 'channel first') disableAdapter()
+      result.resolve({ state: 'processing' })
+      if (scenario === 'restart') {
+        const stopped = expect(work).rejects.toThrow()
+        await review.dispose()
+        await stopped
+        await ctx.plugin(plugin, { pollMs: 5 })
+        enableAdapter()
+        work = prepare()
+      }
+      await Promise.race([paused.promise, work])
+      if (scenario === 'adapter first' || scenario === 'channel first') {
+        paused = Promise.withResolvers<undefined>()
+        if (scenario === 'adapter first') enableAdapter()
+        else enableChannel()
+        await Promise.race([paused.promise, work])
+      }
+      expect(ctx.mediaReview.progress(input.taskId)).toEqual({ total: 1, ready: 0 })
+      expect(inspect).toHaveBeenCalledOnce()
+      if (scenario === 'deleted' || scenario === 'disabled' || scenario === 'invalid') {
+        const failed = expect(work).rejects.toMatchObject({ failure: 'space_unavailable' })
+        if (scenario === 'deleted') ctx.connections.remove(id)
+        if (scenario === 'disabled') {
+          enableChannel()
+          ctx.connections.upsert({ ...record, enabled: false })
+        }
+        if (scenario === 'invalid') {
+          setup.mockRejectedValueOnce(new ReviewError('permission_denied'))
+          await expect(ctx.mediaReview.configure(id, adapter.id)).rejects.toThrow(ReviewError)
+        }
+        await failed
+      } else {
+        if (scenario === 'channel first') enableAdapter()
+        else enableChannel()
+        expect((await work).references.get(mediaObjectId)).toBe('asset://remote')
+      }
+      expect(submit).toHaveBeenCalledOnce()
+    } finally {
+      await ctx.fiber.dispose()
+      db.cleanup()
+    }
+  },
+)
 
 it('distinguishes throttling, a lost response and a pending inspection', async () => {
   const { service, input, id } = fixture()
@@ -733,22 +837,79 @@ it('manages only released registrations, never exposing provider references or d
   expect(row).toMatchObject({ state: 'ready', accounts: [{ name: 'demo', id }], tasks: [input.taskId], cleanupAt: null, canDelete: false })
   expect(JSON.stringify(row)).not.toContain('asset://')
   expect(() => service.retry(row.id)).toThrow(ReviewError)
-  await expect(service.remove(row.id)).rejects.toThrow(ReviewError)
+  await expect(service.remove(row.id, true)).rejects.toThrow(ReviewError)
   expect(remove).not.toHaveBeenCalled()
   database.transaction(db => { service.release(db, input.taskId) })
   expect(service.registrations()[0]?.canDelete).toBe(true)
   const other = { ...input, taskId: newGenTaskId() }
   await service.prepare(other)
-  await expect(service.remove(row.id)).rejects.toThrow(ReviewError)
+  await expect(service.remove(row.id, true)).rejects.toThrow(ReviewError)
   database.transaction(db => { service.release(db, other.taskId) })
-  const deleting = service.remove(row.id)
-  await expect(service.remove(row.id)).rejects.toThrow(ReviewError)
+  const deleting = service.remove(row.id, true)
+  await expect(service.remove(row.id, true)).rejects.toThrow(ReviewError)
   await expect(deleting).rejects.toThrow(ReviewError)
   expect(service.registrations()[0]).toMatchObject({ state: 'deleting', canDelete: true })
-  await service.remove(row.id)
+  await service.remove(row.id, true)
   expect(remove).toHaveBeenCalledTimes(2)
   expect(service.registrations()).toEqual([])
   expect(() => service.retry('')).toThrow(ReviewError)
+})
+
+it.each(['deleted', 'uninstalled', 'invalid', 'missing-key'])('pauses cleanup and requires local confirmation when %s', async reason => {
+  const { service, id, host, input, database } = fixture()
+  const remove = vi.fn<NonNullable<ReviewAdapter['remove']>>().mockRejectedValue(new ReviewError('auth_failed'))
+  const setup = vi.fn(adapter.setup)
+  const uninstall = service.register({ ...adapter, setup, remove })
+  await service.configure(id, adapter.id, {})
+  await service.prepare(input)
+  const row = service.registrations()[0]!
+  if (reason === 'missing-key') host.credentials.resolve = async () => { throw new Error('Missing key') }
+  if (reason === 'deleted') host.connections = { list: () => [] }
+  if (reason === 'uninstalled') uninstall()
+  if (reason === 'invalid') {
+    setup.mockRejectedValueOnce(new ReviewError('permission_denied'))
+    await expect(service.configure(id, adapter.id)).rejects.toThrow(ReviewError)
+  }
+  await expect(service.remove(row.id, false)).rejects.toThrow(ReviewError)
+  database.transaction(db => { service.release(db, input.taskId) })
+  vi.useFakeTimers()
+  vi.setSystemTime(Date.now() + 600_001)
+  await service.cleanup()
+  const paused = service.registrations()[0]!
+  expect(paused).toMatchObject({ cleanupPaused: true, canDelete: true, remoteDeletion: false, canRetry: false })
+  vi.setSystemTime(Date.now() + 600_001)
+  await service.cleanup()
+  expect(service.registrations()).toEqual([paused])
+  await expect(service.remove(row.id, true)).rejects.toThrow(ReviewError)
+  if (reason === 'uninstalled') {
+    const disable = service.register({ ...adapter, remove })
+    await expect(service.remove(row.id, false)).rejects.toThrow(ReviewError)
+    disable()
+  }
+  await service.remove(row.id, false)
+  expect(service.list()).toEqual([])
+  expect(remove).not.toHaveBeenCalled()
+})
+
+it('cancels an in-flight manual retry without warning on shutdown', async () => {
+  const { service, id, input, database } = fixture()
+  const started = Promise.withResolvers<AbortSignal>()
+  const submit = vi.fn<ReviewAdapter['submit']>().mockResolvedValueOnce('first').mockImplementation(async context => {
+    started.resolve(context.signal)
+    await new Promise<void>(resolve => { context.signal.addEventListener('abort', () => { resolve() }, { once: true }) })
+    throw new ReviewError('transient')
+  })
+  service.register({ ...adapter, submit, inspect: async () => ({ state: 'rejected' }) })
+  await service.configure(id, adapter.id, {})
+  await expect(service.prepare(input)).rejects.toThrow(ReviewError)
+  database.transaction(db => { service.release(db, input.taskId) })
+  service.retry(service.list()[0]!.id)
+  const signal = await started.promise
+  using warning = vi.spyOn(process, 'emitWarning')
+  service.dispose()
+  await new Promise(resolve => setImmediate(resolve))
+  expect(signal.aborted).toBe(true)
+  expect(warning).not.toHaveBeenCalledWith(expect.anything(), { code: 'HUA_MEDIA_REVIEW_RETRY' })
 })
 
 it('resumes a single manual retry after restart and shares the new reference with the next task', async () => {
@@ -802,6 +963,7 @@ it('uses the same relay plugin and saved connection for Seedance and media regis
       effect(register: () => () => void): void
     }): void
   }
+  const register = vi.spyOn(service, 'register')
   const undo: Array<() => void> = []
   relay.apply({ connections: { registerGenerationVendor }, mediaReview: service, effect: register => { undo.push(register()) } })
   const vendor = registerGenerationVendor.mock.calls[0]![0]
@@ -824,7 +986,54 @@ it('uses the same relay plugin and saved connection for Seedance and media regis
   expect(posts).toHaveLength(1)
   expect(posts[0]!.url).toBe(record.baseUrl + '/assets')
   expect(await posts[0]!.json()).toMatchObject({ asset_type: 'image', source_url: 'https://temporary.invalid/picture' })
+  const review = register.mock.calls[0]![0]
+  const context = {
+    connection: record, settings: {}, transport: host.transport, space: id, signal: input.signal,
+  }
+  const other = { id: 'wrong', name: 'same-more' }
+  const match = { id: 'ours', name: 'same' }
+  request.mockResolvedValueOnce(Response.json({ items: [other, match] }))
+  expect(await review.find(context, 'same')).toBe('ours')
+  for (const items of [[match, { ...match, id: 'other' }], [{ ...match, id: ' ' }]]) {
+    request.mockResolvedValueOnce(Response.json({ items }))
+    await expect(review.find(context, 'same')).rejects.toThrow()
+  }
+  request.mockResolvedValueOnce(Response.json({ items: [other], total: 2 }))
+  await expect(review.find(context, 'same')).rejects.toThrow()
+  request.mockResolvedValueOnce(new Response(null, { status: 404 }))
+  await expect(review.inspect(context, 'missing')).resolves.toEqual({ state: 'rejected' })
   for (const remove of undo.reverse()) remove()
   expect(service.settings(id).adapters).toEqual([])
   expect(dispose).toHaveBeenCalledOnce()
+})
+
+it('uploads a file with the bundled review template and recovers a lost response by exact name', async () => {
+  const { service, id, host, connection, input, request, mediaObjectId } = fixture()
+  const video = 'video/river/motion'
+  host.connections = { list: () => [{ ...connection, format: 'river-v1', vendor: 'river', models: [video] }] }
+  const template = await import(new URL('../../../agent/skills/model-plugin/template/review.js', import.meta.url).href) as {
+    apply(ctx: { mediaReview: MediaReviewService; effect(register: () => () => void): void }): void
+  }
+  template.apply({ mediaReview: service, effect: register => { cleanup.push(register()) } })
+  const uploads: Request[] = []
+  let name = ''
+  request.mockImplementation(async (url, init) => {
+    const req = new Request(url, init)
+    const { pathname, searchParams } = new URL(req.url)
+    if (pathname.endsWith('/space')) return Response.json({ space: 'river-1' })
+    if (req.method === 'POST') {
+      name = searchParams.get('name') ?? ''
+      uploads.push(req)
+      throw new Error('lost response')
+    }
+    if (pathname.endsWith('/assets')) return Response.json({ items: [{ id: 'other', name: name + '-other' }, { id: 'one', name }] })
+    return Response.json({ id: 'one', status: 'active' })
+  })
+  await service.configure(id, 'river-assets', {})
+  const ready = await service.prepare({ ...input, model: video })
+  expect(ready.references.get(mediaObjectId)).toBe('asset://one')
+  expect(name).toMatch(/^hua-/)
+  expect(uploads).toHaveLength(1)
+  expect(uploads[0]?.headers.get('content-type')).toBe('image/png')
+  expect(await uploads[0]?.bytes()).toEqual(Uint8Array.of(42))
 })

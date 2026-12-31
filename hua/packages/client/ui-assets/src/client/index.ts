@@ -238,7 +238,7 @@ function registerAssets(ctx: Context): void {
     reviews: {
       list: () => ctx.remote.mediaReview.list().then(unwrap),
       retry: id => ctx.remote.mediaReview.retry(id).then(unwrap),
-      remove: id => ctx.remote.mediaReview.deleteRegistration(id).then(unwrap),
+      remove: (id, remoteDeletion) => ctx.remote.mediaReview.deleteRegistration(id, remoteDeletion).then(unwrap),
     },
     currentCanvas() {
       const session = ctx.bail('hua/workspace/current-session')

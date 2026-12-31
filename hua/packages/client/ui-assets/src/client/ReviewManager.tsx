@@ -14,7 +14,7 @@ type Translate = StoryAssetsBoardProps['t']
 export interface ReviewActions {
   list(): Promise<ReviewSummary[]>
   retry(id: string): Promise<string>
-  remove(id: string): Promise<void>
+  remove(id: string, remoteDeletion: boolean): Promise<void>
 }
 
 const states = {
@@ -42,7 +42,7 @@ export function ReviewManager({ actions, library, t, close }: {
   })
   const mutation = useMutation({
     mutationFn: async ({ item, remove }: { item: ReviewSummary; remove: boolean }) => {
-      if (remove) await actions.remove(item.id)
+      if (remove) await actions.remove(item.id, item.remoteDeletion)
       else await actions.retry(item.id)
     },
     onSuccess: () => { setConfirm(undefined) },
@@ -67,7 +67,7 @@ export function ReviewManager({ actions, library, t, close }: {
   const refresh = useCallback(() => { void query.refetch() }, [query])
   const cancel = useCallback(() => { setConfirm(undefined); mutation.reset() }, [mutation])
   const accept = useCallback(() => { if (confirm) run(confirm, true) }, [confirm, run])
-  if (confirm) return <ConfirmDeleteDialog t={t} title={t('registrationDelete')} confirmLabel={t('delete')}
+  if (confirm) return <ConfirmDeleteDialog t={t} title={t('registrationDelete')} confirmLabel={t(confirm.remoteDeletion ? 'delete' : 'registrationLocalOnly')}
     description={t(confirm.remoteDeletion ? 'registrationRemove' : 'registrationLocal', { account: account(confirm, t) })}
     busy={mutation.isPending} error={mutation.isError ? t('registrationError') : undefined}
     onConfirm={accept} onClose={cancel} />
@@ -81,7 +81,9 @@ export function ReviewManager({ actions, library, t, close }: {
       {items.map(item => {
         const uses = locations.data?.filter(use => use.mediaId === item.mediaId) ?? []
         const terminal = item.state === 'rejected' || item.state === 'failed'
-        const failure = reviewFailureText(item.failure ?? (terminal ? 'unspecified' : undefined), undefined, t)
+        const failure = item.state === 'deleting'
+          ? item.failure && !item.cleanupPaused && t('registrationRetryCleanup')
+          : reviewFailureText(item.failure ?? (terminal ? 'unspecified' : undefined), undefined, t)
         const busy = mutation.isPending && mutation.variables.item.id === item.id
         return <article key={item.id} className={css.review}>
           <img src={assetMediaThumbUrl(item.mediaId)} alt="" loading="lazy" />
@@ -92,12 +94,13 @@ export function ReviewManager({ actions, library, t, close }: {
             <div>{t('registrationUsage')} · {uses.map(use => use.canvasTitle + ' / ' + use.nodeTitle).join(', ')
               || (locations.isError ? t('usesFailed') : locations.isPending ? t('checkingUses') : t('registrationUnused'))}</div>
             <div>{t('registrationCleanup')} · {item.cleanupAt === null
-              ? t('registrationActive', { count: String(item.tasks.length) }) : new Date(item.cleanupAt).toLocaleString()}</div>
+              ? t('registrationActive', { count: String(item.tasks.length) })
+              : item.cleanupPaused ? t('registrationPaused') : new Date(item.cleanupAt).toLocaleString()}</div>
           </div>
           <div className={css.reviewActions}>
             {item.canRetry && <Button disabled={mutation.isPending} busy={busy} value={item.id} onClick={retry}>{t('retry')}</Button>}
             <Button variant="ghost" disabled={!item.canDelete || mutation.isPending}
-              value={item.id} onClick={ask}>{t('delete')}</Button>
+              value={item.id} onClick={ask}>{t(item.remoteDeletion ? 'delete' : 'registrationLocalOnly')}</Button>
           </div>
         </article>
       })}

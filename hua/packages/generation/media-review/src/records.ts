@@ -102,10 +102,11 @@ export class Records {
       WHERE id=? AND state=?`, [next.state, next.remote_id, next.ref, next.failure, next.attempts, next.next_at, Date.now(), item.id, item.state]))
   }
 
-  due(adapters: readonly string[]) {
-    if (!adapters.length) return []
+  due(bindings: readonly Binding[]) {
+    if (!bindings.length) return []
     return this.database.read(db => db.all(`SELECT * FROM media_review_records WHERE release_at<=?
-      AND adapter IN (SELECT value FROM json_each(?)) ORDER BY release_at LIMIT 20`, [Date.now(), JSON.stringify(adapters)])
+      AND (adapter,space) IN (SELECT json_extract(value,'$[0]'),json_extract(value,'$[1]') FROM json_each(?))
+      ORDER BY release_at LIMIT 20`, [Date.now(), JSON.stringify(bindings.map(row => [row.adapter, row.space]))])
       .map(row => record.parse(row)))
   }
 

@@ -16,7 +16,7 @@ import {
 export interface ReviewHost {
   changed?: () => void
   database: HuaDb
-  connections: Pick<ConnectionsService, 'list'>
+  connections: Pick<ConnectionsService, 'list'> & Partial<Pick<ConnectionsService, 'selector'>>
   credentials: Pick<CredentialProvider, 'resolve' | 'set' | 'unset'>
   mediaStore: Pick<MediaStoreHost, 'get' | 'open'>
   transport: HttpTransport

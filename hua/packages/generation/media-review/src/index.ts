@@ -9,7 +9,7 @@ import type { MediaInput } from '@hua/generation'
 import type { ConnectionId, GenTaskId, MediaObjectId } from '@hua/ids'
 import { createHttpTransport } from '@hua/provider-callers'
 import { checkMedium, ReviewError, safeFailure, type MediaRelay, type ReviewAdapter, type ReviewOperation, type ReviewRelay } from './adapter.ts'
-import { Bindings, untilAbort, type ReviewHost } from './bindings.ts'
+import { Bindings, untilAbort, type Binding, type ReviewHost } from './bindings.ts'
 import { Records, type ReviewRecord } from './records.ts'
 import { Config, publicUrl, Scheduler, type Upload } from './scheduler.ts'
 import { MEDIA_REVIEW_MIGRATIONS } from './schema.ts'
@@ -44,6 +44,7 @@ export interface ReviewSummary {
   cleanupAt: number | null
   canRetry: boolean
   canDelete: boolean
+  cleanupPaused: boolean
   remoteDeletion: boolean
 }
 
@@ -60,9 +61,13 @@ export interface ReviewRequest {
   model: string
   media: readonly MediaInput[]
   onProgress?: (ready: number, total: number) => void
+  /** 等待适配器或视频渠道重新注册，恢复后即使就绪数不变也再次报告进度。 */
+  onPause?: () => void
   candidates: () => readonly ConnectionRecord[]
   signal: AbortSignal
 }
+
+type RelayRequest = Pick<ReviewRequest, 'taskId' | 'model' | 'candidates' | 'signal' | 'onPause'>
 
 /** 仅供选定连接的一次生成尝试使用。删除不依赖已被取消的提交信号。 */
 export interface VideoRelay {
@@ -75,7 +80,7 @@ export interface VideoRelay {
 export interface TaskMediaReview {
   /** 服务卸载时中止，未提交的任务应保留占用并等待服务恢复。 */
   readonly lifetime: AbortSignal
-  waitForVideoRelay(request: Pick<ReviewRequest, 'model' | 'candidates' | 'signal'>): Promise<void>
+  waitForVideoRelay(request: RelayRequest): Promise<void>
   videoRelay(connection: ConnectionRecord, model: string): VideoRelay | undefined
   prepare(request: ReviewRequest): Promise<PreparedReview>
   release(db: SqliteSession, taskId: GenTaskId): void
@@ -105,6 +110,7 @@ export class MediaReviewService implements TaskMediaReview {
     this.#timer.unref()
     this.#manualTimer = setInterval(() => {
       void this.#advanceManual().catch(() => {
+        if (this.lifetime.aborted) return
         process.emitWarning('手动备案暂未完成，将在下个周期重试。', { code: 'HUA_MEDIA_REVIEW_RETRY' })
       })
     }, options.pollMs)
@@ -119,7 +125,7 @@ export class MediaReviewService implements TaskMediaReview {
   register(adapter: ReviewAdapter, relay?: MediaRelay): () => void {
     this.#lifetime.signal.throwIfAborted()
     const remove = this.#bindings.register(adapter, relay)
-    for (const wake of this.#waiting) wake()
+    this.recheckWaiting()
     this.#bindings.host.changed?.()
     return () => {
       remove()
@@ -171,10 +177,36 @@ export class MediaReviewService implements TaskMediaReview {
     return { total: items.length, ready: items.filter(item => item.state === 'ready').length }
   }
 
-  async #wait(signal: AbortSignal) {
+  /** 连接或插件变化后，等待中的任务重新核对各自的备案空间。 */
+  recheckWaiting(): void {
+    for (const wake of this.#waiting) wake()
+  }
+
+  #space(taskId: GenTaskId) {
+    const used = this.#records.used(taskId)
+    const pin = used[0]
+    const choices = this.#bindings.all().filter(row => !pin || (row.adapter === pin.adapter && row.space === pin.space))
+    return { used, pin, choices }
+  }
+
+  #waitingForPlugin(choices: readonly Binding[], model: string, requiresImage: boolean) {
+    const { host, registrations } = this.#bindings
+    const connections = host.connections.list('video')
+    // 选线器还会排除熔断中的连接，只有插件缺席时才等待注册事件。
+    return choices.some(row => {
+      const entry = registrations.get(row.adapter)
+      if (entry && !supportsInputs(entry.adapter, model, requiresImage)) return false
+      return connections.some(connection => this.#bindings.matches(row, connection)
+        && (!connection.models.length || connection.models.includes(model))
+        && (!entry || (connection.pluginVendor && !host.connections.selector?.vendors.get(connection.vendor))))
+    })
+  }
+
+  async #wait(signal: AbortSignal, onPause?: () => void) {
     const wait = Promise.withResolvers<void>()
     this.#waiting.add(wait.resolve)
     try {
+      onPause?.()
       await untilAbort(signal, () => wait.promise)
     } finally {
       this.#waiting.delete(wait.resolve)
@@ -183,18 +215,21 @@ export class MediaReviewService implements TaskMediaReview {
 
   /**
    * @param request 重启时待提交的模型、候选连接与任务取消信号。
-   * @returns 有中转可用或已配置的适配器均已注册后返回，提交前仍须预检。
+   * @returns 有中转可用或无需再等适配器和渠道注册时返回，提交前仍须预检。
    */
-  async waitForVideoRelay(request: Pick<ReviewRequest, 'model' | 'candidates' | 'signal'>): Promise<void> {
+  async waitForVideoRelay(request: RelayRequest): Promise<void> {
     const signal = AbortSignal.any([request.signal, this.#lifetime.signal])
     const bindings = this.#bindings
     while (true) {
       signal.throwIfAborted()
-      const choices = request.candidates()
-      if (choices.some(item => this.videoRelay(item, request.model))) return
-      if (!bindings.all().some(row => !bindings.registrations.has(row.adapter)
-        && choices.some(item => bindings.matches(row, item)))) return
-      await this.#wait(signal)
+      const candidates = request.candidates()
+      if (candidates.some(item => this.videoRelay(item, request.model))) return
+      const { pin, choices } = this.#space(request.taskId)
+      if (pin) {
+        if (!this.#waitingForPlugin(choices, request.model, false)) return
+      } else if (!choices.some(row => !bindings.registrations.has(row.adapter)
+        && candidates.some(item => bindings.matches(row, item)))) return
+      await this.#wait(signal, pin && request.onPause)
     }
   }
 
@@ -250,15 +285,16 @@ export class MediaReviewService implements TaskMediaReview {
       const accounts = connections.filter(connection => bindings.some(row => row.adapter === item.adapter
         && row.space === item.space && row.connection_id === connection.id))
         .map(({ id, upstream }) => ({ id, name: upstream }))
-      const idle = item.release_at !== null && !this.#scheduler.busy(item.id) && !!entry
-      const canRetry = idle && (item.state === 'failed' || item.state === 'rejected')
+      const idle = item.release_at !== null && !this.#scheduler.busy(item.id)
+      const available = !!entry && bindings.some(row => row.adapter === item.adapter && row.space === item.space
+        && connections.some(connection => this.#bindings.matches(row, connection)))
+      const canRetry = available && idle && (item.state === 'failed' || item.state === 'rejected')
         && !records.some(row => row.media_id === item.media_id && row.adapter === item.adapter && row.space === item.space
           && row.state !== 'failed' && row.state !== 'rejected' && row.state !== 'deleting')
-        && !!this.#scheduler.binding(item)
       return {
         id: item.id, mediaId: item.media_id, provider: entry?.adapter.name ?? item.adapter, accounts,
         state: item.state, failure: item.failure, tasks: item.tasks, cleanupAt: item.release_at, canRetry,
-        canDelete: idle, remoteDeletion: !!entry?.adapter.remove,
+        canDelete: idle, cleanupPaused: !available, remoteDeletion: available && !!entry.adapter.remove,
       }
     })
   }
@@ -297,9 +333,9 @@ export class MediaReviewService implements TaskMediaReview {
     return this.#records.retry(item)
   }
 
-  /** @param id 已确认删除的备案。@returns 清理完成，不删除本机原件。 */
-  remove(id: string): Promise<void> {
-    return this.#scheduler.remove(this.#records.get(id), true)
+  /** @param id 已确认删除的备案。@param remoteDeletion 确认时是否包含厂商副本。@returns 清理完成，不删除本机原件。 */
+  remove(id: string, remoteDeletion: boolean): Promise<void> {
+    return this.#scheduler.remove(this.#records.get(id), remoteDeletion)
   }
 
   async prepare(request: ReviewRequest): Promise<PreparedReview> {
@@ -311,17 +347,17 @@ export class MediaReviewService implements TaskMediaReview {
     let reported = -1
     while (true) {
       signal.throwIfAborted()
-      const used = this.#records.used(taskId)
-      const pin = used[0]
-      const choices = bindings.all().filter(row => !pin || (row.adapter === pin.adapter && row.space === pin.space))
+      const { used, pin, choices } = this.#space(taskId)
       const candidates = request.candidates().flatMap(connection => choices.filter(row => bindings.matches(row, connection)))
       const binding = candidates.find(row => {
         const entry = bindings.registrations.get(row.adapter)
         return entry && supportsInputs(entry.adapter, model, images.length > 0)
       })
       if (!binding) {
-        if (candidates.some(row => !bindings.registrations.has(row.adapter))) {
-          await this.#wait(signal)
+        const paused = pin && this.#waitingForPlugin(choices, model, images.length > 0)
+        if (paused || candidates.some(row => !bindings.registrations.has(row.adapter))) {
+          reported = -1
+          await this.#wait(signal, request.onPause)
           continue
         }
         for (const item of used) {
@@ -420,6 +456,8 @@ export function apply(ctx: Context, config: Config = {}) {
   }, config)
   ctx.effect(() => () => { service.dispose() }, 'hua-media-review.lifecycle')
   ctx.provide('mediaReview', service)
+  ctx.on('hua/connections/vendor-changed', () => { service.recheckWaiting() })
+  ctx.on('hua/connections/review-changed', () => { service.recheckWaiting() })
   new ReviewController(ctx)
   ctx.on('hua/generation/can-relay-video', model => {
     if (ctx.connections.sourceFor('video') !== 'byok') return
@@ -442,9 +480,11 @@ export class ReviewController extends TypertRemoteService {
   @Remote('retry')
   retry(id: string): string { return this.ctx.mediaReview.retry(id) }
 
-  /** @param id 用户确认删除的备案。@returns 清理完成。 */
+  /** @param id 用户确认删除的备案。@param remoteDeletion 预览中是否包含厂商副本。@returns 清理完成。 */
   @Remote('deleteRegistration')
-  async deleteRegistration(id: string): Promise<void> { await this.ctx.mediaReview.remove(id) }
+  async deleteRegistration(id: string, remoteDeletion: boolean): Promise<void> {
+    await this.ctx.mediaReview.remove(id, remoteDeletion)
+  }
 
   /** @param id 视频连接。@returns 适配器声明和当前检查状态。 */
   @Remote('settings')
