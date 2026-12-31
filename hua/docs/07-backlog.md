@@ -356,6 +356,12 @@
 | DOC-UI-2 | 去掉独立的文档页，稿件和分镜在作品与画布中打开 [#1298](https://github.com/HUAHUAI23/hua/issues/1298) | 4 | — |
 | PLG-UI-1 | 重做图片和视频厂商的插件详情页 [#1299](https://github.com/HUAHUAI23/hua/issues/1299) | 2 | — |
 | TST-FIX-19 | 云端清理用例不受运行日期影响 [#1303](https://github.com/HUAHUAI23/hua/issues/1303) | 0.5 | — |
+| MRV-7 | 素材中转可用任意标准对象存储 [#1304](https://github.com/HUAHUAI23/hua/issues/1304) | 5 | SVC-3 |
+| SVC-1 | 一个服务一份密钥，按比例分流 [#1307](https://github.com/HUAHUAI23/hua/issues/1307) | 5 | PLG-UI-1 |
+| SVC-2 | 插件复用官方协议，中转站自动识别 [#1308](https://github.com/HUAHUAI23/hua/issues/1308) | 5 | SVC-1 |
+| SVC-3 | 生成服务页 [#1309](https://github.com/HUAHUAI23/hua/issues/1309) | 6 | SVC-2 |
+| SVC-4 | 让助手接入格式不同的中转站 [#1310](https://github.com/HUAHUAI23/hua/issues/1310) | 4 | SVC-3 |
+| SVC-5 | 生成确认与任务详情显示实际服务 [#1311](https://github.com/HUAHUAI23/hua/issues/1311) | 3 | SVC-1 |
 | IMG-1 | 图片裁切 [#1162](https://github.com/HUAHUAI23/hua/issues/1162) | 3 | REL-2、UF-2 |
 | IMG-2 | 图片标注 [#1180](https://github.com/HUAHUAI23/hua/issues/1180) | 3.5 | IMG-1 |
 | IMG-3 | 多图拼图 [#1181](https://github.com/HUAHUAI23/hua/issues/1181) | 2.5 | IMG-1 |
