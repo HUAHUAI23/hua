@@ -46,8 +46,12 @@ export function ReviewManager({ actions, library, t, close }: {
       else await actions.retry(item.id)
     },
     onSuccess: () => { setConfirm(undefined) },
-    onSettled: async () => {
-      await query.refetch()
+    onSettled: async (_, error, { item, remove }) => {
+      const result = await query.refetch()
+      if (error && remove && item.remoteDeletion && result.data?.some(row => row.id === item.id && row.deletionRefusal)) {
+        setConfirm(undefined)
+        mutation.reset()
+      }
       lock.current = false
     },
   })
@@ -62,12 +66,13 @@ export function ReviewManager({ actions, library, t, close }: {
   }, [items, run])
   const ask = useCallback((event: MouseEvent<HTMLButtonElement>) => {
     mutation.reset()
-    setConfirm(items.find(row => row.id === event.currentTarget.value))
+    const item = items.find(row => row.id === event.currentTarget.value)
+    if (item) setConfirm(event.currentTarget.name === 'local' ? { ...item, remoteDeletion: false } : item)
   }, [items, mutation])
   const refresh = useCallback(() => { void query.refetch() }, [query])
   const cancel = useCallback(() => { setConfirm(undefined); mutation.reset() }, [mutation])
   const accept = useCallback(() => { if (confirm) run(confirm, true) }, [confirm, run])
-  if (confirm) return <ConfirmDeleteDialog t={t} title={t('registrationDelete')} confirmLabel={t(confirm.remoteDeletion ? 'delete' : 'registrationLocalOnly')}
+  if (confirm) return <ConfirmDeleteDialog t={t} title={t('registrationDelete')} confirmLabel={t(!confirm.remoteDeletion ? 'registrationLocalOnly' : confirm.deletionRefusal ? 'registrationRetryDelete' : 'delete')}
     description={t(confirm.remoteDeletion ? 'registrationRemove' : 'registrationLocal', { account: account(confirm, t) })}
     busy={mutation.isPending} error={mutation.isError ? t('registrationError') : undefined}
     onConfirm={accept} onClose={cancel} />
@@ -81,14 +86,16 @@ export function ReviewManager({ actions, library, t, close }: {
       {items.map(item => {
         const uses = locations.data?.filter(use => use.mediaId === item.mediaId) ?? []
         const terminal = item.state === 'rejected' || item.state === 'failed'
-        const failure = item.state === 'deleting'
-          ? item.failure && !item.cleanupPaused && t('registrationRetryCleanup')
-          : reviewFailureText(item.failure ?? (terminal ? 'unspecified' : undefined), undefined, t)
+        const failure = item.deletionRefusal
+          ? t(item.deletionRefusal === 'auth_failed' ? 'registrationAuth' : 'registrationPermission')
+          : item.state === 'deleting'
+            ? item.failure && !item.cleanupPaused && t('registrationRetryCleanup')
+            : reviewFailureText(item.failure ?? (terminal ? 'unspecified' : undefined), undefined, t)
         const busy = mutation.isPending && mutation.variables.item.id === item.id
         return <article key={item.id} className={css.review}>
           <img src={assetMediaThumbUrl(item.mediaId)} alt="" loading="lazy" />
           <div>
-            <strong>{t(states[item.state])}</strong>
+            <strong>{t(item.deletionRefusal ? 'registrationRefused' : states[item.state])}</strong>
             {failure && <div>{failure}</div>}
             <div>{t('registrationAccount')} · {account(item, t)}</div>
             <div>{t('registrationUsage')} · {uses.map(use => use.canvasTitle + ' / ' + use.nodeTitle).join(', ')
@@ -99,8 +106,10 @@ export function ReviewManager({ actions, library, t, close }: {
           </div>
           <div className={css.reviewActions}>
             {item.canRetry && <Button disabled={mutation.isPending} busy={busy} value={item.id} onClick={retry}>{t('retry')}</Button>}
-            <Button variant="ghost" disabled={!item.canDelete || mutation.isPending}
-              value={item.id} onClick={ask}>{t(item.remoteDeletion ? 'delete' : 'registrationLocalOnly')}</Button>
+            {item.remoteDeletion && <Button variant="ghost" disabled={!item.canDelete || mutation.isPending}
+              value={item.id} onClick={ask}>{t(item.deletionRefusal ? 'registrationRetryDelete' : 'delete')}</Button>}
+            {(!item.remoteDeletion || item.deletionRefusal) && <Button variant="ghost" disabled={!item.canDelete || mutation.isPending}
+              name="local" value={item.id} onClick={ask}>{t('registrationLocalOnly')}</Button>}
           </div>
         </article>
       })}

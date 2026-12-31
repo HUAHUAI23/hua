@@ -12,6 +12,7 @@ import * as connectionPlugin from '@hua/connections'
 import { FakeConnectionsService } from '@hua/connections'
 import { GenTaskIdSchema, ModelKeySchema, type CanvasEdge, type CanvasNode, type GenTaskStatus } from '@hua/contracts'
 import { openTestDatabase } from '@hua/db'
+import { ReviewError, type ReviewSummary } from '@hua/media-review'
 import * as flows from '@hua/flows'
 import { taskApprovalDigest, type GenTask, type GenTasks } from '@hua/gen-tasks'
 import * as usage from '@hua/usage'
@@ -1325,11 +1326,44 @@ describe('用量与账号只读工具', () => {
   })
 })
 
+it.each(['auth_failed', 'permission_denied'] as const)('returns separate deletion confirmations after %s', async failure => {
+  const { ctx, invokeTool } = await setup()
+  const item: ReviewSummary = {
+    id: 'review', mediaId, provider: 'Studio', accounts: [], tasks: [], state: 'ready', failure: null,
+    canRetry: false, canDelete: true, cleanupAt: 1, deletionRefusal: null, cleanupPaused: false, remoteDeletion: true,
+  }
+  const remove = vi.fn(async () => {}).mockImplementationOnce(async () => {
+    item.state = 'deleting'
+    item.failure = item.deletionRefusal = failure
+    item.cleanupPaused = true
+    throw new ReviewError(failure)
+  })
+  ctx.provide('mediaReview', { registrations: () => [item], remove })
+  await vi.waitFor(() => { expect(ctx.huaTools.get('delete_media_review')).toBeDefined() })
+  async function request(confirmation?: string) {
+    const result = await invokeTool('delete_media_review', { id: item.id, ...(confirmation ? { confirmation } : {}) })
+    assert(typeof result.value === 'string')
+    return JSON.parse(result.value) as { confirmation: string; localConfirmation: string; summary: string; deleted: boolean }
+  }
+  const initial = await request()
+  const refused = await request(initial.confirmation)
+  expect(refused).toMatchObject({ deleted: false, item: { deletionRefusal: failure, cleanupPaused: true } })
+  expect(refused.summary).toContain('厂商拒绝删除')
+  expect(refused.summary).toContain('厂商处的副本仍在')
+  expect(refused.localConfirmation).toBeTruthy()
+  expect(refused.confirmation).not.toBe(refused.localConfirmation)
+  expect(await request(initial.confirmation)).toEqual(refused)
+  expect(remove).toHaveBeenCalledExactlyOnceWith(item.id, true)
+  const remote = failure === 'permission_denied'
+  expect((await request(remote ? refused.confirmation : refused.localConfirmation)).deleted).toBe(true)
+  expect(remove).toHaveBeenLastCalledWith(item.id, remote)
+})
+
 it('scopes registration tools to readable media and invalidates confirmation after a change', async () => {
   const { ctx, invokeTool, create } = await setup()
   const item = {
     id: 'review', mediaId, provider: 'Studio', accounts: [], tasks: [], state: 'failed', failure: 'upload_timeout',
-    canRetry: true, canDelete: true, cleanupAt: 1, cleanupPaused: false, remoteDeletion: true as boolean,
+    canRetry: true, canDelete: true, cleanupAt: 1, deletionRefusal: null, cleanupPaused: false, remoteDeletion: true as boolean,
   } satisfies import('@hua/media-review').ReviewSummary
   const outside = { ...item, id: 'other', mediaId: newMediaObjectId() }
   const remove = vi.fn(async () => {})

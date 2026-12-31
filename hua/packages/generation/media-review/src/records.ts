@@ -17,6 +17,12 @@ const record = z.object({
 })
 export type ReviewRecord = z.infer<typeof record>
 
+/** @param item 持久化备案。@returns 仅在删除阶段阻止自动重试的厂商错误。 */
+export function deletionRefusal(item: ReviewRecord) {
+  return item.state === 'deleting' && (item.failure === 'auth_failed' || item.failure === 'permission_denied')
+    ? item.failure : null
+}
+
 const uses = `SELECT r.* FROM media_review_records r JOIN media_review_uses u ON r.id=u.record_id WHERE u.task_id=?`
 
 export class Records {
@@ -72,7 +78,7 @@ export class Records {
           [item.adapter, item.space, item.media_id])) throw new ReviewError('space_unavailable')
       if (item.state === 'rejected') {
         // 已拒绝的副本独立回收，换用新的上传名称。
-        db.run("UPDATE media_review_records SET state='deleting',release_at=?,updated_at=? WHERE id=?", [now, now, item.id])
+        db.run("UPDATE media_review_records SET state='deleting',failure=NULL,release_at=?,updated_at=? WHERE id=?", [now, now, item.id])
         const id = uuidv7()
         db.run(`INSERT INTO media_review_records(id,adapter,space,media_id,state,manual,next_at,release_at,created_at,updated_at)
           VALUES(?,?,?,?,'pending',1,?,?,?,?)`, [id, item.adapter, item.space, item.media_id, now, now + graceMs, now, now])
@@ -105,13 +111,15 @@ export class Records {
   due(bindings: readonly Binding[]) {
     if (!bindings.length) return []
     return this.database.read(db => db.all(`SELECT * FROM media_review_records WHERE release_at<=?
+      AND (state!='deleting' OR failure IS NULL OR failure NOT IN ('auth_failed','permission_denied'))
       AND (adapter,space) IN (SELECT json_extract(value,'$[0]'),json_extract(value,'$[1]') FROM json_each(?))
       ORDER BY release_at LIMIT 20`, [Date.now(), JSON.stringify(bindings.map(row => [row.adapter, row.space]))])
       .map(row => record.parse(row)))
   }
 
   claimRemoval(item: ReviewRecord, immediate: boolean) {
-    return this.database.transaction(db => db.run(`UPDATE media_review_records SET state='deleting',manual=0,release_at=?,updated_at=?
+    return this.database.transaction(db => db.run(`UPDATE media_review_records SET state='deleting',manual=0,release_at=?,updated_at=?,
+      failure=CASE WHEN state='deleting' THEN failure END
       WHERE id=? AND state=? AND release_at=? AND (release_at<=? OR ?=1)`,
     [Date.now(), Date.now(), item.id, item.state, item.release_at, Date.now(), Number(immediate)]).changes !== 0)
   }
