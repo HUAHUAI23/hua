@@ -14,6 +14,7 @@ import { deletionRefusal, Records, type ReviewRecord } from './records.ts'
 import { Config, publicUrl, Scheduler, type Upload } from './scheduler.ts'
 import { MEDIA_REVIEW_MIGRATIONS } from './schema.ts'
 
+export { S3Client } from './s3.ts'
 export { Config, MEDIA_REVIEW_MIGRATIONS, ReviewError }
 export type { ReviewHost }
 export type { Inspection, MediaRelay, ReviewAdapter, ReviewConnection, ReviewContext, ReviewFailure, ReviewOperation, ReviewRelay, ReviewUpload } from './adapter.ts'
