@@ -59,6 +59,7 @@ gen_tasks(
   config_json TEXT NOT NULL,
   connection_source TEXT NOT NULL,
   connection_id TEXT,
+  selected_service_id TEXT,
   submission_token TEXT,
   submission_blocked INTEGER NOT NULL DEFAULT 0 CHECK (submission_blocked IN (0, 1)),
   provider_task_id TEXT,
@@ -97,6 +98,8 @@ gen_task_deliveries(
   PRIMARY KEY(task_id, status_version)
 )
 ```
+
+`selected_service_id` 是创建任务时确认的服务 ID，参与助手审批摘要，同一幂等键不能改选服务。排队、素材备案、提交和重试均只允许该服务，失效或拒绝时停止，由用户重新确认。留空时沿用自动选线。
 
 `config_json` 只保存通过 GEN 校验的配置，不保存密钥。`connection_id` 在第一次接受提交的连接上固定，poll 和 cancel 不重新选择连接。结果资源写入 `gen_task_resources` 后再发出 settled 事件。
 

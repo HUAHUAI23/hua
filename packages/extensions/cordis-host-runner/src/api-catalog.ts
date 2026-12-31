@@ -6634,6 +6634,14 @@ export const EVENT_API: readonly EventApiEntry[] = [
     parameters: [{ name: 'event', description: '操作类型、业务引用与冻结或结算状态。' }],
   },
   {
+    name: 'hua/connections/key-replaced',
+    mode: 'parallel',
+    signature: '\'hua/connections/key-replaced\'(previous: ConnectionRecord): Promise<void>',
+    summary: '共享服务密钥替换后，使用连接凭据的备案适配器重新确认所属空间。',
+    description: '共享服务密钥替换后，使用连接凭据的备案适配器重新确认所属空间。',
+    parameters: [{ name: 'previous', description: '换密钥前的 Host 视频连接快照。' }],
+  },
+  {
     name: 'hua/connections/review-changed',
     mode: 'emit',
     signature: '\'hua/connections/review-changed\'(): void',

@@ -1183,6 +1183,40 @@ describe('ModelsSettingsSection', () => {
     expect(upsertConnection).toHaveBeenLastCalledWith(expect.objectContaining({ enabled: true }))
   })
 
+  it.each(['image', 'video'] as const)('refreshes both rows before toggling the sibling of an edited %s connection', async kind => {
+    const tests = createConnectionTests()
+    const common = { ...sampleConnections[1]!, vendor: 'volcengine', format: 'volcengine-ark', serviceId: 'shared', upstream: 'Studio' }
+    const other = kind === 'image' ? 'video' : 'image'
+    const sibling = { ...common, kind: other, id: 'sibling' } as const
+    let rows: readonly ConnectionSettingsView[] = [{ ...common, kind }, sibling, { ...common, id: 'separate', serviceId: 'separate' }]
+    for (const id of [sibling.id, 'separate']) await tests.run(id, async () => ({ status: 'error', messageKey: 'errorTestGeneric' }))
+    const upsertConnection = vi.fn<ModelsSettingsActions['upsertConnection']>(async input => {
+      rows = rows.map(row => row.serviceId !== common.serviceId ? row : {
+        ...row, upstream: input.upstream, maskedSecret: '••••4321', enabled: row.id === input.id ? input.enabled : row.enabled,
+      })
+      return rows.find(row => row.id === input.id)!
+    })
+    renderSection('generation', createActions({ listConnections: async () => rows, upsertConnection }), { tests })
+    const cards = await screen.findAllByRole('heading', { name: 'Studio' })
+    const card = cards.find(item => item.closest('li')?.textContent?.includes(kind === 'image' ? 'Image generation' : 'Video generation'))!
+    fireEvent.click(within(card.closest('li')!).getByRole('button', { name: en.actionManage }))
+    const dialog = within(screen.getByRole('dialog', { name: en.dialogEditTitle }))
+    type(dialog.getByLabelText(en.fieldSecret), 'new-secret')
+    fireEvent.click(dialog.getByRole('button', { name: new RegExp(en.kitAdvanced, 'u') }))
+    type(dialog.getByLabelText(en.fieldName), 'Renamed')
+    fireEvent.click(dialog.getByRole('button', { name: en.dialogSave }))
+    fireEvent.click(await dialog.findByRole('button', { name: en.dialogDone }))
+    const renamed = await screen.findAllByRole('heading', { name: 'Renamed' })
+    expect(renamed).toHaveLength(2)
+    expect(tests.getSnapshot()[sibling.id]).toBeUndefined()
+    expect(tests.getSnapshot().separate?.status).toBe('error')
+    const peer = renamed.map(item => item.closest('li')!).find(item => within(item).getByRole('status').textContent === en.statusUntested)!
+    expect(peer.textContent).toContain('4321')
+    chooseFromMenu(peer, 'Renamed', en.actionDisable)
+    await screen.findByRole('button', { name: `${en.connectionsDisabled} · 1` })
+    expect(upsertConnection).toHaveBeenLastCalledWith(expect.objectContaining({ id: sibling.id, upstream: 'Renamed', enabled: false }))
+  })
+
   it('reports a failed enable change', async () => {
     renderSection('generation', createActions({ upsertConnection: vi.fn(async () => { throw new Error('write failed') }) }))
     chooseFromMenu(await row('OpenAI Images'), 'OpenAI Images', en.actionDisable)

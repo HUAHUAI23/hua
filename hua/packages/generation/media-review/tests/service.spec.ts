@@ -6,6 +6,7 @@ import { z } from 'zod'
 import * as connections from '@hua/connections'
 import { ModelKeySchema } from '@hua/contracts'
 import { openTestDatabase } from '@hua/db'
+import { createGenerationRouteResolver } from '@hua/generation-route'
 import { HuaGenerationService } from '@hua/generation'
 import { newConnectionId, newGenTaskId, newMediaObjectId } from '@hua/ids'
 import { MEDIA_REVIEW_MIGRATIONS, MediaReviewService, ReviewError, type Inspection, type MediaRelay, type ReviewAdapter, type ReviewHost, type ReviewRequest } from '../src/index.ts'
@@ -160,6 +161,30 @@ it('rechecks only the saved identity and keeps secrets on the Host', async () =>
   expect(result.available).toBe(true)
 })
 
+it.each(['own', 'connection'] as const)('resumes only shared key checks after restart with %s credentials', async credential => {
+  const { service, start, id, connection, host, vault } = fixture()
+  const spec = credential === 'own' ? own : adapter
+  const setup = vi.fn(spec.setup)
+  service.register({ ...spec, setup })
+  await service.configure(id, spec.id, credential === 'own' ? { token: 'separate-token' } : {})
+  vault.set('ROTATED', 'latest-token')
+  const rotated = { ...connection, secretRef: 'ROTATED' }
+  host.connections = { list: () => [{ ...rotated, enabled: false }] }
+  await service.recheckKey(connection)
+  expect(setup).toHaveBeenCalledOnce()
+  service.dispose()
+  host.connections = { list: () => [rotated] }
+  const restarted = start()
+  restarted.register({ ...spec, setup })
+  if (credential === 'own') {
+    expect(restarted.settings(id)).toMatchObject({ available: false, canRecheck: false })
+    expect(setup).toHaveBeenCalledOnce()
+  } else {
+    await vi.waitFor(() => { expect(restarted.settings(id).available).toBe(true) })
+    expect(setup).toHaveBeenCalledTimes(2)
+  }
+})
+
 it.each(['project', 'region'] as const)('isolates review, reuse and cleanup after changing only the connection %s', async field => {
   const { service, start, input, host, database, connection, mediaObjectId, id } = fixture()
   const original = { ...connection, settings: { project: 'A', region: 'east' } }
@@ -267,6 +292,120 @@ it.each([true, false])('selects the image-capable space regardless of candidate 
   await expect(service.prepare({ ...input, candidates: () => [other] })).resolves.toMatchObject({ references: ready.references })
   await service.configure(other.id, video.id, {})
   await expect(service.prepare({ ...input, candidates: () => [other] })).rejects.toMatchObject({ failure: 'space_unavailable' })
+})
+
+async function riverHost() {
+  const { host, request, vault } = fixture()
+  const { database, cleanup: dispose } = openTestDatabase()
+  cleanup.push(dispose)
+  const ctx = new Context()
+  const vendor = await import(new URL('../../../agent/skills/model-plugin/template/index.js', import.meta.url).href) as {
+    inject: string[]
+    apply(ctx: Context): void
+  }
+  ctx.provide('huaDb', database)
+  ctx.provide('generation', new HuaGenerationService())
+  const resolve = vi.fn(host.credentials.resolve)
+  ctx.provide('credentials', { ...host.credentials, resolve, describe: async () => ({ configured: true }) })
+  ctx.provide('mediaStore', host.mediaStore)
+  try {
+    await ctx.plugin(connections, { failureThreshold: 1 })
+    await ctx.plugin(vendor)
+    await ctx.plugin(plugin)
+    const remote: unknown = ctx.get('connectionsRemote')
+    if (!(remote instanceof connections.ConnectionsRemoteController)) throw new Error('Missing connection controller')
+    const baseUrl = 'https://video.invalid/api'
+    const common = { upstream: 'River', baseUrl, vendor: 'river', format: 'river-v1', models: [], source: 'byok' } as const
+    const image = { ...common, models: [], kind: 'image' as const }
+    const saved = await remote.upsert({
+      ...image, companion: { kind: 'video', format: common.format, models: [] }, secret: 'first-token',
+    })
+    const video = ctx.connections.list('video')[0]!
+    const key = 'video/river/motion'
+    const setup = vi.fn<ReviewAdapter['setup']>(async () => 'first-space')
+    const register = () => ctx.mediaReview.register({ ...adapter, supports: [key], appliesTo: item => item.vendor === 'river', setup })
+    const unregister = register()
+    await ctx.mediaReview.configure(video.id, adapter.id, {})
+    const select = (kind: 'image' | 'video') => ctx.connections.select({
+      kind, source: 'byok', model: kind === 'image' ? 'image/river/still' : key,
+    })
+    const edit = (kind: 'image' | 'video', secret?: string, enabled = true) => remote.upsert({
+      ...common, kind, models: [], id: kind === 'image' ? saved.id : video.id, enabled, ...(secret && { secret }),
+    })
+    const state = () => ctx.mediaReview.settings(video.id)
+    const space = () => database.read(db => db.get('SELECT space FROM media_review_bindings')?.space)
+    return { ctx, host, vault, request, resolve, setup, select, video, edit, state, space, register, unregister }
+  } catch (error) {
+    await ctx.fiber.dispose()
+    throw error
+  }
+}
+
+it('uses one key for image, video and review, isolates failures and rechecks the space on rotation', async () => {
+  const { ctx, host, vault, request, resolve, setup, select, video, edit, space } = await riverHost()
+  try {
+    ctx.connections.selector.reportFailure(select('image'), 'HUA_GEN_CONNECTION_MISSING')
+    expect(() => select('image')).toThrow()
+    expect(select('video').health).toBe('healthy')
+    expect(ctx.mediaReview.settings(video.id).available).toBe(true)
+    setup.mockRejectedValueOnce(new ReviewError('permission_denied'))
+    await expect(ctx.mediaReview.configure(video.id, adapter.id)).rejects.toThrow()
+    expect(ctx.mediaReview.settings(video.id).available).toBe(false)
+    expect(select('video').health).toBe('healthy')
+    setup.mockResolvedValueOnce('new-space')
+    resolve.mockClear()
+    await edit('image', 'next-token')
+    expect(vault.has(video.secretRef!)).toBe(false)
+    expect(ctx.mediaReview.settings(video.id).available).toBe(true)
+    expect(setup).toHaveBeenCalledTimes(3)
+    expect(space()).toContain('new-space')
+    const resolver = createGenerationRouteResolver(ctx.connections, ctx.credentials, host.transport, new AbortController().signal)
+    for (const record of [select('image'), select('video')]) {
+      const route = await resolver.resolve(record, newGenTaskId(), 'test', new AbortController().signal)
+      await route.transport.request(record.baseUrl + '/test')
+    }
+    const current = select('video')
+    expect(resolve.mock.calls.map(([ref]) => ref)).toEqual([video.secretRef, current.secretRef, current.secretRef, current.secretRef])
+    expect(request.mock.calls.map(([input]) => new Request(input).headers.get('authorization'))).toEqual(['Bearer next-token', 'Bearer next-token'])
+  } finally {
+    await ctx.fiber.dispose()
+  }
+})
+
+it.each(['rejected', 'overlapping', 'disabled', 'unregistered', 'reloaded'])('checks the latest shared key after rotation (%s)', async scenario => {
+  const { ctx, edit, state, setup, space, unregister, register, video, select, resolve } = await riverHost()
+  const pending = Promise.withResolvers<string>()
+  const delayed = scenario === 'overlapping' || scenario === 'reloaded'
+  let rotation: Promise<unknown> | undefined
+  try {
+    if (scenario === 'disabled') await edit('video', undefined, false)
+    if (scenario === 'unregistered') unregister()
+    if (scenario === 'rejected') setup.mockRejectedValueOnce(new ReviewError('permission_denied'))
+    if (delayed) setup.mockReturnValueOnce(pending.promise)
+    rotation = edit('image', 'second-key')
+    if (delayed) await vi.waitFor(() => { expect(setup).toHaveBeenCalledTimes(2) })
+    else await rotation
+    expect(state().available).toBe(false)
+    expect(ctx.mediaReview.imageStatus('video/river/motion', ctx.connections.list('video'))).not.toBe('ready')
+    if (scenario === 'rejected') expect(state().canRecheck).toBe(true)
+    setup.mockResolvedValueOnce('current-space')
+    if (scenario === 'reloaded') unregister()
+    if (scenario === 'unregistered' || scenario === 'reloaded') register()
+    else await edit('video', scenario === 'disabled' ? undefined : 'third-key')
+    await vi.waitFor(() => { expect(state().available).toBe(true) })
+    pending.resolve('stale-space')
+    await rotation
+    expect(state()).toMatchObject({ available: true, canRecheck: true })
+    expect(space()).toContain('current-space')
+    expect(setup).toHaveBeenCalledTimes(scenario === 'disabled' || scenario === 'unregistered' ? 2 : 3)
+    expect(resolve.mock.calls.at(-1)?.[0]).toBe(select('video').secretRef)
+    expect(select('video').id).toBe(video.id)
+  } finally {
+    pending.resolve('stale-space')
+    await rotation
+    await ctx.fiber.dispose()
+  }
+
 })
 
 it('shares a file review and applies connection authentication only to the allowed path', async () => {

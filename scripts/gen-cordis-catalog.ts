@@ -1280,6 +1280,7 @@ export const TYPE_LINK_EXEMPTIONS: Readonly<Record<string, string>> = {
   ChainSettledEvent: 'hua/packages/content/chains/README.md',
   CloudBillingChangedEvent: 'hua/packages/account/entitlement/README.md',
   ConnectionHealthEvent: 'hua/packages/connections/connections/README.md',
+  ConnectionRecord: 'hua/packages/connections/connections/README.md',
   ConnectionSourceChangedEvent: 'hua/packages/connections/connections/README.md',
   DerivedEvent: 'hua/packages/media/media-store/README.md',
   EntitlementView: 'hua/packages/account/entitlement/README.md',

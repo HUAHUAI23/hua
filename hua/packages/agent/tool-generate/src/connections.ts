@@ -13,16 +13,21 @@ const kind = { ...text, enum: ['llm', 'image', 'video', 'audio'] } as const
 const models = { type: 'array', items: text, description: '[] 选厂商全部模型' } as const
 const fields = {
   kind, upstream: text, format: text, vendor: text, baseUrl: text,
-  settings: { type: 'object', additionalProperties: true, properties: {}, description: '仅非密钥项' },
+  settings: { type: 'object', additionalProperties: true, description: '仅非密钥项' },
   endpoints: {
     type: 'object', additionalProperties: false, properties: { imageGeneration: text, imageEdit: text, videoCreate: text, videoQuery: text },
     description: '中转路径',
   },
   includeCatalog: { type: 'boolean' },
-  chatModelNames: { type: 'object', additionalProperties: true, properties: {} },
+  chatModelNames: { type: 'object', additionalProperties: true },
   models, visionModels: { type: 'array', items: text },
-  modelAliases: { type: 'object', additionalProperties: true, properties: {} },
+  modelAliases: { type: 'object', additionalProperties: true },
   weight: { type: 'integer' }, enabled: { type: 'boolean' },
+  // 两个工具都随每轮请求发送，复用外层字段说明，保存前由 ConnectionSettingsInputSchema 严格校验。
+  companion: {
+    type: 'object', additionalProperties: true,
+    description: '共用地址和密钥的另一能力，省略保留。必填 kind(image/video)、format、models，可选 endpoints、modelAliases、weight、enabled。',
+  },
 } as const
 const key = { provider: required, model: required }
 const rate = { type: 'number', required: true } as const
@@ -116,7 +121,7 @@ export function registerConnectionTools(ctx: Context): void {
         kind, source, upstream, format, vendor, models, includeCatalog, chatModelNames, visionModels, modelAliases, weight, enabled, ...args,
       })))
     })
-  instant('remove_connection', '删除连接及密钥。', 'draft', { id: required },
+  instant('remove_connection', '删除连接，最后一项能力删除时一并删除服务密钥。', 'draft', { id: required },
     async (remote, { id }) => {
       await remote.removeConnection(id)
       return { id }

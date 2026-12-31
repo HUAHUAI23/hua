@@ -549,7 +549,7 @@ function registerRetry(ctx: Context) {
       try {
         const updated = ctx.genTasks.retry(task.id, { approval: {
           initiator: { author: 'agent', sessionId: exec.agent.session.id, callId: exec.callId },
-          estimate, digest: taskApprovalDigest(task.draft, validated, estimate, task.source),
+          estimate, digest: taskApprovalDigest(task.draft, validated, estimate, task.source, task.selectedServiceId),
         } })
         exec.concludeTurn()
         return { taskId: updated.id, status: updated.status, statusVersion: updated.statusVersion }

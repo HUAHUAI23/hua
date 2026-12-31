@@ -415,6 +415,23 @@ Source: [`hua/packages/content/chains/src/jobs.ts`](../../hua/packages/content/c
 
 Source: [`hua/packages/account/entitlement/src/index.ts`](../../hua/packages/account/entitlement/src/index.ts)
 
+<a id="huaconnectionskey-replaced--parallel"></a>
+
+#### `hua/connections/key-replaced` — parallel
+
+共享服务密钥替换后，使用连接凭据的备案适配器重新确认所属空间。
+
+```ts cordis-catalog
+/**
+ * 共享服务密钥替换后，使用连接凭据的备案适配器重新确认所属空间。
+ * @mode parallel
+ * @param previous 换密钥前的 Host 视频连接快照。
+ */
+'hua/connections/key-replaced'(previous: ConnectionRecord): Promise<void>
+```
+
+Source: [`hua/packages/connections/connections/src/index.ts`](../../hua/packages/connections/connections/src/index.ts)
+
 <a id="huaconnectionsreview-changed--emit"></a>
 
 #### `hua/connections/review-changed` — emit
