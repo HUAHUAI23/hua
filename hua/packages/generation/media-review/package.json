@@ -43,6 +43,8 @@
     "@hua/ids": "workspace:~",
     "@hua/media-store": "workspace:~",
     "@hua/provider-callers": "workspace:~",
+    "aws4fetch": "1.0.20",
+    "fast-xml-parser": "5.11.1",
     "zod": "4.6.6"
   },
   "devDependencies": {

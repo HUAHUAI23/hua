@@ -85,8 +85,10 @@ export class Records {
         return id
       }
       // 提交结果未知时保留名称，先按名称找回再决定是否上传。
-      db.run(`UPDATE media_review_records SET state=CASE WHEN attempts>0 THEN 'submitting' ELSE 'pending' END,manual=1,failure=NULL,attempts=0,next_at=?,release_at=?,updated_at=?
+      db.run(`UPDATE media_review_records SET state=CASE WHEN remote_id IS NULL THEN 'submitting' ELSE 'processing' END,
+        manual=1,failure=NULL,attempts=0,next_at=?,release_at=?,updated_at=?
         WHERE id=?`, [now, now + graceMs, now, item.id])
+      db.run('UPDATE media_review_routes SET refresh=1 WHERE review_id=?', [item.id])
       return item.id
     })
   }
@@ -104,8 +106,13 @@ export class Records {
 
   save(item: ReviewRecord, fields: Partial<ReviewRecord>) {
     const next = { ...item, ...fields }
-    this.database.transaction(db => db.run(`UPDATE media_review_records SET state=?,remote_id=?,ref=?,failure=?,attempts=?,next_at=?,updated_at=?
-      WHERE id=? AND state=?`, [next.state, next.remote_id, next.ref, next.failure, next.attempts, next.next_at, Date.now(), item.id, item.state]))
+    this.database.transaction(db => {
+      const result = db.run(`UPDATE media_review_records SET state=?,remote_id=?,ref=?,failure=?,attempts=?,next_at=?,updated_at=?
+        WHERE id=? AND state=?`, [next.state, next.remote_id, next.ref, next.failure, next.attempts, next.next_at, Date.now(), item.id, item.state])
+      if (result.changes && (next.state === 'ready' || next.state === 'rejected')) {
+        db.run('UPDATE media_review_routes SET cleanup=1 WHERE review_id=?', [item.id])
+      }
+    })
   }
 
   due(bindings: readonly Binding[]) {
@@ -117,11 +124,18 @@ export class Records {
       .map(row => record.parse(row)))
   }
 
-  claimRemoval(item: ReviewRecord, immediate: boolean) {
-    return this.database.transaction(db => db.run(`UPDATE media_review_records SET state='deleting',manual=0,release_at=?,updated_at=?,
-      failure=CASE WHEN state='deleting' THEN failure END
-      WHERE id=? AND state=? AND release_at=? AND (release_at<=? OR ?=1)`,
-    [Date.now(), Date.now(), item.id, item.state, item.release_at, Date.now(), Number(immediate)]).changes !== 0)
+  claimRemoval(item: ReviewRecord, immediate: boolean, remote: boolean) {
+    return this.database.transaction(db => {
+      const claimed = db.run(`UPDATE media_review_records SET state='deleting',manual=0,release_at=?,updated_at=?,
+        failure=CASE WHEN state='deleting' THEN failure END
+        WHERE id=? AND state=? AND release_at=? AND (release_at<=? OR ?=1)`,
+      [Date.now(), Date.now(), item.id, item.state, item.release_at, Date.now(), Number(immediate)])
+      if (!claimed.changes) return false
+      db.run('UPDATE media_review_routes SET cleanup=1 WHERE review_id=?', [item.id])
+      // 仅清理本机时不能留下可在插件恢复后触发厂商删除的记录。
+      if (!remote) db.run('DELETE FROM media_review_records WHERE id=?', [item.id])
+      return true
+    })
   }
 
   finishRemoval(id: string, failure?: ReviewFailure) {

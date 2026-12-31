@@ -1,3 +1,4 @@
+import { localS3, storageInput } from './local-s3.ts'
 import { ReadableStream } from 'node:stream/web'
 import { Context } from '@deepseek-ai/cordis'
 import * as plugin from '../src/index.ts'
@@ -30,9 +31,9 @@ const own: ReviewAdapter = {
   ],
   remove: async () => {},
 }
-const cleanup: Array<() => void> = []
-afterEach(() => {
-  while (cleanup.length) cleanup.pop()?.()
+const cleanup: Array<() => void | Promise<void>> = []
+afterEach(async () => {
+  while (cleanup.length) await cleanup.pop()?.()
   vi.useRealTimers()
 })
 
@@ -68,7 +69,7 @@ function fixture(config: plugin.Config = {}) {
   }
   const start = () => {
     const service = new MediaReviewService(host, { pollMs: 5, retryMs: 5, throttleMs: 5, ...config })
-    cleanup.push(() => { service.dispose() })
+    cleanup.push(() => service.dispose())
     return service
   }
   const input: ReviewRequest = {
@@ -147,6 +148,7 @@ it('rechecks only the saved identity and keeps secrets on the Host', async () =>
   const { service, id } = fixture()
   const setup = vi.fn(own.setup)
   service.register({ ...own, setup })
+  service.registerRelay(async () => ({ url: 'https://test.invalid', dispose: async () => {} }))
   service.register(adapter)
   await expect(service.configure(id, own.id)).rejects.toThrow(ReviewError)
   const saved = await service.configure(id, own.id, { token: 'private-token' })
@@ -165,17 +167,23 @@ it.each(['own', 'connection'] as const)('resumes only shared key checks after re
   const { service, start, id, connection, host, vault } = fixture()
   const spec = credential === 'own' ? own : adapter
   const setup = vi.fn(spec.setup)
-  service.register({ ...spec, setup })
+  function register(target: MediaReviewService) {
+    if (spec.source === 'url') {
+      target.registerRelay(async () => ({ url: 'https://test.invalid', dispose: async () => {} }))
+    }
+    target.register({ ...spec, setup })
+  }
+  register(service)
   await service.configure(id, spec.id, credential === 'own' ? { token: 'separate-token' } : {})
   vault.set('ROTATED', 'latest-token')
   const rotated = { ...connection, secretRef: 'ROTATED' }
   host.connections = { list: () => [{ ...rotated, enabled: false }] }
   await service.recheckKey(connection)
   expect(setup).toHaveBeenCalledOnce()
-  service.dispose()
+  await service.dispose()
   host.connections = { list: () => [rotated] }
   const restarted = start()
-  restarted.register({ ...spec, setup })
+  register(restarted)
   if (credential === 'own') {
     expect(restarted.settings(id)).toMatchObject({ available: false, canRecheck: false })
     expect(setup).toHaveBeenCalledOnce()
@@ -203,7 +211,7 @@ it.each(['project', 'region'] as const)('isolates review, reuse and cleanup afte
   current = { ...connection, settings: { ...original.settings, [field]: 'other' } }
   expect(ready.allows(original)).toBe(false)
   expect(ready.allows(current)).toBe(false)
-  service.dispose()
+  await service.dispose()
   const restarted = start()
   restarted.register(plugin)
   expect(restarted.settings(id)).toMatchObject({ available: false, canRecheck: false })
@@ -489,7 +497,7 @@ it.each(['auth_failed', 'permission_denied'] as const)('pauses %s across restart
   expect(prepared.references.get(mediaObjectId)).toBe('asset://new')
   expect(service.list().find(row => row.id === old.id)).toEqual(old)
   vi.setSystemTime(Date.now() + 300_000)
-  service.dispose()
+  await service.dispose()
   const restarted = start()
   restarted.register({ ...adapter, submit, remove })
   await restarted.cleanup()
@@ -530,7 +538,7 @@ it('pauses on unload, reopens a submitting record after restart and finds its st
   const name = await sent.promise
   stop()
   expect(service.list()[0]?.state).toBe('submitting')
-  service.dispose()
+  await service.dispose()
   await expect(pending).rejects.toThrow()
   const next = start()
   const resumed = next.prepare(input)
@@ -783,7 +791,7 @@ it('installs the Host service twice and applies each migration once and preserve
       await ctx.fiber.dispose()
     }
   }
-  expect(db.database.read(tx => tx.all("SELECT version FROM hua_migrations WHERE module='media_review' ORDER BY version"))).toEqual([{ version: 1 }, { version: 2 }, { version: 3 }])
+  expect(db.database.read(tx => tx.all("SELECT version FROM hua_migrations WHERE module='media_review' ORDER BY version"))).toEqual([{ version: 1 }, { version: 2 }, { version: 3 }, { version: 4 }])
 })
 
 it.each([0, -1, 1.5, 2_147_483_648, null])('rejects an invalid upload timeout %s', uploadTimeoutMs => {
@@ -837,7 +845,7 @@ it('reports an image upload timeout and cleans the relay key after restart witho
   await vi.advanceTimersByTimeAsync(0)
   expect(submit).not.toHaveBeenCalled()
   database.transaction(db => { service.release(db, input.taskId) })
-  service.dispose()
+  await service.dispose()
   const resumed = start()
   const find = vi.fn(own.find)
   resumed.register({ ...own, find }, relay)
@@ -910,7 +918,7 @@ it('retains the scoped relay source until async inspection completes and reuses 
   })
   await pending
   expect(remove).not.toHaveBeenCalled()
-  service.dispose()
+  await service.dispose()
   const resumed = start()
   resumed.register({ ...own, submit, inspect }, relay)
   await resumed.prepare(input)
@@ -1056,7 +1064,7 @@ it('cancels an in-flight manual retry without warning on shutdown', async () => 
   service.retry(service.list()[0]!.id)
   const signal = await started.promise
   using warning = vi.spyOn(process, 'emitWarning')
-  service.dispose()
+  await service.dispose()
   await new Promise(resolve => setImmediate(resolve))
   expect(signal.aborted).toBe(true)
   expect(warning).not.toHaveBeenCalledWith(expect.anything(), { code: 'HUA_MEDIA_REVIEW_RETRY' })
@@ -1075,7 +1083,7 @@ it('resumes a single manual retry after restart and shares the new reference wit
   expect(row.canRetry).toBe(true)
   const next = service.retry(row.id)
   expect(() => service.retry(row.id)).toThrow(ReviewError)
-  service.dispose()
+  await service.dispose()
   const restarted = start()
   restarted.register({ ...adapter, submit, remove })
   await restarted.cleanup()
@@ -1233,4 +1241,598 @@ it('shows review for the vendors an adapter declares it applies to, and keeps it
   await mount('@local/river-review', reviewPlugin)
   expect(ctx.mediaReview.reviewedVendors()).toEqual(river)
   await ctx.fiber.dispose()
+})
+
+it.each(['virtual', 'path'] as const)('checks a private %s bucket through a signed GET without credentials', async style => {
+  const { service, id, host, vault, database } = fixture()
+  const mock = await localS3(host)
+  cleanup.push(mock.close)
+  service.register(adapter)
+  expect(service.settings(id)).not.toHaveProperty('storage')
+  service.register(own)
+  expect(service.settings(id).storage?.presets.map(item => item.id)).toEqual(['oss', 'cos', 'r2', 'tos', 'minio', 'custom'])
+  await expect(service.configure(id, own.id, { token: 'test' })).rejects.toMatchObject({ failure: 'source_unreachable' })
+  mock.state.error = 'lifecycle'
+  const pending = service.configureRelay({ ...storageInput, style })
+  expect(await service.configureRelay(storageInput)).toEqual({ ok: false, failure: 'busy' })
+  expect(await pending).toMatchObject({ ok: true, settings: { warnings: ['private_network', 'no_expiration'], saved: { style } } })
+  const prefix = style === 'virtual' ? 'pictures.objects.local:9000/' : 'objects.local:9000/pictures/'
+  expect(mock.calls.some(call => call.startsWith('PUT ' + prefix + 'hua-relay/') && call.includes('/check-'))).toBe(true)
+  expect(mock.state.reads).toBe(1)
+  expect([...mock.objects]).toEqual([['user-file', 'untouched']])
+  const data = JSON.stringify([service.settings(id), database.read(db => db.all('SELECT * FROM media_review_storage'))])
+  expect(data).not.toContain(storageInput.accessKeyId)
+  expect(data).not.toContain(storageInput.secretAccessKey)
+  expect(vault.size).toBe(2)
+})
+
+it('keeps the last checked destination on invalid settings, wrong credentials, unreadable or undeletable probes', async () => {
+  const { service, id, host, vault } = fixture()
+  const mock = await localS3(host)
+  cleanup.push(mock.close)
+  service.register(own)
+  expect(await service.configureRelay(storageInput)).toMatchObject({ ok: true })
+  const previous = service.settings(id)
+  for (const [field, value, failure] of [
+    ['endpoint', 'https://user:pass@example.org', 'endpoint'], ['region', '', 'endpoint'], ['bucket', '../bucket', 'bucket'],
+    ['accessKeyId', ' ', 'credentials'], ['secretAccessKey', 'incorrect', 'credentials'],
+  ] as const) {
+    expect(await service.configureRelay({ ...storageInput, [field]: value })).toEqual({ ok: false, failure })
+  }
+  for (const [error, failure] of [['bucket', 'bucket'], ['permission', 'permission'], ['read', 'read'], ['public', 'permission'],
+    ['wrong-endpoint', 'endpoint'], ['public-acl', 'permission'], ['versioning', 'bucket'], ['conflict', 'endpoint'], ['delete', 'delete']] as const) {
+    mock.state.error = error
+    expect(await service.configureRelay({ ...storageInput, bucket: 'other' })).toEqual({ ok: false, failure })
+    if (error !== 'delete') expect(mock.objects.size).toBe(1)
+    if (error === 'conflict') expect(mock.calls.at(-1)).toMatch(/^PUT /)
+  }
+  expect(service.settings(id)).toEqual(previous)
+  expect(vault.size).toBe(2)
+})
+
+it.each([true, false])('recovers the original shared bucket across replacement and restart (dedicated relay %s)', async dedicated => {
+  const { service, input, id, host, start, vault } = fixture()
+  const mock = await localS3(host)
+  cleanup.push(mock.close)
+  mock.state.error = 'unsupported'
+  expect(await service.configureRelay(storageInput)).toMatchObject({ ok: true })
+  const scoped = dedicated ? { setup: vi.fn<MediaRelay['setup']>().mockRejectedValue(new Error('unused')), put: vi.fn(), remove: vi.fn() } : undefined
+  const submit = vi.fn(own.submit)
+  const controller = new AbortController()
+  const inspect = vi.fn(own.inspect).mockImplementationOnce(async () => {
+    controller.abort()
+    return { state: 'processing' }
+  })
+  const plugin = { ...own, submit, inspect }
+  service.register(plugin, scoped)
+  expect(await service.configure(id, own.id, { token: 'adapter-key' }, false, dedicated)).toMatchObject({ shared: true })
+  await service.prepare({ ...input, signal: controller.signal }).catch(() => undefined)
+  expect(submit).toHaveBeenCalledOnce()
+  const upload = submit.mock.calls[0]![1]
+  expect(upload.source === 'url' && upload.url).toContain('X-Amz-Signature=')
+  expect(mock.objects.size).toBe(2)
+  expect(await service.configureRelay({ ...storageInput, bucket: 'replacement' })).toMatchObject({ ok: true })
+  expect(vault.size).toBe(4)
+  await service.dispose()
+  const resumed = start()
+  resumed.register(plugin, scoped)
+  await resumed.prepare(input)
+  expect(submit).toHaveBeenCalledOnce()
+  expect(mock.calls.at(-1)).toMatch(/^DELETE pictures\.objects\.local/)
+  expect(mock.objects.size).toBe(1)
+  expect(vault.size).toBe(3)
+  expect(JSON.stringify(resumed.list())).not.toContain('X-Amz')
+  if (scoped) expect(scoped.setup).not.toHaveBeenCalled()
+})
+
+it('retries a failed shared object deletion after restart without submitting again', async () => {
+  const { service, start, id, input, host, database } = fixture({ cleanupMs: 60_000 })
+  const mock = await localS3(host)
+  cleanup.push(mock.close)
+  const submit = vi.fn(own.submit)
+  const warn = vi.spyOn(process, 'emitWarning').mockImplementation(() => {})
+  cleanup.push(() => { warn.mockRestore() })
+  service.register({ ...own, submit })
+  expect(await service.configureRelay(storageInput)).toMatchObject({ ok: true })
+  await service.configure(id, own.id, { token: 'adapter-key' })
+  mock.state.error = 'delete'
+  await service.prepare(input)
+  expect(service.list()[0]?.state).toBe('ready')
+  expect(mock.objects.size).toBe(2)
+  expect(JSON.stringify(warn.mock.calls)).not.toContain(storageInput.secretAccessKey)
+  await service.dispose()
+  mock.state.error = ''
+  await start().cleanup()
+  expect(mock.objects.size).toBe(1)
+  expect(submit).toHaveBeenCalledOnce()
+  expect(database.read(db => db.all('SELECT * FROM media_review_objects'))).toEqual([])
+})
+
+it('shares the checked store with reference videos and leaves direct file adapters independent', async () => {
+  const { service, connection, id, mediaObjectId, host, input } = fixture()
+  const mock = await localS3(host)
+  cleanup.push(mock.close)
+  service.register({ ...own, limits: { ...limits, video: { formats: ['image/png'], maxBytes: 32 } } })
+  expect(await service.configureRelay({ ...storageInput, style: 'path' })).toMatchObject({ ok: true })
+  await service.configure(id, own.id, { token: 'adapter-key' })
+  const relay = service.videoRelay(connection, model)!
+  expect(await relay.put('video-test', mediaObjectId, input.signal)).toContain('/pictures/hua-relay/')
+  await service.configureRelay({ ...storageInput, bucket: 'another' })
+  await relay.remove('video-test')
+  expect(mock.calls.at(-1)).toMatch(/^DELETE objects\.local:9000\/pictures\//)
+  service.register(adapter)
+  await expect(service.configure(id, adapter.id, {}, false, true)).rejects.toThrow(ReviewError)
+  const before = mock.calls.length
+  await service.configure(id, adapter.id, {})
+  await service.prepare(input)
+  expect(mock.calls).toHaveLength(before)
+})
+
+function trackedRelay() {
+  return {
+    setup: vi.fn<MediaRelay['setup']>(async () => {}),
+    put: vi.fn<MediaRelay['put']>(async () => 'https://relay.invalid/source'),
+    remove: vi.fn<MediaRelay['remove']>(async () => {}),
+  }
+}
+
+it.each([true, false])('checks the current candidate by name and reuses the original relay after changing bucket, mode and candidate (shared %s)', async shared => {
+  const { service, input, connection, id, host, start, vault } = fixture()
+  const other = { ...connection, id: newConnectionId() }
+  host.connections = { list: () => [connection, other] }
+  const mock = await localS3(host)
+  cleanup.push(mock.close)
+  const dedicated = trackedRelay()
+  const controller = new AbortController()
+  const find = vi.fn(own.find)
+  const submit = vi.fn(own.submit).mockImplementationOnce(async () => {
+    controller.abort()
+    throw new ReviewError('transient')
+  })
+  const plugin = { ...own, submit, find }
+  service.register(plugin, dedicated)
+  expect(await service.configureRelay(storageInput)).toMatchObject({ ok: true })
+  await service.configure(id, own.id, { token: 'original-token', group: 'original' }, false, shared)
+  await service.configure(other.id, own.id, { token: 'other-token' }, false, !shared)
+  await expect(service.prepare({ ...input, signal: controller.signal })).rejects.toThrow()
+  expect(service.list()[0]?.state).toBe('submitting')
+  await service.configure(id, own.id, { token: 'new-token', group: 'replacement' }, false, !shared)
+  expect(await service.configureRelay({ ...storageInput, bucket: 'replacement' })).toMatchObject({ ok: true })
+  await service.dispose()
+  const resumed = start()
+  resumed.register(plugin, dedicated)
+  await resumed.prepare({ ...input, candidates: () => [other] })
+  expect(find).toHaveBeenCalledExactlyOnceWith(expect.anything(), submit.mock.calls[0]![1].name)
+  expect(find.mock.calls[0]![0].settings.token).toBe('other-token')
+  expect(submit.mock.calls[1]![0].settings.token).toBe('other-token')
+  expect(submit).toHaveBeenCalledTimes(2)
+  expect(submit.mock.calls[1]![1]).toMatchObject({ name: submit.mock.calls[0]![1].name })
+  if (shared) {
+    expect(dedicated.put).not.toHaveBeenCalled()
+    expect(dedicated.remove).not.toHaveBeenCalled()
+    const uploads = mock.calls.filter(call => call.startsWith('PUT ') && call.includes('/hua-relay/') && !call.includes('/check-'))
+    expect(uploads).toHaveLength(2)
+    expect(uploads.every(call => call.startsWith('PUT pictures.'))).toBe(true)
+  } else {
+    expect(dedicated.put).toHaveBeenCalledTimes(2)
+    expect(dedicated.put.mock.calls[1]![0].settings).toMatchObject({ token: 'original-token', group: 'original' })
+    expect(dedicated.remove).toHaveBeenCalledExactlyOnceWith(expect.anything(), submit.mock.calls[0]![1].name)
+    expect(dedicated.remove.mock.calls[0]![0].settings).toMatchObject({ token: 'original-token', group: 'original' })
+  }
+  expect(mock.objects.size).toBe(1)
+  expect([...vault.values()].join()).not.toContain('original-token')
+  expect(vault.size).toBe(4)
+})
+
+it.each(['disabled', 'refused'] as const)('reclaims the original bucket independently of provider deletion (%s)', async mode => {
+  const { service, host, input, id, database, start, vault } = fixture()
+  const mock = await localS3(host)
+  cleanup.push(mock.close)
+  mock.state.error = 'lifecycle'
+  const controller = new AbortController()
+  const remove = vi.fn<NonNullable<ReviewAdapter['remove']>>().mockRejectedValue(new ReviewError('permission_denied'))
+  const disable = service.register({ ...own, remove, inspect: async () => {
+    controller.abort()
+    return { state: 'processing' }
+  } })
+  expect(await service.configureRelay(storageInput)).toMatchObject({ ok: true })
+  await service.configure(id, own.id, { token: 'adapter-token' })
+  await expect(service.prepare({ ...input, signal: controller.signal })).rejects.toThrow()
+  database.transaction(db => { service.release(db, input.taskId) })
+  const item = service.list()[0]!
+  expect(item.state).toBe('processing')
+  mock.state.error = 'delete'
+  using warning = vi.spyOn(process, 'emitWarning').mockImplementation(() => {})
+  if (mode === 'disabled') disable()
+  else await expect(service.remove(item.id, true)).rejects.toMatchObject({ failure: 'permission_denied' })
+  const deletion = service.remove(item.id, false)
+  // 中转删除尚未返回时退出也不能在下次启动时删除厂商副本。
+  expect(service.list()).toEqual([])
+  await deletion
+  expect(warning).toHaveBeenCalled()
+  expect(service.list()).toEqual([])
+  expect(remove).toHaveBeenCalledTimes(mode === 'disabled' ? 0 : 1)
+  mock.state.error = ''
+  expect(await service.configureRelay({ ...storageInput, bucket: 'replacement' })).toMatchObject({ ok: true })
+  expect(vault.size).toBe(4)
+  await service.dispose()
+  const resumed = start()
+  resumed.register({ ...own, remove })
+  await resumed.cleanup()
+  expect(remove).toHaveBeenCalledTimes(mode === 'disabled' ? 0 : 1)
+  expect(mock.calls.at(-1)).toMatch(/^DELETE pictures\./)
+  expect([...mock.objects]).toEqual([['user-file', 'untouched']])
+  expect(database.read(db => db.all('SELECT * FROM media_review_objects'))).toEqual([])
+  expect(database.read(db => db.all('SELECT * FROM media_review_routes'))).toEqual([])
+  expect(vault.size).toBe(3)
+})
+
+it.each([true, false])('isolates a shared 403 from the verified binding and preserves real review errors (late %s)', async late => {
+  const { service, host, input, id } = fixture()
+  const mock = await localS3(host)
+  cleanup.push(mock.close)
+  const dedicated = trackedRelay()
+  const submit = vi.fn(own.submit)
+  service.register({ ...own, submit }, dedicated)
+  expect(await service.configureRelay(storageInput)).toMatchObject({ ok: true })
+  await service.configure(id, own.id, { token: 'adapter-token' }, false, true)
+  const blocked = Promise.withResolvers<Response>()
+  const started = Promise.withResolvers<undefined>()
+  const request = host.transport.request
+  host.transport = { request: vi.fn(request).mockImplementationOnce(() => {
+    started.resolve(undefined)
+    return blocked.promise
+  }) }
+  const failure = expect(service.prepare(input)).rejects.toMatchObject({ failure: 'permission_denied' })
+  await started.promise
+  if (late) await service.configure(id, own.id, undefined, false, false)
+  blocked.resolve(new Response('<Error><Code>AccessDenied</Code></Error>', { status: 403 }))
+  await failure
+  expect(await service.configureRelay({ ...storageInput, bucket: 'replacement' })).toMatchObject({ ok: true })
+  expect(service.settings(id)).toMatchObject({ available: true, failure: null })
+  await service.prepare({ ...input, taskId: newGenTaskId() })
+  expect(submit).toHaveBeenCalledOnce()
+  expect(dedicated.put).toHaveBeenCalledTimes(Number(late))
+  submit.mockRejectedValueOnce(new ReviewError('auth_failed'))
+  await expect(service.prepare({ ...input, taskId: newGenTaskId(), media: [
+    { ...input.media[0]!, mediaObjectId: newMediaObjectId() },
+  ] })).rejects.toMatchObject({ failure: 'auth_failed' })
+  expect(await service.configureRelay(storageInput)).toMatchObject({ ok: true })
+  expect(service.settings(id)).toMatchObject({ available: false, failure: 'auth_failed' })
+})
+
+it.each([true, false])('recovers reference video cleanup by key after switching relay and disabling the adapter (shared %s)', async shared => {
+  const { service, host, input, id, connection, mediaObjectId, start, vault, database } = fixture()
+  const mock = await localS3(host)
+  cleanup.push(mock.close)
+  const dedicated = trackedRelay()
+  const plugin = { ...own, limits: { ...limits, video: { formats: ['image/png'], maxBytes: 32 } } }
+  service.register(plugin, dedicated)
+  expect(await service.configureRelay(storageInput)).toMatchObject({ ok: true })
+  await service.configure(id, own.id, { token: 'original-token' }, false, shared)
+  await service.videoRelay(connection, model)!.put('video-original', mediaObjectId, input.signal)
+  await service.configure(id, own.id, { token: 'new-token' }, false, !shared)
+  expect(await service.configureRelay({ ...storageInput, bucket: 'replacement' })).toMatchObject({ ok: true })
+  await service.dispose()
+  const resumed = start()
+  expect(resumed.videoRelay(connection, model)).toBeUndefined()
+  await resumed.removeVideoRelay('video-original')
+  if (shared) {
+    expect(mock.calls.at(-1)).toMatch(/^DELETE pictures\./)
+    expect([...mock.objects]).toEqual([['user-file', 'untouched']])
+  }
+  resumed.register(plugin, dedicated)
+  await resumed.cleanup()
+  expect(dedicated.remove).toHaveBeenCalledTimes(shared ? 0 : 1)
+  if (!shared) expect(dedicated.remove.mock.calls[0]![0].settings.token).toBe('original-token')
+  expect(database.read(db => db.all('SELECT * FROM media_review_objects'))).toEqual([])
+  expect(database.read(db => db.all('SELECT * FROM media_review_routes'))).toEqual([])
+  expect(vault.size).toBe(3)
+})
+
+it('joins overlapping cleanup, cancels DELETE and waits for settlement before shutdown', async () => {
+  const { service, host, input, id, start, database } = fixture()
+  const mock = await localS3(host)
+  cleanup.push(mock.close)
+  service.register(own)
+  expect(await service.configureRelay(storageInput)).toMatchObject({ ok: true })
+  await service.configure(id, own.id, { token: 'adapter-token' })
+  mock.state.error = 'delete'
+  using warning = vi.spyOn(process, 'emitWarning').mockImplementation(() => {})
+  await service.prepare(input)
+  expect(warning).toHaveBeenCalled()
+  const blocked = Promise.withResolvers<Response>()
+  const started = Promise.withResolvers<AbortSignal>()
+  const request = host.transport.request
+  const remove = vi.fn<ReviewHost['transport']['request']>((_input, init) => {
+    started.resolve(init!.signal!)
+    return blocked.promise
+  })
+  host.transport = { request: remove }
+  const first = service.cleanup()
+  const signal = await started.promise
+  const second = service.cleanup()
+  const stopped = vi.fn()
+  const disposal = service.dispose().then(stopped)
+  try {
+    await new Promise(resolve => setImmediate(resolve))
+    expect(remove).toHaveBeenCalledOnce()
+    expect(signal.aborted).toBe(true)
+    expect(stopped).not.toHaveBeenCalled()
+  } finally {
+    blocked.resolve(new Response())
+    await Promise.all([first, second, disposal])
+  }
+  expect(database.read(db => db.all('SELECT cleanup FROM media_review_objects'))).toEqual([{ cleanup: 1 }])
+  host.transport = { request }
+  mock.state.error = ''
+  await start().cleanup()
+  expect(mock.objects.size).toBe(1)
+  expect(database.read(db => db.all('SELECT * FROM media_review_objects'))).toEqual([])
+})
+
+it('cleans the original dedicated source after a processing review switches to shared storage', async () => {
+  const { service, input, id, host, start } = fixture()
+  const mock = await localS3(host)
+  cleanup.push(mock.close)
+  const dedicated = trackedRelay()
+  const submit = vi.fn(own.submit)
+  const controller = new AbortController()
+  service.register({ ...own, submit, inspect: async () => {
+    controller.abort()
+    return { state: 'processing' }
+  } }, dedicated)
+  await service.configure(id, own.id, { token: 'first-token' })
+  await expect(service.prepare({ ...input, signal: controller.signal })).rejects.toThrow()
+  expect(service.list()[0]?.state).toBe('processing')
+  expect(await service.configureRelay(storageInput)).toMatchObject({ ok: true })
+  await service.configure(id, own.id, undefined, false, true)
+  await service.dispose()
+  const resumed = start()
+  resumed.register({ ...own, submit }, dedicated)
+  await resumed.prepare(input)
+  expect(submit).toHaveBeenCalledOnce()
+  expect(dedicated.remove).toHaveBeenCalledExactlyOnceWith(expect.anything(), submit.mock.calls[0]![1].name)
+})
+
+it('checks acceptance before failing a retry when the original dedicated relay is missing', async () => {
+  const { service, input, id, start } = fixture()
+  const controller = new AbortController()
+  const submit = vi.fn(own.submit).mockImplementationOnce(async () => {
+    controller.abort()
+    throw new ReviewError('transient')
+  })
+  service.register({ ...own, submit }, trackedRelay())
+  await service.configure(id, own.id, { token: 'first-token' })
+  await expect(service.prepare({ ...input, signal: controller.signal })).rejects.toThrow()
+  await service.dispose()
+  const resumed = start()
+  const find = vi.fn(own.find)
+  const fallback = vi.fn<plugin.ReviewRelay>()
+  resumed.register({ ...own, submit, find })
+  resumed.registerRelay(fallback)
+  await expect(resumed.prepare(input)).rejects.toMatchObject({ failure: 'source_unreachable' })
+  expect(find).toHaveBeenCalledExactlyOnceWith(expect.anything(), submit.mock.calls[0]![1].name)
+  expect(submit).toHaveBeenCalledOnce()
+  expect(fallback).not.toHaveBeenCalled()
+})
+
+it.each(['dedicated', 'shared', 'fallback'])('uses repaired credentials on manual retry with %s relay', async mode => {
+  const { service, host, database, input, id, vault, start } = fixture()
+  const dedicated = trackedRelay()
+  const relay = mode === 'dedicated' ? dedicated : undefined
+  const fallback: plugin.ReviewRelay = async () => ({ url: 'https://temporary.invalid/file', dispose: async () => {} })
+  if (mode === 'shared') {
+    const mock = await localS3(host)
+    cleanup.push(mock.close)
+    expect(await service.configureRelay(storageInput)).toMatchObject({ ok: true })
+  }
+  const find = vi.fn(own.find)
+  const submit = vi.fn<ReviewAdapter['submit']>(async context => {
+    if (context.settings.token !== 'repaired-token') throw new ReviewError('auth_failed')
+    return 'remote'
+  })
+  const plugin = { ...own, find, submit }
+  service.register(plugin, relay)
+  if (mode === 'fallback') service.registerRelay(fallback)
+  await service.configure(id, own.id, { token: 'bad-token' })
+  await expect(service.prepare(input)).rejects.toMatchObject({ failure: 'auth_failed' })
+  database.transaction(db => { service.release(db, input.taskId) })
+  await service.configure(id, own.id, { token: 'repaired-token' })
+  const row = service.registrations()[0]!
+  expect(row.canRetry).toBe(true)
+  service.retry(row.id)
+  await service.dispose()
+  const resumed = start()
+  resumed.register(plugin, relay)
+  if (mode === 'fallback') resumed.registerRelay(fallback)
+  await vi.waitFor(() => { expect(resumed.list()[0]?.state).toBe('ready') })
+  const name = submit.mock.calls[0]![1].name
+  expect(find).toHaveBeenCalledExactlyOnceWith(expect.anything(), name)
+  expect(find.mock.calls[0]![0].settings.token).toBe('repaired-token')
+  expect(submit).toHaveBeenCalledTimes(2)
+  expect(submit.mock.calls[1]![1].name).toBe(name)
+  if (relay) {
+    const second = dedicated.put.mock.calls[1]!
+    expect(second[0].settings.token).toBe('repaired-token')
+    expect(second[1]).not.toBe(name)
+    expect(dedicated.remove.mock.calls.map(call => call[1])).toEqual([second[1]])
+  }
+  await resumed.cleanup()
+  if (relay) expect(dedicated.remove.mock.calls[1]![1]).toBe(name)
+  expect(database.read(db => db.all('SELECT * FROM media_review_routes'))).toEqual([])
+  expect([...vault.values()].join()).not.toContain('bad-token')
+})
+
+it('checks the name then uploads to the repaired bucket after a shared 403 before submission', async () => {
+  const { service, host, input, database, id } = fixture()
+  const mock = await localS3(host)
+  cleanup.push(mock.close)
+  const find = vi.fn(own.find)
+  const submit = vi.fn(own.submit)
+  service.register({ ...own, find, submit })
+  expect(await service.configureRelay(storageInput)).toMatchObject({ ok: true })
+  await service.configure(id, own.id, { token: 'review-token' })
+  mock.state.error = 'permission'
+  await expect(service.prepare(input)).rejects.toMatchObject({ failure: 'permission_denied' })
+  database.transaction(db => { service.release(db, input.taskId) })
+  const item = service.list()[0]!
+  expect(item.attempts).toBe(0)
+  mock.state.error = ''
+  expect(await service.configureRelay({ ...storageInput, bucket: 'repaired' })).toMatchObject({ ok: true })
+  mock.calls.length = 0
+  service.retry(item.id)
+  await vi.waitFor(() => { expect(service.list()[0]?.state).toBe('ready') })
+  expect(find).toHaveBeenCalledExactlyOnceWith(expect.anything(), 'hua-' + item.id)
+  expect(submit).toHaveBeenCalledOnce()
+  expect(mock.calls.every(call => !call.includes('pictures.'))).toBe(true)
+  expect(mock.calls.some(call => call.startsWith('PUT repaired.'))).toBe(true)
+})
+
+it.each(['processing', 'unknown'])('keeps an accepted %s review across token rotation', async state => {
+  const { service, input, id } = fixture()
+  const controller = new AbortController()
+  const submit = vi.fn<ReviewAdapter['submit']>(async () => {
+    if (state === 'unknown') {
+      controller.abort()
+      throw new ReviewError('transient')
+    }
+    return 'accepted'
+  })
+  const find = vi.fn<ReviewAdapter['find']>(async context => {
+    if (context.settings.token !== 'new-token') throw new ReviewError('auth_failed')
+    return 'accepted'
+  })
+  const inspect = vi.fn<ReviewAdapter['inspect']>(async (context, remote) => {
+    if (state === 'processing' && !controller.signal.aborted) {
+      controller.abort()
+      return { state: 'processing' }
+    }
+    if (context.settings.token !== 'new-token') throw new ReviewError('auth_failed')
+    return { state: 'ready', ref: 'asset://' + remote }
+  })
+  const dedicated = trackedRelay()
+  service.register({ ...own, submit, inspect, find }, dedicated)
+  await service.configure(id, own.id, { token: 'old-token' })
+  await expect(service.prepare({ ...input, signal: controller.signal })).rejects.toThrow()
+  await service.configure(id, own.id, { token: 'new-token' })
+  await service.prepare(input)
+  expect(service.list()[0]).toMatchObject({ state: 'ready', ref: 'asset://accepted' })
+  expect(find).toHaveBeenCalledTimes(Number(state === 'unknown'))
+  expect(submit).toHaveBeenCalledOnce()
+  expect(dedicated.put).toHaveBeenCalledOnce()
+})
+
+it.each(['rotated', 'deleted', 'revoked'])('reclaims dedicated review and video files after the connection is %s', async mode => {
+  const { service, input, id, connection, host, mediaObjectId, database, vault, request } = fixture()
+  const controller = new AbortController()
+  const dedicated = trackedRelay()
+  service.register({ ...own, limits: { ...limits, video: { formats: ['image/png'], maxBytes: 32 } }, inspect: async () => {
+    controller.abort()
+    return { state: 'processing' }
+  } }, dedicated)
+  await service.configure(id, own.id, { token: 'first-token', group: 'first' })
+  await service.videoRelay(connection, model)!.put('video-original', mediaObjectId, input.signal)
+  await expect(service.prepare({ ...input, signal: controller.signal })).rejects.toThrow()
+  database.transaction(db => { service.release(db, input.taskId) })
+  const row = service.list()[0]!
+  host.connections = { list: () => mode === 'deleted' ? [] : [{ ...connection, secretRef: 'REPLACED' }] }
+  vault.delete('TEST_KEY')
+  if (mode !== 'deleted') await service.configure(id, own.id, { token: 'new-token', group: 'replacement' })
+  if (mode === 'deleted') {
+    dedicated.remove.mockImplementation(async context => {
+      await context.transport.request('https://relay.invalid/files', { method: 'DELETE' })
+    })
+  }
+  if (mode === 'revoked') {
+    dedicated.remove.mockImplementation(async context => {
+      if (context.settings.token === 'first-token') throw new ReviewError('auth_failed')
+    })
+  }
+  using warning = vi.spyOn(process, 'emitWarning').mockImplementation(() => {})
+  await service.remove(row.id, mode !== 'deleted')
+  await service.removeVideoRelay('video-original')
+  await service.cleanup()
+  const removed = dedicated.remove.mock.calls.filter(([context]) => context.settings.token === (mode === 'revoked' ? 'new-token' : 'first-token'))
+  expect(removed.map(([, key]) => key)).toEqual(['hua-' + row.id, 'video-original'])
+  expect(removed.every(([context]) => context.settings.group === 'first')).toBe(true)
+  expect(warning).not.toHaveBeenCalled()
+  expect(database.read(db => db.all('SELECT * FROM media_review_routes'))).toEqual([])
+  if (mode === 'deleted') {
+    expect(request).toHaveBeenCalledTimes(2)
+    for (const [input] of request.mock.calls) {
+      expect(input).toMatchObject({ method: 'DELETE', redirect: 'error' })
+      expect(input instanceof Request && input.headers.has('authorization')).toBe(false)
+    }
+  } else expect([...vault.values()].join()).not.toContain('first-token')
+})
+
+it.each(['network', '503'])('backs off on shared relay %s interruption without a second submission', async fault => {
+  const { service, input, host, id } = fixture()
+  const mock = await localS3(host)
+  cleanup.push(mock.close)
+  const submit = vi.fn(own.submit)
+  service.register({ ...own, submit })
+  expect(await service.configureRelay(storageInput)).toMatchObject({ ok: true })
+  await service.configure(id, own.id, { token: 'review-token' })
+  const request = vi.fn(host.transport.request)
+  host.transport = { request }
+  if (fault === 'network') request.mockRejectedValueOnce(new TypeError('fetch failed'))
+  else request.mockResolvedValueOnce(new Response('', { status: 503 }))
+  await service.prepare(input)
+  expect(service.list()[0]).toMatchObject({ state: 'ready', attempts: 1 })
+  expect(submit).toHaveBeenCalledOnce()
+  expect(service.settings(id).available).toBe(true)
+})
+
+it.each([true, false])('checks acceptance before changing relay and retries old bucket deletion independently (accepted %s)', async accepted => {
+  const { service, host, database, input, id, start } = fixture()
+  const mock = await localS3(host)
+  cleanup.push(mock.close)
+  const dedicated = trackedRelay()
+  const submit = vi.fn(own.submit).mockRejectedValueOnce(new ReviewError('upload_timeout'))
+  const find = vi.fn<ReviewAdapter['find']>(async () => accepted ? 'accepted' : undefined)
+  const plugin = { ...own, find, submit }
+  service.register(plugin, dedicated)
+  expect(await service.configureRelay(storageInput)).toMatchObject({ ok: true })
+  await service.configure(id, own.id, { token: 'original-token' }, false, true)
+  await expect(service.prepare(input)).rejects.toMatchObject({ failure: 'upload_timeout' })
+  database.transaction(db => { service.release(db, input.taskId) })
+  await service.configure(id, own.id, { token: 'repaired-token' }, false, false)
+  mock.state.error = 'delete'
+  using warning = vi.spyOn(process, 'emitWarning').mockImplementation(() => {})
+  service.retry(service.list()[0]!.id)
+  await vi.waitFor(() => { expect(service.list()[0]?.state).toBe('ready') })
+  await service.cleanup()
+  expect(warning).toHaveBeenCalledWith(expect.anything(), { code: 'HUA_MEDIA_REVIEW_RELAY' })
+  expect(find.mock.calls[0]![0].settings.token).toBe('repaired-token')
+  expect(submit).toHaveBeenCalledTimes(accepted ? 1 : 2)
+  expect(dedicated.put).toHaveBeenCalledTimes(accepted ? 0 : 1)
+  expect(mock.objects.size).toBe(2)
+  await service.dispose()
+  mock.state.error = ''
+  await start().cleanup()
+  expect([...mock.objects]).toEqual([['user-file', 'untouched']])
+  expect(database.read(db => db.all('SELECT * FROM media_review_routes'))).toEqual([])
+})
+
+it('polls an accepted review with the repaired token when the previous query fails late', async () => {
+  const { service, id, input } = fixture()
+  const pending = Promise.withResolvers<Inspection>()
+  const started = Promise.withResolvers<undefined>()
+  const inspect = vi.fn(own.inspect).mockImplementationOnce(() => {
+    started.resolve(undefined)
+    return pending.promise
+  })
+  const submit = vi.fn(own.submit)
+  service.register({ ...own, inspect, submit }, trackedRelay())
+  await service.configure(id, own.id, { token: 'old-token' })
+  const work = service.prepare(input)
+  await started.promise
+  await service.configure(id, own.id, { token: 'new-token' })
+  pending.reject(new ReviewError('auth_failed'))
+  await work
+  expect(inspect.mock.calls[1]![0].settings.token).toBe('new-token')
+  expect(submit).toHaveBeenCalledOnce()
+  expect(service.settings(id).available).toBe(true)
 })

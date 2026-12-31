@@ -1,7 +1,7 @@
 /** 单机 Host 共享每份备案的在途请求。重启后的工作依据 SQLite 中的状态继续。 */
 import { z } from 'zod'
 import { type MediaInput } from '@hua/generation'
-import { failures, ReviewError, safeFailure, type ReviewAdapter, type ReviewFailure, type ReviewOperation, type ReviewRelay } from './adapter.ts'
+import { failures, ReviewError, safeFailure, type ReviewAdapter, type ReviewFailure, type ReviewOperation } from './adapter.ts'
 import { Bindings, checkedId, untilAbort, type Binding, type Registration } from './bindings.ts'
 import { deletionRefusal, Records, type ReviewRecord } from './records.ts'
 
@@ -30,7 +30,6 @@ export type Upload = <T>(run: () => Promise<T>) => Promise<T>
 export class Scheduler {
   readonly #pending = new Map<string, { work: Promise<void>; controller: AbortController; users: number }>()
   readonly #cooldown = new Map<string, number>()
-  relay: ReviewRelay | undefined
 
   constructor(readonly bindings: Bindings, readonly records: Records, readonly config: z.output<typeof Config>) {}
 
@@ -94,22 +93,20 @@ export class Scheduler {
       const { adapter, lifetime } = entry
       const parent = AbortSignal.any([lifetime.signal, active])
       let current = item
+      const name = 'hua-' + item.id
       try {
         await this.timed(parent, async (signal, upload) => {
           const { context, secrets } = await this.bindings.open(binding, adapter, signal)
           if (!this.records.active(item.id)) return
-          const name = 'hua-' + item.id
-          const removeSource = async () => {
-            await entry.relay?.remove(context, name).catch(warnRelay)
-          }
+          const removeSource = () => this.bindings.removeReviewSource(item.id, signal).catch(warnRelay)
           if (item.remote_id) {
             const result = await adapter.inspect(context, item.remote_id)
             signal.throwIfAborted()
-            if (result.state !== 'processing') await removeSource()
             if (result.state === 'rejected') {
               // 审核已结束，即使原因是网络错误，也不能继续轮询或自动重提。
               const failure = failures.safeParse(result.failure).data ?? 'unspecified'
               this.records.save(item, { state: 'rejected', failure })
+              await removeSource()
               return
             }
             if (result.state === 'processing') {
@@ -119,6 +116,7 @@ export class Scheduler {
             const ref = checkedId(result.ref, secrets)
             if (!/^asset:\/\/[\w.-]+$/u.test(ref)) publicUrl(ref)
             this.records.save(item, { state: 'ready', ref, failure: null })
+            await removeSource()
             return
           }
           const found = item.attempts > 0 || item.state === 'submitting' ? await adapter.find(context, name) : undefined
@@ -130,7 +128,13 @@ export class Scheduler {
               this.records.save(item, { state: 'failed', failure: item.failure ?? 'transient' })
               return
             }
-            const relay = this.relay
+            const route = this.bindings.pin(name, entry, binding, item.id)
+            const scoped = route && !route.fallback && this.bindings.relay(entry, route.binding)
+            if (route && !route.fallback && !scoped) {
+              this.records.save(item, { state: 'failed', failure: 'source_unreachable' })
+              return
+            }
+            const relay = this.bindings.fallback
             const file = await this.bindings.host.mediaStore.open(item.media_id, undefined, signal)
             try {
               const info = { name, kind, mime: file.object.mime, bytes: file.object.bytes }
@@ -143,18 +147,24 @@ export class Scheduler {
               if (adapter.source === 'file') {
                 send()
                 remote = await upload(() => adapter.submit(context, { ...info, source: 'file', stream: file.stream }))
-              } else if (entry.relay) {
-                const scoped = entry.relay
-                const url = publicUrl(await upload(() => scoped.put(context, name, file)))
-                signal.throwIfAborted()
+              } else if (route && scoped) {
+                const original = route.binding
+                const same = original.connection_id === binding.connection_id && original.revision === binding.revision
+                let url: string
                 try {
-                  send()
-                  remote = await adapter.submit(context, { ...info, source: 'url', url })
+                  const source = original.shared || same ? context : await this.bindings.dedicated(original, adapter, signal)
+                  url = publicUrl(await upload(() => scoped.put(source, route.name, file)))
                 } catch (error) {
-                  // 请求结果未知时保留源文件，供已受理的异步任务继续读取。
-                  if (current === item || (error instanceof ReviewError && (error.throttled || error.failure !== 'transient'))) await removeSource()
-                  throw error
+                  signal.throwIfAborted()
+                  const failure = safeFailure(error)
+                  if (failure.failure === 'transient' || failure.failure === 'source_unreachable') throw failure
+                  if (!original.shared && same) throw failure
+                  // 共享桶或旧专属中转拒绝上传，不影响当前备案连接。
+                  this.records.save(item, { state: 'failed', failure: failure.failure })
+                  return
                 }
+                send()
+                remote = await adapter.submit(context, { ...info, source: 'url', url })
               } else {
                 signal.throwIfAborted()
                 if (!relay) throw new ReviewError('source_unreachable')
@@ -180,7 +190,11 @@ export class Scheduler {
         })
       } catch (error) {
         if (parent.aborted) return
-        this.#failure(current, binding, safeFailure(error), current !== item)
+        const failure = safeFailure(error)
+        this.#failure(current, binding, failure, current !== item)
+        if (!failure.throttled && (failure.failure === 'rejected' || failure.failure === 'unspecified')) {
+          await this.bindings.removeReviewSource(item.id, AbortSignal.any([parent, AbortSignal.timeout(this.config.requestTimeoutMs)])).catch(warnRelay)
+        }
       }
     }, waiter)
   }
@@ -200,30 +214,37 @@ export class Scheduler {
       const delayMs = item.remote_id ? this.config.pollMs * 2 : Math.min(600_000, this.config.retryMs * 2 ** Math.max(0, item.attempts - 1))
       this.records.save(item, { failure, next_at: now + delayMs })
     } else {
+      // 查询发出后用户可能已经重新检查了同一空间的配置。迟到的认证失败不应终止已受理的备案。
+      if ((item.remote_id || item.state === 'submitting') && this.bindings.all().some(row =>
+        row.connection_id === binding.connection_id && row.revision !== binding.revision && !row.failure
+        && row.adapter === binding.adapter && row.space === binding.space)) return
       this.#invalidate(binding, failure)
-      this.records.save(item, { failure, next_at: now })
+      this.records.save(item, { state: 'failed', failure })
     }
   }
 
   #invalidate(binding: Binding, failure: ReviewFailure) {
     this.bindings.host.database.transaction(db => db.run(`UPDATE media_review_bindings SET failure=?,updated_at=?
-      WHERE connection_id=? AND adapter=? AND identity=? AND space=? AND secrets=? AND settings=?`,
-      [failure, Date.now(), binding.connection_id, binding.adapter, binding.identity, binding.space, binding.secrets, binding.settings]))
+      WHERE connection_id=? AND adapter=? AND identity=? AND space=? AND secrets=? AND settings=? AND shared=? AND revision=?`,
+      [failure, Date.now(), binding.connection_id, binding.adapter, binding.identity, binding.space, binding.secrets, binding.settings, binding.shared, binding.revision]))
     this.bindings.host.changed?.()
   }
 
   binding(item: ReviewRecord) {
-    return this.bindings.all().find(row => row.adapter === item.adapter && row.space === item.space && !row.failure
-      && this.bindings.host.connections.list('video').some(connection => this.bindings.matches(row, connection)))
+    return this.bindings.current(item)
   }
 
   busy(id: string) { return this.#pending.has(id) }
 
-  async cleanup() {
+  async cleanup(signal: AbortSignal) {
+    await this.bindings.cleanup(signal)
     const connections = this.bindings.host.connections.list('video')
     const active = this.bindings.all().filter(row => this.bindings.registrations.has(row.adapter)
       && connections.some(connection => this.bindings.matches(row, connection)))
-    for (const item of this.records.due(active)) await this.remove(item)
+    for (const item of this.records.due(active)) {
+      if (signal.aborted) return
+      await this.remove(item)
+    }
   }
 
   async remove(item: ReviewRecord, confirmedRemote?: boolean) {
@@ -234,21 +255,18 @@ export class Scheduler {
     const localOnly = confirmedRemote === false && deletionRefusal(item) !== null
     if (immediate && !localOnly && confirmedRemote !== !!(binding && entry.adapter.remove)) throw new ReviewError('space_unavailable')
     if (!immediate && !binding) return
-    if (this.busy(item.id) || !this.records.claimRemoval(item, immediate)) {
+    const remote = !localOnly && !!(binding && entry.adapter.remove)
+    if (this.busy(item.id) || !this.records.claimRemoval(item, immediate, remote)) {
       if (immediate) throw new ReviewError('space_unavailable')
       return
     }
-    if (localOnly || !entry || !binding) {
-      this.records.finishRemoval(item.id)
-      return
-    }
     await this.#once(item.id, async () => {
+      const cleanupSignal = AbortSignal.any([this.bindings.lifetime, AbortSignal.timeout(this.config.requestTimeoutMs)])
+      await this.bindings.removeReviewSource(item.id, cleanupSignal).catch(warnRelay)
+      if (!remote || this.bindings.lifetime.aborted) return
       try {
         const { adapter, lifetime } = entry
-        const removeAsset = adapter.remove && (item.remote_id || item.attempts || item.state === 'submitting')
-        // 上传与写入 submitting 之间也可能退出。中转键不依赖厂商回执。
-        const relay = item.state === 'ready' ? undefined : entry.relay
-        if (removeAsset || relay) {
+        if (adapter.remove && (item.remote_id || item.attempts || item.state === 'submitting')) {
           const signal = AbortSignal.any([lifetime.signal, AbortSignal.timeout(this.config.requestTimeoutMs)])
           await untilAbort(signal, async () => {
             const { context } = await this.bindings.open(binding, adapter, signal).catch((error: unknown) => {
@@ -259,8 +277,7 @@ export class Scheduler {
               }
               throw failure
             })
-            if (removeAsset) await removeCopy(adapter, context, item)
-            await relay?.remove(context, 'hua-' + item.id)
+            await removeCopy(adapter, context, item)
           })
         }
         if (!lifetime.signal.aborted) this.records.finishRemoval(item.id)

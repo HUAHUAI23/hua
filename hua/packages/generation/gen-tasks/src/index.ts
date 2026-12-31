@@ -1650,7 +1650,7 @@ export class GenTasksService implements GenTasks {
     }
     const cleanupVideos = () => {
       // 重启后只在清理时访问中转。插件缺失或配置不可读都不能阻断对账。
-      const remove = async (objectKey: string) => (relay ?? resolveRelay())?.remove(objectKey)
+      const remove = async (objectKey: string) => this.dependencies.mediaReview?.removeVideoRelay(objectKey)
       for (const objectKey of keys) {
         void remove(objectKey).catch(() => {
           process.emitWarning('参考视频中转清理失败，请检查存储的自动清理规则。', { code: 'HUA_VIDEO_RELAY_CLEANUP' })
