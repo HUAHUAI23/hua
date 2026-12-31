@@ -44,6 +44,12 @@ export interface ConnectionUpsertPayload {
   readonly modelAliases?: Readonly<Record<string, string>>
   readonly weight: number
   readonly enabled: boolean
+  /** 与主能力共用服务、地址和密钥，在同一次保存中写入。 */
+  readonly companion?: {
+    readonly kind: 'image' | 'video'
+    readonly format: string
+    readonly models: readonly string[]
+  }
   readonly secret?: string
   readonly settings?: Readonly<Record<string, string>>
   readonly secrets?: Readonly<Record<string, string>>

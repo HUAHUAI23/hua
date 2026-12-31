@@ -18,6 +18,7 @@ import type { ModelBilling } from './model-billing.tsx'
 import { CliCredentials } from './CliCredentials.tsx'
 import { CapabilitySources } from './CapabilitySources.tsx'
 import { ConnectionDialog, type ConnectionDialogProps } from './ConnectionDialog.tsx'
+import { ServiceList } from './GenerationServices.tsx'
 import { ConnectionList } from './ConnectionList.tsx'
 import { DeleteConnectionDialog } from './DeleteConnectionDialog.tsx'
 import { ModelCatalogSection } from './ModelCatalogSection.tsx'
@@ -49,6 +50,7 @@ export interface ModelsSettingsActions extends ModelPriceActions {
   readonly listModels: () => Promise<readonly ModelInfo[]>
   readonly listConnections: () => Promise<readonly ConnectionSettingsView[]>
   readonly probeChat: (input: ChatProbeInput) => Promise<ChatProbeResult>
+  readonly assist?: (prompt: string) => boolean
   readonly probeRelay?: (input: RelayProbeInput) => Promise<RelayProbeResult>
   readonly customChatModels: ConnectionDialogProps['customChatModels']
   readonly listVendors: () => Promise<readonly ConnectionVendorView[]>
@@ -63,13 +65,14 @@ export interface ModelsSettingsActions extends ModelPriceActions {
 
 /** Props injected into {@link ModelsSettingsSection} by the settings slot. */
 export interface ModelsSettingsSectionProps {
+  readonly close?: () => void
   readonly page: 'assistant' | 'generation'
   readonly billing?: ModelBilling | undefined
   readonly actions: ModelsSettingsActions
   readonly t: (key: ModelsSettingsLocaleKey) => string
   readonly modelFocus: PriceFocus<ModelRequest>
   readonly priceFocus: PriceFocus
-  /** 插件页指向的厂商，只由生成模型页处理。 */
+  /** 插件页指向的厂商，只由生成服务页处理。 */
   readonly vendorFocus?: PriceFocus<VendorFocus>
   readonly tests: ConnectionTests
 }
@@ -116,7 +119,7 @@ interface FormModalState {
 const NO_VENDOR_FOCUS = createPriceFocus<VendorFocus>()
 
 /** Render saved connections, the per-use source choice, and the collapsed price and model lists. */
-export function ModelsSettingsSection({ page, actions, priceFocus, modelFocus, vendorFocus = NO_VENDOR_FOCUS, tests, t, billing }: ModelsSettingsSectionProps) {
+export function ModelsSettingsSection({ page, close, actions, priceFocus, modelFocus, vendorFocus = NO_VENDOR_FOCUS, tests, t, billing }: ModelsSettingsSectionProps) {
   const assistant = page === 'assistant'
   const kinds = PAGE_KINDS[page]
   const [phase, setPhase] = useState<LoadPhase>('loading')
@@ -244,7 +247,7 @@ export function ModelsSettingsSection({ page, actions, priceFocus, modelFocus, v
       tests.clear(next.id)
       for (const peer of peers) tests.clear(peer.id)
     }
-    if (peers.length > 0) {
+    if (peers.length > 0 || payload.companion) {
       await loadData(true)
     } else {
       setConnections(prev => {
@@ -304,11 +307,37 @@ export function ModelsSettingsSection({ page, actions, priceFocus, modelFocus, v
   const closeFormModal = useCallback(() => { setFormModal(null) }, [])
   const closeDeleteDialog = useCallback(() => { setDeleteTarget(null) }, [])
 
+  const assist = useCallback((prompt: string) => {
+    if (!actions.assist?.(prompt)) return false
+    closeFormModal()
+    close?.()
+    return true
+  }, [actions, close, closeFormModal])
+
+  const listProps = {
+    busyId: busyConnectionId, connections: saved, focusId: focusedConnection, review: actions.review,
+    reviewRevision, onDelete: setDeleteTarget, onManage: manage, onTest: runTest, onToggle: handleToggle,
+    shares, t, tests: testStates, vendorRevision, vendors,
+  }
+  const sourceOptions = choiceKinds.length > 0 && (
+    <CapabilitySources
+      billing={billing}
+      cloud={cloud}
+      connections={usable}
+      kinds={choiceKinds}
+      onSelect={selectSource}
+      savingKind={savingSourceKind}
+      sources={sources}
+      t={t}
+    />
+  )
+
   return (
     <section className={styles.root} aria-labelledby="hua-settings-models-title">
-      <header className={styles.titleGroup}>
+      <header className={assistant ? styles.titleGroup : styles.pageHeader}>
         <h1 className={styles.title} id="hua-settings-models-title">{t(assistant ? 'title' : 'generationNav')}</h1>
-        <p className={styles.listIntro}>{t(assistant ? 'assistantDescription' : 'generationDescription')}</p>
+        {assistant ? <p className={styles.listIntro}>{t('assistantDescription')}</p>
+          : <Button disabled={phase !== 'ready'} onClick={openNew} variant="primary">{t('addService')}</Button>}
       </header>
 
       {phase === 'loading' ? <p className={styles.sectionSubtitle} role="status">{t('loading')}</p> : null}
@@ -322,54 +351,27 @@ export function ModelsSettingsSection({ page, actions, priceFocus, modelFocus, v
 
       {phase === 'ready' ? (
         <>
-          <section aria-labelledby="hua-connections-heading" className={styles.section}>
-            <div className={styles.pageHeader}>
-              <h2 className={styles.sectionTitle} id="hua-connections-heading">
-                {t('sectionConnectionsTitle')}{' '}
-                <span className={styles.count}>{saved.filter(item => item.enabled).length}</span>
-              </h2>
-              <Button onClick={openNew} variant="primary">
-                <IconPlusOutlineRegular aria-hidden="true" size={16} />
-                {t('addConnection')}
-              </Button>
-            </div>
-            {toggleFailed ? <div className={styles.inlineBanner} role="alert">{t('errorToggleGeneric')}</div> : null}
-            {saved.length === 0 ? <p className={styles.emptyLine}>{t(assistant ? 'assistantEmpty' : 'connectionsEmpty')}</p> : (
-              <>
-                <p className={styles.listIntro}>{t('sectionConnectionsSubtitle')}</p>
-                <ConnectionList
-                  busyId={busyConnectionId}
-                  connections={saved}
-                  focusId={focusedConnection}
-                  review={actions.review}
-                  reviewRevision={reviewRevision}
-                  onDelete={setDeleteTarget}
-                  onManage={manage}
-                  onTest={runTest}
-                  onToggle={handleToggle}
-                  shares={shares}
-                  t={t}
-                  tests={testStates}
-                  vendorRevision={vendorRevision}
-                  vendors={vendors}
-                />
-              </>
-            )}
-          </section>
-
+          {toggleFailed ? <div className={styles.inlineBanner} role="alert">{t('errorToggleGeneric')}</div> : null}
           {sourceFailed ? <div className={styles.inlineBanner} role="alert">{t('errorSourceUpdateGeneric')}</div> : null}
-          {choiceKinds.length > 0 ? (
-            <CapabilitySources
-              billing={billing}
-              cloud={cloud}
-              connections={usable}
-              kinds={choiceKinds}
-              onSelect={selectSource}
-              savingKind={savingSourceKind}
-              sources={sources}
-              t={t}
-            />
-          ) : null}
+          {assistant ? <>
+            <section aria-labelledby="hua-connections-heading" className={styles.section}>
+              <div className={styles.pageHeader}>
+                <h2 className={styles.sectionTitle} id="hua-connections-heading">
+                  {t('sectionConnectionsTitle')}{' '}
+                  <span className={styles.count}>{saved.filter(item => item.enabled).length}</span>
+                </h2>
+                <Button onClick={openNew} variant="primary">
+                  <IconPlusOutlineRegular aria-hidden="true" size={16} />
+                  {t('addConnection')}
+                </Button>
+              </div>
+              {saved.length === 0 ? <p className={styles.emptyLine}>{t('assistantEmpty')}</p> : <>
+                <p className={styles.listIntro}>{t('sectionConnectionsSubtitle')}</p>
+                <ConnectionList {...listProps} />
+              </>}
+            </section>
+            {sourceOptions}
+          </> : <ServiceList {...listProps}>{sourceOptions}</ServiceList>}
 
           <CliCredentials t={t} />
 
@@ -407,6 +409,8 @@ export function ModelsSettingsSection({ page, actions, priceFocus, modelFocus, v
           initialModel={formModal.initialModel}
           initialVendor={formModal.initialVendor}
           probeChat={actions.probeChat}
+          probeRelay={actions.probeRelay}
+          assist={assist}
           customChatModels={actions.customChatModels}
           connection={formModal.connection}
           connections={connections}

@@ -97,11 +97,11 @@ export function modelPluginAssistant(vendor: Vendor) {
       }
       if (vendor.relay) {
         expect(results[5]).toContain('River')
-        return 'River 已接入。请在设置里为图片和视频各建一个连接，密钥不要发到对话里。'
+        return 'River 已接入。请在设置里为图片和视频共用一个服务，密钥不要发到对话里。'
       }
       expect(results[5]).toContain('image/river/still')
       expect(results[5]).toContain('video/river/motion')
-      return 'River 已接入，图片模型是 Still，视频模型是 Motion。\n\n请打开「设置 → 生成模型 → 新增连接」，选择 River 并填入密钥，图片和视频各建一个连接。密钥不要发到对话里。填好后告诉我，我来试生成一张。'
+      return 'River 已接入，图片模型是 Still，视频模型是 Motion。\n\n请打开「设置 → 生成服务 → 添加服务」，选择 River 并填入密钥，图片和视频共用一个服务。密钥不要发到对话里。填好后告诉我，我来试生成一张。'
     },
     [ASK.image](results) {
       if (!results.length) return { name: 'canvas_add_nodes', input: { nodes: [{
@@ -170,39 +170,24 @@ export async function connectAndGenerate(page: Page, vendor: Vendor) {
   await captureThemes(page, 'ext-5-installed')
 
   const settings = await openModelsSettings(page)
-  for (const use of ['图片', '视频']) {
-    await settings.getByRole('button', { name: '新增连接' }).first().click()
-    const dialog = page.getByRole('dialog', { name: '新增连接' })
-    await dialog.getByRole('radio', { name: new RegExp(`^${use}`, 'u') }).click()
-    await dialog.getByRole('button', { name: '继续' }).click()
-    const fromOwner = vendor.relay && use === '图片'
-    await dialog.getByRole('radio', { name: fromOwner ? /^OpenAI/ : /^River/ }).click()
-    if (use === '图片') await captureThemes(page, 'ext-5-vendor')
-    await dialog.getByRole('button', { name: '继续' }).click()
-    if (vendor.relay) {
-      if (fromOwner) await dialog.getByRole('radio', { name: /^River/ }).click()
-      await dialog.getByLabel('项目名称').fill('studio')
-      await dialog.getByText('东区', { exact: true }).click()
-      await page.getByText('西区', { exact: true }).click()
-      if (use === '图片') await captureThemes(page, 'upa-2-fields')
-      await dialog.getByLabel('客户密钥').fill(RIVER_CLIENT)
-      await dialog.getByLabel('访问令牌').fill(RIVER_KEY)
-      await dialog.getByRole('radio', { name: /^中转站/ }).click()
-      await dialog.getByLabel('地址', { exact: true }).fill('https://other.invalid/v1')
-      if (fromOwner) await expect(dialog.getByLabel('API 密钥', { exact: true })).toHaveValue('')
-      else {
-        await expect(dialog.getByLabel('客户密钥')).toHaveValue('')
-        await expect(dialog.getByLabel('访问令牌')).toHaveValue('')
-      }
-      await dialog.getByRole('radio', { name: fromOwner ? /^River/ : /^默认地址/ }).click()
-      await expect(dialog.getByLabel('客户密钥')).toHaveValue(RIVER_CLIENT)
-      await expect(dialog.getByLabel('访问令牌')).toHaveValue(RIVER_KEY)
-    } else await dialog.getByLabel('API 密钥', { exact: true }).fill(RIVER_KEY)
-    await dialog.getByRole('button', { name: '保存连接' }).click()
-    await expect(dialog.getByTestId('connection-test-result')).toContainText('可用，地址和密钥都已通过检查')
-    if (use === '图片') await captureThemes(page, 'ext-5-tested')
-    await closeConnectionResult(dialog)
-  }
+  await settings.getByRole('button', { name: '添加服务' }).click()
+  const dialog = page.getByTestId('connection-dialog')
+  await dialog.getByRole('radio', { name: /^River/ }).click()
+  await captureThemes(page, 'ext-5-vendor')
+  await dialog.getByRole('button', { name: '继续' }).click()
+  if (vendor.relay) {
+    await dialog.getByLabel('项目名称').fill('studio')
+    await dialog.getByText('东区', { exact: true }).click()
+    await page.getByText('西区', { exact: true }).click()
+    await captureThemes(page, 'upa-2-fields')
+    await dialog.getByLabel('客户密钥').fill(RIVER_CLIENT)
+    await dialog.getByLabel('访问令牌').fill(RIVER_KEY)
+  } else await dialog.getByLabel('API 密钥', { exact: true }).fill(RIVER_KEY)
+  await dialog.getByRole('button', { name: '保存连接' }).click()
+  await expect(dialog.getByTestId('connection-test-result')).toContainText('可用，地址和密钥都已通过检查')
+  await captureThemes(page, 'ext-5-tested')
+  await closeConnectionResult(dialog)
+  await settings.getByRole('button', { name: /^River/ }).click()
   await expect(connectionCard(page, /^River/)).toHaveCount(2)
   if (vendor.relay) {
     await settings.getByText('素材备案 · 未配置').click()
@@ -386,6 +371,7 @@ export async function resumeAndRemove(page: Page, vendor: Vendor, received: read
   await checkModel(false)
   await captureThemes(page, 'ext-5-removed')
   await openModelsSettings(page)
+  await page.getByRole('button', { name: /^River/ }).click()
   const cards = connectionCard(page, /^River/)
   await expect(cards).toHaveCount(2)
   await expect(cards.first()).toContainText('••••test')

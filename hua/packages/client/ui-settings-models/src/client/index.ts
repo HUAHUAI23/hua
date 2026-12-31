@@ -3,6 +3,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type {} from '@deepseek-ai/dsh-client-ui-layout/client'
+import type {} from '@deepseek-ai/dsh-client-ui-workspace/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
 import type {} from '@deepseek-ai/dsh-client-ui-plugin-manager/client'
@@ -299,6 +300,12 @@ function registerModelsSection(ctx: Context, tests: ConnectionTests, vendorFocus
     listModels: () => ctx.remote.generation.models(undefined).then(unwrap),
     listConnections: () => ctx.remote.connections.list(undefined).then(unwrap),
     probeChat: input => ctx.remote.connections.probeChat(input).then(unwrap),
+    assist: prompt => {
+      const workspace = ctx.get('uiWorkspace')
+      if (!workspace) return false
+      workspace.startSession(undefined, { prompt, whenDraftExists: 'append' })
+      return true
+    },
     probeRelay: input => ctx.remote.connections.probeRelay(input).then(unwrap),
     customChatModels: input => ctx.remote.connections.customChatModels(input).then(unwrap),
     listVendors: () => ctx.remote.connections.vendors().then(unwrap),

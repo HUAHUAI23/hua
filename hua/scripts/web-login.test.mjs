@@ -74,19 +74,17 @@ async function models(page, origin) {
   await page.goto(origin)
   await page.getByRole('button', { name: /^(Settings|设置)$/ }).first().click()
   const settings = page.getByRole('dialog', { name: /^(Settings|设置)$/ })
-  await settings.getByRole('button', { name: /^(Generation models|生成模型)$/ }).click()
+  await settings.getByRole('button', { name: /^(Generation services|生成服务)$/ }).click()
   return settings
 }
 
 // 在新增连接弹窗中完成授权。打开管理页不应丢失已输入的密钥。
 async function saveWithConsent(page, origin, home, consent, secret) {
   const settings = await models(page, origin)
-  await settings.getByRole('button', { name: /^(Add connection|新增连接)$/ }).first().click()
-  const dialog = page.getByRole('dialog', { name: /^(Add connection|新增连接)$/ })
+  await settings.getByRole('button', { name: /^(Add service|添加服务)$/ }).first().click()
+  const dialog = page.getByTestId('connection-dialog')
   const next = dialog.getByRole('button', { name: /^(Continue|继续)$/ })
-  await dialog.getByRole('radio', { name: /^(Images|图片)/ }).click()
-  await next.click()
-  await dialog.getByRole('radio', { name: /^Volcengine/ }).click()
+  await dialog.getByRole('radio', { name: /^(Volcengine|火山引擎)/ }).click()
   await next.click()
   const key = dialog.getByLabel(/^(API key|API 密钥)$/)
   const save = dialog.getByRole('button', { name: /^(Save connection|保存连接)$/ })
@@ -184,6 +182,7 @@ test('正式 profile 首次设密、无用户总线时确认保存、双设备�
       await expect(first).toHaveURL(origin + '/')
       if (fileMode) {
         const settings = await models(first, origin)
+        await settings.getByRole('button', { name: /^(Volcengine|火山引擎)/ }).click()
         await expect(settings.getByText('••••' + secret.slice(-4), { exact: false }).first()).toBeVisible()
         await first.goto(origin + '/auth')
         await expect(first.getByText(/已启用文件主密钥/u)).toBeVisible()
@@ -211,7 +210,8 @@ test('正式 profile 首次设密、无用户总线时确认保存、双设备�
         await submit(first, '同意使用文件主密钥')
         await expect(first.getByRole('alert')).toContainText('已启用文件主密钥')
         const after = await models(first, origin)
-        await expect(after.getByRole('heading', { name: /^Volcengine/ }).first()).toBeVisible()
+        await after.getByRole('button', { name: /^(Volcengine|火山引擎)/ }).click()
+        await expect(after.getByRole('heading', { name: /^(Volcengine|火山引擎)/ }).first()).toBeVisible()
         await expect(after.getByText('••••' + secret.slice(-4), { exact: false })).toHaveCount(0)
       }
     })

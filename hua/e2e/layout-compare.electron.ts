@@ -90,7 +90,7 @@ test('对话与画布亮暗外观', async () => {
   }, { asyncProviders: {} })
 })
 
-test('没有模型连接时从画布设置直达生成模型', async () => {
+test('没有模型连接时从画布设置直达生成服务', async () => {
   await withApp(async ({ openCanvas, page, resizeWindow }) => {
     await resizeWindow(1440, 900)
     await openCanvas()
@@ -101,6 +101,8 @@ test('没有模型连接时从画布设置直达生成模型', async () => {
     await settings.getByRole('button', { name: 'Set up models' }).click()
     await expect(settings).toBeHidden()
     await expect(page.getByRole('dialog')).toHaveCount(1)
+    await expect(page.getByRole('heading', { name: 'Generation services' })).toBeVisible()
+    await page.getByText('hua cloud', { exact: true }).click()
     await expect(page.locator('[data-capability="image"]')).toBeVisible()
     await expect(page.locator('[data-capability="video"]')).toBeVisible()
   }, { models: 'product', imageConnection: false })

@@ -221,7 +221,7 @@ it('distinguishes local composition from an explicit editor handoff', async () =
 
 it.each([
   ['hua-plugin', 'example', 3, ['canvas_read', 'canvas_add_nodes', 'generate_image', 'plugin_manager', 'list_models', 'model-plugin']],
-  ['model-plugin', 'template', 3, ['ctx.mediaReview.register', 'setup', 'submit', 'find', 'inspect', 'remove', 'channels', 'authHeaders', 'sign', 'settings', 'plugin_manager', 'install_bundle', 'list_models', 'canvas_add_nodes', 'generate_video', 'check_task']],
+  ['model-plugin', 'template', 4, ['ctx.mediaReview.register', 'setup', 'submit', 'find', 'inspect', 'remove', 'channels', 'authHeaders', 'sign', 'settings', 'plugin_manager', 'install_bundle', 'list_models', 'canvas_add_nodes', 'generate_video', 'check_task']],
 ] as const)('gives the assistant every %s file and its usage instructions', async (name, folder, revision, terms) => {
   const get = await directorGuides()
   const guide = await get(name)
@@ -244,7 +244,7 @@ it('explains spending and restart results for interface plugins', async () => {
 it('keeps the key out of the conversation and out of the plugin', async () => {
   const guide = await (await directorGuides())('model-plugin')
   expect(guide?.content).toContain('不要向用户要密钥')
-  expect(guide?.content).toContain('「设置 → 生成模型 → 新增连接」')
+  expect(guide?.content).toContain('「设置 → 生成服务 → 添加服务」')
 })
 
 describe('model plugin template', () => {
