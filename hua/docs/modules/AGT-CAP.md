@@ -202,6 +202,7 @@
 | `generation.models` | 已有工具 | `list_models` | M1 · 生成设置中的可用模型 |
 | `pluginManager.listPlugins` | 底座工具 | `plugin_manager` | `list_plugins` 列出生成厂商插件的条目 ID 和启停状态 |
 | `pluginManager.setPluginEnabled` | 底座工具 | `plugin_manager` | `set_plugin` 按条目 ID 启停生成厂商插件，返回生效状态。两项操作均需完全访问权限或单次批准 |
+| `pluginManager.setBundleEnabled` | 底座工具 | `plugin_manager` | `set_bundle` 按整包名启停用户安装的厂商插件，返回生效状态，权限要求同上 |
 | `huaExtensions.listSkills` | 纯显示状态 | — | #859 · 技能安装位置与启停状态，可调用技能由底座目录提供 |
 | `huaExtensions.installSkill` | 本人操作 | — | #859 · 用户授权安装本机第三方技能 |
 | `huaExtensions.changeSkill` | 本人操作 | — | #859 · 授予或撤回第三方技能访问权，涉及共享目录 |

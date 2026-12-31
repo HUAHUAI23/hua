@@ -331,6 +331,7 @@ export const EVENT_WALK_EXEMPTIONS: Record<string, string> = {
   'conversation/hero-copy': 'client-side blank Session copy — packages/client/ui-conversation/README.md owns the API',
   'conversation/prompt-failure': 'client-side prompt failure presentation — packages/client/ui-conversation/README.md owns the API',
   'jobs/kind-hidden': 'client-side job kinds shown elsewhere — packages/client/ui-jobs/README.md owns the API',
+  'plugin-manager/before-stop': 'client-side question before the Plugins page stops modules — packages/client/ui-plugin-manager/README.md owns the API',
   'workspace/blank-reserved': 'client-side blank Session reuse — packages/client/ui-workspace/README.md owns the API',
   'workspace/session-hidden': 'client-side Session navigation and search — packages/client/ui-workspace/README.md owns the API',
   'workspace/archive-notice': 'client-face archive follow-up copy — packages/client/ui-workspace/README.md owns the API',
