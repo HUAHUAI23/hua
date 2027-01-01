@@ -335,7 +335,6 @@ function registerPlaybooks(ctx: Context): void {
     removeScript: edit => ctx.remote.playbooks.removeScript(edit).then(unwrap),
     readChainOutcome: (session, id) => ctx.remote.chains.outcome(session, id).then(unwrap),
     readDraft: (id, version) => ctx.remote.documents.read(id, version === undefined ? undefined : { version }).then(unwrap),
-    draftStaleness: id => ctx.remote.documents.staleness(id).then(unwrap),
     draftHistory: id => ctx.remote.documents.history(id).then(unwrap),
     restoreDraft: async (id, version, expectedVersion) => {
       const restored = unwrap(await ctx.remote.documents.restoreVersion(id, version, { expectedVersion, author: 'person' }))

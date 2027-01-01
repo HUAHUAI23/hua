@@ -544,10 +544,12 @@ export class ScriptState {
     const canKeep = savedDraft && actions.includes('estimate') && differences.length
       && !(savedDraft.kind === 'reopen' && savedDraft.mode === 'redo')
     const reviewing = actions.includes('reject') && !blocked.has(slot) && !waiting.length
-    const preview = actions.includes('estimate') || reviewing ? this.materials(slot, status).map(ref => ({
-      ...ref, title: this.supplements.find(item => item.documentId === ref.documentId)?.title
-        ?? titles.get(ref.documentId) ?? ref.documentId,
-    })) : undefined
+    const missingMaterial = this.supplements.some(item => this.selected(item, slot.position) && !versions.has(item.documentId))
+    const preview = !missingMaterial && (actions.includes('estimate') || actions.includes('amend') || reviewing)
+      ? this.materials(slot, status).map(ref => ({
+        ...ref, title: this.supplements.find(item => item.documentId === ref.documentId)?.title
+          ?? titles.get(ref.documentId) ?? ref.documentId,
+      })) : undefined
     const referenceKey = preview && this.referenceKey(slot, preview)
     const shown = new Set(stages.flatMap(stage => stage.steps.map(step => step.position)))
     const deliveries = new Set(this.method.stages.map(stage => stage.steps.at(-1)?.id))

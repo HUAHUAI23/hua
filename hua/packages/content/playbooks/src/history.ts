@@ -5,19 +5,8 @@ import { canonicalDigest } from './step-request.ts'
 import type { Slot } from './positions.ts'
 import type { BasisChange, Checkpoint, Material, Position } from './types.ts'
 
-function key(ref: BasisRef): string {
-  return `${ref.documentId}:${ref.version}`
-}
-
-/**
- * @param inputs - 实际读取的文档版本。
- * @param expected - 估价或采纳时锁定的版本。
- * @returns 两组文档版本是否一致。
- */
-export function sameBasis(inputs: readonly BasisRef[], expected: readonly BasisRef[]): boolean {
-  const keys = new Set(inputs.map(key))
-  return inputs.length === expected.length && expected.every(ref => keys.delete(key(ref)))
-}
+import { basisKey as key, sameBasis } from './basis.ts'
+export { sameBasis } from './basis.ts'
 
 function matches(a: Position, b: Position): boolean {
   return a.stageId === b.stageId && a.stepId === b.stepId && a.episode === b.episode

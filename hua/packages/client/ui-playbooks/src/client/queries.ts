@@ -6,7 +6,7 @@ import type { WorkspaceId } from '@deepseek-ai/dsh-api-workspace-controller/clie
 import type { QuoteSummary } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { SessionReference } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
-import type { BasisStaleness, BasisRef, DocumentContent, DocumentId, DocumentVersionMeta, DocumentScope, DocumentView } from '@hua/documents/types'
+import type { BasisRef, DocumentContent, DocumentId, DocumentVersionMeta, DocumentScope, DocumentView } from '@hua/documents/types'
 import type {
   ComposeProject,
   ComposeProgress,
@@ -113,7 +113,6 @@ export interface PlaybooksActions {
   removeScript(edit: Edit): Promise<void>
   readChainOutcome(session: SessionId, id: ChainRunId): Promise<RemoteChainOutcome | null>
   readDraft(id: DocumentId, version?: number): Promise<DocumentContent>
-  draftStaleness(id: DocumentId): Promise<BasisStaleness>
   draftHistory(id: DocumentId): Promise<readonly DocumentVersionMeta[]>
   restoreDraft(id: DocumentId, version: number, expectedVersion: number): Promise<void>
   estimate(step: Step): Promise<Quote>

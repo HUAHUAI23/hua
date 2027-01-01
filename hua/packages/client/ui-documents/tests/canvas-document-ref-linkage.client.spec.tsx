@@ -262,7 +262,7 @@ describe('Canvas document_ref <-> @hua/ui-documents linkage', () => {
     const locate = vi.fn(async () => true)
     ctx.on('hua/documents/locate-writing', locate)
     await act(async () => { expect(await ctx.bail('hua/documents/navigate', link)).toBe(true) })
-    expect(locate).toHaveBeenCalledWith({ documentId: source.id })
+    expect(locate).toHaveBeenCalledWith(link)
     expect(screen.queryByTestId('document-editor-dialog')).toBeNull()
 
     expect(await ctx.bail('hua/documents/navigate', { documentId: newDocumentId() })).toBe(false)

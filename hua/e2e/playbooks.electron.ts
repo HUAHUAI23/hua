@@ -448,6 +448,8 @@ test('粘贴一段故事新建作品，完成首阶段各步骤并确认，进�
     await panel().getByRole('button', { name: / \/ .* · v1$/ }).last().click()
     const back = panel().getByRole('button', { name: /^(Back|返回)$/ })
     await expect(back).toBeVisible()
+    await expect(panel().getByRole('tab', { name: /^(Versions|版本)$/ })).toHaveAttribute('aria-selected', 'true')
+    await expect(panel().getByRole('button', { name: /^v1 ·/ })).toHaveAttribute('aria-current', 'true')
     await expect(page.getByTestId('document-editor-dialog')).toHaveCount(0)
     await app.resizeWindow(1440, 900)
     await shotBoth('writing-return')
@@ -733,6 +735,8 @@ test('助手替换资料后，打开的已采纳稿件显示依据版本变化�
     await candidate().getByRole('tab', { name: /^(Sources|依据) · 1$/ }).click()
     await candidate().getByRole('button', { name: /渡口 · v1 → v2/ }).click()
     const body = materials.getByRole('textbox', { name: /^(Content|资料正文)$/ })
+    await expect(materials.getByTestId('document-plate-editor')).toContainText('两盏红灯')
+    await materials.getByRole('button', { name: /^(Open latest version|打开最新版)$/ }).click()
     await expect(body).toHaveValue('两盏红灯')
     await expect(page.getByTestId('document-editor-dialog')).toHaveCount(0)
     await page.keyboard.press('Escape')
@@ -754,6 +758,8 @@ test('助手替换资料后，打开的已采纳稿件显示依据版本变化�
     await candidate().getByRole('tab', { name: /^(Text|正文)$/ }).click()
     await expect(text).toHaveText(scripts[0], { useInnerText: true })
     await expect(candidate().locator('header')).toContainText(/v2 · (not adopted|未采用)/u)
+    await primary(/^(Adopt my changes|采用我的修改)$/).click()
+    await expect(candidate().getByText(/^(Adopted|已采用) v2$/)).toBeVisible()
     expect(model.writes).toHaveLength(1)
   }, {
     llm: options => createScriptedLlmServer({ apiKey: options.apiKey }, blocks => model.reply(blocks, options.defaultReply)),

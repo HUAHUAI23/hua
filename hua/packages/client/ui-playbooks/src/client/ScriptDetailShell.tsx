@@ -14,6 +14,7 @@ import { PassageDock, useConversationTarget, WRITING_CONVERSATION, type Conversa
 import { extractPlaybookErrorCode, isSamePlaybookScope, mapPlaybookErrorKey } from './domain.ts'
 import { EpisodeScopePicker } from './EpisodeScopePicker.tsx'
 import { formatMessage, type TranslateFn } from './locales.ts'
+import type { RevisionSelection } from './RevisionHistory.tsx'
 import { ManuscriptPanel, type ManuscriptTab } from './ManuscriptPanel.tsx'
 import { RerunDialog, type RerunOptions } from './RerunDialog.tsx'
 import { CheckpointDialog } from './CheckpointDialog.tsx'
@@ -129,14 +130,15 @@ export function ScriptDetailShell({
   const [rerun, setRerun] = useState<RerunOptions>()
   const [historyOpen, setHistoryOpen] = useState(false)
   const [tab, setTab] = useState<ManuscriptTab>('text')
-  const scrollOffsets = useRef(new Map<string, number>())
+  const [scrollOffsets, setScrollOffsets] = useState(() => new Map<string, number>())
   const [trail, setTrail] = useState<readonly {
     position: Position
     episodeKey: number | undefined
     tab: ManuscriptTab
-    version: number | undefined
+    revision: RevisionSelection | undefined
+    offsets: Map<string, number>
   }[]>([])
-  const [linkedVersion, setLinkedVersion] = useState<number>()
+  const [revision, setRevision] = useState<RevisionSelection>()
   const [contextError, setContextError] = useState(false)
   const [handoffOpen, setHandoffOpen] = useState(false)
   const [workspace, setWorkspace] = useState<HTMLDivElement | null>(null)
@@ -263,7 +265,7 @@ export function ScriptDetailShell({
     setUnavailable(false)
     if (view && isWriting(view.activeRun)) away.current = !samePosition(view.activeRun.position, position)
     setTab('text')
-    setLinkedVersion(undefined)
+    setRevision(undefined)
     setHandoffOpen(false)
     setFocus(position)
   }, [editDocument, view])
@@ -371,9 +373,7 @@ export function ScriptDetailShell({
   const action = focused && primaryAction(
     manuscript.dirty && !activeRun && (step?.status === 'done' || step?.status === 'redo')
       ? { ...focused, actions: [...focused.actions, 'amend'] } : focused,
-    { candidate: writing.candidate !== undefined, draftStale: manuscript.data?.basis?.stale === true
-      && !focused.checkpoints.at(-1)?.inputs.every(input => manuscript.data?.current.basisRefs.some(ref =>
-        ref.documentId === input.documentId && ref.version === input.version)) },
+    { candidate: writing.candidate !== undefined, draftStale: manuscript.needsSync },
   )
 
   const openManuscript = useHandler((position: Position, reveal = true) => {
@@ -384,12 +384,17 @@ export function ScriptDetailShell({
     if (focused && !samePosition(focused.focus, position)) {
       const { focus, episodeKeys } = focused
       const episodeKey = focus.episode === null ? undefined : episodeKeys[focus.episode - 1]
-      setTrail(previous => [...previous, { position: focus, episodeKey, tab, version: linkedVersion }])
+      const current = manuscript.data?.current.version
+      const selected = revision ?? (tab === 'versions' && current ? { version: current, mode: 'diff' as const } : undefined)
+      setTrail(previous => [...previous, { position: focus, episodeKey, tab, revision: selected, offsets: scrollOffsets }])
     }
     navigate(position, true)
     openPanel()
-    setLinkedVersion(version)
-    if (version !== undefined) setTab('versions')
+    setScrollOffsets(new Map())
+    if (version !== undefined) {
+      setRevision({ version, mode: 'full' })
+      setTab('versions')
+    }
   })
   const back = useHandler(() => {
     const previous = trail.at(-1)
@@ -399,15 +404,20 @@ export function ScriptDetailShell({
     if (episode === 0) { setUnavailable(true); return }
     navigate({ ...previous.position, episode }, true)
     setTab(previous.tab)
-    setLinkedVersion(previous.version)
+    setRevision(previous.revision)
+    setScrollOffsets(previous.offsets)
   })
-  const followLink = useHandler((position: Position | null) => {
-    if (position) jump(position)
+  const followLink = useHandler((position: Position | null, version?: number) => {
+    if (position) jump(position, version)
     else navigate(null)
   })
   useEffect(() => {
     if (request?.position) jump(request.position, request.document?.version)
   }, [request, jump])
+  const selectTab = useHandler((next: ManuscriptTab) => {
+    setTab(next)
+    if (next !== 'versions') setRevision(undefined)
+  })
   const closePanel = useHandler(() => {
     setExpanded(false)
     savePanel({ ...panel, closed: true })
@@ -631,12 +641,13 @@ export function ScriptDetailShell({
               manuscript={manuscript}
               navigate={followLink}
               onBack={trail.length ? back : undefined}
-              linkedVersion={linkedVersion}
-              scrollOffsets={scrollOffsets.current}
+              revision={revision}
+              onRevision={setRevision}
+              scrollOffsets={scrollOffsets}
               positionKey={positionKey}
               onClose={closePanel}
               openMaterial={editDocument}
-              onTab={setTab}
+              onTab={selectTab}
               onToggleExpanded={toggleExpanded}
               source={live}
               step={step}

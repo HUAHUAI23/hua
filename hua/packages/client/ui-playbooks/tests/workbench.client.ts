@@ -232,7 +232,6 @@ export function createFakeWorkbench(canvases: readonly PlaybookCanvasSummary[]) 
     }),
     readChainOutcome: async (_session, id) => chains.outcome(id) ?? null,
     readDraft: async (id, version) => documents.read(id, version === undefined ? undefined : { version }),
-    draftStaleness: async id => documents.staleness(id),
     draftHistory: async id => documents.history(id),
     restoreDraft: async (id, version, expectedVersion) => {
       documents.restoreVersion(id, version, { expectedVersion, author: 'person' })

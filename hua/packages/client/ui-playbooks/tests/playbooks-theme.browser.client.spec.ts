@@ -83,7 +83,8 @@ const documentId = uuidv7()
 const supplements = [{ title: '雾港航线与潮汐记录', documentId: uuidv7(), version: 1, selected: true }]
 const previousDrafts = [{ position: { ...focus, stepId: stage.steps[0].id }, documentId: uuidv7(), version: 1 }]
 const source = { documentId: uuidv7(), version: 1 }
-const checkpoint = { id: uuidv7(), kind: 'adopt', seq: 1, position: focus, documentId, version: 1, runId: uuidv7(), inputs: [] }
+const inputs = [{ ...source, position: null }, { ...supplements[0], position: null }, { ...previousDrafts[0], checkpointId: uuidv7() }]
+const checkpoint = { id: uuidv7(), kind: 'adopt', seq: 1, position: focus, documentId, version: 1, runId: uuidv7(), inputs }
 const episodeJobs = [1, 2].map(episode => ({
   position: { ...method.delivery, episode }, documentId: uuidv7(),
   records: [{ id: uuidv7(), kind: 'adopt', version: 1 }],
@@ -182,8 +183,7 @@ const actions = {
   publishMethod: unused,
   listSourceDocuments: async () => [],
   readChainOutcome: async () => null,
-  readDraft: async () => ({ documentId, version: 1, content: result, document: { kind: 'text', title: '雨夜归客' } }),
-  draftStaleness: unused,
+  readDraft: async () => ({ documentId, version: 1, content: result, basisRefs: inputs.map(({ documentId, version }) => ({ documentId, version })), document: { kind: 'text', title: '雨夜归客' } }),
   draftHistory: async () => [{ id: documentId, version: 1, author: 'agent', createdAt: Date.UTC(2026, 11, 21, 9, 15) }],
   restoreDraft: unused,
   estimate: unused,

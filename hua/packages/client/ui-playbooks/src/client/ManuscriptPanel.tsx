@@ -8,7 +8,7 @@ import { DocumentPlateEditor, VersionDiffView, type TranslateFn as DocumentCopy 
 import { Button, isSaveShortcut } from '@hua/ui-kit/client'
 import type { Position, RunId, ScriptView } from '@hua/playbooks/types'
 import { editorLabels } from './editorLabels.ts'
-import { RevisionHistory } from './RevisionHistory.tsx'
+import { RevisionHistory, type RevisionSelection } from './RevisionHistory.tsx'
 import { SelectionEditor } from './SelectionEditor.tsx'
 import type { SelectionConversation } from './selection.ts'
 import { LiveManuscript, UnfinishedManuscript } from './LiveManuscript.tsx'
@@ -18,6 +18,7 @@ import { formatMessage, type TranslateFn, writingTokens } from './locales.ts'
 import type { PlaceStore } from './place.ts'
 import { samePosition, type StepItem } from './progress.ts'
 import type { PlaybooksActions } from './queries.ts'
+import { useReadingOffset } from './useReadingOffset.ts'
 import { useHandler } from './useHandler.ts'
 import type { ManuscriptState } from './useManuscript.ts'
 import type { Writing } from './useWriting.ts'
@@ -83,7 +84,7 @@ function CandidateHistory({ view, writing, onTab, t }: Pick<Parameters<typeof Ma
  * @returns 稿件面板。正在写时显示逐段出现的正文，停在半途时显示未完成的内容。手改候选随本轮修改意见提交。
  */
 export function ManuscriptPanel({
-  place, view, step, conversation, actions, manuscript, writing, source, status, tab, expanded, locked, documentCopy, navigate, onTab, openMaterial, onBack, linkedVersion, scrollOffsets, positionKey, onToggleExpanded, onClose, t,
+  place, view, step, conversation, actions, manuscript, writing, source, status, tab, expanded, locked, documentCopy, navigate, onTab, openMaterial, onBack, revision, onRevision, scrollOffsets, positionKey, onToggleExpanded, onClose, t,
 }: {
   readonly source: LiveWritingSource
   /** 会话被遮住时，进度卡显示在稿件上方。 */
@@ -100,10 +101,11 @@ export function ManuscriptPanel({
   /** 写作或刷新期间不接受写入。 */
   readonly locked: boolean
   readonly documentCopy: DocumentCopy
-  readonly navigate: (position: Position | null) => void
+  readonly navigate: (position: Position | null, version?: number) => void
   readonly onTab: (tab: ManuscriptTab) => void
   readonly onBack: (() => void) | undefined
-  readonly linkedVersion: number | undefined
+  readonly revision: RevisionSelection | undefined
+  readonly onRevision: (value: RevisionSelection) => void
   readonly scrollOffsets: Map<string, number>
   readonly positionKey: string
   readonly openMaterial: (id: ScriptView['source']['documentId'], version?: number) => void
@@ -115,12 +117,7 @@ export function ManuscriptPanel({
     const stored = place.read().fontSize
     return stored && FONT_SIZES.includes(stored) ? stored : 13
   })
-  const scrollRef = useCallback((element: HTMLDivElement | null) => {
-    if (!element) return
-    const key = positionKey + tab
-    element.scrollTop = scrollOffsets.get(key) ?? 0
-    return () => { scrollOffsets.set(key, element.scrollTop) }
-  }, [positionKey, scrollOffsets, tab])
+  const scrollRef = useReadingOffset(scrollOffsets, positionKey + tab)
   const fontIndex = FONT_SIZES.indexOf(fontSize)
   function resize(size: number | undefined) {
     if (!size) return
@@ -182,7 +179,7 @@ export function ManuscriptPanel({
     },
     retry: false,
   })
-  const chip = liveRun || showUnfinished ? undefined
+  const chip = tab === 'versions' || liveRun || showUnfinished ? undefined
     : candidate !== undefined ? t('writingCandidate')
     : dirty ? t('draftUnsaved')
     : version === undefined || !saved ? undefined
@@ -257,16 +254,19 @@ export function ManuscriptPanel({
             {usage ? <p className={styles.muted}>{usage.metrics.unpriced
               ? writingTokens(usage.metrics, t)
               : `${t('writingUsage')} · ${usage.amount} ${usage.currency}`}</p> : null}
-            {data?.basis?.stale ? <>
+            {saved && !view.activeRun && view.autoWrite?.state !== 'running' && !view.references && (
+              <p role="alert">{t('syncUnavailable')} {view.supplements?.filter(item => item.selected && !item.version).map(item => item.title).join(', ')}</p>
+            )}
+            {manuscript.canSync ? <>
               <p className={styles.muted}>{t('syncDraftHint')}</p>
-              <Button disabled={locked || !!view.activeRun || manuscript.busy || manuscript.conflict || dirty
-                || data.basis.changes.some(change => change.currentVersion === null)} onClick={syncBasis}>{t('syncDraft')}</Button>
+              {view.references?.map(ref => <span key={ref.documentId}>{ref.title} · v{ref.version}</span>)}
+              <Button disabled={locked || manuscript.busy || manuscript.conflict || dirty} onClick={syncBasis}>{t('syncDraft')}</Button>
             </> : saved ? <Button onClick={editDraft}>{t('editDraft')}</Button> : null}
           </div>
         ) : tab === 'versions' ? (
           <>
-            {candidate !== undefined || view.candidateVersions?.length ? <CandidateHistory view={view} writing={writing} onTab={onTab} t={t} /> : null}
-            {saved || (candidate === undefined && !view.candidateVersions?.length) ? <RevisionHistory initialVersion={linkedVersion} checkpoints={view.checkpoints} actions={actions} documentCopy={documentCopy} key={JSON.stringify([saved?.documentId, linkedVersion])} locked={locked || !!view.activeRun} manuscript={manuscript} t={t} /> : null}
+            {!revision && (candidate !== undefined || view.candidateVersions?.length) ? <CandidateHistory view={view} writing={writing} onTab={onTab} t={t} /> : null}
+            {saved || (candidate === undefined && !view.candidateVersions?.length) ? <RevisionHistory selection={revision} onSelect={onRevision} offsets={scrollOffsets} checkpoints={view.checkpoints} actions={actions} documentCopy={documentCopy} locked={locked || !!view.activeRun} manuscript={manuscript} t={t} /> : null}
           </>
         ) : candidate !== undefined && comparing && saved ? (
           <VersionDiffView
