@@ -162,7 +162,7 @@ export class ScriptState {
     if (step.candidate.text !== undefined && (!step.authorRequest?.trim() || !step.candidate.text.trim())) {
       throw new PlaybookError('HUA_PLY_MISSING_INPUT')
     }
-    if (step.authorRequest?.trim()) this.checkQuote(locate(this.slots, step), active.quote)
+    if (step.authorRequest?.trim() && step.referenceKey === undefined) this.checkQuote(locate(this.slots, step), active.quote)
   }
 
   /** 替换正文沿用 DOC 的独立版本，原有检查点保持不变。
@@ -500,10 +500,12 @@ export class ScriptState {
     const savedDraft = slot.history.at(-1)
     const canKeep = savedDraft && actions.includes('estimate') && differences.length
       && !(savedDraft.kind === 'reopen' && savedDraft.mode === 'redo')
-    const preview = actions.includes('estimate') ? this.materials(slot, status).map(ref => ({
+    const reviewing = actions.includes('reject') && !blocked.has(slot) && !waiting.length
+    const preview = actions.includes('estimate') || reviewing ? this.materials(slot, status).map(ref => ({
       ...ref, title: this.supplements.find(item => item.documentId === ref.documentId)?.title
         ?? titles.get(ref.documentId) ?? ref.documentId,
     })) : undefined
+    const referenceKey = preview && this.referenceKey(slot, preview)
     const shown = new Set(stages.flatMap(stage => stage.steps.map(step => step.position)))
     const deliveries = new Set(this.method.stages.map(stage => stage.steps.at(-1)?.id))
     const previousDrafts = []
@@ -525,8 +527,10 @@ export class ScriptState {
       })),
       stages, previousDrafts, focus: slot.position,
       ...(canKeep && { keepChanges: canonicalDigest(differences) }),
-      ...(preview && { references: preview, referenceKey: this.referenceKey(slot, preview) }),
-      following: followingStep(this.slots, slot, valid, next => !blocked.has(next) && !edited(next)),
+      ...(preview && referenceKey && { references: preview, referenceKey,
+        ...(reviewing && this.active?.notes?.referenceKey && { referencesConfirmed: this.active.notes.referenceKey === referenceKey }),
+      }),
+      following: followingStep(this.slots, slot, completed, next => !blocked.has(next) && !edited(next)),
       finalDrafts: this.slots.filter(item => valid.has(item) && item.position.stageId === this.method.delivery.stageId
         && item.position.stepId === this.method.delivery.stepId).map(item => ({ ...basis(latest(item)), episode: item.position.episode })),
       checkpoints: slot.history, waiting,

@@ -11,6 +11,8 @@ import type { PlaceStore } from './place.ts'
 import { samePosition } from './progress.ts'
 import type { PlaybooksActions } from './queries.ts'
 
+export type ResumeSource = { continueFrom: RunId } | { retryFrom: RunId }
+
 /** 一次失败的操作，只在发生的位置显示。 */
 export interface WritingFailure {
   readonly position: Position
@@ -50,7 +52,7 @@ export interface Writing {
   readonly reconnect: () => void
   readonly dismiss: () => void
   readonly write: (request?: string) => Promise<boolean>
-  readonly rerun: (request: string, fromScratch: boolean, adoptChanges: boolean) => Promise<boolean>
+  readonly rerun: (request: string, fromScratch: boolean, adoptChanges: boolean, source?: ResumeSource) => Promise<boolean>
   readonly keep: () => void
   readonly retry: (runId: RunId) => Promise<boolean>
   /** 保留停下的运行已写出的正文，按要求从断点接着写。 */
@@ -196,12 +198,16 @@ export function useWriting({ actions, place, sessionId, view, reload, navigate }
 
   async function start(target: ScriptView, position: Position, options: {
     request?: string | undefined
-    source?: { continueFrom: RunId } | { retryFrom: RunId } | { referenceKey: string; fromScratch: boolean }
+    source?: ResumeSource
+    referenceKey?: string
+    fromScratch?: boolean
     requestId?: RequestId
   }): Promise<void> {
     const { request, source, requestId = brandString<RequestId>(uuidv7()) } = options
     const quote = await actions.estimate({
       ...source,
+      ...(options.referenceKey && { referenceKey: options.referenceKey }),
+      ...(options.fromScratch !== undefined && { fromScratch: options.fromScratch }),
       ...(target.activeRun?.state === 'awaiting_checkpoint' && {
         candidate: { runId: target.activeRun.id, ...(request && candidateEdited && candidate !== undefined && { text: candidate }) },
       }),
@@ -286,8 +292,8 @@ export function useWriting({ actions, place, sessionId, view, reload, navigate }
           { documentId: draft.documentId, version: draft.version })
       })
     },
-    rerun: async (request, fromScratch, adoptChanges) => {
-      if (!view || busy || run) return false
+    rerun: async (request, fromScratch, adoptChanges, source) => {
+      if (!view || busy || (run && (adoptChanges || run.state !== 'awaiting_checkpoint'))) return false
       return submit(view.focus, async () => {
         const references = view.references ?? []
         let next = view
@@ -307,7 +313,10 @@ export function useWriting({ actions, place, sessionId, view, reload, navigate }
           next = refreshed
         }
         if (!next.referenceKey) throw new Error('HUA_PLY_STALE_INPUT')
-        await start(next, view.focus, request.trim(), { referenceKey: next.referenceKey, fromScratch })
+        await start(next, view.focus, {
+          request: request.trim(), referenceKey: next.referenceKey,
+          ...(source ? { source } : !run && { fromScratch }),
+        })
       })
     },
     retry: async runId => {
@@ -350,7 +359,8 @@ export function useWriting({ actions, place, sessionId, view, reload, navigate }
         // 以采用后的状态为准，其间前置稿可能又变了。
         const missing = following.missing ?? adopted.following?.missing
         moveTo(missing ?? following.position)
-        if (!missing && adopted.following?.writable) await startFollowing(adopted, following.position)
+        if (!missing && following.writable && adopted.following?.writable
+          && samePosition(adopted.following.position, following.position)) await startFollowing(adopted, following.position)
       })
     },
   }

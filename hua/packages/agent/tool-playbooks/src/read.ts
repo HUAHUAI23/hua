@@ -253,6 +253,7 @@ export function lookup(service: Playbooks, scope: DocumentScope, args: InferArgs
   }
   if (view === 'references') return {
     ...key, ...(work.referenceKey && { referenceKey: work.referenceKey }),
+    ...(work.referencesConfirmed !== undefined && { referencesConfirmed: work.referencesConfirmed }),
     ...page((work.references ?? []).map(ref => ({
       title: ref.title, documentId: ref.documentId, version: ref.version, position: ref.position && { ...ref.position },
       ...(ref.position && ref.pendingVersion && { pendingVersion: ref.pendingVersion }),

@@ -983,6 +983,41 @@ describe('写作过程', () => {
     expect(composer().value).toBe('')
   })
 
+  it.each(['续写', '重试'])('参考变化后%s重新核对工作稿，保留原运行', async mode => {
+    const { mount, adopt, actions, playbooks, documents, work, composer } = setup()
+    await adopt(at.outline)
+    const first = playbooks.read(work.id, at.outline).checkpoints[0]!
+    documents.save(first.documentId, '未采用的梗概', { author: 'person', expectedVersion: 1 })
+    const runId = brandString<RunId>(uuidv7())
+    actions.readScript = async (id, focus) => {
+      const view = playbooks.read(id, focus)
+      return view.activeRun ? view : {
+        ...view, referencesConfirmed: false,
+        ...(mode === '续写' ? { unfinished: { runId, state: 'cancelled' as const, text: '林岚下船。', continuable: true } }
+          : { stoppedRun: { runId, state: 'failed' as const } }),
+      }
+    }
+    const estimate = vi.spyOn(actions, 'estimate').mockImplementation(async ({ continueFrom: _continue, retryFrom: _retry, ...step }) => playbooks.estimate(step))
+    const place = createPlaceStore()
+    place.write({ open: { scriptId: work.id, title: work.title, position: at.cast } })
+    mount(place)
+    if (mode === '续写') await waitFor(() => { expect(primary().textContent).toBe(zh.continueWritten) })
+    else await screen.findByRole('button', { name: zh.retry })
+    if (mode === '续写') fireEvent.change(composer(), { target: { value: '快一点' } })
+    fireEvent.click(mode === '续写' ? primary() : button(zh.retry))
+    const dialog = within(await screen.findByTestId('rerun-step'))
+    expect(dialog.queryByLabelText(zh.fromScratch)).toBeNull()
+    const referenceKey = playbooks.read(work.id, at.cast).referenceKey
+    expect(referenceKey).toBeTruthy()
+    expect(estimate).not.toHaveBeenCalled()
+    fireEvent.click(dialog.getByRole('button', { name: zh.useAdopted }))
+    await waitFor(() => { expect(estimate).toHaveBeenCalledOnce() })
+    expect(estimate.mock.calls[0]![0]).toMatchObject({
+      referenceKey,
+      ...(mode === '续写' ? { continueFrom: runId, authorRequest: '快一点' } : { retryFrom: runId }),
+    })
+  })
+
   it('从头写不带续写位置，保留输入框中未发送的要求', async () => {
     const { open, actions, playbooks, composer } = setup()
     const runId = brandString<RunId>(uuidv7())
@@ -1329,7 +1364,7 @@ describe('步骤历史', () => {
     await waitFor(() => { expect(editor().value).toBe('稿件 2') })
     fireEvent.click(button(zh.rerun))
     const preview = within(await screen.findByTestId('rerun-step'))
-    expect(preview.getByRole('list').textContent).toContain('故事梗概 v1 · 有未采用的修改 v2')
+    expect(preview.getByText('故事梗概').nextElementSibling?.textContent).toBe('v1，另有未采用的 v2')
     fireEvent.change(preview.getByLabelText(zh.rerunRequest), { target: { value: '保留伏笔' } })
     fireEvent.click(preview.getByLabelText(zh.fromScratch))
     fireEvent.click(preview.getByRole('button', { name: adoptChanges ? zh.adoptAndRerun : zh.useAdopted }))
@@ -1339,6 +1374,24 @@ describe('步骤历史', () => {
     const intent = execute.mock.calls[2]![0].intent
     expect(intent).toMatchObject({ continuity: [{ documentId: prior.documentId, version: adoptChanges ? 2 : 1 }] })
     expect(intent).not.toHaveProperty('step.current')
+  })
+
+  it('确认上游重跑稿后只定位到已完成的下一步，保留作者的选择', async () => {
+    const { mount, work, adopt, execute, settle } = setup()
+    await adopt(at.outline)
+    await adopt(at.cast)
+    const place = createPlaceStore()
+    place.write({ open: { scriptId: work.id, title: work.title, position: at.outline } })
+    mount(place)
+    await waitFor(() => { expect(editor().value).toBe('稿件 1') })
+    fireEvent.click(button(zh.rerun))
+    fireEvent.click(within(await screen.findByTestId('rerun-step')).getByRole('button', { name: zh.rerun }))
+    await waitFor(() => { expect(steps()[0]!.dataset.status).toBe('writing') })
+    await settle(work.id)
+    fireEvent.click(await screen.findByRole('button', { name: '确认并继续：人物设定' }))
+    await screen.findByRole('button', { name: zh.keepDraft })
+    await waitFor(() => { expect(editor().value).toBe('稿件 2') })
+    expect(execute).toHaveBeenCalledTimes(3)
   })
 
   it('上游已更新可保持不变，原稿、进度不变且不生成', async () => {

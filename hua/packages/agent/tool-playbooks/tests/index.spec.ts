@@ -274,6 +274,11 @@ it('助手预览参考后可确认保留原稿，过期确认不能覆盖新变�
   await vi.waitFor(async () => {
     expect(await invoke('check_task', { taskId: runId })).toMatchObject({ meta: { status: 'awaiting_checkpoint' } })
   })
+  const reviewedKey = service.read(scriptId, read.position).referenceKey
+  expect(reviewedKey).toBeTruthy()
+  expect(await invoke('read', { ...read, view: 'references' })).toMatchObject({
+    meta: { items: [{ documentId: doc.id, version: 1 }], referenceKey: reviewedKey },
+  })
   await invoke('decide', { scriptId, expectedRevision: 2, runId, action: 'adopt' })
   const draft = service.handoff(scriptId, 1)
   documents.save(doc.id, '变化一', { author: 'person', expectedVersion: 1 })

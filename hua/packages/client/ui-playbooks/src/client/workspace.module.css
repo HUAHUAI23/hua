@@ -1736,7 +1736,24 @@
   display: none;
 }
 
-.rerunReferences ol {
+.rerunReferences ul {
   margin: 8px 0 0;
-  padding-inline-start: 24px;
+  padding: 0;
+  list-style: none;
+}
+
+.rerunReferences li {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.rerunReferences li span + span {
+  flex-shrink: 0;
+  max-width: 65%;
+  text-align: end;
+}
+
+.rerunReferences li[data-changed="true"] {
+  color: var(--dsw-alias-state-warn-label);
 }

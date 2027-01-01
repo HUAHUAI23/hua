@@ -626,6 +626,8 @@ export interface ScriptView extends ScriptSummary {
   /** 估价前可核对的原文、故事资料和实际引用的采用稿。 */
   readonly references?: readonly (Material & { readonly title: string })[]
   readonly referenceKey?: string
+  /** 当前候选或断点已经确认过这组参考，可直接沿用。 */
+  readonly referencesConfirmed?: boolean
   /** 可保持原稿时提供，绑定本次看到的全部变化。 */
   readonly keepChanges?: string
   readonly changes: readonly BasisChange[]

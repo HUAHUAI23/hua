@@ -722,6 +722,103 @@ export function playbooksContract(create: (options: FakePlaybooksOptions) => Pla
     expect(onCheckpoint).toHaveBeenCalledTimes(3)
   })
 
+  it('采用上游修订后连写和确认继续都跳过已完成的稿件，手改末稿保留已核对的变化', async () => {
+    const { service, input, documents, ready, execute } = setup()
+    const a = brandString<StepId>('outline')
+    const b = brandString<StepId>('plan')
+    const method = service.publish(scope, {
+      ...definition, stages: [{
+        id: stageId, title: '正文', episodic: { batchSize: 1, resumeStep: a, continuity: 0 },
+        steps: [a, b, stepId].map((id, index) => ({
+          id, title: id, instruction: '写稿', scope: 'episode',
+          context: index ? [{ kind: 'step', stageId, stepId: index === 1 ? a : b }] : [{ kind: 'source' }],
+        })),
+      }],
+    })
+    const work = service.create(scope, { ...input, methodId: method.id })
+    service.update(edit(work), { kind: 'setEpisodeCount', count: 1, confirmed: false })
+    const at = (id: StepId) => ({ ...edit(service.read(work.id)), stageId, stepId: id, episode: 1 })
+    for (const id of [a, b, stepId]) {
+      const step = at(id)
+      service.decide(step, (await ready(step)).id, 'adopt')
+    }
+    const amend = (id: StepId, version: number) => {
+      const step = at(id)
+      const { documentId } = service.read(work.id, step).checkpoints[0]!
+      documents.save(documentId, '修订 ' + String(version), { ...person, expectedVersion: version - 1 })
+      return service.amend(step, { documentId, version })
+    }
+    const edited = amend(a, 2)
+    expect(edited.progress).toEqual({ completed: 3, total: 3 })
+    expect(edited.following).toMatchObject({ writable: false })
+    expect(() => service.estimateAutoWrite({ ...at(a), toEpisode: 1 })).toThrow(error('HUA_PLY_INVALID_POSITION'))
+    expect(execute).toHaveBeenCalledTimes(3)
+    const rerun = at(b)
+    const run = await ready(rerun)
+    expect(service.read(work.id, rerun).checkpoints).toHaveLength(1)
+    const adopted = service.decide(rerun, run.id, 'adopt')
+    expect(adopted.following).toMatchObject({ writable: false })
+    const last = service.read(work.id, at(stepId))
+    const { documentId } = last.checkpoints[0]!
+    service.amend({ ...at(stepId), keepChanges: last.keepChanges! }, { documentId, version: 1 })
+    amend(stepId, 2)
+    expect(service.handoff(work.id, 1)).toMatchObject({ documentId, version: 2 })
+    amend(b, 3)
+    expect(service.read(work.id, at(stepId)).keepChanges).toBeTruthy()
+    expect(() => service.handoff(work.id, 1)).toThrow(error('HUA_PLY_STALE_INPUT'))
+  })
+
+  it('上游修改后只连写未完成的分集，首步和后续派发都不覆盖原稿', async () => {
+    const { service, work, step, documents, source, ready, chains, execute } = setup()
+    const one = service.decide(step, (await ready()).id, 'adopt')
+    const saved = service.handoff(work.id, 1)
+    const more = service.update(edit(one), { kind: 'setEpisodeCount', count: 3, confirmed: true })
+    documents.save(source.documentId, '新原文', { ...person, expectedVersion: 1 })
+    const request = { scriptId: work.id, expectedRevision: more.revision, stageId, toEpisode: 3 }
+    const quote = service.estimateAutoWrite(request)
+    expect(quote).toMatchObject({ fromEpisode: 2, stepCount: 2, firstStep: { target: { kind: 'create' } } })
+    service.startAutoWrite(request, quote.id, requestId())
+    for (const episode of [2, 3]) {
+      await vi.waitFor(() => { expect(service.read(work.id).activeRun?.position.episode).toBe(episode) })
+      const active = service.read(work.id).activeRun!
+      await vi.waitFor(() => { expect(chains.outcome(active.chainRunId!)).toBeDefined() })
+      service.reconcile(active.id)
+    }
+    await vi.waitFor(() => { expect(service.read(work.id).autoWrite).toBeUndefined() })
+    expect(execute).toHaveBeenCalledTimes(3)
+    expect(documents.read(saved.documentId).version).toBe(saved.version)
+    expect(service.read(work.id, step).keepChanges).toBeTruthy()
+  })
+
+  it.each([true, false])('重试保留从头重写和已确认的参考，有工作稿为 %s', async pending => {
+    const { service, ready, step, documents, execute, work, start } = setup()
+    const one = service.decide(step, (await ready()).id, 'adopt')
+    const next = { ...edit(one), episode: 2 }
+    const two = service.decide(next, (await ready(next)).id, 'adopt')
+    const first = service.handoff(work.id, 1)
+    if (pending) documents.save(first.documentId, '工作稿', { expectedVersion: 1, ...person })
+    const rewrite = { ...edit(two), episode: 2 }
+    execute.mockResolvedValueOnce({ status: 'failed', errorCode: 'HUA_CHAIN_OUTPUT_INVALID', usage: cost, diagnostics: [] })
+    const run = start({ ...rewrite, fromScratch: true, referenceKey: service.read(work.id, rewrite).referenceKey! })
+    await vi.waitFor(() => { expect(service.reconcile(run.id).state).toBe('failed') })
+    const retry = { ...rewrite, retryFrom: run.id }
+    const candidate = await ready(retry)
+    expect(execute.mock.calls.at(-1)![0].intent).not.toHaveProperty('step.current')
+    const review = service.read(work.id, rewrite)
+    expect(review.referenceKey).toBeTruthy()
+    expect(review.referencesConfirmed).toBe(true)
+    const revised = await ready({ ...rewrite, candidate: { runId: candidate.id }, authorRequest: '改结尾' })
+    expect(execute.mock.calls.at(-1)![0].intent).toHaveProperty('step.current.text', '海上日出。')
+    const again = await ready({ ...rewrite, candidate: { runId: revised.id } })
+    expect(execute.mock.calls.at(-1)![0].intent).not.toHaveProperty('step.current')
+    documents.save(first.documentId, '另一次修改', { expectedVersion: pending ? 2 : 1, ...person })
+    const replace = { ...rewrite, candidate: { runId: again.id } }
+    expect(() => service.estimate(replace)).toThrow(error('HUA_PLY_STALE_INPUT'))
+    const latest = service.read(work.id, rewrite)
+    expect(latest.referencesConfirmed).toBeFalsy()
+    expect(service.estimate({ ...replace, referenceKey: latest.referenceKey! }).checkpoint).toBe('required')
+  })
+
   it('从头重跑仍锁住原稿，预览过期后须重新选择采用稿', async () => {
     const { service, ready, step, documents, execute, work } = setup()
     const one = service.decide(step, (await ready()).id, 'adopt')

@@ -16,7 +16,7 @@ import { extractPlaybookErrorCode, isSamePlaybookScope, mapPlaybookErrorKey } fr
 import { EpisodeScopePicker } from './EpisodeScopePicker.tsx'
 import { formatMessage, type TranslateFn } from './locales.ts'
 import { ManuscriptPanel, type ManuscriptTab } from './ManuscriptPanel.tsx'
-import { RerunDialog } from './RerunDialog.tsx'
+import { RerunDialog, type RerunOptions } from './RerunDialog.tsx'
 import { CheckpointDialog } from './CheckpointDialog.tsx'
 import { MaterialEntries } from './MaterialsDialog.tsx'
 import type { PlaceStore } from './place.ts'
@@ -123,7 +123,7 @@ export function ScriptDetailShell({
   const [panel, setPanel] = useState(() => place.read().panel)
   const [dismissed, setDismissed] = useState<string>()
   const [expanded, setExpanded] = useState(false)
-  const [rerunOpen, setRerunOpen] = useState(false)
+  const [rerun, setRerun] = useState<RerunOptions>()
   const [historyOpen, setHistoryOpen] = useState(false)
   const [tab, setTab] = useState<ManuscriptTab>('text')
   const [contextError, setContextError] = useState(false)
@@ -399,20 +399,26 @@ export function ScriptDetailShell({
     const draft = passageHint ? undefined : target?.takeDraft?.()
     if (await writing.write(draft?.text || undefined)) draft?.clear()
   }
-  const openRerun = useHandler(() => { writing.dismiss(); setRerunOpen(true) })
-  const closeRerun = useHandler(() => { setRerunOpen(false) })
+  const pendingReferences = focused?.references?.some(ref => ref.position && ref.pendingVersion)
+  const needsChoice = focused?.referencesConfirmed === false || (!focused?.referencesConfirmed && pendingReferences)
+  const openRerun = useHandler((options: RerunOptions = {}) => { writing.dismiss(); setRerun(options) })
+  const closeRerun = useHandler(() => { setRerun(undefined) })
   const send = useHandler(() => {
-    if (focused?.references?.some(ref => ref.position && ref.pendingVersion)) openRerun()
+    if (pendingReferences || needsChoice) openRerun({ draft: passageHint ? undefined : target?.takeDraft?.() })
     else void write()
   })
   const resume = useHandler(async () => {
     const runId = view?.unfinished?.runId
     const draft = passageHint ? undefined : target?.takeDraft?.()
+    if (runId && needsChoice) {
+      openRerun({ source: { continueFrom: runId }, draft })
+      return
+    }
     if (runId && await writing.continueFrom(runId, draft?.text || undefined)) draft?.clear()
   })
   const continueWritten = useHandler(() => { void resume() })
   const rewrite = useHandler(() => {
-    if (!activeRun && focused?.referenceKey && focused.checkpoints.length) openRerun()
+    if (needsChoice || (!activeRun && focused?.referenceKey && (focused.checkpoints.length || pendingReferences))) openRerun()
     else void writing.write()
   })
   const handoff = useHandler(() => { setHandoffOpen(true) })
@@ -438,7 +444,11 @@ export function ScriptDetailShell({
   const working = isWriting(activeRun)
   const stopped = working ? undefined : focused?.stoppedRun ?? focused?.unfinished ?? writing.stopped
   const stoppedId = stopped?.runId
-  const retry = useHandler(() => { if (stoppedId) void writing.retry(stoppedId) })
+  const retry = useHandler(() => {
+    if (!stoppedId) return
+    if (needsChoice) openRerun({ source: { retryFrom: stoppedId } })
+    else void writing.retry(stoppedId)
+  })
   const dismissStatus = useHandler(() => { setDismissed(stoppedId) })
   const selectStep = useHandler((position: Position) => {
     if (stoppedId && samePosition(position, activeFocus)) {
@@ -662,7 +672,7 @@ export function ScriptDetailShell({
 
       {handoffOpen && focused && <HandoffDialog actions={actions} key={focused.id + ':' + String(focused.revision)}
         onClose={closeHandoff} onReady={ready} t={t} destinations={destinations} place={place} view={focused} />}
-      {rerunOpen && focused && step && !focused.activeRun && <RerunDialog key={positionKey} view={focused}
+      {rerun && focused && step && <RerunDialog options={rerun} key={positionKey} view={focused}
         step={step.title} writing={writing} t={t} hasDraft={hasDraft} onClose={closeRerun}
         disabled={!connected || failed || manuscript.dirty || manuscript.busy || autoRunning} />}
       {historyOpen && focused ? (

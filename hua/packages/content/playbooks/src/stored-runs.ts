@@ -70,6 +70,7 @@ export function acknowledgeWritingNotice(database: HuaDb, id: RunId, session: Se
 }
 
 const candidateSchema = z.strictObject({
+  referenceKey: z.string().regex(/^[a-f0-9]{64}$/).optional(), fromScratch: z.boolean().optional(),
   runId: runIdSchema.nullable(), previousRequests: z.array(z.string()), authorEdits: z.array(z.string()),
 })
 
@@ -105,6 +106,7 @@ const rowSchema = z.strictObject({
 })
 
 const unfinishedSchema = z.object({
+  candidate_json: z.string().nullable(),
   id: runIdSchema, updated_at: z.int(), partial_text: z.string().nullable(), chain_run_id: chainRunIdSchema.nullable(),
   state: z.enum(['failed', 'cancelled', 'interrupted', 'unknown']),
 })
@@ -406,7 +408,7 @@ export function runLocation(keys: readonly number[], { stageId, stepId, episode 
  * @returns 该位置最近一次写作停下时保留的运行。之后又写好或采用了稿件时为 undefined。
  */
 export function unfinishedRun(db: SqliteSession, scriptId: ScriptId, position: RunLocation) {
-  const row = db.get(`SELECT id, state, partial_text, updated_at, chain_run_id FROM script_runs
+  const row = db.get(`SELECT id, state, partial_text, updated_at, chain_run_id, candidate_json FROM script_runs
     WHERE script_id=? AND json_extract(position_json,'$.stageId')=?
     AND json_extract(position_json,'$.stepId')=? AND json_extract(position_json,'$.episodeKey') IS ?
     ORDER BY created_at DESC, id DESC LIMIT 1`, [scriptId, position.stageId, position.stepId, position.episodeKey])
@@ -417,7 +419,7 @@ export function unfinishedRun(db: SqliteSession, scriptId: ScriptId, position: R
   const adopted = db.get(`SELECT 1 FROM script_runs WHERE script_id=? AND state='adopted' AND updated_at>=?
     AND json_extract(position_json,'$.stageId')=? AND json_extract(position_json,'$.stepId')=?
     AND json_extract(position_json,'$.episodeKey') IS ?`, [scriptId, updated_at, position.stageId, position.stepId, position.episodeKey])
-  return adopted ? undefined : { runId, state, text, chainRunId: found.data.chain_run_id }
+  return adopted ? undefined : { runId, state, text, chainRunId: found.data.chain_run_id, referenceKey: parseCandidate(found.data.candidate_json).notes?.referenceKey }
 }
 
 /** @param db - 当前读事务。

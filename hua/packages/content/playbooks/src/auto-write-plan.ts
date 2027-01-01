@@ -85,9 +85,9 @@ export function checkAutoDispatch(work: ScriptState, remaining: readonly StepGra
     || first.ceiling.currency !== quote.ceiling.currency || quote.ceiling.amount > first.ceiling.amount) {
     throw new PlaybookError('HUA_PLY_APPROVAL_REQUIRED')
   }
-  const { valid } = work.inspectState()
+  const { completed } = work.inspectState()
   const pending = work.slots.filter(slot => slot.position.stageId === quote.step.stageId
-    && (slot.position.episode ?? 0) <= (last.position.episode ?? 0) && !valid.has(slot))
+    && (slot.position.episode ?? 0) <= (last.position.episode ?? 0) && !completed.has(slot))
   if (pending.length !== remaining.length || pending.some((slot, index) => {
     const expected = remaining[index]
     return !expected || !isDeepStrictEqual(slot.position, expected.position) || location(work, slot).episodeKey !== expected.episodeKey
@@ -130,12 +130,15 @@ export function planAutoWrite(
     throw new PlaybookError('HUA_PLY_INVALID_POSITION')
   }
 
-  const { valid } = work.inspectState()
+  const { completed, versions } = work.inspectState()
   const stageSlots = work.slots.filter(slot =>
     slot.position.stageId === stage.id && (slot.position.episode === null || slot.position.episode <= request.toEpisode))
-  const firstIndex = stageSlots.findIndex(slot => !valid.has(slot))
-  if (firstIndex < 0) throw new PlaybookError('HUA_PLY_INVALID_POSITION')
-  const slots = stageSlots.slice(firstIndex).filter(slot => !valid.has(slot))
+  const slots = stageSlots.filter(slot => !completed.has(slot))
+  const edited = stageSlots.find(slot => {
+    const saved = slot.history.at(-1)
+    return saved && versions.get(saved.documentId) !== saved.version
+  })
+  if (edited) throw new PlaybookError('HUA_PLY_STALE_INPUT', { positions: [edited.position] })
   const firstSlot = slots[0]
   if (!firstSlot) throw new PlaybookError('HUA_PLY_INVALID_POSITION')
   const fromEpisode = firstSlot.position.episode ?? 1
@@ -287,19 +290,19 @@ export function progressKeys(grants: PlannedAutoWrite['grants'], previous: reado
 export function pausedProgress(work: ScriptState, stageId: Position['stageId'], keys: readonly string[], end: number) {
   const toEpisode = Math.min(work.episodeKeys.length, end)
   if (toEpisode < 1) return undefined
-  const { valid } = work.inspectState()
+  const { completed } = work.inspectState()
   const planned = new Set(keys)
   const slots = work.slots.filter(slot => slot.position.stageId === stageId && (slot.position.episode ?? 1) <= toEpisode)
-  const pending = slots.filter(slot => !valid.has(slot))
+  const pending = slots.filter(slot => !completed.has(slot))
   const next = pending[0]
-  const done = slots.filter(slot => valid.has(slot)
+  const done = slots.filter(slot => completed.has(slot)
     && planned.has(JSON.stringify([location(work, slot).episodeKey, slot.position.stepId])))
   const partial = new Set(pending.map(slot => slot.position.episode))
   const writtenEpisodeKeys = [...new Set(done.flatMap(slot => {
     const { position, episodeKey } = location(work, slot)
     return episodeKey !== null && !partial.has(position.episode) ? [episodeKey] : []
   }))]
-  const missing = next?.required.find(required => !valid.has(required))?.position
+  const missing = next?.required.find(required => !completed.has(required))?.position
   const position = next?.position ?? slots.at(-1)?.position
   if (!position) return undefined
   return {

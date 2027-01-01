@@ -164,6 +164,14 @@ describe('episodeScope projection', () => {
       confirmed: false,
     })
 
+    const reviewed = deriveStageEpisodeScope({
+      ...created, stages: created.stages.map(item => item.stageId === beatsStage
+        ? { ...item, completed: item.total, episodes: ['done', 'redo', 'done', 'done'] } : item),
+    }, beatsStage)!
+    expect(reviewed.scope.current).toBeUndefined()
+    expect(reviewed.scope.episodes[1]).toMatchObject({ state: 'adopted', stale: true })
+    expect(reviewed.scope.completedEpisodes).toBe(4)
+
     const derived = deriveStageEpisodeScope(created, scriptStage)!
     expect(derived.scope.totalEpisodes).toBe(4)
     expect(derived.waiting?.title).toBe('分集细纲')

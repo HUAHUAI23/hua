@@ -359,6 +359,40 @@ describe('持久单步写作运行与候选决策', () => {
       expect(execute).toHaveBeenCalledOnce()
     })
 
+    it('从头重跑中断后重启再续写，复核工作稿并沿用原选择', async () => {
+      const { runner, work, makeRunner, documents, execute, previews } = setup({ method: v2 })
+      for (const episode of [1, 2]) {
+        const step = stepOf(runner.read(work.id, { ...work.focus, episode }))
+        const run = runner.run(step, runner.estimate(step).id, reqId())
+        await vi.waitFor(() => { expect(runner.reconcile(run.id).state).toBe('awaiting_checkpoint') })
+        runner.decide(step, run.id, 'adopt')
+      }
+      const first = runner.handoff(work.id, 1)
+      documents.save(first.documentId, '工作稿', { ...person, expectedVersion: 1 })
+      const view = runner.read(work.id, { ...work.focus, episode: 2 })
+      const step = { ...stepOf(view), referenceKey: view.referenceKey!, fromScratch: true }
+      execute.mockImplementationOnce(pending)
+      const run = runner.run(step, runner.estimate(step).id, reqId())
+      previews[2]!(text('船已靠岸。'))
+      runner.cancel(run.id)
+      const reopened = makeRunner(undefined, true)
+      const stopped = reopened.read(work.id, view.focus)
+      expect(stopped.referencesConfirmed).toBe(true)
+      const resume = { ...stepOf(stopped), continueFrom: run.id, authorRequest: '续写' }
+      const quote = reopened.estimate(resume)
+      documents.save(first.documentId, '另一份工作稿', { ...person, expectedVersion: 2 })
+      expect(() => reopened.run(resume, quote.id, reqId())).toThrow(plyError('HUA_PLY_STALE_INPUT'))
+      expect(() => reopened.estimate(resume)).toThrow(plyError('HUA_PLY_STALE_INPUT'))
+      const latest = reopened.read(work.id, view.focus)
+      expect(latest.referencesConfirmed).toBeFalsy()
+      const confirmed = { ...resume, referenceKey: latest.referenceKey! }
+      const next = reopened.run(confirmed, reopened.estimate(confirmed).id, reqId())
+      const intent = execute.mock.lastCall?.[0].intent
+      expect(intent).toMatchObject({ step: { written: { text: '船已靠岸。' } }, continuity: [first] })
+      expect(intent).not.toHaveProperty('step.current')
+      await vi.waitFor(() => { expect(reopened.reconcile(next.id).state).toBe('awaiting_checkpoint') })
+    })
+
     it.each(['failed', 'interrupted'] as const)('空正文 %s 后重启，重试按原要求重新估价并只派发一次', async status => {
       const { runner, work, makeRunner, execute, estimateSpy, policy, method, sourceDoc } = setup({ method: v2 })
       const step = stepOf(work)

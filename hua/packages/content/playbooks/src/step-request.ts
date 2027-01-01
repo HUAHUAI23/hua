@@ -163,7 +163,7 @@ export interface PreparedStepQuote {
  * @param chains - 提供估价能力的 CHN 服务。
  * @param route - 本次估价绑定的实际模型和选择方式。
  * @param opening - 接着写时保留的开头，由调用方按 `step.continueFrom` 读取。
- * @param retry - 当前位置最近一次运行，重试时核对状态并读取原要求。
+ * @param stopped - 重试或续写时核对的原运行及其写作选择。
  * @returns 不可变的冻结报价及对应请求。
  */
 export function quoteStep(
@@ -172,12 +172,16 @@ export function quoteStep(
   chains: Pick<Chains, 'estimate' | 'outcome'>,
   route?: Quote['route'],
   opening?: WrittenOpening,
-  retry?: { readonly id: RunId; readonly state: RunState; readonly authorRequest: string | null; readonly partialText: string | null },
+  stopped?: { readonly notes?: CandidateNotes | undefined; readonly id: RunId; readonly state: RunState; readonly authorRequest: string | null; readonly partialText: string | null },
 ): PreparedStepQuote {
+  const retry = step.retryFrom !== undefined ? stopped : undefined
   if (step.retryFrom !== undefined && (!retry || retry.id !== step.retryFrom || retry.partialText
     || (retry.state !== 'failed' && retry.state !== 'interrupted'))) throw new PlaybookError('HUA_PLY_NOT_FOUND')
   script.checkStep(step)
   const slot = locate(script.slots, step)
+  const previous = stopped?.notes ?? (step.candidate ? script.active?.notes : undefined)
+  const referenceKey = step.referenceKey ?? previous?.referenceKey
+  const fromScratch = step.fromScratch ?? stopped?.notes?.fromScratch
   let prepared: ReturnType<ScriptState['prepare']>
   try {
     let candidate: Revision | null | undefined
@@ -193,7 +197,7 @@ export function quoteStep(
         candidate = reviseCandidate(original, step.candidate.text ?? original, active.notes, active.request)
       }
     }
-    prepared = script.prepare(slot, retry ? retry.authorRequest ?? undefined : step.authorRequest, step.fromScratch ? null : candidate, opening, step.referenceKey)
+    prepared = script.prepare(slot, retry ? retry.authorRequest ?? undefined : step.authorRequest, fromScratch ? null : candidate, opening, referenceKey)
   } catch (cause) {
     throw mapRunError(cause)
   }
@@ -243,7 +247,9 @@ export function quoteStep(
   return {
     quote,
     // 无意见重写保留空记录，采纳后不再沿用被替换稿的要求和手改。
-    notes: current || written || step.candidate || step.fromScratch ? {
+    notes: current || written || step.candidate || fromScratch || referenceKey ? {
+      ...(referenceKey && { referenceKey }),
+      ...(fromScratch && { fromScratch }),
       previousRequests: [...current?.previousRequests ?? [], ...written?.requests ?? []], authorEdits: current?.authorEdits ?? [],
     } : undefined,
     request: deepFreeze(structuredClone(request)),

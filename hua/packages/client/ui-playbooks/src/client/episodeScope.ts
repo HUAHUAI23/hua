@@ -215,7 +215,7 @@ export function deriveStageEpisodeScope(view: ScriptView, stageId: StageId): Sta
     step = stepIndexOf(view.autoWrite.position.stepId)
   } else if (progress.locked) {
     status = 'idle'
-  } else if (episodeStates.length === view.episodes.length && episodeStates.every(item => item === 'done')) {
+  } else if (progress.completed === progress.total) {
     status = 'stage_done'
     step = totalSteps
   } else {

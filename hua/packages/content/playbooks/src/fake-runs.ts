@@ -190,7 +190,7 @@ export function createRuns(
     checkRunIds(step)
     const last = step.retryFrom !== undefined ? latest(script, step) : undefined
     const prepared = quoteStep(script, step, chains, undefined, undefined, last && {
-      id: last.view.id, state: last.view.state, authorRequest: last.authorRequest, partialText: null,
+      id: last.view.id, state: last.view.state, notes: last.notes, authorRequest: last.authorRequest, partialText: null,
     })
     quotes.set(prepared.quote.id, prepared.quote)
     return prepared
@@ -411,7 +411,7 @@ export function createRuns(
     const reqId = brandString<RequestId>(`auto:${auto.id}:${String(auto.completedSteps + 1)}:${id}`)
     const view: RunView = { id, scriptId: script.id, position: slot.position, quoteId: quote.id, requestId: reqId, state: 'queued' }
     const entry: Entry = {
-      script, slot, quote, authorRequest: null, autoOrigin: origin, archived: false, notes, key: runIdempotencyKey(id), view, applying: false,
+      script, slot, quote, authorRequest: null, autoOrigin: quote.target.kind === 'create' ? origin : null, archived: false, notes, key: runIdempotencyKey(id), view, applying: false,
     }
     runs.set(id, entry)
     requests.set(JSON.stringify([script.id, reqId]), entry)
@@ -488,13 +488,13 @@ export function createRuns(
 
     auto.completedSteps += 1
     delete auto.currentRunId
-    const { valid, blocked, versions } = script.inspectState()
+    const { completed, blocked, versions } = script.inspectState()
     const ep = entry.slot.position.episode
     if (ep !== null) {
       const epKey = script.episodeKeys[ep - 1]
       const epDone = script.slots
         .filter(s => s.position.stageId === auto.request.stageId && s.position.episode === ep)
-        .every(s => valid.has(s))
+        .every(s => completed.has(s))
       if (epDone && epKey !== undefined && !auto.writtenEpisodeKeys.includes(epKey)) {
         auto.writtenEpisodeKeys.push(epKey)
       }
@@ -503,7 +503,7 @@ export function createRuns(
     const next = script.slots.find(slot =>
       slot.position.stageId === auto.request.stageId
       && (slot.position.episode === null || slot.position.episode <= auto.toEpisode)
-      && !valid.has(slot))
+      && !completed.has(slot))
     if (!next) {
       auto.state = 'completed'
       activeAutos.delete(script.id)
@@ -516,7 +516,7 @@ export function createRuns(
       pauseAuto(auto, 'checkpoint', next.position)
       return
     }
-    const waiting = next.required.filter(req => !valid.has(req))
+    const waiting = next.required.filter(req => !completed.has(req))
     if (waiting.length > 0 || blocked.has(next)) {
       pauseAuto(auto, 'missing_input', next.position, { ...(waiting[0] && { missing: waiting[0].position }) })
       return
@@ -676,11 +676,13 @@ export function createRuns(
       const versions = [...runs.values()].reverse().flatMap(entry =>
         entry.archived && entry.script === script && entry.view.chainRunId && samePosition(entry.view.position, view.focus)
           ? [{ runId: entry.view.id, chainRunId: entry.view.chainRunId, revision: entry.quote.step.expectedRevision }] : [])
-      const last = latest(script, view.focus)?.view
+      const entry = latest(script, view.focus)
+      const last = entry?.view
       const state = last?.state
       const stoppedRun: import('./types.ts').ScriptView['stoppedRun'] = last && (state === 'failed' || state === 'cancelled' || state === 'interrupted' || state === 'unknown')
         ? { runId: last.id, state, ...(last.reason && { reason: last.reason }) } : undefined
-      return { ...view, ...(versions.length && { candidateVersions: versions }), ...(stoppedRun && { stoppedRun }) }
+      return { ...view, ...(stoppedRun && view.referenceKey && entry?.notes?.referenceKey && { referencesConfirmed: entry.notes.referenceKey === view.referenceKey }),
+        ...(versions.length && { candidateVersions: versions }), ...(stoppedRun && { stoppedRun }) }
     },
     estimate: (script: ScriptState, step: Step) => structuredClone(estimate(script, step).quote),
     estimateAuto,

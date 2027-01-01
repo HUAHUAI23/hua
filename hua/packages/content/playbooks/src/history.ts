@@ -123,7 +123,14 @@ export function inspectHistory(
     }
     visiting.delete(id)
     const changes = [...diffs.values()]
-    const result = cp.kind === 'amend' && cp.keptChanges && cp.keptChanges === canonicalDigest(changes) ? [] : changes
+    // 手改沿用同一组依据时，沿修订历史查找最近一次「保持不变」。
+    let decision = cp
+    while (decision.kind === 'amend' && !decision.keptChanges && decision.parentId) {
+      const prior = index.get(decision.parentId)?.cp
+      if (!prior || !sameBasis(prior.inputs, cp.inputs)) break
+      decision = prior
+    }
+    const result = decision.kind === 'amend' && decision.keptChanges === canonicalDigest(changes) ? [] : changes
     memo.set(cp, result)
     return result
   }

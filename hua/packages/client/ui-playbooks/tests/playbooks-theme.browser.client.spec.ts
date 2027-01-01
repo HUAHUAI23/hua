@@ -317,9 +317,14 @@ describe.skipIf(!chromium)('PlaybooksWorkspace real theme browser acceptance', (
           await captureWriting('text')
           await page.click('footer button:text-is("重跑")')
           await page.waitForSelector('[data-testid="rerun-step"] button:text-is("采用修改并重跑")')
-          const listed = await page.evaluate(() => document.querySelector('[data-testid="rerun-step"] ol')?.textContent)
-          expect(listed).toContain('林澈 · 人物设定（作品修订')
-          expect(listed).not.toContain('未勾选人物')
+          const listed = await page.evaluate(() => [...document.querySelectorAll('[data-testid="rerun-step"] ul li')].map(row => ({
+            text: row.textContent, right: row.children[1]?.getBoundingClientRect().right, color: getComputedStyle(row).color,
+          })))
+          expect(listed.at(-1)?.text).toBe('林澈')
+          expect(listed).toHaveLength(4)
+          expect(listed[2]?.text).toContain('v1，另有未采用的 v2')
+          expect(listed[2]?.color).not.toBe(listed[0]?.color)
+          expect(new Set(listed.slice(0, 3).map(row => row.right)).size).toBe(1)
           await captureWriting('rerun')
           await page.click('[role="dialog"] button[aria-label="关闭"]')
           await page.click('footer button:text-is("创作历史")')
