@@ -324,9 +324,11 @@ it.each(['capture', 'report'])('analytics %s failure does not interrupt a messag
 })
 
 
-it.each(['handled', 'claim', 'message'] as const)('counts only a message after asynchronous slash adjudication: %s', async (kind) => {
+it.each(['handled', 'claim', 'message', 'unclaimed', 'blocked', 'failed'] as const)('counts only a message after asynchronous slash adjudication: %s', async (kind) => {
   const pending = Promise.withResolvers<PickOutcome>()
   const report = vi.fn()
+  const dismiss = vi.fn()
+  let blocked = false
   const submissionState = vi.fn(() => ({ runMode: 'default' as const, running: false, newSession: false }))
   const command = vi.fn(async (): Promise<SubmitOutcome> => ({ kind: 'success' }))
   const sink = vi.fn(async (): Promise<SubmitOutcome> => ({ kind: 'success' }))
@@ -335,17 +337,40 @@ it.each(['handled', 'claim', 'message'] as const)('counts only a message after a
     lexicon: { getSnapshot: () => new Map(), subscribe: () => () => {} },
     track: () => {}, arbitrate: () => 'pass', onSpace: () => false,
     serializeReference: async () => '', openReference: () => false, toggleSource: () => {},
-    adjudicate: () => pending.promise,
+    adjudicate: () => {
+      expect(dismiss).toHaveBeenCalledOnce()
+      return pending.promise
+    },
     resolveClaim: () => Promise.resolve(undefined),
   }
   const shell = new SessionInputShell({ actx: {} as Context, inputTriggers: () => inputTriggers,
-    submissionState, messageSubmitted: report, defaultSink: sink, commandAttachments })
+    composerBlock: () => blocked ? { reason: 'Paused' } : undefined,
+    popup: () => ({ dismiss }), submissionState, messageSubmitted: report, defaultSink: sink, commandAttachments })
   try {
     shell.setDraft('/compact')
-    shell.submit('queue', 'enter')
+    const fallback = vi.fn(() => {
+      if (kind === 'failed') throw new Error('Selection unavailable')
+      return shell.snapshot.phase
+    })
+    if (kind === 'message') shell.submit('queue', 'enter')
+    else shell.actions.submit(fallback)
+    shell.actions.submit(fallback)
+    expect(dismiss).toHaveBeenCalledOnce()
     expect(report).not.toHaveBeenCalled()
+    blocked = kind === 'blocked'
     pending.resolve(kind === 'handled' ? 'handled' : kind === 'claim' ? { claim: { name: 'compact', token: '/compact', submit: command } } : undefined)
     await vi.waitFor(() => { expect(shell.snapshot.phase).toBe('plain') })
+    if (kind === 'unclaimed') {
+      expect(fallback).toHaveBeenCalledOnce()
+      expect(fallback).toHaveReturnedWith('plain')
+      expect(shell.snapshot.draft).toBe('/compact')
+    } else if (kind === 'failed') {
+      expect(fallback).toHaveBeenCalledOnce()
+      expect(shell.notices.getSnapshot()?.text).toBe('Selection unavailable')
+    } else expect(fallback).not.toHaveBeenCalled()
+    if (kind === 'failed' || kind === 'blocked') expect(shell.snapshot.draft).toBe('/compact')
+    blocked = false
+    expect(command).toHaveBeenCalledTimes(kind === 'claim' ? 1 : 0)
     expect(report).toHaveBeenCalledTimes(kind === 'message' ? 1 : 0)
     expect(sink).toHaveBeenCalledTimes(kind === 'message' ? 1 : 0)
     expect(submissionState).toHaveBeenCalledOnce()

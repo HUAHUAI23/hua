@@ -301,8 +301,14 @@ export interface InputActions {
   removeAttachment(id: DraftAttachmentId): void
   /** Drop ids whose browser-owned objects no longer exist. */
   pruneAttachments(ids: readonly DraftAttachmentId[]): void
-  /** Enter submission (adjudication / claim transaction / default sink inside). */
-  submit(): void
+  /**
+   * Submit through the normal command pipeline.
+   * @param onUnclaimed - For a slash line declined by every source, return the
+   * unlocked draft to this caller instead of sending it to the default sink.
+   * A new composer block prevents takeover. A callback failure reports a notice
+   * without retrying or sending the original draft.
+   */
+  submit(onUnclaimed?: () => void): void
 }
 
 /** One surfaced notice (command results, adjudication failures). seq keys re-render of repeats. */
@@ -376,6 +382,7 @@ export type InputEvent =
   /** Enter submission with the current clipboard projection, its reference chips, its quotes, and its attachments. */
   | {
     readonly type: 'enter'
+    readonly onUnclaimed?: () => void
     /** Explicit retry may submit an empty draft through the default sink. */
     readonly allowEmpty?: boolean
     readonly mode: InputSubmitMode
@@ -405,7 +412,7 @@ export type InputEvent =
  * machine stays pure).
  */
 export type InputEffect =
-  | { readonly type: 'adjudicate'; readonly attempt: SubmitAttempt; readonly draft: string }
+  | { readonly type: 'adjudicate'; readonly attempt: SubmitAttempt; readonly draft: string; readonly onUnclaimed?: () => void }
   | { readonly type: 'begin-submit'; readonly attempt: SubmitAttempt; readonly claim: CommandClaim; readonly args: string }
   /** Send the attempt's frozen draft, references, and attachments as one ordinary message. */
   | {

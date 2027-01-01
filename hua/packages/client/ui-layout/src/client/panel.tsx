@@ -44,13 +44,21 @@ export function CanvasTopicDock({ session, input, inputActions, t }: PropsRuntim
   const token = topic?.reference.clipboardText
   const implicit = topic && input.phase === 'plain' && !topic.mentionedIn(input.draft)
   const attach = useCallback((event: Event) => {
-    if (!token || input.draft.trimStart().startsWith('/') || (!input.draft.trim() && !input.attachmentIds.length)) return
-    if (!inputActions.insertText(token + ' ', { start: 0, end: 0, draftRev: input.draftRev })) {
+    if (!token || (!input.draft.trim() && !input.attachmentIds.length)) return
+    const insert = () => inputActions.insertText(token + ' ', { start: 0, end: 0, draftRev: input.draftRev })
+    if (input.draft.trimStart().startsWith('/')) {
+      event.preventDefault()
+      event.stopPropagation()
+      inputActions.submit(() => {
+        if (host.current && insert()) inputActions.submit()
+      })
+    } else if (!insert()) {
       event.preventDefault()
       event.stopPropagation()
     }
   }, [input, inputActions, token])
-  if (!blank && !implicit) return null
+  // 判定斜杠行时输入框暂时锁定，保留挂载点以区分判定中和已离开画布。
+  if (!blank && !topic) return null
   const append = (text: string) => {
     const end = input.draft.length
     const addition = input.draft.trim() ? '\n' + text : text

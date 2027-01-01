@@ -148,7 +148,7 @@ export class SubmitMachine {
     const attempt = this.beginAttempt(mode, draft, occurrences, quotes, attachmentIds, submission)
     if (trimmed.startsWith('/')) {
       this.phase = 'adjudicating'
-      return [{ type: 'adjudicate', attempt, draft }]
+      return [{ type: 'adjudicate', attempt, draft, ...(ev.onUnclaimed && { onUnclaimed: ev.onUnclaimed }) }]
     }
     return this.send(attempt)
   }

@@ -193,7 +193,7 @@ export class SessionInputShell implements SessionInput {
     addAttachments: ids => this.addAttachments(ids),
     removeAttachment: (id) => { this.removeAttachment(id) },
     pruneAttachments: (ids) => { this.pruneAttachments(ids) },
-    submit: () => { this.submit('queue') },
+    submit: (onUnclaimed) => { this.submit('queue', undefined, false, onUnclaimed) },
   }
 
   private readonly core = new SubmitMachine()
@@ -465,8 +465,9 @@ export class SessionInputShell implements SessionInput {
    * (adjudicating/submitting/sending) force-closes the transient layers: the
    * popup dismisses and the menu tracks frozen.
    * @param allowEmpty - explicitly admit empty continuation input through the default sink.
+   * @param onUnclaimed - takeover for a slash line that no source consumed.
    */
-  submit(mode: InputSubmitMode = 'queue', source?: 'click' | 'enter', allowEmpty = false): void {
+  submit(mode: InputSubmitMode = 'queue', source?: 'click' | 'enter', allowEmpty = false, onUnclaimed?: () => void): void {
     if (this.disposed) return
     const timestamp = Date.now()
     let state: MessageSubmissionState | undefined
@@ -485,8 +486,9 @@ export class SessionInputShell implements SessionInput {
       this.notify('error', this.deps.commandAttachments.unsupportedNotice(before.claim?.token ?? before.draft))
       return
     }
-    this.dispatchRun({
+    const effects = this.core.dispatch({
       type: 'enter',
+      ...(onUnclaimed && { onUnclaimed }),
       ...allowEmpty ? { allowEmpty: true } : {},
       mode,
       draft: this.projection.clipboardText,
@@ -495,8 +497,10 @@ export class SessionInputShell implements SessionInput {
       attachmentIds: [...this.attachmentIds],
       submission,
     })
+    // A command source can open its own popup synchronously during adjudication.
+    if (effects.length) this.deps.popup?.()?.dismiss()
+    this.run(effects)
     if (frozen(this.snapshot.phase)) {
-      this.deps.popup?.()?.dismiss()
       this.deps.inputTriggers?.()?.track(this.projection.detectText, 0, { tier: 'frozen' }, this.rev)
     }
   }
@@ -780,7 +784,7 @@ export class SessionInputShell implements SessionInput {
         return
       }
       case 'adjudicate': {
-        this.adjudicate(fx.attempt, fx.draft)
+        this.adjudicate(fx.attempt, fx.draft, fx.onUnclaimed)
         return
       }
       case 'begin-submit': {
@@ -888,18 +892,29 @@ export class SessionInputShell implements SessionInput {
   }
 
   /** Enter adjudication: poll the session controller; failure = notice + draft retained (never a silent downgrade). */
-  private adjudicate(attempt: SubmitAttempt, draft: string): void {
+  private adjudicate(attempt: SubmitAttempt, draft: string, onUnclaimed?: () => void): void {
+    const settle = (outcome: PickOutcome) => {
+      if (this.dead(attempt)) return
+      if (outcome === undefined && onUnclaimed) {
+        this.dispatchRun({ type: 'adjudicated', attempt, outcome: 'handled' })
+        if (!this.canInsertReferences()) return
+        try {
+          onUnclaimed()
+        } catch (error) {
+          this.notify('error', errorText(error))
+        }
+        return
+      }
+      this.dispatchRun({ type: 'adjudicated', attempt, outcome })
+    }
     const inputTriggers = this.deps.inputTriggers?.()
     if (inputTriggers === undefined) {
       // No pipeline mounted: the '/' line is an ordinary message.
-      this.dispatchRun(({ type: 'adjudicated', attempt, outcome: undefined }))
+      settle(undefined)
       return
     }
     inputTriggers.adjudicate(draft.trim(), attempt.signal, { attachments: this.attachmentIds.length }).then(
-      (outcome: PickOutcome) => {
-        if (this.dead(attempt)) return
-        this.dispatchRun(({ type: 'adjudicated', attempt, outcome }))
-      },
+      settle,
       (error: unknown) => {
         if (this.dead(attempt)) return
         const message = error instanceof Error ? error.message : String(error)

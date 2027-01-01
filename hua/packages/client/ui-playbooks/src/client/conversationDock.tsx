@@ -14,6 +14,8 @@ export interface ConversationTarget {
   readonly introHost?: HTMLElement | null
   /** 仅在写作启动成功、输入未再变化时清空原稿。 */
   readonly takeDraft?: () => { text: string; clear: () => void; textOnly?: boolean }
+  /** 斜杠行先由会话判定，未被命令接手时再交还选段。 */
+  readonly submit?: PropsRuntime<'conversation.input.dock'>['inputActions']['submit']
   /** 追加到输入框，不覆盖已有内容。返回是否写入。 */
   readonly append: (text: string, summary: QuoteSummary) => boolean
 }
@@ -84,6 +86,7 @@ export function ConversationDockHost({ dock, inputActions, useInput, session }: 
     if (!element || !conversation) return
     const target: ConversationTarget = {
       element,
+      submit: onUnclaimed => { inputActions.submit(onUnclaimed) },
       introHost: blank ? element.closest<HTMLElement>('[data-conversation-scroll]') : null,
       takeDraft: () => {
         const { draft, draftRev } = latest.current.input
@@ -102,6 +105,6 @@ export function ConversationDockHost({ dock, inputActions, useInput, session }: 
     }
     dock.set(target)
     return () => { if (dock.getSnapshot() === target) dock.set(undefined) }
-  }, [dock, blank])
+  }, [dock, blank, inputActions])
   return <div ref={host} />
 }

@@ -162,7 +162,7 @@ export function SelectionEditor({ children, identity, title, source, free, disab
     if (!current || busy || sending.current || (intent !== 'ask' && readOnly) || !instruction.trim()) return
     if (conversation?.submission.getSnapshot() !== 'ready') return
     const draft = target?.takeDraft?.()
-    if ((draft?.text || draft?.textOnly === false) && target?.element.closest('[data-composer-seat]')
+    if (!clear && (draft?.text || draft?.textOnly === false) && target?.element.closest('[data-composer-seat]')
       ?.querySelector('[data-composer-card] button[aria-busy]:disabled')) return
     const snapshot = conversation.chat.getSnapshot()
     if (!snapshot) return
@@ -246,14 +246,20 @@ export function SelectionEditor({ children, identity, title, source, free, disab
   const quick = useHandler((event: React.MouseEvent<HTMLButtonElement>) => { void send(event.currentTarget.value, 'rewrite') })
   const submit = useHandler((event: Event) => {
     const draft = target?.takeDraft?.()
-    // 命令及待判定的斜杠行交给会话，空输入时主按钮可能是停止或重试。
-    if (submission !== 'ready' || draft?.text.trimStart().startsWith('/')) return
+    if (submission !== 'ready') return
     if (!draft || (!draft.text && draft.textOnly !== false)) return
+    const slash = draft.text.trimStart().startsWith('/')
+    if (slash && !target?.submit) return
     event.preventDefault()
     event.stopPropagation()
-    if (sendDisabled) return
-    if (draft.textOnly === false) { warn(true); return }
-    void send(draft.text, readOnly ? 'ask' : 'auto', draft.clear)
+    const sendPassage = () => {
+      if (sendDisabled || (slash && !target?.element.isConnected)) return
+      if (!quoteReview && place.read().reviews?.[identity] !== current) return
+      if (draft.textOnly === false) { warn(true); return }
+      void send(draft.text, readOnly ? 'ask' : 'auto', draft.clear)
+    }
+    if (slash) target?.submit?.(sendPassage)
+    else sendPassage()
   })
   const acceptOne = useHandler((event: React.MouseEvent<HTMLButtonElement>) => { choose(Number(event.currentTarget.value), true) })
   const discardOne = useHandler((event: React.MouseEvent<HTMLButtonElement>) => { choose(Number(event.currentTarget.value), false) })

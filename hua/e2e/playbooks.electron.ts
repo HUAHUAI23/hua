@@ -725,6 +725,8 @@ test('候选稿和正式稿只改第二处加粗文字，可逐版比较、撤�
   const draft = '第一场 雾港 夜\n\n林岚在雾中看见了**灯塔**。\n\n渡船靠岸时，**灯塔**又亮了。'
   const suggestions = ['旧灯塔', '白色航标', '远处的灯塔']
   const selectionPrompts: string[] = []
+  const questions = ['// 在这里可以表示转场吗？', '/ 表示停顿合适吗？', '/没有这个命令']
+  const received: string[] = []
   let count = 0
   await withApp(async app => {
     const { page } = app
@@ -781,6 +783,25 @@ test('候选稿和正式稿只改第二处加粗文字，可逐版比较、撤�
     await remove.click()
     await expect(tools).toHaveCount(0)
     await select()
+    const send = pane.getByRole('button', { name: '发送消息' })
+    for (const [index, question] of questions.entries()) {
+      await input.fill(question)
+      await expect(send).toBeEnabled()
+      if (index === 1) await send.click()
+      else await input.press('Enter')
+      await expect(pane).toContainText(`已答第 ${index + 1} 个问题`)
+      await expect(remove).toContainText('灯塔')
+      await expect(bubbles.last()).toHaveText('灯塔' + question)
+    }
+    expect(received).toEqual(questions.map(question => expect.stringContaining('\n> 灯塔\n要求：' + question)))
+    await input.fill('/model')
+    await send.click()
+    const search = page.getByPlaceholder('搜索模型…')
+    await expect(search).toBeVisible()
+    await page.getByRole('option', { name: /mock-model/ }).click()
+    await expect(search).toBeHidden()
+    await expect(input).toHaveText('')
+    await expect(bubbles).toHaveCount(questions.length)
     await tools.getByRole('button', { name: '润色' }).click()
     await expect(candidate().locator('ins')).toContainText('旧')
     await candidate().getByRole('button', { name: '再来一版' }).click()
@@ -792,7 +813,7 @@ test('候选稿和正式稿只改第二处加粗文字，可逐版比较、撤�
     await expect(candidate().locator('ins')).toHaveText('白色航标')
     await expect(candidate().locator('del')).toHaveCSS('text-decoration-line', 'line-through')
     await expect(candidate().locator('ins')).toHaveCSS('text-decoration-line', 'underline')
-    await expect(bubbles).toHaveText(['灯塔润色', '灯塔润色'])
+    await expect(bubbles).toHaveText([...questions.map(question => '灯塔' + question), '灯塔润色', '灯塔润色'])
     await expect(labels).toHaveCount(2)
     await expect(pane).not.toContainText(/只回复替换|上一版建议|scriptId|documentId|candidateRunId|playbook_rewrite_selection/u)
     expect(selectionPrompts[0]).toContain('只回复替换后的正文')
@@ -840,8 +861,12 @@ test('候选稿和正式稿只改第二处加粗文字，可逐版比较、撤�
     expect(count).toBe(3)
   }, {
     llm: options => createScriptedLlmServer({ apiKey: options.apiKey }, (blocks, tools) => {
-      const last = blocks.findLast(block => block.text?.startsWith('请修改《') || block.text?.startsWith('只处理《'))
+      const last = blocks.findLast(block => block.type === 'text' && (block.text?.startsWith('请修改《') || block.text?.startsWith('只处理《') || questions.includes(block.text ?? '')))
       if (last?.text && tools.length) {
+        if (questions.some(question => last.text?.endsWith(question))) {
+          received.push(last.text)
+          return `已答第 ${received.length} 个问题`
+        }
         selectionPrompts.push(last.text)
         if (last.text.endsWith('这里应该具体一点吗？')) return '可以写出距离，让镜头更清楚。'
         if (last.text.startsWith('只处理《')) return '### 修改建议\n' + suggestions[count++]

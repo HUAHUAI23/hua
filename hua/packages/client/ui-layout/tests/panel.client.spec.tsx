@@ -259,13 +259,15 @@ it.each([
     await act(async () => { input.setDraft('候选词') })
     fireEvent.keyDown(editor, { key: 'Enter', code: 'Enter', keyCode: 229 })
     expect(input.state.getSnapshot().draft).toBe('候选词')
-    await act(async () => { input.setDraft('/help') })
-    // 截止在编辑器接手按键时，只检查引用条没有改动命令。
-    editor.addEventListener('keydown', event => { event.stopImmediatePropagation() }, { capture: true, once: true })
-    fireEvent.keyDown(editor, { key: 'Enter', code: 'Enter' })
-    expect(input.state.getSnapshot().draft).toBe('/help')
     expect(prompt).not.toHaveBeenCalled()
   }
+  await act(async () => { input.setDraft('/unregistered question') })
+  if (trigger === 'Enter') fireEvent.keyDown(editor, { key: 'Enter', code: 'Enter' })
+  else fireEvent.click(view.getByRole('button', { name: /^(Send( message)?|发送(消息)?)$/ }))
+  await vi.waitFor(() => { expect(prompt).toHaveBeenCalledOnce() })
+  expect(prompt.mock.calls[0]?.[0]).toEqual([{ type: 'text', text: `@[Original](node:${nodeId}) /unregistered question` }])
+  await vi.waitFor(() => { expect(input.state.getSnapshot().draft).toBe('') })
+  prompt.mockClear()
   const draft = dismissed ? 'Keep this draft' : `@[Original](node:${nodeId}) Keep this draft`
   await act(async () => { input.setDraft(draft) })
   if (!bound) {

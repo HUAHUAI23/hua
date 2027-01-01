@@ -30,7 +30,8 @@ export function TopicButton({ label, count, removeLabel, dismiss, onSend }: {
       if (event.isComposing || event.keyCode === 229 || composing || Date.now() < composingUntil) return
       if (!(event.target instanceof HTMLElement) || !event.target.matches('[data-composer-input]')) return
       if (seat.querySelector('[data-composer-card] button[aria-busy]:disabled')) return
-      if (seat.querySelector('[data-composer-overlay] [role=listbox]')) return
+      const menu = seat.querySelector('[data-composer-overlay] [role=listbox]')
+      if (menu && (!menu.closest('[data-trigger-menu]') || menu.hasAttribute('aria-activedescendant'))) return
       onSend(event)
     }
     const click = (event: MouseEvent) => {
