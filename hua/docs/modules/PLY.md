@@ -77,7 +77,7 @@ interface Playbooks {
   watchWriting(id: ScriptId, signal: AbortSignal): AsyncIterable<WritingFrame>
   decide(edit: Edit, runId: RunId, action: 'adopt' | 'reject'): ScriptView
   amend(step: Step, draft: BasisRef): ScriptView
-  handoff(id: ScriptId, episode: number | null): BasisRef
+  handoff(id: ScriptId, episode: number | null): ScriptHandoff
 }
 ```
 
@@ -113,6 +113,12 @@ interface Playbooks {
 
 例如第 2 集剧本 v3 使用第 2 集大纲 v1 和第 1 集剧本 v2。作者把大纲改为 v2 后，第 2 集显示“大纲 v1 → v2”。若第 3 集承接了第 2 集，也显示过期；第 1 集仍能交接。重做第 2 集并采纳 v4 后，第 3 集仍需基于 v4 重做。
 
+### 3.3 作品人物
+
+人物卡、字段出处、待确认差异、步骤选择和整理状态随 `scripts.characters_json` 备份。编辑走 `update`，按作品修订串行提交。合并保留原名作别名，合并双方的文字和步骤选择。分集选择使用永久集键。每步从当前设定复制所选人物，和创作备注一起参与估价、请求摘要与会话事件 `hua/chain-request`。交接返回有效稿件版本和当前人物文字副本，不写画布。
+
+采用或确认手改时，本机可直接读取中英文人物表。作品会话授权直接生成时，检查点同时登记整理任务。Host 复核预算后以任务 ID 派发同会话的写作链，只读候选，不应用为稿件。按原键核对在途调用，自动连写或候选未决时暂缓落入设定。已填或作者清空的字段有出入时记录原句、版本和建议。失败保留采用稿，按检查点显式重试，结果未知时不重新派发。
+
 ## 4. 数据
 
 按[数据归属 §5.1 剧本工作台](../09-data-placement.md)存入 `$HUA_HOME/hua.db`。模块 `playbooks` 从迁移 1 起建 STRICT 表。公共字段为小写 UUIDv7 文本主键 `id` 和毫秒整数 `created_at, updated_at`。下表 ID、枚举、JSON、摘要和名称均为 TEXT，序号、版本、修订均为 INTEGER。JSON 校验格式版本、结构及引用。除标注可空项外均必填。
@@ -143,7 +149,7 @@ Host 监听 CHN 终态通知后按运行 ID 回查，重复通知不得重复推
 
 | 工具 | kind | sideEffect | 参数 | 返回 | 卡片 |
 |---|---|---|---|---|---|
-| `playbook_read` | instant | read | 方法或作品列表、ID、可选位置及分页 | 摘要、修订、可执行位置、阻塞依据 | 打开方法或定位到集 |
+| `playbook_read` | instant | read | 方法或作品列表、ID、可选位置及分页 | 摘要、修订、可执行位置、阻塞依据、人物及差异 | 打开方法或定位到集 |
 | `playbook_publish` | instant | draft | 方法定义 | 新方法 ID、阶段摘要 | 方法预览 |
 | `playbook_create` | instant | draft | 标题、方法、原文版本、集目录 | 作品 ID、修订 | 打开工作台 |
 | `playbook_run` | job | spend | 作品、预期修订、位置、请求 ID | 运行与 job ID、状态 | 估价、审批、进度、取消 |
@@ -151,7 +157,8 @@ Host 监听 CHN 终态通知后按运行 ID 回查，重复通知不得重复推
 | `playbook_reconcile` | instant | draft | 运行 ID | 核对结果和剩余疑点 | 查看回执 |
 | `playbook_decide` | instant | draft | 作品、预期修订、运行 ID、采纳或拒绝 | 决定、修订、采纳版本（如有） | 差异与检查点 |
 | `playbook_amend` | instant | draft | 位置、作品、预期修订、稿件版本 | 检查点与修订 | 查看改稿 |
-| `playbook_handoff` | instant | read | 作品、集号或全剧 | 确切的 DOC 版本或失效路径 | 打开交付稿 |
+| `playbook_character_add/edit/merge/delete/select/retry` | instant | draft | 作品修订、人物字段或 ID、步骤或失败的检查点 | 新修订 | 人物设定 |
+| `playbook_handoff` | instant | read | 作品、集号或全剧 | 确切的 DOC 版本和人物副本或失效路径 | 打开交付稿 |
 
 B6 工具和面板调用同一服务。工具估价调用 `estimate`，经 `tools/pre-execute` 与 `huaPolicy` 绑定授权。面板展示同一报价并由用户确认。采纳、拒绝、确认改稿都需要作者明确指示，付费许可不代表采纳。Agent 经 DOC 工具读写正文，经 CHN 查询候选；工作台候选的应用统一从 PLY 发起，避免绕过检查点。
 

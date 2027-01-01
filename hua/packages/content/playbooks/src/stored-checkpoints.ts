@@ -140,5 +140,5 @@ export function saveCheckpoint(db: SqliteSession, work: ScriptState, cp: Checkpo
       ? reopened.parse([{ sourceId: cp.sourceId, mode: cp.mode }]) : inputs.parse(materials)),
     author: cp.kind === 'adopt' ? 'agent' : 'person',
   })
-  db.writeSyncable('scripts', { id: work.id, revision: work.revision })
+  db.writeSyncable('scripts', { id: work.id, revision: work.revision, characters_json: JSON.stringify(work.cast) })
 }

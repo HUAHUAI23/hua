@@ -1,6 +1,7 @@
 /** Host 通过同一份授权策略访问 SQLite 中的方法与作品。 */
 import type { Context, Logger } from '@deepseek-ai/cordis'
 import type { DocumentReceipt } from '@hua/chains'
+import { characterStore } from './characters.ts'
 import { adoptedCheckpoint, saveAdoption } from './adoption.ts'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { HuaDb, SqliteRow, SqliteSession } from '@hua/db'
@@ -29,6 +30,7 @@ export interface PlaybookCatalogOptions {
   readonly documents: Pick<Documents, 'read' | 'list' | 'save'>
   readonly canAccess: (scope: DocumentScope) => boolean
   readonly onChanged?: (event: PlaybookChanged) => void
+  readonly useCharacterModel?: (id: ScriptId) => boolean
   readonly onCheckpoint?: (event: PlaybookCheckpointEvent) => void
   readonly logger?: Logger
 }
@@ -183,6 +185,8 @@ export function createPlaybookCatalogCore(
       number(row.revision), number(row.updated_at), cache)
     if (row.creative_notes !== undefined) work.creativeNotes = text(row.creative_notes)
     if (row.supplements_json != null) work.supplements = supplements.parse(JSON.parse(text(row.supplements_json)))
+    if (row.characters_json != null) work.cast = characterStore.parse(JSON.parse(text(row.characters_json)))
+    work.useCharacterModel = () => options.useCharacterModel?.(work.id) === true
     work.archived = row.archived === 1
     work.excerpt = text(row.excerpt)
     if (row.episode_keys !== null) {
@@ -419,6 +423,7 @@ export function createPlaybookCatalogCore(
         db.writeSyncable('scripts', {
           id: work.id, title: work.input.title, archived: Number(work.archived), revision: work.revision,
           creative_notes: work.creativeNotes,
+          characters_json: JSON.stringify(work.cast),
           supplements_json: JSON.stringify(work.supplements),
           episodes_json: JSON.stringify(work.input.episodes),
           // 未删过集时，连续集号就是稳定集键。删除后即使只删了尾集也要记住已发出的最大键。

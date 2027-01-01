@@ -147,6 +147,9 @@ it('工作台写作无需审批，超预算和伪造许可不派发', async () =
     ['cancel_task', 'instant', 'draft'], ['check_task', 'instant', 'read'],
     ['playbook_activate', 'instant', 'draft'], ['playbook_amend', 'instant', 'draft'],
     ['playbook_archive', 'instant', 'draft'], ['playbook_auto_write', 'job', 'spend'],
+    ['playbook_character_add', 'instant', 'draft'], ['playbook_character_delete', 'instant', 'draft'],
+    ['playbook_character_edit', 'instant', 'draft'], ['playbook_character_merge', 'instant', 'draft'],
+    ['playbook_character_retry', 'instant', 'draft'], ['playbook_character_select', 'instant', 'draft'],
     ['playbook_continue', 'instant', 'draft'], ['playbook_copy', 'instant', 'draft'],
     ['playbook_create', 'instant', 'draft'], ['playbook_create_from_text', 'instant', 'draft'],
     ['playbook_decide', 'instant', 'draft'], ['playbook_delete', 'instant', 'draft'],
@@ -673,4 +676,39 @@ it.each([0.5, { CNY: 1, USD: 1 }, { CNY: 1, USD: 2 }])('分集连写按币种核
   if (typeof sessionBudget === 'number' || sessionBudget.USD < 2) expect(approval).not.toHaveBeenCalled()
   else expect(approval.mock.calls[0]?.[0].reason).toContain('预计不超过 ¥1.00 + 预计不超过 $2.00')
   expect(execute).not.toHaveBeenCalled()
+})
+
+it('助手按作品和步骤读写人物，拒绝外部标识，交接人物副本', async () => {
+  const { invoke, create, service, execute, ctx } = await host()
+  vi.spyOn(ctx.approval, 'request').mockResolvedValue('allowed-once')
+  const { scriptId, step } = await create()
+  const change = (action: string, params: object) => invoke('character_' + action, {
+    scriptId, expectedRevision: service.read(scriptId).revision, ...params,
+  })
+  const added = await change('add', { name: '阿海', goal: '等船' })
+  const id = service.read(scriptId).characters![0]!.id
+  expect(added).toMatchObject({ value: { characterId: id } })
+  expect(await change('edit', { id, personality: '勇敢' })).toMatchObject({ isError: false })
+  expect(await change('add', { name: '船长' })).toMatchObject({ isError: false })
+  const remove = service.read(scriptId).characters![1]!.id
+  expect(await change('select', { position: step.position, ids: [uuidv7()] })).toMatchObject({ isError: true })
+  await change('select', { position: step.position, ids: [id] })
+  const read = () => invoke('read', { view: 'characters', id: scriptId, position: step.position })
+  expect(await read()).toMatchObject({ value: { items: [
+    { name: '阿海', goal: '等船', personality: '勇敢', selected: true }, { name: '船长', selected: false },
+  ] } })
+  const request = { ...step, expectedRevision: service.read(scriptId).revision, requestId: 'character-test' }
+  await invoke('run', request)
+  const taskId = service.read(scriptId).activeRun!.id
+  await vi.waitFor(async () => {
+    expect(await invoke('check_task', { taskId })).toMatchObject({ meta: { status: 'awaiting_checkpoint' } })
+  })
+  const sent = JSON.stringify(execute.mock.calls[0]?.[0].intent)
+  expect(sent).toContain('勇敢')
+  expect(sent).not.toContain('船长')
+  await invoke('decide', { scriptId, expectedRevision: request.expectedRevision, runId: service.read(scriptId).activeRun!.id, action: 'adopt' })
+  await change('merge', { keep: id, remove })
+  expect(await invoke('handoff', { scriptId, episode: 1 })).toMatchObject({ value: { characters: [{ id, name: '阿海' }] } })
+  await change('delete', { id })
+  expect(await read()).toMatchObject({ value: { items: [] } })
 })

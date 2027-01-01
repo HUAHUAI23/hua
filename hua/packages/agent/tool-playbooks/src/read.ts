@@ -23,7 +23,7 @@ export const builtinLanguage = {
 
 export const read = {
   language: builtinLanguage,
-  view: { ...text, enum: ['models', 'methods', 'scripts', 'method', 'prompt', 'script', 'history', 'candidates', 'unfinished', 'episodes', 'changes', 'materials'] },
+  view: { ...text, enum: ['models', 'methods', 'scripts', 'method', 'prompt', 'script', 'history', 'candidates', 'unfinished', 'episodes', 'changes', 'materials', 'characters'] },
   id: { type: 'string', description: '列表以外必填，method 和 prompt 传方法 ID，其余传作品 ID。' },
   position,
   limit: { type: 'integer', description: '每页 1–20 条，默认 2。' },
@@ -230,6 +230,13 @@ export function lookup(service: Playbooks, scope: DocumentScope, args: InferArgs
     return { ...key, runId, draft, text: content.slice(offset, end), ...(end < content.length && { next: { offset: end } }) }
   }
   if (view === 'candidates') return { ...key, ...page((work.candidateVersions ?? []).map(item => ({ ...item })), offset, limit) }
+  if (view === 'characters') return {
+    ...key, sync: (work.characterSync ?? []).map(job => ({ ...job })),
+    ...page((work.characters ?? []).map(item => ({
+      ...item, edited: [...item.edited], differences: item.differences.map(d => ({ ...d })),
+      sources: Object.fromEntries(Object.entries(item.sources).map(([key, source]) => [key, { ...source }])),
+    })), offset, limit),
+  }
   if (view === 'materials') return { ...key, ...page((work.supplements ?? []).map(item => ({ ...item })), offset, limit) }
   if (view === 'episodes') return { ...key, ...page(work.episodes.map(e => ({ ...e })), offset, limit) }
   if (view === 'changes') return { ...key, ...page(work.changes.map(c => ({ ...c, position: c.position && { ...c.position } })), offset, limit) }

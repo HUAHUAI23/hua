@@ -449,3 +449,46 @@ it('方法 2 保存阶段、模块与确认方式，拒绝缺失、重复和跨�
     expect(() => service.publish(scope, { ...updated, ...patch })).toThrow(expect.objectContaining({ code: 'HUA_PLY_INVALID_METHOD' }))
   }
 })
+
+it('按作品修订保护人物，合并保留双方文字和分集选择，交接只复制当前设定', () => {
+  const { service, id, step, database, ctx } = restored()
+  const edit = (change: playbooks.ScriptChange) => service.update({ scriptId: id, expectedRevision: service.read(id).revision }, change)
+  const add = (name: string, goal: string) => edit({ kind: 'addCharacter', profile: { name, goal } }).characters!.at(-1)!
+  const a = add(' 阿海 ', '等船')
+  expect(() => service.update(step, { kind: 'deleteCharacter', id: a.id })).toThrow(expect.objectContaining({ code: 'HUA_PLY_REVISION_CONFLICT' }))
+  expect(() => add('阿海', '同名')).toThrow(expect.objectContaining({ code: 'HUA_PLY_REQUEST_CONFLICT' }))
+  expect(() => add(' ', '空名')).toThrow(expect.objectContaining({ code: 'HUA_PLY_MISSING_INPUT' }))
+  expect(() => edit({ kind: 'mergeCharacters', keep: a.id, remove: a.id })).toThrow()
+  const b = add('海哥', '寻人')
+  edit({ kind: 'selectCharacters', position: step, ids: [b.id] })
+  edit({ kind: 'mergeCharacters', keep: a.id, remove: b.id })
+  const other = playbooks.createPlaybookCatalog({ ctx, database, documents: ctx.documents, canAccess: () => true })
+  expect(other.read(id, step).characters).toMatchObject([{ name: '阿海', goal: '等船\n寻人', selected: true }])
+  expect(other.read(id, { ...step, episode: 1 }).characters?.[0]?.selected).toBe(false)
+  const copy = other.handoff(id, 1)
+  expect(copy.characters).toEqual([{ id: a.id, name: '阿海', goal: '等船\n寻人', address: '', personality: '', relationships: '' }])
+  edit({ kind: 'deleteCharacter', id: a.id })
+  expect(copy.characters?.[0]?.name).toBe('阿海')
+  expect(service.handoff(id, 1)).not.toHaveProperty('characters')
+})
+
+it('采用手改稿时保留作者清空的字段和有出入的来源，可逐项确认', () => {
+  const { service, step, docs, draft, id } = restored()
+  const a = service.update(step, { kind: 'addCharacter', profile: { name: '阿海', goal: '等船', personality: '' } }).characters![0]!
+  const quote = '阿海：目标：找人，性格：急躁，关系：阿水的哥哥，称呼：海哥'
+  docs.save(draft.documentId, quote + '\nName: Lin\nGoal: wait', { author: 'person', expectedVersion: 2 })
+  const ref = { documentId: draft.documentId, version: 3 }
+  const adopted = service.amend({ ...step, expectedRevision: 5 }, ref)
+  expect(adopted.characters).toMatchObject([
+    { name: '阿海', goal: '等船', personality: '', relationships: '阿水的哥哥', address: '海哥', differences: [
+      { field: 'goal', proposed: '找人', quote, ...ref }, { field: 'personality', proposed: '急躁', ...ref },
+    ] },
+    { name: 'Lin', goal: 'wait' },
+  ])
+  const changed = service.update({ scriptId: id, expectedRevision: adopted.revision }, {
+    kind: 'editCharacter', id: a.id, patch: { goal: '找人' },
+  })
+  expect(changed.characters?.[0]).toMatchObject({
+    goal: '找人', sources: { goal: { ...ref, quote } }, differences: [{ field: 'personality' }],
+  })
+})

@@ -10,7 +10,7 @@ import type {} from '@deepseek-ai/dsh-user-approval'
 import type {} from '@hua/connections'
 import { DocumentError, type BasisRef, type DocumentScope } from '@hua/documents'
 import { isWritingSession } from '@hua/documents/types'
-import { autoWriteAmount, admitMaterialAttachment, BUILTIN_METHOD_ID, MAX_EPISODES, defaultMethod, exportMethod, previewMethodImport, PlaybookError, type AutoWriteId, type AutoWriteRequest, type CheckpointId, type ReopenManuscript, type ReopenTarget, type MethodId, type PlaybookErrorCode, type RequestId, type ScriptChange, type RunId, type ScriptId, type StageId } from '@hua/playbooks'
+import { autoWriteAmount, admitMaterialAttachment, BUILTIN_METHOD_ID, MAX_EPISODES, defaultMethod, exportMethod, previewMethodImport, PlaybookError, type AutoWriteId, type AutoWriteRequest, type CharacterId, type CheckpointId, type ReopenManuscript, type ReopenTarget, type MethodId, type PlaybookErrorCode, type RequestId, type ScriptChange, type RunId, type ScriptId, type StageId } from '@hua/playbooks'
 import { checkKeys, create, definition, basis, document, episode, focus, integer, position, publish, text } from './input.ts'
 import { autoWriting, builtinLanguage, libraryMethod, lookup, preview, read, receipt, running, scoped } from './read.ts'
 import { listRevisions, prepareRevision, prepareRewrite, reverse, revisions, rewrite } from './draft.ts'
@@ -224,7 +224,7 @@ function register(ctx: Context): void {
     ctx.effect(() => ctx.huaTools.register(entry), tool)
   }
 
-  instant('playbook_read', '用 models 查看步骤可选模型。读方法（含内置 builtin）或作品列表、方法步骤、作品当前状态与创作备注（script），或按位置读检查点历史、分集、作品资料（materials）与过期依据。按用户要求传 prompt 和 position 预览步骤发送内容。续页传回 next 中的字段。unfinished 按位置分页读取未完成稿，改写时传回同一份 draft。candidates 按位置列出可取回的历史候选，正文用 doc_read。', 'read', read,
+  instant('playbook_read', '用 models 查看步骤可选模型。读方法（含内置 builtin）或作品列表、方法步骤、作品当前状态与创作备注（script），或按位置读检查点历史、分集、作品资料（materials）、作品人物及差异和整理状态（characters）与过期依据。按用户要求传 prompt 和 position 预览步骤发送内容。续页传回 next 中的字段。unfinished 按位置分页读取未完成稿，改写时传回同一份 draft。candidates 按位置列出可取回的历史候选，正文用 doc_read。', 'read', read,
     (args, scope) => lookup(ctx.playbooks, scope, args))
 
   instant('playbook_publish', '发布新的不可变写作方法，返回方法 ID 和阶段摘要。步骤只能引用先前的输出。', 'draft', publish,
@@ -300,9 +300,11 @@ function register(ctx: Context): void {
 
   function update(scope: DocumentScope, args: InferArgs<typeof edit>, change: ScriptChange) {
     const work = ctx.playbooks.update(target(scope, args), change, 'agent')
+    const character = change.kind === 'addCharacter' ? work.characters?.at(-1) : undefined
     const material = change.kind === 'addMaterial' ? work.supplements?.at(-1)
       : change.kind === 'replaceMaterial' ? work.supplements?.find(item => item.documentId === change.target.documentId) : undefined
     return { status: 'updated', scriptId: work.id, revision: work.revision, title: work.title, archived: work.archived,
+      ...(character && { characterId: character.id }),
       ...(material && { documentId: material.documentId, version: material.version }),
       episodeCount: work.episodeCount, position: { ...work.focus } }
   }
@@ -316,6 +318,31 @@ function register(ctx: Context): void {
   }
 
   const content = { ...edit, text, fileName: { type: 'string', description: '来自文字附件时传原文件名，text 须为完整正文。' } } as const
+  const characterId = (id: string) => brandString<CharacterId>(id)
+  const characterFields = {
+    goal: { type: 'string' }, personality: { type: 'string' }, relationships: { type: 'string' }, address: { type: 'string' },
+  } as const
+  instant('playbook_character_add', '为作品新增人物。填写姓名，可附目标、性格、关系与称呼，返回人物 ID 和作品修订。', 'draft',
+    { ...edit, name: text, ...characterFields }, ({ scriptId, expectedRevision, ...profile }, scope) =>
+      update(scope, { scriptId, expectedRevision }, { kind: 'addCharacter', profile }))
+  instant('playbook_character_edit', '只修改指定的人物字段，空串清空设定。对有差异的字段，传原值保留或传建议值采纳。', 'draft',
+    { ...edit, id: text, name: { type: 'string' }, ...characterFields }, ({ scriptId, expectedRevision, id, ...patch }, scope) =>
+      update(scope, { scriptId, expectedRevision }, { kind: 'editCharacter', id: characterId(id), patch }))
+  instant('playbook_character_merge', '把 remove 的设定和步骤选择合并到 keep，保留双方文字并移除原卡。', 'draft',
+    { ...edit, keep: text, remove: text }, (args, scope) => update(scope, args, {
+      kind: 'mergeCharacters', keep: characterId(args.keep), remove: characterId(args.remove),
+    }))
+  instant('playbook_character_delete', '从作品删除一张人物卡，既有稿件和画布不变。', 'draft',
+    { ...edit, id: text }, (args, scope) => update(scope, args, { kind: 'deleteCharacter', id: characterId(args.id) }))
+  instant('playbook_character_select', '设置本步下次写作参考的全部人物 ID，空列表清除选择。', 'draft',
+    { ...step, ids: { type: 'array', required: true, items: { type: 'string' } } }, (args, scope) => update(scope, args, {
+      kind: 'selectCharacters', position: focus(args.position), ids: args.ids.map(characterId),
+    }))
+  instant('playbook_character_retry', '仅重试指定检查点失败的人物整理。直接生成授权下按作品模型计费，结果用 characters 查看。', 'draft',
+    { ...edit, checkpointId: text }, (args, scope) => update(scope, args, {
+      kind: 'retryCharacters', checkpointId: brandString<CheckpointId>(args.checkpointId),
+    }))
+
   const materialId = (id: string) => brandString<BasisRef['documentId']>(id)
   instant('playbook_material_add', '为作品添加一份文字或附件资料，返回文档 ID 和版本。默认不选入步骤。', 'draft',
     { ...content, title: text }, (args, scope) => writeMaterial(scope, args, {
@@ -373,7 +400,7 @@ function register(ctx: Context): void {
     (args, scope) => update(scope, args, { kind: 'deleteEpisode', episode: args.episode, confirmed: true }),
     args => `删除作品 ${args.scriptId} 的第 ${args.episode} 集及其采纳记录？后续集号将前移。`)
 
-  instant('playbook_handoff', '交接指定集或全剧的确切采纳版本。缺稿或过期时返回阻塞路径，不得用最新稿替代。分集回执的 episodeId 是作品内的永久集键。position.episode 仅为显示集号。', 'read',
+  instant('playbook_handoff', '交接指定集或全剧的确切采纳版本和人物文字副本。不得覆盖画布已有角色或形象。缺稿或过期时返回阻塞路径，不得用最新稿替代。分集回执的 episodeId 是作品内的永久集键。position.episode 仅为显示集号。', 'read',
     { scriptId: text, episode }, (args, scope) => {
       const scriptId = brandString<ScriptId>(args.scriptId)
       const work = scoped(scope, ctx.playbooks.read(scriptId))
@@ -382,9 +409,9 @@ function register(ctx: Context): void {
       try {
         const episode = args.episode === null ? null : work.episodeKeys[args.episode - 1]
         if (episode === undefined) throw new PlaybookError('HUA_PLY_INVALID_POSITION')
-        const document = ctx.playbooks.handoff(scriptId, args.episode)
+        const { characters, ...document } = ctx.playbooks.handoff(scriptId, args.episode)
         const episodeId = episode === null ? null : { scriptId, episode }
-        return { ...key, status: 'handoff', document: { ...document }, episodeId }
+        return { ...key, status: 'handoff', document, episodeId, ...(characters && { characters: characters.map(item => ({ ...item })) }) }
       } catch (error) {
         if (!(error instanceof PlaybookError) || (error.code !== 'HUA_PLY_STALE_INPUT' && error.code !== 'HUA_PLY_MISSING_INPUT')) throw error
         const { changes, positions } = error.details

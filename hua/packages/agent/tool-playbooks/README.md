@@ -12,7 +12,7 @@ Host 提供 `ctx.playbooks` 后，插件在 Agent 会话中注册工作台工具
 
 用 `playbook_read` 的 `prompt` 视图传方法 ID 和步骤位置，按 offset 续读本步指导与运行时材料清单。修改内置方法时用 `playbook_publish` 提交完整个人版本并传 `purpose: "activate"`。仍有步骤引用的模块须先从步骤移除。
 
-`playbook_read` 的 `methods`、`scripts` 列表按 `next.before` 续页。指定 `id` 后，`method`、`episodes`、`materials`、`history` 和 `changes` 按 `next.offset` 续页，每页默认 2 条，最多 20 条。`history` 和 `changes` 续页时请传回原读取位置，每页回执均以顶层 `position` 记录本次焦点，变化条目中的位置只标识依据来源。`script` 返回当前或指定位置的动作、检查点和阻塞摘要。交接只返回有效 DOC 版本，过期时保留阻塞路径。分集交接成功时返回 `episodeId`，包含 `scriptId` 和永久集键 `episode`，用于标识作品中的分集。全剧交接时该字段为 `null`。`position.episode` 只用于工作台定位。卡片使用工具结果中的 `hua.playbook.v1`，不读取原文、方法指令或最新稿。展示元数据保留 Host 核验的作用域与来源画布 ID，供点击后定位，模型摘要省略这两个字段。
+`playbook_read` 的 `methods`、`scripts` 列表按 `next.before` 续页。指定 `id` 后，`method`、`episodes`、`materials`、`history` 和 `changes` 按 `next.offset` 续页，每页默认 2 条，最多 20 条。`history` 和 `changes` 续页时请传回原读取位置，每页回执均以顶层 `position` 记录本次焦点，变化条目中的位置只标识依据来源。`script` 返回当前或指定位置的动作、检查点和阻塞摘要。交接返回有效 DOC 版本和作品人物副本，过期时保留阻塞路径。分集交接成功时返回 `episodeId`，包含 `scriptId` 和永久集键 `episode`，用于标识作品中的分集。全剧交接时该字段为 `null`。`position.episode` 只用于工作台定位。卡片使用工具结果中的 `hua.playbook.v1`，不读取原文、方法指令或最新稿。展示元数据保留 Host 核验的作用域与来源画布 ID，供点击后定位，模型摘要省略这两个字段。
 
 在文字创作会话中，助手按用户意图决定是否写作。修改意见默认针对当前作品的阶段、步骤和集号，沿用工作区提供的修订和待审运行 ID，普通问题不触发写作。
 
@@ -38,6 +38,8 @@ Host 构造工作台时，在同步的 `canAccess` 中对照 `getPlaybookToolInv
 文档稿件工具按作品、位置与当前 `draft`（文档 ID、版本）核对作用域。`playbook_revisions` 每页 10 项，指定版本后返回该次修改的序号和前后各 120 字的摘要。`playbook_rewrite_selection` 按原文精确匹配，重复时需指定 UTF-16 起点。`playbook_undo_change` 和 `playbook_redo_change` 支持整次或按序号处理。发生重叠时先返回冲突，请作者逐处选择。展示差异并单次批准后再次核对版本，追加 DOC 稿件，不自动采纳。
 
 从 `playbook_read` 的 `history` 取得检查点 ID。`playbook_continue` 从该结果继续，`playbook_redo_step` 将这一步置为待写。工具展示稿件、版本和受影响的后续步骤，作者单次批准后复核预览，返回新稿件版本、检查点、修订和写作位置。两者均不启动模型。
+
+用 `playbook_read` 的 `characters` 分页查看作品人物、所选状态、来源与差异。用 `playbook_character_add` 新增，`playbook_character_edit` 只提交改动字段，`playbook_character_merge` 合并设定，`playbook_character_delete` 删除，`playbook_character_select` 提交该步全部人物 ID。只有 `sync` 中失败的检查点可用 `playbook_character_retry` 重试，开启直接生成时计入作品会话用量。
 
 作品资料用 `playbook_material_add` 添加、`playbook_material_rename` 改名、`playbook_material_replace` 按版本替换、`playbook_material_remove` 移除。文字附件传原文件名与完整正文。用 `playbook_read` 的 `materials` 读取指定位置的选择、文档 ID 和当前版本，正文用 `doc_read`。用 `playbook_material_select` 提交该步全部参考 ID，空列表清除选择。
 

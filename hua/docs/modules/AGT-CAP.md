@@ -147,7 +147,7 @@
 | `chains.cancel` | 已有工具 | `cancel_task` | 取消并保留用量 |
 | `chains.watch` | 纯显示状态 | — | 链进度与结束通知 |
 | `playbooks.list` | 已有工具 | `playbook_read` | 作品列表 |
-| `playbooks.read` | 已有工具 | `playbook_read` | 焦点、阶段、剧本创作备注、检查点和历史候选 |
+| `playbooks.read` | 已有工具 | `playbook_read` | 焦点、阶段、剧本创作备注、人物来源与差异、检查点和历史候选 |
 | `playbooks.history` | 已有工具 | `playbook_read` | 整部作品的检查点目录，助手用 history 按位置分页查看 |
 | `playbooks.listModels` | 已有工具 | `playbook_read` | models 分页列出写作步骤可选的模型名称与标识 |
 | `playbooks.listMethods` | 已有工具 | `playbook_read` | 方法列表 |
@@ -160,7 +160,7 @@
 | `playbooks.previewMethodImport` | 已有工具 | `playbook_import` | 导入前校验文件并预览 |
 | `playbooks.create` | 已有工具 | `playbook_create` | 从已有文档的当前版本创建作品 |
 | `playbooks.createFromText` | 已有工具 | `playbook_create_from_text` | 在同一事务中保存原文与初版并创建作品，省略方法时使用共用默认方法，按文字创作域和请求 ID 去重 |
-| `playbooks.update` | 已有工具 | `playbook_set_creative_notes`、`playbook_rename`、`playbook_archive`、`playbook_unarchive`、`playbook_episode_count`、`playbook_episode_add`、`playbook_episode_rename`、`playbook_episode_delete`、`playbook_material_add`、`playbook_material_replace`、`playbook_material_rename`、`playbook_material_remove`、`playbook_material_select` | 校验修订后管理作品、分集、文字和附件资料，按步骤选择参考 |
+| `playbooks.update` | 已有工具 | `playbook_set_creative_notes`、`playbook_rename`、`playbook_archive`、`playbook_unarchive`、`playbook_episode_count`、`playbook_episode_add`、`playbook_episode_rename`、`playbook_episode_delete`、`playbook_material_add`、`playbook_material_replace`、`playbook_material_rename`、`playbook_material_remove`、`playbook_material_select`、`playbook_character_add`、`playbook_character_edit`、`playbook_character_merge`、`playbook_character_delete`、`playbook_character_select`、`playbook_character_retry` | 校验修订后管理作品、分集、人物、文字和附件资料，按步骤选择参考，重试人物整理 |
 | `playbooks.removeScript` | 已有工具 | `playbook_delete` | 经作者确认删除作品，保留文档与画布内容 |
 | `playbooks.estimate` | 已有工具 | `playbook_run` | 写作前内部估算，#818 |
 | `playbooks.run` | 已有工具 | `playbook_run` | 启动单步写作，传 candidateRunId 与要求修改待审稿，可带手改正文。无要求则从头写。传 continueRunId 保留停下时已写的正文接着写 |
@@ -174,7 +174,7 @@
 | `playbooks.reopen` | 已有工具 | `playbook_continue`、`playbook_redo_step` | 按预览切换历史检查点 |
 | `playbooks.amend` | 已有工具 | `playbook_amend` | 确认手改稿 |
 | `playbooks.exportWork` | 已有工具 | `playbook_export_work` | 已采用的作品正文和缺稿提示 |
-| `playbooks.handoff` | 已有工具 | `playbook_handoff` | 确切采纳版本 |
+| `playbooks.handoff` | 已有工具 | `playbook_handoff` | 确切采纳版本与人物文字副本 |
 | `writingContext.follow` | 纯显示状态 | — | 工作区打开时向当前会话提供步骤、候选稿和正在写的位置，修改使用 `playbook_run`，写作途中改要求先用 `cancel_task` 停下 |
 | `playbooks.watch` | 纯显示状态 | — | 工作台状态推送 |
 | `playbooks.watchWriting` | 纯显示状态 | — | 正在写的正文、思考和进度推送。助手用 `check_task` 查看阶段和字数，用 `playbook_read` 的 unfinished 读取没写完的正文 |
@@ -408,7 +408,13 @@ KBL-1 已提供的 Host 方法中，`knowledge.updateLibrary`、`knowledge.delet
 | `playbook_material_rename` | 工作台 | 是 | `playbook_material_rename` | 改名后的作品修订 |
 | `playbook_material_remove` | 工作台 | 是 | `playbook_material_remove` | 移除资料后的作品修订，保留原文档 |
 | `playbook_material_select` | 工作台 | 是 | `playbook_material_select` | 指定步骤参考资料后的作品修订 |
-| `playbook_handoff` | 工作台 | 是 | `read_handoff` | 采纳版本与阻塞路径 |
+| `playbook_character_add` | 工作台 | 是 | `playbook_character_add` | 新增作品人物与修订 |
+| `playbook_character_edit` | 工作台 | 是 | `playbook_character_edit` | 修改指定设定或确认差异 |
+| `playbook_character_merge` | 工作台 | 是 | `playbook_character_merge` | 合并两个人物和步骤选择 |
+| `playbook_character_delete` | 工作台 | 是 | `playbook_character_delete` | 从作品移除人物 |
+| `playbook_character_select` | 工作台 | 是 | `playbook_character_select` | 设置本步参考人物 |
+| `playbook_character_retry` | 工作台 | 是 | `playbook_character_retry` | 重试采用稿的人物整理 |
+| `playbook_handoff` | 工作台 | 是 | `read_handoff` | 采纳版本、人物设定与阻塞路径 |
 | `playbook_run` | 工作台 | 否 | `write_script`、`revise_script` | 按当前阶段写作、修改待审稿或从头重写，返回运行 ID |
 | `playbook_auto_write` | 工作台 | 否 | `playbook_auto_write` | 按分集阶段与终点集连续推进并自动采纳无诊断候选，返回连写任务 ID 与范围 |
 | `playbook_decide` | 工作台 | 否 | `accept_draft`、`reject_draft` | 作者明确指示后采纳、拒绝或从候选历史取回 |

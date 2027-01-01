@@ -215,10 +215,52 @@ export interface WorkMaterial extends BasisRef {
   readonly selected: boolean
 }
 
+/** 人物身份仅在所属作品内解析，姓名和称呼均可改。 */
+export type CharacterId = Branded<'HuaCharacterId'>
+
+export type CharacterField = 'goal' | 'personality' | 'relationships' | 'address'
+
+/** 交接和写作只携带当前设定，不含待确认差异。 */
+export interface CharacterProfile {
+  readonly id: CharacterId
+  readonly name: string
+  readonly goal: string
+  readonly personality: string
+  readonly relationships: string
+  readonly address: string
+}
+
+/** 来源为实际采用的稿件版本与原文片段。 */
+export interface CharacterEvidence extends BasisRef {
+  readonly quote: string
+}
+
+export interface WorkCharacter extends CharacterProfile {
+  readonly selected: boolean
+  readonly edited: readonly CharacterField[]
+  readonly sources: Partial<Record<CharacterField, CharacterEvidence>>
+  readonly differences: readonly (CharacterEvidence & { readonly field: CharacterField; readonly proposed: string })[]
+}
+
+export interface CharacterSync extends BasisRef {
+  readonly checkpointId: CheckpointId
+  readonly state: 'pending' | 'failed' | 'unknown'
+}
+
+export interface ScriptHandoff extends BasisRef {
+  readonly characters?: readonly CharacterProfile[]
+}
+
 /** 一次只提交一个动作。删除有采纳稿的集须明确确认。 */
 export type ScriptChange =
   /** 只替换本机该次停笔的正文，原文必须仍然相同。 */
   | { readonly kind: 'replaceUnfinished'; readonly position: Position; readonly runId: RunId; readonly original: string; readonly text: string }
+  | { readonly kind: 'addCharacter'; readonly profile: { readonly name: string } & Partial<Record<CharacterField, string>> }
+  | { readonly kind: 'editCharacter'; readonly id: CharacterId; readonly patch: Partial<Record<CharacterField | 'name', string>> }
+  | { readonly kind: 'mergeCharacters'; readonly keep: CharacterId; readonly remove: CharacterId }
+  | { readonly kind: 'deleteCharacter'; readonly id: CharacterId }
+  | { readonly kind: 'selectCharacters'; readonly position: Position; readonly ids: readonly CharacterId[] }
+  | { readonly kind: 'retryCharacters'; readonly checkpointId: CheckpointId }
   | { readonly kind: 'setCreativeNotes'; readonly text: string }
   | { readonly kind: 'addMaterial'; readonly title: string; readonly text: string; readonly fileName?: string }
   | { readonly kind: 'replaceMaterial'; readonly target: BasisRef; readonly text: string; readonly fileName?: string }
@@ -544,6 +586,8 @@ export interface FollowingStep {
 export interface ScriptView extends ScriptSummary {
   /** 整部作品后续写作的长期要求，空值省略。 */
   readonly creativeNotes?: string
+  readonly characters?: readonly WorkCharacter[]
+  readonly characterSync?: readonly CharacterSync[]
   readonly supplements?: readonly WorkMaterial[]
   readonly method: MethodSnapshot
   readonly source: BasisRef

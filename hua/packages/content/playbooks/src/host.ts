@@ -7,6 +7,7 @@ import type { Session, SessionId } from '@deepseek-ai/dsh-session'
 import type { PeerScope } from '@deepseek-ai/dsh-typert-protocol'
 import { isWritingSession } from '@hua/documents/types'
 import { WRITING_SCOPE, writingSessionId, type ScriptId } from './types.ts'
+import { mountCharacterJobs } from './character-jobs.ts'
 import { writingSessions } from './writing-sessions.ts'
 import type {} from '@hua/chains'
 import { writingReasons } from '@hua/chains/types'
@@ -380,6 +381,10 @@ export function mountPlaybooksHost(ctx: Context): void {
       documents: host.documents,
       logger: host.logger('hua-playbooks'),
       recoverOnStart: true,
+      useCharacterModel(id) {
+        const session = lookupLiveSession(writingSessionId(id))?.session
+        return !!session && host.get('huaPolicy')?.direct(session) === true
+      },
       knowledge: id => knowledge.read(id),
       canAccess,
       approved(quote) {
@@ -523,6 +528,22 @@ export function mountPlaybooksHost(ctx: Context): void {
         throw mapRunError(cause)
       }
     }
+
+    mountCharacterJobs(host, (id, job, request) => {
+      const binding = lookupLiveSession(writingSessionId(id))
+      const policy = host.get('huaPolicy')
+      if (!binding || !policy?.direct(binding.session)) throw new PlaybookError('HUA_PLY_APPROVAL_REQUIRED')
+      const { session, owner } = binding
+      const estimate = host.playbookChains.estimate(request, session, owner)
+      if (policy.evaluate(session, 'playbook_character_retry', estimate).kind !== 'allow') {
+        throw new PlaybookError('HUA_PLY_BUDGET_EXCEEDED')
+      }
+      const run = exitPlaybookRemoteContext(() => host.playbookChains.run(job.runId, request, {
+        ...binding, initiator: { author: 'person' },
+      }))
+      if (run.status === 'running' && run.jobId) void collectWritingJob(run.jobId, session.id)
+      return run
+    }, controller.signal)
 
     const service: Playbooks = {
       ...runner,

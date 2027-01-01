@@ -165,13 +165,14 @@ export function planAutoWrite(
   for (const slot of slots.slice(1)) {
     const route = resolveRoute?.(work.id, slot.definition.model)
     const guidance = stepGuidance(work.method, stage, slot.definition)
+    const creativeNotes = work.writingNotes(slot.position)
     const syntheticRequest: ChainRequest<'screenplay'> = {
       chain: 'screenplay',
       scope: work.method.scope,
       locale: work.method.language,
       intent: {
         instruction: slot.definition.instruction,
-        ...(work.creativeNotes && { creativeNotes: work.creativeNotes }),
+        ...(creativeNotes && { creativeNotes }),
         ...(work.method.formatVersion === 2 && {
           step: {
             ...guidance,
