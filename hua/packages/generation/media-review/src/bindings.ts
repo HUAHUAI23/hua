@@ -10,7 +10,7 @@ import type { HttpTransport } from '@hua/provider-callers'
 import { RelayStorage } from './storage.ts'
 import { z } from 'zod'
 import {
-  resolveSettings, ReviewError, safeFailure, validateAdapter, validateRelay,
+  credentialFailure, resolveSettings, ReviewError, safeFailure, validateAdapter, validateRelay,
   type MediaRelay, type ReviewAdapter, type ReviewConnection, type ReviewOperation, type ReviewRelay,
 } from './adapter.ts'
 
@@ -422,10 +422,22 @@ export class Bindings {
   }
 
   async #transport(record: ConnectionRecord, adapter: ReviewAdapter, signal: AbortSignal) {
+    // 生成路由会统一屏蔽凭据错误。只在本次连接检查中保留备案需要的类别。
+    let failure: ReviewError | undefined
+    const credentials: Pick<CredentialProvider, 'resolve'> = {
+      resolve: async ref => {
+        try {
+          return await this.host.credentials.resolve(ref)
+        } catch (error) {
+          failure = credentialFailure(error)
+          throw failure
+        }
+      },
+    }
     try {
-      return await reviewTransport(this.host.connections, this.host.credentials, record, adapter.credential, this.host.transport, signal)
+      return await reviewTransport(this.host.connections, credentials, record, adapter.credential, this.host.transport, signal)
     } catch {
-      throw new ReviewError('auth_failed')
+      throw failure ?? new ReviewError('auth_failed')
     }
   }
 
@@ -450,8 +462,8 @@ export class Bindings {
         const result = await this.host.credentials.resolve(credentialRef(binding.secrets))
         if (!result || !['keychain', 'hua-encrypted'].includes(result.source)) throw new ReviewError('auth_failed')
         secrets = values.parse(JSON.parse(result.value))
-      } catch {
-        throw new ReviewError('auth_failed')
+      } catch (error) {
+        throw credentialFailure(error)
       }
     }
     return secrets
