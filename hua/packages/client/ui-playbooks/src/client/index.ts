@@ -423,6 +423,7 @@ function registerPlaybooks(ctx: Context): void {
             return input.canInsertReferences() ? 'ready' : 'locked'
           },
         },
+        sessionId: id,
         chat: conversation.binding(binding).target('chat'),
         registerMessageReference: input.registerMessageReference,
       }

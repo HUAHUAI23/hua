@@ -19,7 +19,7 @@ export function suggestedText(reply: string) {
 
 declare module '@deepseek-ai/dsh-client-ui-conversation/client' {
   interface UserTextDataMap {
-    playbookSelection: { original: string, instruction: string, intent: SelectionIntent }
+    playbookSelection: { title: string, original: string, instruction: string, intent: SelectionIntent }
   }
 }
 
@@ -64,7 +64,7 @@ function readSelection(text: string) {
       const label = intent === 'ask' ? locale.selectionQuestion : locale.selectionRequest
       if (!lines[index]?.startsWith(label)) return
       const instruction = lines.slice(index).join('\n').slice(label.length)
-      if (instruction.trim()) return { original, instruction, intent }
+      if (instruction.trim()) return { title: header.slice(prefix.length, -suffix.length), original, instruction, intent }
     }
   }
 }

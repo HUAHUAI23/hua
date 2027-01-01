@@ -1053,7 +1053,9 @@ it('cold-replays writing notices once while keeping other jobs and mixed replies
   })
   const { runtime, view } = await mountReplay('writing-results.session.v4.jsonl', sessionId, {
     canvas: {}, canvasLayout: { ensureMainSession: async () => ({ ok: true, value: { sessionId } }) }, documents: {}, cardTasks: {},
-    chains: { watch: async function* () {
+    chains: { outcome: async () => ({ ok: true, value: {
+      status: 'succeeded', receipts: [], candidate: { chain: 'screenplay', content: 'Arrival draft' },
+    } }), watch: async function* () {
       yield { run: { id: chainId(1), application: 'playbook', status: 'succeeded' },
         outcome: { status: 'succeeded', receipts: [], candidate: { chain: 'screenplay', content: 'Arrival draft' } } }
     } },
@@ -1063,6 +1065,9 @@ it('cold-replays writing notices once while keeping other jobs and mixed replies
   const pane = await view.findByTestId('playbooks-conversation-pane')
   const chatView = within(pane)
   await chatView.findByText('Reply 6')
+  const change = await chatView.findByTestId('writing-change')
+  expect(change.textContent).toContain('Ep 1 · WriteView changes+1−0Changes: 1')
+  expect(chatView.getAllByTestId('writing-change')).toHaveLength(1)
   const card = within(await chatView.findByTestId('writing-card'))
   expect(view.queryByTestId('manuscript-panel')).toBeNull()
   const outputs = within(view.getByRole('complementary', { name: 'Stage outputs' }))

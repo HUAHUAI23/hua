@@ -7,7 +7,7 @@ import { PassageDock } from './conversationDock.tsx'
 import { selectionMessage, selectionRule, suggestedText, type SelectionIntent } from './selectionMessage.tsx'
 import { formatMessage, type TranslateFn } from './locales.ts'
 import type { PlaceStore } from './place.ts'
-import { selectedPassage, selectionReply, type Passage, type SelectionConversation } from './selection.ts'
+import { selectedPassage, selectionReply, selectionTurn, type Passage, type SelectionConversation } from './selection.ts'
 import { PassagePreview } from './PassagePreview.tsx'
 import { useHandler } from './useHandler.ts'
 import styles from './workspace.module.css'
@@ -29,6 +29,7 @@ export interface Review extends Passage {
   /** 仅针对当前版本已处理的差异。 */
   decisions?: Record<number, boolean> | undefined
   versions: string[]
+  resultKeys?: string[]
   index: number
   pending?: Request | undefined
   unchanged?: boolean
@@ -101,14 +102,21 @@ export function SelectionEditor({ children, identity, title, source, free, disab
   )
   const sendDisabled = busy || !ready || submission !== 'ready'
 
-  function update(review?: Review, transient = !!quoteReview) {
+  function update(review?: Review, transient = !!quoteReview, accepted?: Review) {
     setQuoteReview(transient ? review : undefined)
     fail(false)
     if (transient && !state) return
     const { [identity]: _, ...others } = place.read().reviews ?? {}
     const next = review && !transient ? { ...others, [identity]: review } : others
     setReviews(next)
-    place.write({ reviews: next })
+    const ended = !review || review.versions.length === 0 ? state : undefined
+    if (ended?.resultKeys) {
+      const selectionResults = { ...place.read().selectionResults }
+      ended.resultKeys.forEach((key, index) => {
+        if (key) selectionResults[key] = accepted?.index === index ? 'applied' : 'discarded'
+      })
+      place.write({ reviews: next, selectionResults })
+    } else place.write({ reviews: next })
   }
   const close = useHandler(() => {
     update()
@@ -153,7 +161,10 @@ export function SelectionEditor({ children, identity, title, source, free, disab
       update({ ...next, unchanged: replacement !== undefined })
     } else {
       const instruction = selectionRule.match(request.prompt, 0)?.data.instruction ?? review.instruction
-      update({ ...next, instruction, decisions: undefined, versions: [...review.versions, replacement], index: review.versions.length, unchanged: false })
+      const turn = selectionTurn(conversation?.chat.getSnapshot(), request.prompt, request.after, request.steeringOffset)
+      const key = turn !== undefined && conversation?.sessionId ? conversation.sessionId + ':' + String(turn) : ''
+      const resultKeys = [...(review.resultKeys ?? review.versions.map(() => '')), key]
+      update({ ...next, instruction, decisions: undefined, resultKeys, versions: [...review.versions, replacement], index: review.versions.length, unchanged: false })
     }
   })
   type Register = SelectionConversation['registerMessageReference']
@@ -199,12 +210,13 @@ export function SelectionEditor({ children, identity, title, source, free, disab
       const start = current.start + change.beforeStart
       result = result.slice(0, start) + change.afterText + result.slice(start + change.beforeText.length)
     }
-    const saved = result !== source ? apply(result) : undefined
-    if (!saved) { close(); return }
+    if (result === source) { close(); return }
+    const saved = apply(result)
+    if (!saved) { update(undefined, false, current); return }
     setSaving(true)
     void saved.then(ok => {
       setSaving(false)
-      if (ok && place.read().reviews?.[identity] === current) update()
+      if (ok && place.read().reviews?.[identity] === current) update(undefined, false, current)
     })
   }
   function choose(index: number, accept: boolean) {

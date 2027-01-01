@@ -1859,3 +1859,35 @@
 .rerunReferences li[data-changed="true"] {
   color: var(--dsw-alias-state-warn-label);
 }
+.changeCard {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px 12px;
+  width: 100%;
+  margin-block: 8px;
+  padding: 10px 12px;
+  border: 0.5px solid var(--dsw-alias-border-l3);
+  border-radius: var(--dsw-radius-lg);
+  background: var(--dsw-alias-bg-base);
+  color: var(--dsw-alias-label-secondary);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .changeCard:hover { background: var(--dsw-alias-bg-layer-1); }
+}
+.changeCard .cardRow { grid-column: 1 / -1; }
+.changeTitle {
+  color: var(--dsw-alias-label-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+
+.added { color: var(--dsw-alias-state-success-primary); }
+.removed { color: var(--dsw-alias-state-error-primary); }

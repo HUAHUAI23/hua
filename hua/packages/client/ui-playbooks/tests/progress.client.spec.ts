@@ -5,6 +5,7 @@ import type { FollowingStep, RunView, ScriptView } from '@hua/playbooks/types'
 import { expect, it, vi } from 'vitest'
 import { en, episodeLabel, zh } from '../src/client/locales.ts'
 import { clampPanelWidth, createPlaceStore, PANEL_WIDTH } from '../src/client/place.ts'
+import { rememberWriting } from '../src/client/WritingPresentation.tsx'
 import { primaryAction, stepItems } from '../src/client/progress.ts'
 import { at, STAGED_METHOD } from './workbench.client.ts'
 
@@ -101,4 +102,26 @@ it('本机记录可往返，损坏或不可用时从空记录开始', () => {
   expect(report).toHaveBeenCalledTimes(2)
   report.mockRestore()
   expect([10, 45.4, 90].map(clampPanelWidth)).toEqual([30, 45, 70])
+})
+
+it('写完后按原轮次和永久集键恢复变更，重复帧与集号变化不会替换对照基准', () => {
+  let raw: string | null = null
+  const storage = { getItem: () => raw, setItem: (_key: string, value: string) => { raw = value } }
+  const place = createPlaceStore(storage)
+  const scriptId = brandString<ScriptView['id']>(uuidv7())
+  const position = at.episode(2)
+  const chainRunId = brandString<NonNullable<RunView['chainRunId']>>(uuidv7())
+  const prior = brandString<NonNullable<RunView['chainRunId']>>(uuidv7())
+  const priorView = view({ id: scriptId, focus: position, episodeKeys: [4, 7], activeRun: {
+    ...running('awaiting_checkpoint', position), scriptId, chainRunId: prior,
+  } })
+  const run = { scriptId, position, chainRunId }
+  rememberWriting(place, { ...run, state: 'running' }, priorView, 1)
+  expect(place.read().writingSteps?.[chainRunId]?.turn).toBeUndefined()
+  rememberWriting(place, { ...run, state: 'awaiting_checkpoint' }, priorView, 3)
+  rememberWriting(place, { ...run, state: 'adopted' }, { ...priorView, episodeKeys: [7, 8] }, 4)
+  place.write({ selectionResults: { 'a:3': 'applied', 'b:3': 'discarded' } })
+  const restored = createPlaceStore(storage).read()
+  expect(restored.writingSteps?.[chainRunId]).toEqual({ ...run.position, scriptId, episode: 7, turn: 3, base: { chainRunId: prior } })
+  expect(restored.selectionResults).toEqual({ 'a:3': 'applied', 'b:3': 'discarded' })
 })

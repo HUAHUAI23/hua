@@ -160,7 +160,7 @@ it.each([zh, en])('按发送时的语言还原多行选段，区分原文、上�
     const prompt = selectionMessage(key => locale[key], { title, original, proposal, instruction, intent })
     expect(prompt).toContain(title)
     expect(prompt).toContain(locale.previousSuggestion + '\n> 另一版')
-    expect(selectionRule.match(prompt, 0)?.data).toEqual({ original, instruction, intent })
+    expect(selectionRule.match(prompt, 0)?.data).toEqual({ title, original, instruction, intent })
     expect(selectionRule.match(prompt, 1)).toBeUndefined()
     expect(selectionRule.match('转述：' + prompt, 0)).toBeUndefined()
     expect(selectionRule.match(prompt.replace(instruction, ''), 0)).toBeUndefined()
