@@ -1,6 +1,24 @@
 /** 创作历史的分组和搜索，移植自 mina screenwriting/domain/history-presentation.ts。 */
+import { useMemo } from 'react'
+import { useQuery } from '@tanstack/react-query'
+import type { PlaybooksActions } from './queries.ts'
 import type { ScriptHistory, ScriptView } from '@hua/playbooks/types'
 import { episodeLabel, type TranslateFn } from './locales.ts'
+
+/**
+ * @param actions - 作品历史查询。
+ * @param view - 当前作品修订。
+ * @param t - 工作台词典。
+ * @returns 同一修订的稿件目录和查询状态。
+ */
+export function useHistoryRows(actions: PlaybooksActions, view: ScriptView, t: TranslateFn) {
+  const history = useQuery({
+    queryKey: ['hua', 'playbooks', 'history', view.id, view.revision],
+    queryFn: () => actions.readHistory(view.id),
+  })
+  const rows = useMemo(() => history.data?.revision === view.revision ? historyRows(history.data, view, t) : [], [history.data, view, t])
+  return { history, rows }
+}
 
 const kinds = { amend: 'revisionPerson', adopt: 'revisionAgent', redo: 'redoStep', continue: 'continueHere' } as const
 

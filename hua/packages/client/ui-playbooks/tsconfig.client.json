@@ -29,7 +29,6 @@
     { "path": "../../content/chains" },
     { "path": "../../content/documents" },
     { "path": "../../content/playbooks" },
-    { "path": "../../content/story-assets" },
     { "path": "../../foundation/contracts" },
     { "path": "../../foundation/ids" },
     { "path": "../ui-documents" },

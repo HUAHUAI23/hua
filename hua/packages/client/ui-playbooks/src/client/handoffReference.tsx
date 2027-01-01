@@ -1,7 +1,7 @@
 /** 输入框、会话回放都从交接消息本身还原标签，不另存会话到稿件的映射。 */
 import type { UserTextNodeProps, UserTextRule } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import { QuotePreview, type QuoteSummary } from '@deepseek-ai/dsh-client-ui-primitives/client'
-import { en, zh } from './locales.ts'
+import { en, formatMessage, zh } from './locales.ts'
 
 declare module '@deepseek-ai/dsh-client-ui-conversation/client' {
   interface UserTextDataMap {
@@ -23,9 +23,22 @@ export function handoffSummary(text: string): QuoteSummary | undefined {
     const key = locale.handoffReference.replace('{id}', '')
     if (!id.startsWith(key) || !/^[\w-]+$/u.test(id.slice(key.length))) continue
     const title = work.slice(0, -suffix.length) + suffix.charAt(0)
+    const last = lines.at(-1)
+    let cast = ''
+    if (last?.startsWith(locale.handoffCast)) {
+      let profiles: unknown
+      try {
+        profiles = JSON.parse(last.slice(locale.handoffCast.length))
+      } catch {
+        return
+      }
+      if (!Array.isArray(profiles) || !profiles.length || lines.length < 2) return
+      cast = ' · ' + formatMessage(locale.handoffCastHint, { count: profiles.length })
+      lines.pop()
+    }
     const labels = lines.map(line => /^(.+[（(]v[1-9]\d*)[，,]\s*documentId [\w-]+([）)])$/u.exec(line))
     if (labels.some(label => !label)) return
-    return { label: title, title, body: labels.map(label => `${label?.[1]}${label?.[2]}`).join(' · ') }
+    return { label: title, title, body: labels.map(label => `${label?.[1]}${label?.[2]}`).join(' · ') + cast }
   }
 }
 

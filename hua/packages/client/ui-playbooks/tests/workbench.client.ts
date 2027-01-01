@@ -209,7 +209,6 @@ export function createFakeWorkbench(canvases: readonly PlaybookCanvasSummary[]) 
 
   const publishMethod = vi.fn(async (scope: DocumentScope, definition: MethodDefinition) => playbooks.publish(scope, definition))
   const actions: PlaybooksActions = {
-    listStoryAssets: async () => [],
     listCanvases: vi.fn(async () => canvases),
     listScripts: vi.fn(async (scope: DocumentScope, page?: Page) => playbooks.list(scope, page)),
     readScript: vi.fn(async (id: ScriptId, focus?: Position) => playbooks.read(id, focus)),

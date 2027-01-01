@@ -373,11 +373,12 @@
 | WUX-3 | 故事资料改为单窗口 [#1332](https://github.com/HUAHUAI23/hua/issues/1332) | 4 | — |
 | WUX-4 | 收起稿件后显示本阶段产出 [#1333](https://github.com/HUAHUAI23/hua/issues/1333) | 3 | — |
 | WUX-5 | 对话中显示稿件变更 [#1334](https://github.com/HUAHUAI23/hua/issues/1334) | 4 | — |
-| WUX-6 | 去掉独立文档窗口 [#1335](https://github.com/HUAHUAI23/hua/issues/1335) | 3.5 | WUX-3、WUX-5 |
+| WUX-6 | 去掉独立文档窗口 [#1335](https://github.com/HUAHUAI23/hua/issues/1335) | 3.5 | WUX-3 |
 | WUX-7 | 作品人物设定的存储、自动整理与写作参考 [#1336](https://github.com/HUAHUAI23/hua/issues/1336) | 4 | — |
 | WUX-8 | 文字创作的人物窗口 [#1337](https://github.com/HUAHUAI23/hua/issues/1337) | 3.5 | WUX-3、WUX-7 |
-| WUX-9 | 批量更新受影响的稿件 [#1338](https://github.com/HUAHUAI23/hua/issues/1338) | 4 | WUX-10 |
+| WUX-9 | 批量更新受影响的稿件（服务） [#1338](https://github.com/HUAHUAI23/hua/issues/1338) | 4 | WUX-10 |
 | WUX-10 | 任意步骤可修订并重跑，参考取最新 [#1339](https://github.com/HUAHUAI23/hua/issues/1339) | 4 | WUX-2 |
+| WUX-11 | 批量更新受影响稿件的界面 [#1349](https://github.com/HUAHUAI23/hua/issues/1349) | 3 | WUX-5、WUX-9 |
 | IMG-1 | 图片裁切 [#1162](https://github.com/HUAHUAI23/hua/issues/1162) | 3 | REL-2、UF-2 |
 | IMG-2 | 图片标注 [#1180](https://github.com/HUAHUAI23/hua/issues/1180) | 3.5 | IMG-1 |
 | IMG-3 | 多图拼图 [#1181](https://github.com/HUAHUAI23/hua/issues/1181) | 2.5 | IMG-1 |

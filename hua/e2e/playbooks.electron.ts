@@ -238,13 +238,12 @@ test('普通对话用默认方法新建并读取作品，从回执打开独立�
     await expect(pane.getByRole('textbox')).toBeVisible()
     await expect(pane).not.toContainText(request)
     await expect(page.locator('[data-row-key^="session:writing-"]')).toHaveCount(0)
-    for (const [name, asset] of [['人物', '守塔人'], ['设定集', '灯塔码头']] as const) {
-      await page.getByRole('button', { name, exact: true }).click()
-      const dialog = page.getByRole('dialog', { name })
-      await expect(dialog).toContainText(asset)
-      await page.keyboard.press('Escape')
-      await expect(dialog).toBeHidden()
-    }
+    await expect(page.getByRole('button', { name: '设定集' })).toHaveCount(0)
+    await page.getByRole('button', { name: '人物 0' }).click()
+    const dialog = page.getByTestId('writing-characters')
+    await expect(dialog.getByRole('button', { name: '新增人物' })).toBeEnabled()
+    await expect(dialog).not.toContainText('守塔人')
+    await expect(dialog).not.toContainText('灯塔码头')
   }, {
     llm: options => createScriptedLlmServer(options, blocks => {
       if (!blocks.some(block => block.text === request)) return options.defaultReply
@@ -1971,15 +1970,24 @@ test('逐集写作改稿并采用，重启后交给助手制作分镜，在画�
   const model = scriptedModel(() => ({ scriptId: '', revision: 0 }))
   const revision = '改成灯灭后再接信'
   const revised = '第一场 雾港 夜\n灯塔熄灭，林岚接过密信。'
+  const goal = '找到失踪的妹妹'
+  const suggestion = '接过密信'
   const cut = '按分镜顺序剪成一条，放回画布供我下载'
   const handoff = /(?:Work ID: |作品编号：)([\da-f-]{36})/
   const shots = [
     '#shot 1 [sh_dock] - 灯塔熄灭', 'duration: 5s', '---', '雾港栈桥，灯塔熄灭。',
     '#shot 2 [sh_note] - 接过密信', 'duration: 5s', '---', '黑暗中林岚接过密信。',
   ].join('\n')
-  const llm = ({ apiKey, defaultReply }: { apiKey: string, defaultReply: string }) => createScriptedLlmServer({ apiKey }, blocks => {
+  const llm = ({ apiKey, defaultReply }: { apiKey: string, defaultReply: string }) => createScriptedLlmServer({ apiKey }, (blocks, tools) => {
+    const extraction = lighthouseCharacters(blocks, tools, [revised])
+    if (extraction) return '- ' + JSON.stringify({
+      name: '林岚', goal: suggestion, personality: '沉着', relationships: '', address: '守夜人', quote: revised.split('\n')[1],
+    })
     const text = blocks.map(block => block.text ?? '').join('\n')
-    if (text.includes(instruction)) return text.includes(revision) ? revised : scripts[0]
+    if (text.includes(instruction)) {
+      if (!text.includes(goal)) return '未收到默认参考的人物目标。'
+      return text.includes(revision) ? revised : scripts[0]
+    }
     const start = blocks.findLastIndex(block => block.text?.includes(cut) || handoff.test(block.text ?? '') || block.text === revision)
     if (start < 0) return model.reply(blocks, defaultReply)
     const request = blocks[start].text!
@@ -2011,6 +2019,11 @@ test('逐集写作改稿并采用，重启后交给助手制作分镜，在画�
         storyboard: { documentId: /[\da-f-]{36}/.exec(calls[2].text)?.[0], version: 1 }, shotIds: ['sh_dock', 'sh_note'],
         video: { model: THREE_SHOT_VIDEO_MODEL_KEY, params: {} },
       } }
+      if (calls.length === 6) {
+        const profiles = /设定数据：(\[.*\])/.exec(request)?.[1]
+        if (!profiles?.includes(goal) || profiles.includes(suggestion) || !profiles.includes('沉着')) return '未收到确认后的人物设定。'
+        return { name: 'canvas_add_nodes', input: { nodes: [{ nodeType: 'text', title: '人物设定', text: profiles }] } }
+      }
       return '已放入目标画布。'
     }
     if (calls.length) return '已修改。'
@@ -2022,6 +2035,17 @@ test('逐集写作改稿并采用，重启后交给助手制作分镜，在画�
     const shot = (name: string) => captureThemes(app.page, name)
     await useChinese(app.page)
     await createScript(1)
+    await app.page.getByRole('button', { name: '人物 0' }).click()
+    const cast = app.page.getByTestId('writing-characters')
+    await cast.getByRole('button', { name: '新增人物' }).click()
+    await cast.getByRole('textbox', { name: '姓名', exact: true }).fill('林岚')
+    await cast.getByRole('textbox', { name: '目标' }).fill(goal)
+    await cast.getByRole('textbox', { name: '性格' }).fill('寡言')
+    await cast.getByRole('button', { name: '保存' }).click()
+    await expect(cast.getByRole('heading', { level: 2 })).toHaveText('人物')
+    await expect(cast.getByRole('checkbox', { name: '参考林岚' })).toBeChecked()
+    await expect(cast.getByText(goal)).toBeVisible()
+    await cast.getByRole('button', { name: '关闭' }).click()
     await primary(/^(Start writing: |开始写作：)剧本$/).click()
     await expect(candidate()).toContainText('从船夫手里接过密信')
     await send(revision)
@@ -2030,6 +2054,17 @@ test('逐集写作改稿并采用，重启后交给助手制作分镜，在画�
     await expect(candidate()).toContainText(/Adopted|已采用/)
     await expect(candidate()).toContainText('灯塔熄灭')
     await shot('adopted')
+    await app.page.getByRole('button', { name: /^人物 1/ }).click()
+    await expect(cast.getByText('守夜人', { exact: true })).toBeVisible()
+    await expect(cast.getByText(goal)).toBeVisible()
+    await expect(cast.getByText(suggestion, { exact: true })).toBeVisible()
+    await expect(cast.getByText('寡言')).toBeVisible()
+    await shot('character-review')
+    await cast.getByRole('button', { name: '保留当前内容' }).first().click()
+    await expect(cast.getByText(suggestion, { exact: true })).toHaveCount(0)
+    await cast.getByRole('button', { name: '采用建议' }).click()
+    await expect(cast.getByText('寡言')).toHaveCount(0)
+    await cast.getByRole('button', { name: '关闭' }).click()
     const page = await app.restart()
     await app.resizeWindow(1440, 900)
     await open()
@@ -2051,6 +2086,13 @@ test('逐集写作改稿并采用，重启后交给助手制作分镜，在画�
     await page.getByTestId('playbooks-script-grid').getByText(title, { exact: true }).first().click()
     await expect(candidate()).toContainText('灯塔熄灭')
     await shot('writing')
+    await page.getByRole('button', { name: '人物 1' }).click()
+    const restored = page.getByTestId('writing-characters')
+    await expect(restored.getByText(goal)).toBeVisible()
+    await expect(restored.getByText('沉着')).toBeVisible()
+    await expect(restored.getByText('有出入')).toHaveCount(0)
+    await shot('character-profile')
+    await restored.getByRole('button', { name: '关闭' }).click()
     await page.getByRole('button', { name: /Let the assistant produce it|交给助手制作/ }).click()
     await expect(page.getByTestId('handoff-workspace')).toContainText('默认工作区')
     await shot('destination')
@@ -2069,13 +2111,16 @@ test('逐集写作改稿并采用，重启后交给助手制作分镜，在画�
     await expect(page.locator('[data-row-key^="session:"]').filter({ hasText: '制作《雨夜灯塔》第 1 集' })).toBeVisible()
     await shot('production-sent')
     await open()
-    await page.getByRole('button', { name: '制作画布' }).click()
+    await expect(page.getByRole('button', { name: '制作画布' })).toHaveCount(0)
+    await page.getByRole('button', { name: '交给助手制作' }).click()
     await expect(page.getByRole('dialog')).toContainText('当前定稿')
     await shot('linked')
     await page.getByRole('dialog').getByRole('button', { name: '打开画布' }).click()
     await expect(page.getByRole('heading', { name: '第 1 集' })).toBeVisible()
     const script = page.locator('.react-flow__node-text').getByRole('textbox')
-    await expect(script).toHaveValue(revised)
+    await expect(script).toHaveCount(2)
+    await expect.poll(() => script.evaluateAll(nodes => nodes.map(node => (node as HTMLTextAreaElement).value)))
+      .toEqual(expect.arrayContaining([revised, expect.stringContaining(goal)]))
     await expect(page.locator('.react-flow__node-node_group')).toHaveCount(0)
     const videos = page.locator('.react-flow__node-video_generation')
     await expect(videos).toHaveCount(2)

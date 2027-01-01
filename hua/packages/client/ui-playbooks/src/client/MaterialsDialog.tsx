@@ -11,7 +11,7 @@ import { DocumentPlateEditor, type TranslateFn as DocumentCopy } from '@hua/ui-d
 import { editorLabels } from './editorLabels.ts'
 import { locationLabel } from './BasisPath.tsx'
 import { useCreativeNotes } from './useCreativeNotes.tsx'
-import type { CanvasId } from '@hua/ids'
+import { CharacterDialog } from './CharacterDialog.tsx'
 import { MethodPreview } from './MethodPreview.tsx'
 import type { EpisodeSpec, Position, ScriptChange, ScriptView, StageDefinition, StageProgress, WorkMaterial } from '@hua/playbooks/types'
 import { isDocumentVersionConflict, mapPlaybookErrorKey, MAX_SCRIPT_TITLE_LENGTH } from './domain.ts'
@@ -46,69 +46,47 @@ const entries = {
   episodeStructure: IconFlatListOutlineRegular,
   materials: IconFolderOpenOutlineRegular,
   characterStage: IconUsersOutlineRegular,
-  storyBible: IconLayersOutlineRegular,
 }
 
-function MaterialEntry({ id, open, t }: {
+function MaterialEntry({ id, open, label }: {
   id: keyof typeof entries
+  label: string
   open: (id: keyof typeof entries) => void
-  t: TranslateFn
 }) {
   const Icon = entries[id]
   const show = useHandler(() => { open(id) })
-  return <ToolbarButton label={t(id)} onClick={show}><Icon aria-hidden="true" size={16} /></ToolbarButton>
+  return <ToolbarButton label={label} className={id === 'characterStage' ? styles.castButton : undefined} onClick={show}><Icon aria-hidden="true" size={16} /></ToolbarButton>
 }
 
 /**
  * @param props - 当前作品和参考资料的读写操作。
  * @returns 顶栏入口与当前选中的资料窗口。
  */
-export function MaterialEntries(props: Omit<MaterialsProps, 'onClose'> & { selectedCanvas?: CanvasId | undefined }) {
-  const { view, actions, selectedCanvas, navigate, t } = props
+export function MaterialEntries(props: Omit<MaterialsProps, 'onClose'>) {
+  const { view, actions, navigate, t } = props
   const [panel, setPanel] = useState<keyof typeof entries>()
   const onClose = useHandler(() => { setPanel(undefined) })
   const episodic = view.method.stages.flatMap(stage => {
     const step = stage.episodic && stage.steps.findLast(item => item.scope === 'episode')
     return step ? [{ stage, stepId: step.id }] : []
   })
-  const assets = useQuery({
-    queryKey: ['hua', 'playbooks', 'materials', view.id, selectedCanvas],
-    refetchInterval: 10_000,
-    refetchOnMount: 'always',
-    refetchOnWindowFocus: true,
-    queryFn: () => actions.listStoryAssets(selectedCanvas),
-  })
-  const retry = useHandler(() => { void assets.refetch() })
-  const people = assets.data?.filter(item => item.type === 'character') ?? []
-  const settings = assets.data?.filter(item => item.type !== 'character') ?? []
-  const open = useHandler((id: keyof typeof entries) => {
-    setPanel(id)
-    if (id === 'characterStage' || id === 'storyBible') void assets.refetch()
-  })
-  const entry = (id: keyof typeof entries) => <MaterialEntry id={id} open={open} t={t} />
+  const open = useHandler((id: keyof typeof entries) => { setPanel(id) })
+  const entry = (id: keyof typeof entries, label = t(id)) => <MaterialEntry id={id} open={open} label={label} />
+  const count = view.characters?.length ?? 0
+  const pending = view.characterSync?.some(job => job.state === 'pending')
+  const label = formatMessage(t('castCount'), { count }) + (pending ? ' · ' + t('castPending') : '')
 
   return <>
     {episodic.some(item => item.stage.id === view.focus.stageId) && view.episodes.length > 0 && view.episodeCount !== null && entry('episodeStructure')}
     {entry('materials')}
-    {people.length > 0 && entry('characterStage')}
-    {settings.length > 0 && entry('storyBible')}
-    {assets.isError && <Button title={t('materialsError')} aria-label={`${t('materialsError')} · ${t('retry')}`} onClick={retry}>{t('retry')}</Button>}
-    {panel === 'materials' ? <MaterialsDialog key={view.id} {...props} onClose={onClose} /> : panel ? (
+    {entry('characterStage', label)}
+    {panel === 'characterStage' && <CharacterDialog key={view.id} {...props} onClose={onClose} />}
+    {panel === 'materials' ? <MaterialsDialog key={view.id} {...props} onClose={onClose} /> : panel === 'episodeStructure' ? (
       <Dialog size="lg" title={t(panel)} onClose={onClose} t={t}>
-        {panel === 'episodeStructure' ? (
-          <ol className={styles.episodeList}>
-            {view.episodes.map(item => <EpisodeRow key={item.episode} item={item} stages={episodic}
-              {...{ view, actions, navigate, t, onClose }} />)}
-          </ol>
-        ) : <div className={styles.materialGroup}>
-          {(panel === 'characterStage' ? people : settings).map(item => (
-            <div key={item.refKey}>
-              <strong>{item.name}</strong>
-              {item.type !== 'character' && <small> · {t(item.type === 'scene' ? 'storyScene' : 'storyProp')}</small>}
-              {item.description && <p>{item.description}</p>}
-            </div>
-          ))}
-        </div>}
+        <ol className={styles.episodeList}>
+          {view.episodes.map(item => <EpisodeRow key={item.episode} item={item} stages={episodic}
+            {...{ view, actions, navigate, t, onClose }} />)}
+        </ol>
       </Dialog>
     ) : null}
   </>

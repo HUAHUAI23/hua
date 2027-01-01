@@ -1353,9 +1353,54 @@
   .episodeActions button:enabled:hover { background: var(--dsw-alias-interactive-bg-hover); }
 }
 
-.materialGroup { overflow-wrap: anywhere; }
-.materialGroup > div + div { margin-top: 16px; }
-.materialGroup p { margin: 4px 0; white-space: pre-wrap; }
+.castLayout {
+  display: grid;
+  grid-template-columns: minmax(180px, 26%) minmax(0, 1fr);
+  gap: 24px;
+}
+
+.castLayout .materialLibrary {
+  align-content: start;
+  gap: 12px;
+  padding: 0 16px 0 0;
+  border-right: 0.5px solid var(--dsw-alias-border-l2);
+  max-height: min(54vh, 500px);
+  overflow: auto;
+}
+
+.castName { font-size: 16px; }
+.castEmpty { align-self: center; padding-block: 15%; color: var(--dsw-alias-label-secondary); }
+.castProfile { margin: 0; }
+.castProfile > div {
+  display: grid;
+  grid-template-columns: minmax(72px, 22%) minmax(0, 1fr);
+  gap: 12px;
+  padding: 16px 0;
+  border-top: 0.5px solid var(--dsw-alias-border-l3);
+}
+.castProfile dt, .castProfile details { color: var(--dsw-alias-label-secondary); font-size: 13px; }
+.castProfile summary { cursor: pointer; }
+.castProfile dd { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; margin: 0; }
+.castProfile p, .castProfile details { white-space: pre-wrap; line-height: 1.7; }
+.castLayout .materials > li input { margin: 0 0 0 8px; }
+.castComparison {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 16px;
+  padding: 12px;
+  border-radius: var(--dsw-radius-sm);
+  background: var(--dsw-alias-bg-multi-select);
+}
+.castComparison strong { font-size: 13px; }
+.castComparison > small { grid-column: 1 / -1; white-space: pre-wrap; }
+.castActions { grid-column: 1 / -1; display: flex; gap: 8px; }
+.castComparison .castActions button { flex-shrink: 1; height: auto; min-height: 32px; white-space: normal; }
+
+@media (max-width: 680px) {
+  .castLayout, .castProfile > div { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .castLayout .materialLibrary { border-right: 0; max-height: 24vh; padding: 0; }
+  .castLayout .materialEditor { height: 36vh; }
+}
 
 .materials {
   display: grid;
@@ -1415,11 +1460,11 @@
 }
 
 @container writing (max-width: 1200px) {
-  .headerTools:has(.episode, .episodeTrigger) > button[title] > span { display: none; }
+  .headerTools:has(.episode, .episodeTrigger) > button[title]:not(.castButton) > span { display: none; }
 }
 
 @container writing (max-width: 900px) {
-  .headerTools > button[title] > span { display: none; }
+  .headerTools > button[title]:not(.castButton) > span { display: none; }
   .headerTools { flex-wrap: wrap; max-width: 55%; justify-content: flex-end; }
 
   .stageCount {

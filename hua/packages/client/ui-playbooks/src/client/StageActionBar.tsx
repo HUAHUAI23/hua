@@ -46,7 +46,7 @@ function actionCopy(action: PrimaryAction, view: ScriptView, t: TranslateFn): { 
  * @param props - 当前主操作、是否可执行，以及不与主操作竞争的次要操作。
  * @returns 固定在底部的工具条。
  */
-export function StageActionBar({ action, view, gate, progress, resume, exportButton, notice, busy, disabled, canRewrite, canHandoff, onPrimary, onRewrite, onKeep, onHandoff, onHistory, t }: {
+export function StageActionBar({ action, view, gate, progress, resume, exportButton, notice, busy, disabled, canRewrite, canOpenHandoff, onPrimary, onRewrite, onKeep, onHandoff, onHistory, t }: {
   readonly progress: ReactNode
   readonly resume: (() => void) | undefined
   readonly gate: ReactNode
@@ -59,7 +59,7 @@ export function StageActionBar({ action, view, gate, progress, resume, exportBut
   readonly disabled: boolean
   /** 已采用的步骤仍可重写。 */
   readonly canRewrite: boolean
-  readonly canHandoff: boolean
+  readonly canOpenHandoff: boolean
   readonly onHistory: () => void
   readonly onPrimary: () => void
   readonly onRewrite: () => void
@@ -78,8 +78,8 @@ export function StageActionBar({ action, view, gate, progress, resume, exportBut
       {view.keepChanges && action.kind === 'write' && !resume
         ? <Button disabled={disabled || busy} onClick={onKeep} variant="ghost">{t('keepDraft')}</Button> : null}
       {canRewrite && !resume ? <Button disabled={disabled || busy} onClick={onRewrite} variant="ghost">{t('rerun')}</Button> : null}
-      {canHandoff && action.kind !== 'handoff'
-        ? <Button disabled={disabled || busy} onClick={onHandoff} variant="ghost">{t('barHandoff')}</Button> : null}
+      {canOpenHandoff && action.kind !== 'handoff'
+        ? <Button disabled={busy} onClick={onHandoff} variant="ghost">{t('barHandoff')}</Button> : null}
       {resume ? (
         <Button busy={busy} data-testid="writing-primary" disabled={disabled} onClick={resume} variant="primary">{t('continueWritten')}</Button>
       ) : action.kind === 'gate' ? gate : action.kind === 'none' || action.kind === 'writing' ? null : (

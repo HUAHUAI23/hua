@@ -885,25 +885,17 @@ describe('ui-playbooks Cordis client plugin registration', () => {
     return { runtime, ctx, canvasId, plan, mountRemote, selectedPanels, scope, sessionId, waitForSession, listed, workspaces, listAssets, projectId }
   }
 
-  it.each([true, false])('顶栏从制作工作区读取人物与设定集，多个同名工作区时等作品选图（多个 %s）', async multiple => {
-    const { runtime, canvasId, projectId, workspaces, listAssets, sessionId, listed } = await mountPlugin()
-    workspaces.unshift({ projectId: newProjectId(), title: 'Studio', registered: multiple })
+  it('作品人物不读取制作工作区，切换画布不改变人物', async () => {
+    const { runtime, canvasId, listAssets, sessionId, listed } = await mountPlugin()
     await runtime.sessions.add({ id: sessionId })
     listed.resolve(undefined)
     const view = runtime.renderRoot()
     fireEvent.click(await view.findByText('Plugin Seeded Script'))
     await waitFor(() => { expect(runtime.sessions.retainInfo(sessionId).getSnapshot().referenceCount).toBeGreaterThan(0) })
-    if (multiple) {
-      expect(listAssets).not.toHaveBeenCalled()
-      expect(view.queryByRole('button', { name: en.characterStage })).toBeNull()
-      await act(() => runtime.sessions.setProjection(sessionId, 'huaCanvas', canvasId))
-    }
-    await view.findByRole('button', { name: en.characterStage })
-    expect(view.getByRole('button', { name: en.storyBible })).toBeTruthy()
-    expect(listAssets).toHaveBeenCalledWith({ kind: 'project', id: projectId }, undefined)
-    await act(() => runtime.sessions.setProjection(sessionId, 'huaCanvas', newCanvasId()))
-    await waitFor(() => { expect(view.queryByRole('button', { name: en.storyBible })).toBeNull() })
-    expect(view.queryByRole('button', { name: en.characterStage })).toBeNull()
+    await view.findByRole('button', { name: 'Characters 0' })
+    await act(() => runtime.sessions.setProjection(sessionId, 'huaCanvas', canvasId))
+    expect(view.getByRole('button', { name: 'Characters 0' })).toBeTruthy()
+    expect(listAssets).not.toHaveBeenCalled()
   })
 
   it.each(['hua/canvas/changed', 'connection/reset'] as const)('refreshes clips when %s arrives during the initial plan', async event => {

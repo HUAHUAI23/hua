@@ -10,7 +10,7 @@ import type { PlaybooksActions } from './queries.ts'
 import { MarkdownText, useClipboardCopy } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { uuidv7Timestamp } from '@hua/ids'
 import { useMarkdownLabels } from './LiveManuscript.tsx'
-import { filterHistory, historyRows } from './history.ts'
+import { filterHistory, useHistoryRows } from './history.ts'
 import { samePosition } from './progress.ts'
 import { useHandler } from './useHandler.ts'
 import styles from './workspace.module.css'
@@ -104,13 +104,9 @@ export function CheckpointDialog({ actions, view, dirty, hasDraft, locked, onClo
   t: TranslateFn
 }) {
   const timestamp = useMemo(() => new Intl.DateTimeFormat(t('localeTag'), { dateStyle: 'short', timeStyle: 'short' }), [t])
-  const history = useQuery({
-    queryKey: ['hua', 'playbooks', 'history', view.id, view.revision],
-    queryFn: () => actions.readHistory(view.id),
-  })
+  const { history, rows } = useHistoryRows(actions, view, t)
   const [search, setSearch] = useState('')
   const [chosen, select] = useState<CheckpointId>()
-  const rows = useMemo(() => history.data?.revision === view.revision ? historyRows(history.data, view, t) : [], [history.data, view, t])
   const matches = useMemo(() => filterHistory(rows, search), [rows, search])
   const preferred = chosen ?? view.checkpoints.at(-1)?.id
   const index = Math.max(0, matches.findIndex(item => item.id === preferred))
