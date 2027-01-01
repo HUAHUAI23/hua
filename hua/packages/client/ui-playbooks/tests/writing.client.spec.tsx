@@ -1471,12 +1471,81 @@ describe('稿件', () => {
     await waitFor(() => { expect(playbooks.read(work.id, at.outline).checkpoints.map(item => item.version)).toEqual([1, 3]) })
   })
 
+  it('输入法确认、命令和禁发期间不提交选段，恢复后仍可发送原稿', async () => {
+    const { adopt, actions, open, composer } = setup()
+    await adopt(at.outline)
+    const send = vi.fn(async () => {})
+    let state: 'ready' | 'locked' | 'command' = 'ready'
+    const listeners = new Set<() => void>()
+    const submission = {
+      subscribe(listener: () => void) {
+        listeners.add(listener)
+        return () => { listeners.delete(listener) }
+      },
+      getSnapshot: () => state,
+    }
+    actions.selectionConversation = () => ({ submission, chat: { subscribe: () => () => {}, getSnapshot: () => EMPTY_CHAT_SNAPSHOT }, send })
+    await open()
+    fireEvent.click(steps()[0]!)
+    await screen.findByTestId('editor')
+    editor().focus()
+    editor().setSelectionRange(0, 2)
+    fireEvent.select(editor())
+    const input = composer()
+    const card = input.parentElement!.appendChild(document.createElement('div'))
+    card.dataset.composerCard = ''
+    const primary = card.appendChild(document.createElement('button'))
+    primary.setAttribute('aria-busy', 'false')
+    const quick = await screen.findByRole('button', { name: zh.polish })
+    const enter = () => fireEvent.keyDown(input, { key: 'Enter' })
+    input.focus()
+    fireEvent.change(input, { target: { value: '改写' } })
+    fireEvent.keyDown(input, { key: 'Enter', keyCode: 229 })
+    fireEvent.keyDown(input, { key: 'Enter', repeat: true })
+    fireEvent.keyDown(input, { key: 'Enter', ctrlKey: true, metaKey: true })
+    fireEvent.keyDown(input, { key: 'Enter', altKey: true })
+    vi.useFakeTimers({ toFake: ['Date'] })
+    fireEvent.compositionStart(input)
+    enter()
+    fireEvent.compositionEnd(input)
+    enter()
+    expect(send).not.toHaveBeenCalled()
+    vi.advanceTimersByTime(20)
+    primary.disabled = true
+    enter()
+    fireEvent.click(quick)
+    expect(send).not.toHaveBeenCalled()
+    primary.disabled = false
+    const change = (next: 'ready' | 'locked' | 'command') => {
+      state = next
+      act(() => { for (const listener of [...listeners]) listener() })
+    }
+    change('locked')
+    expect(quick).toHaveProperty('disabled', true)
+    enter()
+    fireEvent.click(primary)
+    fireEvent.click(quick)
+    expect(input.value).toBe('改写')
+    change('command')
+    expect(fireEvent.click(primary)).toBe(true)
+    change('ready')
+    fireEvent.change(input, { target: { value: ' /help' } })
+    expect(enter()).toBe(true)
+    expect(fireEvent.click(primary)).toBe(true)
+    expect(send).not.toHaveBeenCalled()
+    fireEvent.change(input, { target: { value: '改写' } })
+    enter()
+    vi.useRealTimers()
+    expect(send).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('要求：改写'))
+  })
+
   it('主输入框只提交选段要求，切窗不丢引用，失败保留草稿，快捷操作不消费草稿', async () => {
     const { adopt, actions, work, documents, playbooks, open, composer } = setup()
     await adopt(at.outline)
     const id = playbooks.read(work.id, at.outline).checkpoints[0]!.documentId
     const send = vi.fn(async (_prompt: string) => {}).mockRejectedValueOnce(new Error('offline'))
-    actions.selectionConversation = () => ({ chat: { subscribe: () => () => {}, getSnapshot: () => EMPTY_CHAT_SNAPSHOT }, send })
+    const submission = { subscribe: () => () => {}, getSnapshot: () => 'ready' as const }
+    actions.selectionConversation = () => ({ submission, chat: { subscribe: () => () => {}, getSnapshot: () => EMPTY_CHAT_SNAPSHOT }, send })
     await open()
     fireEvent.click(steps()[0]!)
     await screen.findByTestId('editor')

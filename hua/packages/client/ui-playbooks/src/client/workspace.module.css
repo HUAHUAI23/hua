@@ -586,7 +586,7 @@
   outline-offset: -2px;
 }
 
-/* 放大时会话只隐藏不卸载。 */
+/* 放大稿件时收窄对话栏，保留聊天框。 */
 .split[data-layout='manuscript'] .splitMain {
   flex: 0 0 min(336px, 38%);
 }
@@ -1465,15 +1465,24 @@
 }
 
 .selection {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 6px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
   margin-inline: auto;
   padding-inline: var(--dsh-composer-side-clearance);
   max-width: var(--dsh-composer-card-max-width);
   box-sizing: content-box;
   font-size: 13px;
   color: var(--dsw-alias-label-secondary);
+}
+
+.selection > :first-child {
+  flex: 1 1 128px;
+}
+
+.selection > span {
+  flex-basis: 100%;
 }
 
 .selection .toolbar {

@@ -25,6 +25,8 @@ export interface Review extends Passage {
   /** 可见文字与原文不同时，仅用于恢复引用预览。 */
   visibleText?: string
   instruction: string
+  /** 仅针对当前版本已处理的差异。 */
+  decisions?: Record<number, boolean> | undefined
   versions: string[]
   index: number
   pending?: Request | undefined
@@ -76,12 +78,13 @@ export function SelectionEditor({ children, identity, title, source, free, disab
   const [reviews, setReviews] = useState(() => place.read().reviews)
   const state = reviews?.[identity]
   // 流式正文仍会增长。提问只保留选中的文字，不把整份实时稿写入本机记录。
-  const [quoteReview, setQuoteReview] = useState<Review>()
-  const current = (quoteReview?.key === identity ? quoteReview : undefined) ?? (state?.key === identity && state.source === source ? state : undefined)
+  const [transientReview, setQuoteReview] = useState<Review>()
+  const quoteReview = transientReview?.key === identity ? transientReview : undefined
+  const current = quoteReview ?? (state?.key === identity && state.source === source ? state : undefined)
   const [saving, setSaving] = useState(false)
   const readOnly = live || !!quoteReview || disabled
   const [failed, fail] = useState(false)
-  const [decisions, decide] = useState<Record<number, boolean>>({})
+  const decisions = current?.decisions ?? {}
   const original = current ? current.source.slice(current.start, current.end) : ''
   const proposal = current?.versions[current.index]
   const changes = useMemo(() => proposal === undefined ? [] : passageChanges(original, proposal), [original, proposal])
@@ -92,16 +95,19 @@ export function SelectionEditor({ children, identity, title, source, free, disab
     listener => conversation?.chat.subscribe(listener) ?? (() => {}),
     () => conversation?.chat.getSnapshot() !== undefined,
   )
-  const sendDisabled = busy || !ready
+  const submission = useSyncExternalStore(
+    listener => conversation?.submission.subscribe(listener) ?? (() => {}),
+    () => conversation?.submission.getSnapshot(),
+  )
+  const sendDisabled = busy || !ready || submission !== 'ready'
 
   function update(review?: Review, transient = !!quoteReview) {
     setQuoteReview(transient ? review : undefined)
-    decide({})
     fail(false)
     warn(false)
-    if (transient) return
+    if (transient && !state) return
     const { [identity]: _, ...others } = place.read().reviews ?? {}
-    const next = review ? { ...others, [identity]: review } : others
+    const next = review && !transient ? { ...others, [identity]: review } : others
     setReviews(next)
     place.write({ reviews: next })
   }
@@ -128,11 +134,12 @@ export function SelectionEditor({ children, identity, title, source, free, disab
       if (current && clearCollapsed) update()
       return
     }
-    if (range.start === current?.start && range.end === current.end && current.source === selected) return
+    const transient = quote !== undefined
+    if (range.start === current?.start && range.end === current.end && current.source === selected && !!quoteReview === transient) return
     update({
       key: identity, source: selected, start: range.start, end: range.end, instruction: '', versions: [], index: 0,
       ...('visibleText' in range && range.visibleText !== passage && { visibleText: range.visibleText }),
-    }, quote !== undefined)
+    }, transient)
   })
 
   const finish = useHandler((request: Request, reply: string) => {
@@ -143,18 +150,22 @@ export function SelectionEditor({ children, identity, title, source, free, disab
     if (!reply || replacement === '') {
       update(next)
       fail(true)
-    } else if (replacement === undefined || replacement === original) {
-      update({ ...next, unchanged: replacement === original })
+    } else if (replacement === undefined || replacement === original || replacement === proposal) {
+      update({ ...next, unchanged: replacement !== undefined })
     } else {
       const instruction = selectionRule.match(request.prompt, 0)?.data.instruction ?? review.instruction
-      update({ ...next, instruction, versions: [...review.versions, replacement], index: review.versions.length, unchanged: false })
+      update({ ...next, instruction, decisions: undefined, versions: [...review.versions, replacement], index: review.versions.length, unchanged: false })
     }
   })
   const sending = useRef(false)
   async function send(instruction: string, intent: SelectionIntent, clear?: () => void) {
     if (!current || busy || sending.current || (intent !== 'ask' && readOnly) || !instruction.trim()) return
-    const snapshot = conversation?.chat.getSnapshot()
-    if (!conversation || !snapshot) return
+    if (conversation?.submission.getSnapshot() !== 'ready') return
+    const draft = target?.takeDraft?.()
+    if ((draft?.text || draft?.textOnly === false) && target?.element.closest('[data-composer-seat]')
+      ?.querySelector('[data-composer-card] button[aria-busy]:disabled')) return
+    const snapshot = conversation.chat.getSnapshot()
+    if (!snapshot) return
     const prompt = selectionMessage(t, { title, original, proposal, instruction, intent })
     const request = { prompt, intent, after: snapshot.navigation.items().at(-1)?.turn ?? -1 }
     update({ ...current, pending: request, unchanged: false })
@@ -187,9 +198,10 @@ export function SelectionEditor({ children, identity, title, source, free, disab
     })
   }
   function choose(index: number, accept: boolean) {
+    if (!current || busy || readOnly) return
     const next = { ...decisions, [index]: accept }
     if (Object.keys(next).length === changes.length) resolve(next)
-    else decide(next)
+    else update({ ...current, decisions: next })
   }
   const hint = current && t(readOnly ? 'askHint' : 'selectionPlaceholder')
   useLayoutEffect(() => {
@@ -201,12 +213,14 @@ export function SelectionEditor({ children, identity, title, source, free, disab
     if (preview) toolbar.current?.scrollIntoView({ block: 'nearest' })
   }, [preview, proposal])
   const shortcut = useHandler((event: KeyboardEvent) => {
-    if (event.isComposing || event.defaultPrevented || saving) return
+    // 兼容只报告 229 的输入法，避免确认候选时接受修改。
+    // oxlint-disable-next-line typescript/no-deprecated
+    if (event.isComposing || event.keyCode === 229 || event.defaultPrevented || saving) return
     if (event.target instanceof Element && event.target.closest('[data-composer-seat]')) {
       if (target?.element.closest('[data-composer-seat]')?.querySelector('[data-composer-overlay] [role=listbox]')) return
       if (event.key !== 'Escape' && target?.takeDraft?.().text) return
     }
-    const modifier = event.ctrlKey || event.metaKey
+    const modifier = event.ctrlKey !== event.metaKey && !event.altKey && !event.shiftKey && !event.getModifierState('AltGraph')
     if (event.key === 'Escape' || (preview && modifier && event.key === 'Backspace')) {
       event.preventDefault()
       event.stopPropagation()
@@ -225,14 +239,15 @@ export function SelectionEditor({ children, identity, title, source, free, disab
     return () => { root.removeEventListener('keydown', shortcut, true) }
   }, [current, shortcut])
 
-  const previousVersion = useHandler(() => { if (current) update({ ...current, index: current.index - 1 }) })
-  const nextVersion = useHandler(() => { if (current) update({ ...current, index: current.index + 1 }) })
+  const previousVersion = useHandler(() => { if (current) update({ ...current, decisions: undefined, index: current.index - 1 }) })
+  const nextVersion = useHandler(() => { if (current) update({ ...current, decisions: undefined, index: current.index + 1 }) })
   const accept = useHandler(() => { resolve(decisions) })
   const regenerate = useHandler(() => { if (current) void send(current.instruction, 'rewrite') })
   const quick = useHandler((event: React.MouseEvent<HTMLButtonElement>) => { void send(event.currentTarget.value, 'rewrite') })
   const submit = useHandler((event: Event) => {
     const draft = target?.takeDraft?.()
-    // 空输入时主按钮可能是停止或重试。
+    // 命令及待判定的斜杠行交给会话，空输入时主按钮可能是停止或重试。
+    if (submission !== 'ready' || draft?.text.trimStart().startsWith('/')) return
     if (!draft || (!draft.text && draft.textOnly !== false)) return
     event.preventDefault()
     event.stopPropagation()

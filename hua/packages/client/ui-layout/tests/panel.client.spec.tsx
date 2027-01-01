@@ -254,8 +254,19 @@ it.each([
   expect(topic()?.textContent).toContain('Other')
   fireEvent.click(view.getByText('Original'))
   expect(topic()?.textContent).toContain('Original')
-  const draft = dismissed ? 'Keep this draft' : `@[Original](node:${nodeId}) Keep this draft`
   const input = runtime.ctx.conversation.input.for(runtime.sessions.scope(sessionId)!)
+  if (trigger === 'Enter') {
+    await act(async () => { input.setDraft('候选词') })
+    fireEvent.keyDown(editor, { key: 'Enter', code: 'Enter', keyCode: 229 })
+    expect(input.state.getSnapshot().draft).toBe('候选词')
+    await act(async () => { input.setDraft('/help') })
+    // 截止在编辑器接手按键时，只检查引用条没有改动命令。
+    editor.addEventListener('keydown', event => { event.stopImmediatePropagation() }, { capture: true, once: true })
+    fireEvent.keyDown(editor, { key: 'Enter', code: 'Enter' })
+    expect(input.state.getSnapshot().draft).toBe('/help')
+    expect(prompt).not.toHaveBeenCalled()
+  }
+  const draft = dismissed ? 'Keep this draft' : `@[Original](node:${nodeId}) Keep this draft`
   await act(async () => { input.setDraft(draft) })
   if (!bound) {
     const example = await view.findByRole('button', { name: en.scene })

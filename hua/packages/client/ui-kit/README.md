@@ -79,7 +79,7 @@ const submit = useCallback(() => {
 | `AdvancedSettings` | 折叠的高级设置，收起时保留输入；其中有字段出错时传 `invalid` 自动展开，错误清除后不会自动收起 |
 | `Steps` | 步骤条，传给弹窗的 `banner` |
 | `Notice` | 弹窗内的提示或错误，可带一个按钮 |
-| `TopicButton` | 画布与稿件的可移除引用，监听所在聊天框的回车与发送按钮，可显示字数 |
+| `TopicButton` | 画布与稿件的可移除引用，监听所在聊天框的回车与发送按钮，忽略输入法确认、连续按键和禁用的发送按钮，可显示字数 |
 | `Button` | 32px 按钮：`primary`、`outline`（默认）、`ghost`、`danger`；`busy` 显示进度 |
 
 自定义控件可用 `useField()` 取得所在 `Field` 的 id 和错误状态。

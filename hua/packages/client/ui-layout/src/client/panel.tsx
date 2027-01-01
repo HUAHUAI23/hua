@@ -44,7 +44,7 @@ export function CanvasTopicDock({ session, input, inputActions, t }: PropsRuntim
   const token = topic?.reference.clipboardText
   const implicit = topic && input.phase === 'plain' && !topic.mentionedIn(input.draft)
   const attach = useCallback((event: Event) => {
-    if (!token || (!input.draft.trim() && !input.attachmentIds.length)) return
+    if (!token || input.draft.trimStart().startsWith('/') || (!input.draft.trim() && !input.attachmentIds.length)) return
     if (!inputActions.insertText(token + ' ', { start: 0, end: 0, draftRev: input.draftRev })) {
       event.preventDefault()
       event.stopPropagation()

@@ -758,7 +758,15 @@ test('候选稿和正式稿只改第二处加粗文字，可逐版比较、撤�
     await expect(page.getByRole('group', { name: '选段助手' })).toHaveCount(1)
     await page.keyboard.press('ControlOrMeta+c')
     await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe('灯塔')
-    await captureThemes(page, 'selection-toolbar')
+    const sameRow = () => tools.evaluate(group => {
+      const buttons = Array.from(group.querySelectorAll('button'))
+      const centers = buttons.map(button => {
+        const rect = button.getBoundingClientRect()
+        return rect.top + rect.height / 2
+      })
+      return buttons.length === 5 && Math.max(...centers) - Math.min(...centers) < 2
+    })
+    await captureThemes(page, 'selection-toolbar', async () => { expect(await sameRow()).toBe(true) })
     await app.electron().evaluate(({ BrowserWindow }) => {
       const main = BrowserWindow.getAllWindows()[0]!
       main.blur()
@@ -800,6 +808,8 @@ test('候选稿和正式稿只改第二处加粗文字，可逐版比较、撤�
     await select()
     await candidate().getByRole('button', { name: '放大稿件' }).click()
     await expect(input).toBeInViewport({ ratio: 1 })
+    await expect.poll(sameRow).toBe(false)
+    await expect(tools.getByRole('button', { name: '换个说法' })).toBeInViewport({ ratio: 1 })
     await input.fill('这里应该具体一点吗？')
     await captureThemes(page, 'selection-ask')
     await pane.getByRole('button', { name: '发送消息' }).click()
@@ -1021,8 +1031,14 @@ test('跨标题选段，写作中可提问，停下后逐处修改未完成稿�
     await expect(unfinished.locator('ins')).toHaveCount(2)
     expect(prompts[1]).toContain('> ## 灯塔')
     await captureThemes(page, 'uf11-review')
-    await unfinished.getByRole('button', { name: '接受', exact: true }).first().click()
-    await unfinished.getByRole('button', { name: '放弃', exact: true }).first().click()
+    await unfinished.getByRole('button', { name: '放弃', exact: true }).nth(1).click()
+    await expect(unfinished.locator('ins')).toHaveText('清晨')
+    await expect(tools).toBeVisible()
+    await input.fill('保留栈桥可以吗？')
+    await input.press('Enter')
+    await expect(pane).toContainText('可以保留原来的地点。')
+    await expect(unfinished.locator('ins')).toHaveCount(1)
+    await unfinished.getByRole('button', { name: '全部接受' }).click()
     await expect(tools).toHaveCount(0)
     await expect(unfinished).toContainText('清晨，渡船驶入港口。')
     await expect(unfinished).toContainText('林岚在栈桥尽头')
@@ -1038,6 +1054,7 @@ test('跨标题选段，写作中可提问，停下后逐处修改未完成稿�
       const prompt = blocks.findLast(block => block.text?.startsWith('只讨论《') || block.text?.startsWith('只处理《'))?.text
       if (tools.length && prompt) {
         prompts.push(prompt)
+        if (prompt.includes('保留栈桥可以吗？')) return '可以保留原来的地点。'
         return prompt.startsWith('只讨论《') ? '密信从何而来。' : '### 修改建议\n清晨，渡船驶入港口。\n\n## 灯塔\n\n林岚在码头尽头发现一封密信。'
       }
       if (!blocks.some(block => block.text?.includes(story))) return options.defaultReply

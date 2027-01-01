@@ -3,13 +3,17 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { EMPTY_CHAT_SNAPSHOT, type ChatSnapshot } from '@deepseek-ai/dsh-client-ui-chat/client'
 import { MarkdownText } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import * as selection from '../src/client/selection.ts'
+import { PassageDock } from '../src/client/conversationDock.tsx'
 import { createPlaceStore } from '../src/client/place.ts'
 import { SelectionEditor } from '../src/client/SelectionEditor.tsx'
 import { markdownRange, selectedPassage } from '../src/client/selection.ts'
 import { selectionMessage, selectionRule, suggestedText } from '../src/client/selectionMessage.tsx'
 import { en, zh } from '../src/client/locales.ts'
 
-afterEach(cleanup)
+afterEach(() => { cleanup(); vi.restoreAllMocks() })
+
+const submission = { subscribe: () => () => {}, getSnapshot: () => 'ready' as const }
 
 it.each([true, false])('按文字节点定位第二个加粗段落，保留两侧标记（自由格式 %s）', free => {
   const source = '**雾港**\n\n**雾港**'
@@ -51,10 +55,40 @@ it('实体解码后仍修改可见标题，无法对应的局部选区和跨隐�
   expect(selectMarkdown(source, 'p')).toMatchObject({ start: source.lastIndexOf('A & B'), end: source.length })
 })
 
+it.each(['Esc', '移除', '稿内收起', '编辑器无法定位'])('重选只可提问的文字后%s不恢复旧引用', how => {
+  const place = createPlaceStore()
+  const text = '## A &amp; B'
+  const other = { key: 'other', source: '旧稿', start: 0, end: 2, instruction: '', versions: [], index: 0 }
+  place.write({ reviews: { other } })
+  const labels = { code: { copyLabel: zh.copyText, copiedLabel: zh.copiedText }, footnotes: zh.footnotes }
+  const { container } = render(<SelectionEditor identity="work" title="稿件" source={text} free disabled={false}
+    conversation={undefined} place={place} t={key => zh[key]}>
+    <div data-manuscript-markdown=""><MarkdownText labels={labels} sourcePositions text={text} /></div>
+    <span data-slate-string="">无法定位</span>
+  </SelectionEditor>)
+  const select = (selector: string, start: number, end: number) => {
+    const element = container.querySelector(selector)!
+    const node = element.firstChild!
+    window.getSelection()!.setBaseAndExtent(node, start, node, end)
+    fireEvent.mouseUp(element)
+  }
+  select('h2 span', 0, 5)
+  expect(place.read().reviews?.work?.visibleText).toBe('A & B')
+  if (how === '编辑器无法定位') select('[data-slate-string]', 0, 2)
+  else select('h2 span', 2, 3)
+  expect(screen.getByText(zh.selectionUnmapped)).toBeTruthy()
+  expect(place.read().reviews).toEqual({ other })
+  const remove = screen.getByRole('button', { name: zh.selectionRemove })
+  if (how === 'Esc') fireEvent.keyDown(remove, { key: 'Escape' })
+  else if (how === '稿内收起') select('h2 span', 2, 2)
+  else fireEvent.click(remove)
+  expect(screen.queryByRole('group', { name: zh.selectionTitle })).toBeNull()
+})
+
 it.each([zh, en])('选区跨过加粗文字，重启后仍预览可见文字并用原文发送（$selectionTitle）', locale => {
   const text = '看见**灯塔**了'
   const send = vi.fn(async (_prompt: string) => {})
-  const conversation = { chat: { subscribe: () => () => {}, getSnapshot: () => EMPTY_CHAT_SNAPSHOT }, send }
+  const conversation = { submission, chat: { subscribe: () => () => {}, getSnapshot: () => EMPTY_CHAT_SNAPSHOT }, send }
   let saved: string | null = null
   const storage = { getItem: () => saved, setItem: (_key: string, value: string) => { saved = value } }
   const open = () => render(
@@ -168,6 +202,56 @@ for (const prefix of ['', '\uFEFF']) {
   })
 }
 
+it.each(['普通回答', '原文', '相同建议', '失败', '新建议'])('逐处放弃后提问，等待和重启后处理%s', async outcome => {
+  HTMLElement.prototype.scrollIntoView = vi.fn()
+  const proposal = '清晨，灯塔的光落在岸边。'
+  let saved: string | null = null
+  const storage = { getItem: () => saved, setItem: (_key: string, value: string) => { saved = value } }
+  createPlaceStore(storage).write({ reviews: { work: {
+    key: 'work', source, start: 3, end: 3 + original.length, instruction: '调整', versions: [proposal], index: 0,
+  } } })
+  const apply = vi.fn()
+  const send = vi.fn(async () => { if (outcome === '失败') throw new Error('offline') })
+  const chat = { subscribe: () => () => {}, getSnapshot: () => EMPTY_CHAT_SNAPSHOT }
+  const reply = vi.spyOn(selection, 'selectionReply').mockReturnValue(undefined)
+  const seat = document.createElement('div')
+  seat.dataset.composerSeat = ''
+  const element = seat.appendChild(document.createElement('div'))
+  const input = seat.appendChild(document.createElement('textarea'))
+  input.dataset.composerInput = ''
+  const target = { element, append: () => false, takeDraft: () => ({ text: '为什么？', clear: vi.fn() }) }
+  const open = () => render(<PassageDock.Provider value={{ target, setHint: vi.fn(), fallback: null }}>
+    <SelectionEditor identity="work" title="稿件" source={source} free={false} disabled={false}
+      conversation={{ submission, chat, send }} place={createPlaceStore(storage)} t={key => zh[key]} apply={apply}>
+      <textarea defaultValue={source} />
+    </SelectionEditor>
+  </PassageDock.Provider>)
+  const view = open()
+  fireEvent.click(screen.getAllByRole('button', { name: zh.dropPassage })[0]!)
+  fireEvent.keyDown(input, { key: 'Enter' })
+  expect(send).toHaveBeenCalledOnce()
+  const remaining = () => screen.getAllByRole('button', { name: zh.acceptPassage })
+  expect(remaining()).toHaveLength(1)
+  if (outcome === '失败') {
+    await vi.waitFor(() => { expect(element.textContent).toContain(zh.selectionFailed) })
+  } else {
+    expect(element.textContent).toContain(zh.waitingSelection)
+    expect(remaining()[0]).toHaveProperty('disabled', true)
+    view.unmount()
+    const answers: Record<string, string> = {
+      普通回答: '为了衬托气氛', 原文: '### 修改建议\n' + original, 相同建议: '### 修改建议\n' + proposal,
+      新建议: '### 修改建议\n中午，灯塔的光落在岸边。',
+    }
+    reply.mockReturnValue(answers[outcome])
+    open()
+  }
+  expect(remaining()).toHaveLength(outcome === '新建议' ? 2 : 1)
+  fireEvent.click(screen.getByRole('button', { name: zh.acceptAll }))
+  const time = outcome === '新建议' ? '中午' : '夜晚'
+  expect(apply).toHaveBeenCalledExactlyOnceWith('正文：' + time + '，灯塔的光落在岸边。尾声')
+  expect(send).toHaveBeenCalledOnce()
+})
+
 it('重启恢复后逐处接受、放弃，一次写入且不触及两端文字', () => {
   const { apply, place } = preview()
   fireEvent.click(screen.getAllByRole('button', { name: zh.acceptPassage })[0]!)
@@ -211,8 +295,10 @@ it('快照就绪后才可发送，跳过旧轮次，切稿再选段不覆盖等�
       return () => { listeners.delete(listener) }
     },
   }
+  const getSubmission = vi.fn<() => 'ready' | 'locked'>(() => 'locked')
+  const submission = { subscribe: (listener: () => void) => chat.subscribe(listener), getSnapshot: getSubmission }
   const element = (identity: string, content = source) =>
-    <SelectionEditor key={identity} identity={identity} title="雾港" source={content} conversation={{ chat, send }} apply={vi.fn()}
+    <SelectionEditor key={identity} identity={identity} title="雾港" source={content} conversation={{ chat, submission, send }} apply={vi.fn()}
       free={false} disabled={false} t={key => zh[key]} place={place}><textarea defaultValue={content} /></SelectionEditor>
   const select = () => {
     const editor = screen.getByRole<HTMLTextAreaElement>('textbox', { name: '' })
@@ -226,6 +312,11 @@ it('快照就绪后才可发送，跳过旧轮次，切稿再选段不覆盖等�
   expect(screen.getByRole<HTMLButtonElement>('button', { name: zh.anotherSuggestion }).disabled).toBe(true)
   expect(send).not.toHaveBeenCalled()
   getSnapshot.mockReturnValue({ ...EMPTY_CHAT_SNAPSHOT, navigation: { items: () => [{ turn: 7, anchorKey: '7', prompt: '', response: '' }] } })
+  act(() => { for (const listener of [...listeners]) listener() })
+  expect(again).toHaveProperty('disabled', true)
+  fireEvent.click(again)
+  expect(send).not.toHaveBeenCalled()
+  getSubmission.mockReturnValue('ready')
   act(() => { for (const listener of [...listeners]) listener() })
   fireEvent.click(again)
   expect(send).toHaveBeenCalledOnce()

@@ -5,6 +5,11 @@ import type { ChatSnapshot } from '@deepseek-ai/dsh-client-ui-chat/client'
 /** 同一作品会话，回复从已落盘的轮次恢复。 */
 export interface SelectionConversation {
   send(prompt: string): Promise<void>
+  /** 会话的提交限制独立于当前草稿是否为空。 */
+  readonly submission: {
+    subscribe(listener: () => void): () => void
+    getSnapshot(): 'ready' | 'locked' | 'command'
+  }
   readonly chat: {
     subscribe(listener: () => void): () => void
     getSnapshot(): ChatSnapshot | undefined
