@@ -4,9 +4,19 @@ import { brandString } from '@deepseek-ai/dsh-brand'
 import type { InferArgs } from '@deepseek-ai/dsh-tools'
 import type { DocumentScope } from '@hua/documents'
 import {
-  BUILTIN_METHOD_ID, writingReasons, builtinSnapshot, previewStep, PlaybookError, type AutoWriteView, type Checkpoint, type MethodId, type ScriptId, type MethodSnapshot, type Playbooks, type RunView, type ScriptView,
+  BUILTIN_METHOD_ID, writingReasons, builtinSnapshot, previewStep, PlaybookError, type AutoWriteView, type CharacterSync, type Checkpoint, type MethodId, type ScriptId, type MethodSnapshot, type Playbooks, type RunView, type ScriptView,
 } from '@hua/playbooks'
 import { focus, integer, position, text } from './input.ts'
+
+const syncReasons: Record<NonNullable<CharacterSync['reason']>, string> = {
+  model_unavailable: '未整理。请检查作品的对话模型和连接后重试。',
+  budget_exceeded: '未整理。作品会话剩余预算不足，请在预算足够后重试。',
+  budget_unavailable: '未整理。请核对模型价格和会话用量后重试。',
+  not_started: '未整理。任务未启动，可以重试。',
+  invalid_result: '未整理。请核对人物姓名和原文依据后重试。',
+  chain_failed: '未整理。写作链未完成，请核对用量后重试。',
+  outcome_unknown: '整理结果未知。请核对用量，不能重复派发。',
+}
 
 /** 未完成稿单独保存时作品修订号不变，每页都携带同一份全文的标识。
  * @param content - 当前运行保留的完整正文。
@@ -231,7 +241,9 @@ export function lookup(service: Playbooks, scope: DocumentScope, args: InferArgs
   }
   if (view === 'candidates') return { ...key, ...page((work.candidateVersions ?? []).map(item => ({ ...item })), offset, limit) }
   if (view === 'characters') return {
-    ...key, sync: (work.characterSync ?? []).map(job => ({ ...job })),
+    ...key, sync: (work.characterSync ?? []).map(job => ({
+      ...job, ...(job.reason && { message: syncReasons[job.reason] }),
+    })),
     ...page((work.characters ?? []).map(item => ({
       ...item, edited: [...item.edited], differences: item.differences.map(d => ({ ...d })),
       sources: Object.fromEntries(Object.entries(item.sources).map(([key, source]) => [key, { ...source }])),

@@ -492,3 +492,14 @@ it('采用手改稿时保留作者清空的字段和有出入的来源，可逐�
     goal: '找人', sources: { goal: { ...ref, quote } }, differences: [{ field: 'personality' }],
   })
 })
+
+it.each([
+  '本章目标：写完第一幕\n剧情目标：找到线索\n目标：找到妹妹',
+  'Chapter goal: Finish act one\nPlot Goal: Find a clue\nGoal: Leave town',
+])('字段前的普通文案不能充当人物名，正文仍需模型整理 %s', text => {
+  const { service, step, docs, draft } = restored()
+  docs.save(draft.documentId, text, { author: 'person', expectedVersion: 2 })
+  const view = service.amend(step, { documentId: draft.documentId, version: 3 })
+  expect(view.characters).toEqual([])
+  expect(view.characterSync).toMatchObject([{ state: 'pending', documentId: draft.documentId, version: 3 }])
+})

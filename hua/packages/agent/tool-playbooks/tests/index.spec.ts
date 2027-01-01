@@ -6,8 +6,8 @@ import { estimateMessage } from '@deepseek-ai/dsh-token-meter/estimate'
 import { setApprovalPolicy } from '@deepseek-ai/dsh-user-approval'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { newProjectId, uuidv7 } from '@hua/ids'
-import { defaultMethod, exportMethod, PlaybookError, type RunId } from '@hua/playbooks'
-import { getPlaybookToolAccess } from '../src/index.ts'
+import { defaultMethod, exportMethod, PlaybookError, writingSessionId, type CheckpointId, type RunId, type ScriptId } from '@hua/playbooks'
+import * as tools from '../src/index.ts'
 import { expect, it, vi } from 'vitest'
 import { host, method } from './fixture.ts'
 
@@ -208,7 +208,7 @@ it('采纳与手改分别确认，重读和交接不能把历史摘要替换成�
     scope,
     status: 'running', estimate: { amount: 2, currency: 'CNY' }, jobId, chainRunId,
   } })
-  expect(getPlaybookToolAccess()).toBeUndefined()
+  expect(tools.getPlaybookToolAccess()).toBeUndefined()
   await vi.waitFor(async () => {
     expect(await invoke('check_task', { taskId: runId })).toMatchObject({ meta: { status: 'awaiting_checkpoint' } })
   })
@@ -711,4 +711,22 @@ it('助手按作品和步骤读写人物，拒绝外部标识，交接人物副�
   expect(await invoke('handoff', { scriptId, episode: 1 })).toMatchObject({ value: { characters: [{ id, name: '阿海' }] } })
   await change('delete', { id })
   expect(await read()).toMatchObject({ value: { items: [] } })
+})
+
+it('人物工具报告未整理原因，其他作品的写作会话不能登记重试', async () => {
+  const { ctx, invoke, create, service } = await host()
+  const { scriptId } = await create()
+  const work = service.read(scriptId)
+  const checkpointId = brandString<CheckpointId>(uuidv7())
+  const job = { ...work.source, checkpointId, state: 'failed', reason: 'budget_exceeded' } as const
+  vi.spyOn(service, 'read').mockReturnValue({ ...work, characterSync: [job] })
+  expect(await invoke('read', { view: 'characters', id: scriptId })).toMatchObject({ value: { sync: [{ ...job, message: '未整理。作品会话剩余预算不足，请在预算足够后重试。' }] } })
+  const update = vi.spyOn(service, 'update')
+  const { agent } = await ctx.agents.create({
+    sessionId: writingSessionId(brandString<ScriptId>(uuidv7())), agentOptions: { provider: 'mock', model: 'recorded' },
+    setup: async scoped => { await scoped.plugin(tools) },
+  })
+  expect(await invoke('character_retry', { scriptId, expectedRevision: work.revision, checkpointId }, agent))
+    .toMatchObject({ isError: true, error: { info: { code: 'HUA_PLY_NOT_FOUND' } } })
+  expect(update).not.toHaveBeenCalled()
 })

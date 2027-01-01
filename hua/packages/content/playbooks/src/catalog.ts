@@ -7,7 +7,7 @@ import { brandString } from '@deepseek-ai/dsh-brand'
 import type { HuaDb, SqliteRow, SqliteSession } from '@hua/db'
 import { z } from 'zod'
 import { insertDocument, notifyDocumentUpdated, restoreDocumentVersion, type Documents, type DocumentScope } from '@hua/documents'
-import { DocumentIdSchema } from '@hua/contracts'
+import { DocumentIdSchema, type TaskInitiator } from '@hua/contracts'
 import { uuidv7 } from '@hua/ids'
 import type { PlaybookChanged, PlaybookCheckpointEvent, Playbooks } from './contract.ts'
 import { pausedProgress } from './auto-write-plan.ts'
@@ -30,7 +30,7 @@ export interface PlaybookCatalogOptions {
   readonly documents: Pick<Documents, 'read' | 'list' | 'save'>
   readonly canAccess: (scope: DocumentScope) => boolean
   readonly onChanged?: (event: PlaybookChanged) => void
-  readonly useCharacterModel?: (id: ScriptId) => boolean
+  readonly characterOrigin?: (id: ScriptId) => TaskInitiator
   readonly onCheckpoint?: (event: PlaybookCheckpointEvent) => void
   readonly logger?: Logger
 }
@@ -186,7 +186,7 @@ export function createPlaybookCatalogCore(
     if (row.creative_notes !== undefined) work.creativeNotes = text(row.creative_notes)
     if (row.supplements_json != null) work.supplements = supplements.parse(JSON.parse(text(row.supplements_json)))
     if (row.characters_json != null) work.cast = characterStore.parse(JSON.parse(text(row.characters_json)))
-    work.useCharacterModel = () => options.useCharacterModel?.(work.id) === true
+    work.characterOrigin = () => options.characterOrigin?.(work.id) ?? { author: 'person' }
     work.archived = row.archived === 1
     work.excerpt = text(row.excerpt)
     if (row.episode_keys !== null) {

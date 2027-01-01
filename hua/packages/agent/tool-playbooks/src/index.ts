@@ -10,7 +10,7 @@ import type {} from '@deepseek-ai/dsh-user-approval'
 import type {} from '@hua/connections'
 import { DocumentError, type BasisRef, type DocumentScope } from '@hua/documents'
 import { isWritingSession } from '@hua/documents/types'
-import { autoWriteAmount, admitMaterialAttachment, BUILTIN_METHOD_ID, MAX_EPISODES, defaultMethod, exportMethod, previewMethodImport, PlaybookError, type AutoWriteId, type AutoWriteRequest, type CharacterId, type CheckpointId, type ReopenManuscript, type ReopenTarget, type MethodId, type PlaybookErrorCode, type RequestId, type ScriptChange, type RunId, type ScriptId, type StageId } from '@hua/playbooks'
+import { autoWriteAmount, admitMaterialAttachment, BUILTIN_METHOD_ID, MAX_EPISODES, defaultMethod, writingSessionId, exportMethod, previewMethodImport, PlaybookError, type AutoWriteId, type AutoWriteRequest, type CharacterId, type CheckpointId, type ReopenManuscript, type ReopenTarget, type MethodId, type PlaybookErrorCode, type RequestId, type ScriptChange, type RunId, type ScriptId, type StageId } from '@hua/playbooks'
 import { checkKeys, create, definition, basis, document, episode, focus, integer, position, publish, text } from './input.ts'
 import { autoWriting, builtinLanguage, libraryMethod, lookup, preview, read, receipt, running, scoped } from './read.ts'
 import { listRevisions, prepareRevision, prepareRewrite, reverse, revisions, rewrite } from './draft.ts'
@@ -224,7 +224,7 @@ function register(ctx: Context): void {
     ctx.effect(() => ctx.huaTools.register(entry), tool)
   }
 
-  instant('playbook_read', '用 models 查看步骤可选模型。读方法（含内置 builtin）或作品列表、方法步骤、作品当前状态与创作备注（script），或按位置读检查点历史、分集、作品资料（materials）、作品人物及差异和整理状态（characters）与过期依据。按用户要求传 prompt 和 position 预览步骤发送内容。续页传回 next 中的字段。unfinished 按位置分页读取未完成稿，改写时传回同一份 draft。candidates 按位置列出可取回的历史候选，正文用 doc_read。', 'read', read,
+  instant('playbook_read', '用 models 查看步骤可选模型。读方法（含内置 builtin）或作品列表、方法步骤、作品当前状态与创作备注（script），或按位置读检查点历史、分集、作品资料（materials）、作品人物、差异和未整理原因（characters 的 sync）与过期依据。按用户要求传 prompt 和 position 预览步骤发送内容。续页传回 next 中的字段。unfinished 按位置分页读取未完成稿，改写时传回同一份 draft。candidates 按位置列出可取回的历史候选，正文用 doc_read。', 'read', read,
     (args, scope) => lookup(ctx.playbooks, scope, args))
 
   instant('playbook_publish', '发布新的不可变写作方法，返回方法 ID 和阶段摘要。步骤只能引用先前的输出。', 'draft', publish,
@@ -338,10 +338,14 @@ function register(ctx: Context): void {
     { ...step, ids: { type: 'array', required: true, items: { type: 'string' } } }, (args, scope) => update(scope, args, {
       kind: 'selectCharacters', position: focus(args.position), ids: args.ids.map(characterId),
     }))
-  instant('playbook_character_retry', '仅重试指定检查点失败的人物整理。直接生成授权下按作品模型计费，结果用 characters 查看。', 'draft',
-    { ...edit, checkpointId: text }, (args, scope) => update(scope, args, {
-      kind: 'retryCharacters', checkpointId: brandString<CheckpointId>(args.checkpointId),
-    }))
+  instant('playbook_character_retry', '只重试本作品 sync 中 failed 的检查点，先解决 reason 所示问题。人物表免费，正文按作品对话模型计入写作用量，不另询问。用 characters 查看结果，unknown 不可重试。', 'draft',
+    { ...edit, checkpointId: text }, (args, scope, exec) => {
+      const sessionId = exec.agent?.session.id
+      if (sessionId && isWritingSession(sessionId) && sessionId !== writingSessionId(brandString<ScriptId>(args.scriptId))) {
+        throw new PlaybookError('HUA_PLY_NOT_FOUND')
+      }
+      return update(scope, args, { kind: 'retryCharacters', checkpointId: brandString<CheckpointId>(args.checkpointId) })
+    })
 
   const materialId = (id: string) => brandString<BasisRef['documentId']>(id)
   instant('playbook_material_add', '为作品添加一份文字或附件资料，返回文档 ID 和版本。默认不选入步骤。', 'draft',

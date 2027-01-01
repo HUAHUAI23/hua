@@ -245,6 +245,8 @@ export interface WorkCharacter extends CharacterProfile {
 export interface CharacterSync extends BasisRef {
   readonly checkpointId: CheckpointId
   readonly state: 'pending' | 'failed' | 'unknown'
+  /** 未整理的原因。仅 failed 允许人工重试。 */
+  readonly reason?: 'model_unavailable' | 'budget_exceeded' | 'budget_unavailable' | 'not_started' | 'invalid_result' | 'chain_failed' | 'outcome_unknown'
 }
 
 export interface ScriptHandoff extends BasisRef {

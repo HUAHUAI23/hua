@@ -1,6 +1,6 @@
 /** 作品内的人物卡、作者改动、逐字段出处和待确认的差异。 */
 import { brandString } from '@deepseek-ai/dsh-brand'
-import { DocumentIdSchema } from '@hua/contracts'
+import { DocumentIdSchema, TaskInitiatorSchema } from '@hua/contracts'
 import { UUID_V7_PATTERN, uuidv7 } from '@hua/ids'
 import { z } from 'zod'
 import { PlaybookError } from './errors.ts'
@@ -29,7 +29,9 @@ const card = profile.extend({
 const job = source.extend({
   checkpointId: id.transform(v => brandString<CheckpointId>(v)),
   runId: id.transform(v => brandString<RunId>(v)),
-  model: z.boolean(), ignored: z.array(name),
+  origin: TaskInitiatorSchema, ignored: z.array(name),
+  dispatched: z.boolean(),
+  reason: z.enum(['model_unavailable', 'budget_exceeded', 'budget_unavailable', 'not_started', 'invalid_result', 'chain_failed', 'outcome_unknown']).optional(),
   state: z.enum(['pending', 'failed', 'unknown']),
 })
 export const characterStore = z.strictObject({ cards: z.array(card), jobs: z.array(job) })

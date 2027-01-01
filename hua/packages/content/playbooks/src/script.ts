@@ -3,6 +3,7 @@ import { changeCharacter, character, characterProfile, type CharacterStore } fro
 import { collectCharacters } from './character-extraction.ts'
 import { excerpt } from './excerpt.ts'
 import { brandString } from '@deepseek-ai/dsh-brand'
+import type { TaskInitiator } from '@hua/contracts'
 import type { ChainRequest, WrittenOpening } from '@hua/chains'
 import { DocumentError, type BasisRef, type Documents, type DocumentScope } from '@hua/documents'
 import { uuidv7 } from '@hua/ids'
@@ -86,7 +87,7 @@ export class ScriptState {
   slots: Slot[]
   supplements: Supplement[] = []
   cast: CharacterStore = { cards: [], jobs: [] }
-  useCharacterModel = () => false
+  characterOrigin: () => TaskInitiator = () => ({ author: 'person' })
   creativeNotes = ''
   archived = false
   excerpt = ''
@@ -234,8 +235,8 @@ export class ScriptState {
         const cp = this.slots.map(slot => slot.history.at(-1)).find(c => c?.id === change.checkpointId)
         if (!job || !cp) throw new PlaybookError('HUA_PLY_NOT_FOUND')
         if (job.state !== 'failed') throw new PlaybookError('HUA_PLY_REQUEST_CONFLICT')
-        if (job.model && !this.useCharacterModel()) throw new PlaybookError('HUA_PLY_APPROVAL_REQUIRED')
-        collectCharacters(this.cast, cp, this.docs, this.useCharacterModel)
+        if (this.cast.jobs.some(item => item.state === 'pending')) throw new PlaybookError('HUA_PLY_BUSY')
+        collectCharacters(this.cast, cp, this.docs, this.characterOrigin(), false)
         break
       }
       case 'addMaterial':
@@ -442,8 +443,8 @@ export class ScriptState {
     const { valid, changes, versions, blocked } = this.inspect()
     const gate = this.pendingStage()
     const shared = {
-      ...(this.cast.jobs.length && { characterSync: this.cast.jobs.map(({ checkpointId, documentId, version, state }) =>
-        ({ checkpointId, documentId, version, state })) }),
+      ...(this.cast.jobs.length && { characterSync: this.cast.jobs.map(({ checkpointId, documentId, version, state, reason }) =>
+        ({ checkpointId, documentId, version, state, ...(reason && { reason }) })) }),
       ...this.summary(valid), method: this.method, source: this.input.source, episodes: this.input.episodes, episodeKeys: this.episodeKeys,
       ...(this.creativeNotes && { creativeNotes: this.creativeNotes }),
       activeRun: this.active?.view ?? null,
@@ -690,7 +691,7 @@ export class ScriptState {
       ...(reopen ? { kind: 'reopen', mode: reopen.mode, sourceId: reopen.checkpointId } as const
         : runId ? { kind: 'adopt', runId } as const : { kind: 'amend' } as const),
     }
-    collectCharacters(this.cast, cp, this.docs, this.useCharacterModel)
+    collectCharacters(this.cast, cp, this.docs, this.characterOrigin(), this.autoWrite?.state === 'running')
     slot.history.push(cp)
     this.revision++
     this.updatedAt = Date.now()
