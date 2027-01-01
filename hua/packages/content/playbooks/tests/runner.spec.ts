@@ -1255,6 +1255,34 @@ describe('持久单步写作运行与候选决策', () => {
     expect(runner.reconcile(started.id).state).toBe('adopted')
   })
 
+  it('逐处采纳后丢失回执，重启核对合成稿而非整份候选，只登记一次', async () => {
+    const { runner, work, makeRunner, documents, sourceDoc, seedCheckpoint, execute, applySpy } = setup()
+    const source = { documentId: sourceDoc.id, version: 1, position: null }
+    const cp = seedCheckpoint(work.id, work.focus, [source], '第一集', '雨夜\n渡口\n离别')
+    documents.save(sourceDoc.id, '晴天相逢', { ...person, expectedVersion: 1 })
+    const step = { ...stepOf(runner.read(work.id, work.focus)), syncDrafts: [cp.id] }
+    execute.mockResolvedValueOnce({
+      status: 'succeeded', diagnostics: [], usage: defaultCost, candidate: {
+        chain: 'screenplay', content: '晴天\n渡口\n重逢', basisRefs: [{ documentId: sourceDoc.id, version: 2 }],
+      },
+    })
+    const run = runner.run(step, runner.estimate(step).id, reqId())
+    await vi.waitFor(() => { expect(runner.reconcile(run.id).state).toBe('awaiting_checkpoint') })
+    const write = applySpy.getMockImplementation()!
+    applySpy.mockImplementationOnce((...args) => {
+      write(...args)
+      throw new ChainError('HUA_CHAIN_OUTCOME_UNKNOWN')
+    })
+    const decision = { acceptChanges: [1] }
+    expect(() => runner.decide(step, run.id, decision)).toThrow(plyError('HUA_PLY_OUTCOME_UNKNOWN'))
+    const resumed = makeRunner(undefined, true)
+    expect(resumed.reconcile(run.id).state).toBe('adopted')
+    expect(resumed.decide(step, run.id, decision).checkpoints).toHaveLength(2)
+    expect(documents.read(cp.documentId)).toMatchObject({ version: 2, content: '晴天\n渡口\n离别' })
+    expect(applySpy).toHaveBeenCalledTimes(1)
+    expect(execute).toHaveBeenCalledTimes(1)
+  })
+
   it('DOC 写入后丢失响应时显示核对入口，重启后只补记一次检查点', async () => {
     const { runner, makeRunner, work, chains, privileged, applySpy, runSpy, documents, onRun } = setup()
     const step = stepOf(work)

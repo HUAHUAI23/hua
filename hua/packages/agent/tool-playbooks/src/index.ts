@@ -230,7 +230,7 @@ function register(ctx: Context): void {
     ctx.effect(() => ctx.huaTools.register(entry), tool)
   }
 
-  instant('playbook_read', '用 models 查看步骤可选模型。用 references 核对当前步骤的参考、版本和 referenceKey，referencesConfirmed 为真时可沿用原选择。读方法（含内置 builtin）或作品列表、方法步骤、作品当前状态与创作备注（script），或按位置读检查点历史、分集、作品资料（materials）、作品人物、差异和未整理原因（characters 的 sync）与过期依据。按用户要求传 prompt 和 position 预览步骤发送内容。续页传回 next 中的字段。unfinished 按位置分页读取未完成稿，改写时传回同一份 draft。candidates 按位置列出可取回的历史候选，正文用 doc_read。', 'read', read,
+  instant('playbook_read', '用 affected 列出受影响稿件和原因，suggestions 按位置查看待审更新的修改序号与对照。用 models 查看步骤可选模型。用 references 核对当前步骤的参考、版本和 referenceKey，referencesConfirmed 为真时可沿用原选择。读方法（含内置 builtin）或作品列表、方法步骤、作品当前状态与创作备注（script），或按位置读检查点历史、分集、作品资料（materials）、作品人物、差异和未整理原因（characters 的 sync）与过期依据。按用户要求传 prompt 和 position 预览步骤发送内容。续页传回 next 中的字段。unfinished 按位置分页读取未完成稿，改写时传回同一份 draft。candidates 按位置列出可取回的历史候选，正文用 doc_read。', 'read', read,
     (args, scope) => lookup(ctx.playbooks, scope, args))
 
   instant('playbook_publish', '发布新的不可变写作方法，返回方法 ID 和阶段摘要。步骤只能引用先前的输出。', 'draft', publish,
@@ -629,26 +629,47 @@ function register(ctx: Context): void {
   })
 
   instant('playbook_decide', '仅按作者明确指示采纳、拒绝待审候选，或用 restoreRunId 取回同一修订的历史候选，单独确认。', 'draft',
-    { ...edit, runId: text, action: { ...text, enum: ['adopt', 'reject', 'restore'] }, restoreRunId: { type: 'string' } }, (args, scope) => {
+    { ...edit, runId: text, action: { ...text, enum: ['adopt', 'reject', 'restore'] }, restoreRunId: { type: 'string' },
+      acceptChanges: { type: 'array', items: { type: 'integer' }, description: '仅 adopt 时传作者确认的 suggestions 序号，按升序排列。省略则接受整份，全部放弃用 reject。' },
+    }, (args, scope) => {
+      if (args.acceptChanges !== undefined && args.action !== 'adopt') throw new PlaybookError('HUA_PLY_MISSING_INPUT')
       const scriptId = brandString<ScriptId>(args.scriptId)
       const runId = brandString<RunId>(args.runId)
-      scoped(scope, ctx.playbooks.read(scriptId))
+      const current = scoped(scope, ctx.playbooks.read(scriptId, undefined, args.action === 'adopt'))
+      const target = { scriptId, expectedRevision: args.expectedRevision }
       if (args.action === 'restore') {
         if (!args.restoreRunId) throw new PlaybookError('HUA_PLY_MISSING_INPUT')
         const restore = brandString<RunId>(args.restoreRunId)
-        const work = ctx.playbooks.decide({ scriptId, expectedRevision: args.expectedRevision }, runId, { restore })
-        return { status: 'restored', scriptId, runId: restore, revision: work.revision, position: { ...work.focus },
-        ...(work.suggestedEpisodeCount && { suggestedEpisodeCount: work.suggestedEpisodeCount }) }
+        return {
+          reason: `用历史候选 ${restore} 替换当前候选 ${runId}，作品 ${scriptId} r${args.expectedRevision}。`,
+          commit() {
+            const work = ctx.playbooks.decide(target, runId, { restore })
+            return { status: 'restored', scriptId, runId: restore, revision: work.revision, position: { ...work.focus },
+              ...(work.suggestedEpisodeCount && { suggestedEpisodeCount: work.suggestedEpisodeCount }) }
+          },
+        }
       }
-      const work = ctx.playbooks.decide({ scriptId, expectedRevision: args.expectedRevision }, runId, args.action)
-      const cp = work.checkpoints.find(item => item.kind === 'adopt' && item.runId === runId)
+      const accepted = args.acceptChanges
+      const decision = accepted !== undefined ? { acceptChanges: accepted } : args.action
+      const reason = accepted !== undefined
+        ? `只采纳候选 ${runId} 的第 ${accepted.join('、')} 处修改，作品 ${scriptId} r${args.expectedRevision}。`
+        : `${args.action === 'adopt' ? '采纳' : '拒绝'}候选 ${runId}，作品 ${scriptId} r${args.expectedRevision}。`
+      const selected = accepted && new Set(accepted)
+      const preview = current.activeRun?.id === runId ? current.suggestions?.flatMap((item, i) =>
+        !selected || selected.has(i + 1) ? [`第 ${i + 1} 处\n− ${item.beforeText}\n+ ${item.afterText}`] : []) : undefined
       return {
-        status: args.action === 'adopt' ? 'adopted' : 'rejected', scriptId, runId, revision: work.revision,
-        position: { ...work.focus }, ...(cp && receipt(cp)),
+        reason: preview?.length ? [reason, ...preview].join('\n') : reason,
+        commit() {
+          scoped(scope, ctx.playbooks.read(scriptId))
+          const work = ctx.playbooks.decide(target, runId, decision)
+          const cp = work.checkpoints.find(item => item.kind === 'adopt' && item.runId === runId)
+          return {
+            status: args.action === 'adopt' ? 'adopted' : 'rejected', scriptId, runId, revision: work.revision,
+            position: { ...work.focus }, ...(cp && receipt(cp)),
+          }
+        },
       }
-    }, args => args.action === 'restore'
-      ? `用历史候选 ${args.restoreRunId ?? ''} 替换当前候选 ${args.runId}，作品 ${args.scriptId} r${args.expectedRevision}。`
-      : `${args.action === 'adopt' ? '采纳' : '拒绝'}候选 ${args.runId}，作品 ${args.scriptId} r${args.expectedRevision}。`)
+    })
 
   instant('playbook_revisions', '查看指定步骤稿件的修改记录，按版本查看逐处修改的序号和摘要。draft 传当前稿版本，全文用 doc_read。', 'read',
     revisions, (args, scope) => listRevisions(ctx, scope, args))

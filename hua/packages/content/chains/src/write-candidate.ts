@@ -5,10 +5,23 @@ import type { GenerationService } from '@hua/generation'
 import type { CanvasId, MediaObjectId } from '@hua/ids'
 import type { StoryAssets } from '@hua/story-assets'
 import { StyleProfileError, type StyleProfiles } from '@hua/style-profiles'
+import type { PlaybookRunId } from './contract.ts'
 import { ChainError } from './errors.ts'
 import type { ChainInputServices } from './input.ts'
 import type { ChainRequest, ChainRunId } from './requests.ts'
 import type { ApplyReceipt, ChainCandidate, Selection } from './results.ts'
+
+/**
+ * @param candidate - 链产生的完整候选，保留原始对照和依据。
+ * @param owner - 经授权的工作台运行。
+ * @param content - 由工作台按已接受的修改合成的正文。
+ * @returns 仅供本次写入的候选。
+ */
+export function reviewedCandidate(candidate: ChainCandidate, owner?: PlaybookRunId, content?: string): ChainCandidate {
+  if (content === undefined) return candidate
+  if (!owner || candidate.chain !== 'screenplay' || !content.trim()) throw new ChainError('HUA_CHAIN_INVALID_INPUT')
+  return { ...candidate, content }
+}
 
 /** 新建和追加稿件使用同一文档类型。 */
 export const documentKinds = { screenplay: 'script', storyboard: 'storyboard' } as const

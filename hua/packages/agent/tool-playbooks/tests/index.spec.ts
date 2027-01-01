@@ -261,6 +261,36 @@ it('采纳与手改分别确认，重读和交接不能把历史摘要替换成�
   })
 })
 
+it('助手分页查看更新建议，按作者确认的序号采纳', async () => {
+  const { ctx, service, invoke, create, documents, doc, execute } = await host()
+  const { scriptId, step } = await create()
+  const approval = vi.spyOn(ctx.approval, 'request').mockResolvedValue('allowed-once')
+  const position = service.read(scriptId).focus
+  for (const version of [1, 2]) {
+    const previous = service.read(scriptId, position).checkpoints.at(-1)
+    execute.mockResolvedValueOnce({
+      status: 'succeeded', diagnostics: [], usage: { currency: 'CNY', amount: 1, metrics: {} },
+      candidate: { chain: 'screenplay', content: previous ? '晴天\n渡口\n重逢' : '雨夜\n渡口\n离别', basisRefs: [{ documentId: doc.id, version }] },
+    })
+    const edit = { scriptId, expectedRevision: version + 1 }
+    await invoke('run', { ...step, ...edit, requestId: 'update-' + String(version), ...(previous && { syncDrafts: [previous.id] }) })
+    const runId = service.read(scriptId).activeRun!.id
+    await vi.waitFor(() => { expect(service.reconcile(runId).state).toBe('awaiting_checkpoint') })
+    if (previous) {
+      expect(await invoke('read', { id: scriptId, view: 'suggestions', limit: 1, offset: 1 })).toMatchObject({
+        meta: { runId, items: [{ index: 2, beforeText: '离别', afterText: '重逢' }] },
+      })
+    }
+    expect(await invoke('decide', { ...edit, runId, action: 'adopt', ...(previous && { acceptChanges: [2] }) })).toMatchObject({ isError: false })
+    if (previous) {
+      const reason = approval.mock.calls.at(-1)?.[0].reason
+      expect(reason).toContain('第 2 处\n− 离别\n+ 重逢')
+      expect(reason).not.toContain('晴天')
+      expect(documents.read(previous.documentId).content).toBe('雨夜\n渡口\n重逢')
+    } else documents.save(doc.id, '新原文', { author: 'person', expectedVersion: 1 })
+  }
+})
+
 it('助手预览参考后可确认保留原稿，过期确认不能覆盖新变化', async () => {
   const { ctx, service, invoke, create, documents, doc } = await host()
   const { scriptId, step } = await create()

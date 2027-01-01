@@ -3,6 +3,7 @@ import { SessionId } from '@deepseek-ai/dsh-session/types'
 export { WRITING_SCOPE } from '@hua/documents/types'
 import { defaultMethod } from './default-method.generated.ts'
 export * from './revisions.ts'
+import type { DraftChange } from './revisions.ts'
 import type { WritingReason } from '@hua/chains/types'
 export { writingReasons } from '@hua/chains/types'
 export { previewSections, previewStep, type PreviewSection } from './guidance.ts'
@@ -592,6 +593,9 @@ export interface FollowingStep {
   readonly writable: boolean
 }
 
+/** 接受整份、放弃、恢复旧候选，或只接受批量更新对照中从 1 开始的指定修改。 */
+export type DraftDecision = 'adopt' | 'reject' | { readonly restore: RunId } | { readonly acceptChanges: readonly number[] }
+
 /** 已采用稿件与上游变化。按检查点选择，避免集号变化或同名稿件误选。 */
 export interface AffectedDraft extends BasisRef {
   readonly checkpointId: CheckpointId
@@ -611,6 +615,8 @@ export interface ScriptView extends ScriptSummary {
   readonly affectedDrafts?: readonly AffectedDraft[]
   /** 最近一批仍待处理的检查点。失败、取消和等待确认时包含当前份。 */
   readonly pendingSync?: readonly CheckpointId[]
+  /** 请求逐处对照时返回，仅限焦点位置正在待审的更新建议。 */
+  readonly suggestions?: readonly DraftChange[]
   readonly characterSync?: readonly CharacterSync[]
   readonly supplements?: readonly WorkMaterial[]
   readonly method: MethodSnapshot

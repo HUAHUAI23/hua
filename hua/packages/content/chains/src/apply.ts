@@ -10,7 +10,7 @@ import type { ChainRequest, ChainRunId } from './requests.ts'
 import type { ApplyReceipt, ChainCandidate, Selection } from './results.ts'
 import { ChainStore } from './store.ts'
 import type { PendingApplication } from './applications.ts'
-import { writeCandidate, type ChainTargets } from './write-candidate.ts'
+import { reviewedCandidate, writeCandidate, type ChainTargets } from './write-candidate.ts'
 
 /** 供 Host 冷启动前加载的已记录上下文和目标核验器。 */
 export interface ChainApplicationHost {
@@ -29,12 +29,13 @@ export interface ChainApplicationHost {
  * @param runId - 已授权的成功运行。
  * @param selection - 候选整体或一个 AST 项。
  * @param origin - Host 绑定的发起人。
+ * @param reviewedContent - 工作台逐处确认后合成的稿件。
  * @param owner - 工作台运行 ID（若运行属于工作台）。
  * @returns 原回执或本次目标写入返回的回执。
  */
 export function applyStoredCandidate(
   store: ChainStore, host: ChainApplicationHost, runId: ChainRunId, selection: Selection,
-  origin: TaskInitiator, owner?: PlaybookRunId,
+  origin: TaskInitiator, owner?: PlaybookRunId, reviewedContent?: string,
 ): ApplyReceipt {
   const run = store.get(runId)
   host.authorize(run.request, origin, owner)
@@ -44,7 +45,7 @@ export function applyStoredCandidate(
   try {
     const outcome = store.outcome(runId)
     if (outcome?.status !== 'succeeded') throw new ChainError('HUA_CHAIN_OUTCOME_UNKNOWN')
-    candidate = outcome.candidate
+    candidate = reviewedCandidate(outcome.candidate, owner, reviewedContent)
     revalidate(host.targets, run.request, host.context(runId), candidate, selection)
   } catch (cause) {
     store.releaseApplication(reservation.id)

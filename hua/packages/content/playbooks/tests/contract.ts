@@ -805,6 +805,39 @@ export function playbooksContract(create: (options: FakePlaybooksOptions) => Pla
     expect(execute).toHaveBeenCalledTimes(5)
   })
 
+  it('按序号接受更新建议，拒绝的段落不进入任何 DOC 版本，重放不能变更决定', async () => {
+    const { service, work, step, documents, source, ready, execute, apply } = setup()
+    const story = (version: number, content: string): ChainCompletion => ({
+      status: 'succeeded', diagnostics: [], usage: cost,
+      candidate: { chain: 'screenplay', content, basisRefs: [{ ...source, version }] },
+    })
+    const original = '雨夜\n渡口\n离别'
+    execute.mockResolvedValueOnce(story(1, original))
+    const first = service.decide(step, (await ready()).id, 'adopt')
+    const cp = first.checkpoints[0]!
+    documents.save(source.documentId, '晴天相逢', { ...person, expectedVersion: 1 })
+    const sync = { ...edit(first), syncDrafts: [cp.id] }
+    execute.mockResolvedValueOnce(story(2, '晴天\n渡口\n重逢'))
+    const run = await ready(sync)
+    expect(service.read(work.id, step).suggestions).toBeUndefined()
+    expect(service.read(work.id, step, true).suggestions).toMatchObject([
+      { beforeText: '雨夜', afterText: '晴天' }, { beforeText: '离别', afterText: '重逢' },
+    ])
+    for (const acceptChanges of [[], [2, 2], [2, 1], [0], [1.5], [3]]) {
+      expect(() => service.decide(sync, run.id, { acceptChanges })).toThrow(error('HUA_PLY_MISSING_INPUT'))
+    }
+    expect(documents.read(cp.documentId)).toMatchObject({ content: original, version: 1 })
+    const decision = { acceptChanges: [2] }
+    const adopted = service.decide(sync, run.id, decision)
+    expect(adopted.pendingSync).toBeUndefined()
+    expect(adopted.affectedDrafts).toBeUndefined()
+    expect(service.decide(sync, run.id, decision).revision).toBe(adopted.revision)
+    expect(() => service.decide(sync, run.id, { acceptChanges: [1] })).toThrow(error('HUA_PLY_REQUEST_CONFLICT'))
+    expect(() => service.decide(sync, run.id, 'adopt')).toThrow(error('HUA_PLY_REQUEST_CONFLICT'))
+    expect(documents.read(cp.documentId)).toMatchObject({ content: '雨夜\n渡口\n重逢', version: 2 })
+    expect(apply).toHaveBeenCalledTimes(2)
+  })
+
   it('只更新后集时记住已核对的间接变化，前集仍提示，下一次变化重新提示', async () => {
     const { service, work, step, documents, source, ready } = setup()
     const first = service.decide(step, (await ready()).id, 'adopt')

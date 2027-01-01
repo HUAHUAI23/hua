@@ -83,6 +83,7 @@ export function pendingSync(db: SqliteSession, scriptId: ScriptId) {
 }
 
 const candidateSchema = z.strictObject({
+  review: z.strictObject({ accepted: z.array(positive).nonempty(), digest: z.string().regex(/^[a-f0-9]{64}$/) }).optional(),
   syncDrafts: z.array(checkpointIdSchema).nonempty().optional(),
   referenceKey: z.string().regex(/^[a-f0-9]{64}$/).optional(), fromScratch: z.boolean().optional(),
   runId: runIdSchema.nullable(), text: z.string().optional(), previousRequests: z.array(z.string()), authorEdits: z.array(z.string()),
@@ -332,6 +333,7 @@ export function insertQueuedRun(
 
 /** 更新 `script_runs` 状态及可选回执字段时的参数。 */
 export interface RunStatePatch {
+  readonly review?: CandidateNotes['review']
   readonly pendingAgentSession?: SessionId
   readonly archivedCandidate?: boolean
   readonly partialText?: string | null
@@ -353,6 +355,12 @@ export interface RunStatePatch {
 export function updateRunState(db: SqliteSession, id: RunId, patch: RunStatePatch): StoredScriptRun {
   const sets = ['state=?', 'updated_at=?']
   const params: (string | number | null)[] = [patch.state, patch.now]
+  if (patch.review) {
+    sets.push("candidate_json=json_set(candidate_json, '$.review', json(?))")
+    params.push(JSON.stringify(patch.review))
+  } else if (patch.state === 'awaiting_checkpoint') {
+    sets.push("candidate_json=json_remove(candidate_json, '$.review')")
+  }
   if (patch.pendingAgentSession !== undefined) {
     sets.push('pending_agent_session=?')
     params.push(patch.pendingAgentSession)

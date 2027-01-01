@@ -7,6 +7,7 @@ export type Revision = NonNullable<NonNullable<ChainRequest<'screenplay'>['inten
 
 /** 当前稿之外需要跨轮次保留的修改信息。 */
 export type CandidateNotes = Pick<Revision, 'authorEdits' | 'previousRequests'> & {
+  readonly review?: { readonly accepted: readonly number[]; readonly digest: string } | undefined
   readonly syncDrafts?: Step['syncDrafts']
   readonly referenceKey?: string | undefined
   readonly fromScratch?: boolean | undefined

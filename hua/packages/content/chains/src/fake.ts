@@ -10,7 +10,7 @@ import type { Chains, PlaybookChains, PlaybookRunId } from './contract.ts'
 import { ChainError } from './errors.ts'
 import { resolveContext, type ChainContext } from './input.ts'
 import { revalidate } from './revalidate.ts'
-import { documentKinds, writeCandidate, type ChainTargets } from './write-candidate.ts'
+import { documentKinds, reviewedCandidate, writeCandidate, type ChainTargets } from './write-candidate.ts'
 import type { ChainRegistry } from './registry.ts'
 import { newChainRunId, type ChainRequest, type ChainRunId, type ChainScope } from './requests.ts'
 import type { ApplyReceipt, AssetCandidateId, ChainCompletion, ChainOutcome, ChainRun, Selection } from './results.ts'
@@ -169,7 +169,7 @@ export function createFakeChains(options: FakeChainsOptions): { chains: Chains; 
     return structuredClone(entry.run)
   }
 
-  function apply(id: ChainRunId, selection: Selection, origin: TaskInitiator, playbookRunId?: PlaybookRunId): ApplyReceipt {
+  function apply(id: ChainRunId, selection: Selection, origin: TaskInitiator, playbookRunId?: PlaybookRunId, reviewedContent?: string): ApplyReceipt {
     const entry = lookup(id)
     if (entry.playbookRunId !== playbookRunId || entry.run.application === 'none') throw new ChainError('HUA_CHAIN_FORBIDDEN')
     if (entry.outcome?.status !== 'succeeded') throw new ChainError('HUA_CHAIN_INVALID_INPUT')
@@ -179,8 +179,9 @@ export function createFakeChains(options: FakeChainsOptions): { chains: Chains; 
     if (entry.pending.has(key)) throw new ChainError('HUA_CHAIN_WRITE_CONFLICT')
     entry.pending.add(key)
     try {
-      revalidate(options.targets, entry.request, entry.context, entry.outcome.candidate, selection)
-      const receipt = writeCandidate(options.targets, id, entry.request, entry.outcome.candidate, selection, origin)
+      const candidate = reviewedCandidate(entry.outcome.candidate, playbookRunId, reviewedContent)
+      revalidate(options.targets, entry.request, entry.context, candidate, selection)
+      const receipt = writeCandidate(options.targets, id, entry.request, candidate, selection, origin)
       // 目标提交后的同步通知可能已采纳另一项，须追加到最新回执列表。
       entry.outcome = { ...entry.outcome, receipts: [...entry.outcome.receipts, structuredClone(receipt)] }
       entry.run = { ...entry.run, seq: entry.run.seq + 1 }
@@ -216,8 +217,8 @@ export function createFakeChains(options: FakeChainsOptions): { chains: Chains; 
   }
   const playbooks: PlaybookChains = {
     run: (playbookRunId, input, owner) => start(input, owner, playbookRunId),
-    apply(playbookRunId, id, origin) {
-      const receipt = apply(id, { kind: 'all' }, origin, playbookRunId)
+    apply(playbookRunId, id, origin, reviewedContent) {
+      const receipt = apply(id, { kind: 'all' }, origin, playbookRunId, reviewedContent)
       if (receipt.kind !== 'document') throw new ChainError('HUA_CHAIN_OUTPUT_INVALID')
       return receipt
     },

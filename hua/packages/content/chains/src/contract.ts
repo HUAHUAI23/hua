@@ -98,9 +98,10 @@ export interface PlaybookChains {
    * @param playbookRunId - PLY 已复核的活动运行。
    * @param runId - 该步骤登记的链运行。
    * @param origin - Host 确定的采纳发起人。
+   * @param reviewedContent - PLY 根据原稿与作者勾选的修改合成的正文，仅用于更新已采用稿件。
    * @returns 用于恢复检查点的唯一文档版本回执。
    */
-  apply(playbookRunId: PlaybookRunId, runId: ChainRunId, origin: TaskInitiator): DocumentReceipt
+  apply(playbookRunId: PlaybookRunId, runId: ChainRunId, origin: TaskInitiator, reviewedContent?: string): DocumentReceipt
 }
 
 declare module '@deepseek-ai/cordis' {
