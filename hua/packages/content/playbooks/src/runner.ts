@@ -188,6 +188,8 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
   const { catalog, storage, notify, script, scriptMeta, syncPaused } = createPlaybookCatalogCore(options, (db, work) => {
     const active = findActiveRun(db, work.id)
     if (active) {
+      const origin = active.autoOrigin
+      if (active.state === 'applying' && origin) work.characterOrigin = () => origin
       work.active = {
         view: runView(active),
         ...(active.authorRequest && { request: active.authorRequest }),

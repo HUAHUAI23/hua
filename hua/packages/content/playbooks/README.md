@@ -80,6 +80,10 @@ Host 在 CHN 恢复运行和应用回执后，以 `recoverOnStart: true` 创建�
 
 Host 为目录传入与 Controller 共用的 Cordis 上下文 `ctx`。方法发布和作品创建提交后发出 `hua/playbooks/changed`。Host 收到 CHN 的文档回执后调用目录的 `commitAdoption`，核对作品修订、运行归属、链运行 ID 和 `applying` 状态。相同回执重放返回已登记检查点且不重复通知，不同回执返回冲突。事务提交后依次发出 `hua/playbooks/changed`、`hua/playbooks/checkpoint` 和 `hua/playbooks/run`，运行状态为 `adopted`。修订冲突和事务回滚均不通知。
 
+## 作品人物
+
+`ScriptView.characters` 返回焦点的选择状态与逐字段差异，`characterSync` 列出待整理、失败或结果未知的检查点及原因。`update` 沿用作品修订校验，`handoff` 附带当前设定副本。采用后的人物整理与写作用量见 [PLY §3.3](../../../docs/modules/PLY.md#33-作品人物)。
+
 ## 分集推进
 
 新建时集目录为空，不展开首个分集阶段及后续阶段。只有前置步骤全部有效且没有活动运行时，前一阶段的末步才返回 `suggestedEpisodeCount`。首阶段就分集时，先以首步和空集号定位，没有可运行位置。按大纲、原文、首个分集阶段的 `batchSize` 顺序建议集数。`update` 的 `setEpisodeCount` 接受 1 到 100 的整数，首次提交后进入分集阶段。后续修改只增删尾部，缩减须确认，保留其余集的稿件和永久集键。首次分集时直接用集号作为集键，删集后另存剩余集键和已发出的最大键。确认集数本身不发起模型请求。

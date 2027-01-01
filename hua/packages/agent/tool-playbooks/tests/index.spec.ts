@@ -6,8 +6,8 @@ import { estimateMessage } from '@deepseek-ai/dsh-token-meter/estimate'
 import { setApprovalPolicy } from '@deepseek-ai/dsh-user-approval'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { newProjectId, uuidv7 } from '@hua/ids'
-import { defaultMethod, exportMethod, PlaybookError, type RunId } from '@hua/playbooks'
-import { getPlaybookToolAccess } from '../src/index.ts'
+import { defaultMethod, exportMethod, PlaybookError, writingSessionId, type CheckpointId, type RunId, type ScriptId } from '@hua/playbooks'
+import * as tools from '../src/index.ts'
 import { expect, it, vi } from 'vitest'
 import { host, method } from './fixture.ts'
 
@@ -147,6 +147,9 @@ it('工作台写作无需审批，超预算和伪造许可不派发', async () =
     ['cancel_task', 'instant', 'draft'], ['check_task', 'instant', 'read'],
     ['playbook_activate', 'instant', 'draft'], ['playbook_amend', 'instant', 'draft'],
     ['playbook_archive', 'instant', 'draft'], ['playbook_auto_write', 'job', 'spend'],
+    ['playbook_character_add', 'instant', 'draft'], ['playbook_character_delete', 'instant', 'draft'],
+    ['playbook_character_edit', 'instant', 'draft'], ['playbook_character_merge', 'instant', 'draft'],
+    ['playbook_character_retry', 'instant', 'draft'], ['playbook_character_select', 'instant', 'draft'],
     ['playbook_continue', 'instant', 'draft'], ['playbook_copy', 'instant', 'draft'],
     ['playbook_create', 'instant', 'draft'], ['playbook_create_from_text', 'instant', 'draft'],
     ['playbook_decide', 'instant', 'draft'], ['playbook_delete', 'instant', 'draft'],
@@ -205,7 +208,7 @@ it('采纳与手改分别确认，重读和交接不能把历史摘要替换成�
     scope,
     status: 'running', estimate: { amount: 2, currency: 'CNY' }, jobId, chainRunId,
   } })
-  expect(getPlaybookToolAccess()).toBeUndefined()
+  expect(tools.getPlaybookToolAccess()).toBeUndefined()
   await vi.waitFor(async () => {
     expect(await invoke('check_task', { taskId: runId })).toMatchObject({ meta: { status: 'awaiting_checkpoint' } })
   })
@@ -673,4 +676,57 @@ it.each([0.5, { CNY: 1, USD: 1 }, { CNY: 1, USD: 2 }])('分集连写按币种核
   if (typeof sessionBudget === 'number' || sessionBudget.USD < 2) expect(approval).not.toHaveBeenCalled()
   else expect(approval.mock.calls[0]?.[0].reason).toContain('预计不超过 ¥1.00 + 预计不超过 $2.00')
   expect(execute).not.toHaveBeenCalled()
+})
+
+it('助手按作品和步骤读写人物，拒绝外部标识，交接人物副本', async () => {
+  const { invoke, create, service, execute, ctx } = await host()
+  vi.spyOn(ctx.approval, 'request').mockResolvedValue('allowed-once')
+  const { scriptId, step } = await create()
+  const change = (action: string, params: object) => invoke('character_' + action, {
+    scriptId, expectedRevision: service.read(scriptId).revision, ...params,
+  })
+  const added = await change('add', { name: '阿海', goal: '等船' })
+  const id = service.read(scriptId).characters![0]!.id
+  expect(added).toMatchObject({ value: { characterId: id } })
+  expect(await change('edit', { id, personality: '勇敢' })).toMatchObject({ isError: false })
+  expect(await change('add', { name: '船长' })).toMatchObject({ isError: false })
+  const remove = service.read(scriptId).characters![1]!.id
+  expect(await change('select', { position: step.position, ids: [uuidv7()] })).toMatchObject({ isError: true })
+  await change('select', { position: step.position, ids: [id] })
+  const read = () => invoke('read', { view: 'characters', id: scriptId, position: step.position })
+  expect(await read()).toMatchObject({ value: { items: [
+    { name: '阿海', goal: '等船', personality: '勇敢', selected: true }, { name: '船长', selected: false },
+  ] } })
+  const request = { ...step, expectedRevision: service.read(scriptId).revision, requestId: 'character-test' }
+  await invoke('run', request)
+  const taskId = service.read(scriptId).activeRun!.id
+  await vi.waitFor(async () => {
+    expect(await invoke('check_task', { taskId })).toMatchObject({ meta: { status: 'awaiting_checkpoint' } })
+  })
+  const sent = JSON.stringify(execute.mock.calls[0]?.[0].intent)
+  expect(sent).toContain('勇敢')
+  expect(sent).not.toContain('船长')
+  await invoke('decide', { scriptId, expectedRevision: request.expectedRevision, runId: service.read(scriptId).activeRun!.id, action: 'adopt' })
+  await change('merge', { keep: id, remove })
+  expect(await invoke('handoff', { scriptId, episode: 1 })).toMatchObject({ value: { characters: [{ id, name: '阿海' }] } })
+  await change('delete', { id })
+  expect(await read()).toMatchObject({ value: { items: [] } })
+})
+
+it('人物工具报告未整理原因，其他作品的写作会话不能登记重试', async () => {
+  const { ctx, invoke, create, service } = await host()
+  const { scriptId } = await create()
+  const work = service.read(scriptId)
+  const checkpointId = brandString<CheckpointId>(uuidv7())
+  const job = { ...work.source, checkpointId, state: 'failed', reason: 'budget_exceeded' } as const
+  vi.spyOn(service, 'read').mockReturnValue({ ...work, characterSync: [job] })
+  expect(await invoke('read', { view: 'characters', id: scriptId })).toMatchObject({ value: { sync: [{ ...job, message: '未整理。作品会话剩余预算不足，请在预算足够后重试。' }] } })
+  const update = vi.spyOn(service, 'update')
+  const { agent } = await ctx.agents.create({
+    sessionId: writingSessionId(brandString<ScriptId>(uuidv7())), agentOptions: { provider: 'mock', model: 'recorded' },
+    setup: async scoped => { await scoped.plugin(tools) },
+  })
+  expect(await invoke('character_retry', { scriptId, expectedRevision: work.revision, checkpointId }, agent))
+    .toMatchObject({ isError: true, error: { info: { code: 'HUA_PLY_NOT_FOUND' } } })
+  expect(update).not.toHaveBeenCalled()
 })

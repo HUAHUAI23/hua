@@ -5,7 +5,7 @@ import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { writingReason, type ChainOutcome, type ChainSnapshot, type WritingReason } from '@hua/chains/types'
 import { uuidv7 } from '@hua/ids'
 import type { FollowingStep, Position, Quote, RequestId, RunId, RunView, ScriptView } from '@hua/playbooks/types'
-import { extractUnpricedModel, mapPlaybookErrorKey } from './domain.ts'
+import { extractPlaybookErrorCode, extractUnpricedModel, mapPlaybookErrorKey } from './domain.ts'
 import type { PlaybooksLocaleKey } from './locales.ts'
 import type { PlaceStore } from './place.ts'
 import { samePosition } from './progress.ts'
@@ -192,7 +192,12 @@ export function useWriting({ actions, place, sessionId, view, reload, navigate }
     }
   }
 
-  async function start(target: ScriptView, position: Position, request?: string, source?: { continueFrom: RunId } | { retryFrom: RunId }): Promise<void> {
+  async function start(target: ScriptView, position: Position, options: {
+    request?: string | undefined
+    source?: { continueFrom: RunId } | { retryFrom: RunId }
+    requestId?: RequestId
+  }): Promise<void> {
+    const { request, source, requestId = brandString<RequestId>(uuidv7()) } = options
     const quote = await actions.estimate({
       ...source,
       ...(target.activeRun?.state === 'awaiting_checkpoint' && {
@@ -200,7 +205,24 @@ export function useWriting({ actions, place, sessionId, view, reload, navigate }
       }),
       scriptId: target.id, expectedRevision: target.revision, ...position, ...(request && { authorRequest: request }),
     })
-    setLast(await actions.run(quote.step, quote.id, brandString<RequestId>(uuidv7())))
+    setLast(await actions.run(quote.step, quote.id, requestId))
+  }
+
+  async function startFollowing(adopted: ScriptView, position: Position) {
+    const requestId = brandString<RequestId>(uuidv7())
+    try {
+      await start(adopted, position, { requestId })
+    } catch (cause) {
+      // 仅当本次采用的人物任务结算是唯一修订时，才用同一请求重新估价一次。
+      const checkpoint = adopted.checkpoints.at(-1)
+      if (extractPlaybookErrorCode(cause) !== 'HUA_PLY_REVISION_CONFLICT' || !checkpoint
+        || !adopted.characterSync?.some(job => job.checkpointId === checkpoint.id && job.state === 'pending')) throw cause
+      const latest = await actions.readScript(adopted.id, adopted.focus)
+      if (latest.revision !== adopted.revision + 1 || latest.checkpoints.at(-1)?.id !== checkpoint.id
+        || latest.characterSync?.some(job => job.state === 'pending')
+        || latest.activeRun || !latest.following?.writable || !samePosition(latest.following.position, position)) throw cause
+      await start(latest, position, { requestId })
+    }
   }
 
   return {
@@ -250,21 +272,21 @@ export function useWriting({ actions, place, sessionId, view, reload, navigate }
       if (!view) return false
       return submit(view.focus, async () => {
         setLast(undefined)
-        await start(view, view.focus, request)
+        await start(view, view.focus, { request })
       })
     },
     retry: async runId => {
       if (!view || busy) return false
       return submit(view.focus, async () => {
         setLast(undefined)
-        await start(view, view.focus, undefined, { retryFrom: runId })
+        await start(view, view.focus, { source: { retryFrom: runId } })
       })
     },
     continueFrom: async (runId, request) => {
       if (!view) return false
       return submit(view.focus, async () => {
         setLast(undefined)
-        await start(view, view.focus, request, { continueFrom: runId })
+        await start(view, view.focus, { request, source: { continueFrom: runId } })
       })
     },
     stop: () => {
@@ -293,7 +315,7 @@ export function useWriting({ actions, place, sessionId, view, reload, navigate }
         // 以采用后的状态为准，其间前置稿可能又变了。
         const missing = following.missing ?? adopted.following?.missing
         moveTo(missing ?? following.position)
-        if (!missing && adopted.following?.writable) await start(adopted, following.position)
+        if (!missing && adopted.following?.writable) await startFollowing(adopted, following.position)
       })
     },
   }

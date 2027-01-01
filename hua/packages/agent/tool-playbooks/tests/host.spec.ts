@@ -81,11 +81,12 @@ async function createRealToolHost(sessionBudgetCny: number | 'unlimited' = 0.45)
 
   await mountAgentLoopTestHarness(ctx)
   ctx.on('session/flush', () => {})
-  const stream = vi.spyOn(ctx.llm, 'stream').mockImplementation(async function* () {
-    const text = '# 第一场 海上相遇\n\n渔火在雾中亮起。'
+  const stream = vi.spyOn(ctx.llm, 'stream').mockImplementation(async function* (request) {
+    const extracting = JSON.stringify(request.messages).includes('Extract only named story characters')
+    const text = extracting ? 'NONE' : '# 第一场 海上相遇\n\n渔火在雾中亮起。'
     yield { type: 'text-delta', index: 0, text }
     yield { type: 'block-end', index: 0, block: { type: 'text', text } }
-    yield { type: 'usage', usage: { inputTokens: 100, outputTokens: 50 } }
+    yield { type: 'usage', usage: { inputTokens: 100, outputTokens: extracting ? 1 : 50 } }
     yield { type: 'finish', reason: { kind: 'stop' } }
   })
 
@@ -191,7 +192,7 @@ it('普通对话仅从本工作区的最新非分镜文档复制原文，相同�
   expect(ctx.canvas.list()).toHaveLength(1)
 })
 
-it('真实 Host 装配下 Agent 工具完成发布、建剧、紧预算单次计费运行、采纳与交接，且换画布可读', async () => {
+it('真实 Host 装配下 Agent 工具完成发布、建剧、紧预算写作、采纳后整理与交接，且换画布可读', async () => {
   // 预算 0.20 CNY：仅够容纳单次上限 (~0.116 CNY)，若 dispatching 与服务内复核重复计费 (>0.232 CNY) 则会被误拒。
   const { ctx, stream, openBoundAgent } = await createRealToolHost(0.2)
   const writer = await openBoundAgent('writer')
@@ -274,10 +275,12 @@ it('真实 Host 装配下 Agent 工具完成发布、建剧、紧预算单次计
     author: 'agent',
   })
 
+  await vi.waitFor(() => { expect(ctx.playbooks.read(scriptId).characterSync).toBeUndefined() })
+  expect(stream).toHaveBeenCalledTimes(2)
   const handoff = await writer.invoke('handoff', { scriptId, episode: 1 })
   expect(handoff).toMatchObject({
     isError: false,
-    meta: { status: 'handoff', revision: 3 },
+    meta: { status: 'handoff', revision: 4 },
   })
   expect(approval).toHaveBeenCalledOnce()
 
@@ -393,10 +396,10 @@ it.each([0.2, 'unlimited'] as const)('真实 Host 按材料选择模块、写作
   if (budget === 'unlimited') {
     vi.spyOn(ctx.llm, 'listProviders').mockReturnValue([{ id: model.provider, name: 'Local' }])
     vi.spyOn(ctx.llm, 'listModels').mockResolvedValue([{ provider: model.provider, id: model.model, name: 'Writer' }])
-    vi.spyOn(ctx.llm, 'resolveModelInfo').mockResolvedValue({
-      provider: model.provider, id: model.model, name: model.model, inputModalities: ['text'],
+    vi.spyOn(ctx.llm, 'resolveModelInfo').mockImplementation(async (provider, id) => ({
+      provider, id, name: id, inputModalities: ['text'],
       context: { contextWindow: 65536 }, defaultMaxTokens: 4096,
-    })
+    }))
   }
   const { agent, invoke, scope } = await openBoundAgent('author')
   const source = ctx.documents.create(scope, { kind: 'text', title: '原文', content: '夜里传来钟声。', author: 'person' })
@@ -430,23 +433,28 @@ it.each([0.2, 'unlimited'] as const)('真实 Host 按材料选择模块、写作
     meta: budget === 'unlimited' ? { model } : { model: ROUTE, warning: '指定模型在本机不可用，已跟随作品模型。' },
   })
   expect(agent.model.current()).toMatchObject(ROUTE)
-  await vi.waitFor(() => { expect(ctx.playbooks.read(scriptId)).toMatchObject({ revision: 3, activeRun: null }) })
+  await vi.waitFor(() => { expect(ctx.playbooks.read(scriptId)).toMatchObject({ revision: 4, activeRun: null }) })
+  expect(ctx.playbooks.read(scriptId).characterSync).toBeUndefined()
   const { documentId } = ctx.playbooks.handoff(scriptId, 1)
   expect(ctx.documents.history(documentId)[0]?.author).toBe('agent')
   expect(approval).not.toHaveBeenCalled()
-  expect(stream).toHaveBeenCalledTimes(2)
+  expect(stream).toHaveBeenCalledTimes(3)
   if (budget === 'unlimited') {
     const usageRows = ctx.huaDb.read(db => db.all(
       "SELECT model_key, quantity, currency, cost_ref FROM usage_records WHERE call_ref GLOB 'chain:*' AND metric='token' ORDER BY quantity",
     ))
     expect(usageRows).toEqual([
       { model_key: 'hua-mock/writer', quantity: 80, currency: null, cost_ref: null },
+      { model_key: 'hua-mock/mock-model', quantity: 101, currency: null, cost_ref: null },
       { model_key: 'hua-mock/writer', quantity: 150, currency: null, cost_ref: null },
     ])
   }
   expect(await chains.readChainInputSnapshots(agent.session)).toHaveLength(0)
   const snapshots = await chains.readChainInputSnapshots(ctx.agents.get(playbooks.writingSessionId(scriptId))!.session)
-  expect(snapshots).toHaveLength(2)
+  expect(ctx.huaDb.read(db => db.get(`SELECT json_extract(input_json, '$.initiator.author') AS author
+    FROM chain_runs WHERE idempotency_key LIKE 'ply:characters:%'`))).toEqual({ author: 'agent' })
+  expect(snapshots).toHaveLength(3)
+  expect(JSON.stringify(snapshots[2]?.request)).toContain('Extract only named story characters')
   expect(JSON.stringify(snapshots[0]?.request)).not.toContain('描写音色')
   const sent = JSON.stringify(snapshots[1]?.request)
   for (const value of ['突出环境', '钟声', '只写一段', '描写音色', '短文']) expect(sent).toContain(value)
@@ -532,13 +540,14 @@ it('真实 Host 下 playbook_auto_write 连续推进多集并在后续预算不�
   expect(started).toMatchObject({ isError: false, value: { status: 'running', fromEpisode: 1, toEpisode: 2 } })
   await vi.waitFor(() => {
     expect(ctx.playbooks.read(scriptId).autoWrite).toBeUndefined()
+    expect(ctx.playbooks.read(scriptId).characterSync).toBeUndefined()
   })
-  expect(stream).toHaveBeenCalledTimes(2)
+  expect(stream).toHaveBeenCalledTimes(3)
   expect(ctx.playbooks.handoff(scriptId, 1)).toBeDefined()
   expect(ctx.playbooks.handoff(scriptId, 2)).toBeDefined()
 
   // 追加到 4 集并在中途由其他会话消耗预算，连写停在预算不足的集上。
-  await writer.invoke('episode_count', { scriptId, expectedRevision: 4, count: 4 })
+  await writer.invoke('episode_count', { scriptId, expectedRevision: 5, count: 4 })
   let calls = 0
   stream.mockImplementation(async function* () {
     calls += 1
@@ -564,7 +573,7 @@ it('真实 Host 下 playbook_auto_write 连续推进多集并在后续预算不�
   })
   const secondAuto = await writer.invoke('auto_write', {
     scriptId,
-    expectedRevision: 5,
+    expectedRevision: 6,
     stageId: 'drafts',
     toEpisode: 4,
     requestId: 'real-auto-2',
@@ -578,6 +587,9 @@ it('真实 Host 下 playbook_auto_write 连续推进多集并在后续预算不�
       writtenEpisodes: [3],
       position: { episode: 4 },
     })
+  })
+  await vi.waitFor(() => {
+    expect(ctx.playbooks.read(scriptId).characterSync).toMatchObject([{ state: 'failed', reason: 'budget_exceeded' }])
   })
   expect(calls).toBe(1)
 })
