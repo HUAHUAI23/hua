@@ -1463,6 +1463,118 @@ describe('步骤历史', () => {
     expect(execute).toHaveBeenCalledTimes(3)
   })
 
+  async function affectedEpisodes() {
+    const bench = setup()
+    const { playbooks, documents, work, adopt } = bench
+    await adopt(at.outline)
+    await adopt(at.cast)
+    await adopt(at.episode(1))
+    await adopt(at.episode(2))
+    const first = playbooks.read(work.id, at.episode(1)).checkpoints.at(-1)!
+    const text = documents.save(first.documentId, '旧开头\n不变\n旧结尾', { author: 'person', expectedVersion: 1 })
+    playbooks.amend({ ...at.episode(1), scriptId: work.id, expectedRevision: playbooks.read(work.id).revision }, text)
+    const cast = playbooks.read(work.id, at.cast).checkpoints.at(-1)!
+    const updated = documents.save(cast.documentId, '人物有变化', { author: 'person', expectedVersion: 1 })
+    playbooks.amend({ ...at.cast, scriptId: work.id, expectedRevision: playbooks.read(work.id).revision }, updated)
+    const storage = new Map<string, string>()
+    const openStore = () => createPlaceStore({ getItem: key => storage.get(key) ?? null, setItem: (key, value) => { storage.set(key, value) } })
+    const place = openStore()
+    place.write({ open: { scriptId: work.id, title: work.title, position: at.episode(2) } })
+    return { ...bench, first, place, openStore }
+  }
+
+  const updates = () => within(screen.getByTestId('draft-updates'))
+  const updateButton = (name: string) => updates().getByRole<HTMLButtonElement>('button', { name })
+  const showUpdates = async (count = 2) => {
+    fireEvent.click(await screen.findByRole('button', { name: String(count) + ' 份待更新' }))
+  }
+
+  it('按集选择更新，重开后保留逐处决定，卡片只比较实际采用的版本', async () => {
+    const { place, mount, work, first, execute, playbooks, documents, settle, openStore, actions } = await affectedEpisodes()
+    const panel = mount(place)
+    await showUpdates()
+    const boxes = updates().getAllByRole<HTMLInputElement>('checkbox')
+    expect(boxes.map(box => box.checked)).toEqual([true, true])
+    expect(boxes[0]?.parentElement?.textContent).toMatch(/第 1 集.*v1 → v2/)
+    expect(boxes[1]?.parentElement?.textContent).toContain('第 2 集')
+    fireEvent.click(boxes[1]!)
+    execute.mockImplementationOnce(async request => {
+      if (request.chain !== 'screenplay') throw new Error('unused')
+      const { source, continuity = [] } = request.intent
+      return {
+        status: 'succeeded', usage: { currency: 'CNY', amount: 1, metrics: { calls: 1 } }, diagnostics: [],
+        candidate: { chain: 'screenplay', content: '新开头\n不变\n新结尾', basisRefs: [...(source ? [source] : []), ...continuity] },
+      }
+    })
+    fireEvent.click(updateButton(zh.updateSelected))
+    await waitFor(() => { expect(playbooks.read(work.id).pendingSync).toEqual([playbooks.read(work.id).affectedDrafts![0]!.checkpointId]) })
+    await settle(work.id)
+    fireEvent.click(await updates().findByText(zh.dropPassage))
+    expect(documents.read(first.documentId).version).toBe(2)
+    panel.unmount()
+    mount(openStore())
+    await showUpdates()
+    await updates().findByText('第 2 / 2 处')
+    fireEvent.click(updateButton(zh.acceptPassage))
+    fireEvent.click(updateButton(zh.updateCheck))
+    await waitFor(() => { expect(documents.read(first.documentId)).toMatchObject({ version: 3, content: '旧开头\n不变\n新结尾' }) })
+    const conversation = render(<QueryClientProvider client={createPlaybooksQueryClient()}>
+      <WritingResults value={{ view: playbooks.read(work.id), actions, sessionId: writingSessionId(work.id), place: openStore(),
+        t: createTranslator('zh'), documentCopy, open: vi.fn() }}><WritingChanges /></WritingResults>
+    </QueryClientProvider>)
+    const card = await screen.findByText(/v3 · 已应用/)
+    fireEvent.click(card)
+    expect(screen.getByTestId('writing-comparison').textContent).not.toContain('新开头')
+    expect(screen.getByTestId('writing-comparison').textContent).toContain('新结尾')
+    conversation.unmount()
+    await showUpdates(1)
+    fireEvent.click(updateButton(zh.keepDraft))
+    await waitFor(() => { expect(screen.queryByText(/份待更新/)).toBeNull() })
+    expect(execute).toHaveBeenCalledTimes(5)
+  })
+
+  it('连续点击只派发一次，停止后重开保留待办，不自动续费', async () => {
+    const { place, mount, work, execute, playbooks, openStore } = await affectedEpisodes()
+    execute.mockImplementationOnce(() => new Promise<ChainCompletion>(() => {}))
+    const panel = mount(place)
+    await showUpdates()
+    const launch = updateButton(zh.updateSelected)
+    fireEvent.click(launch)
+    fireEvent.click(launch)
+    fireEvent.click(await updates().findByText(zh.writingCancel))
+    await waitFor(() => { expect(playbooks.read(work.id).activeRun).toBeNull() })
+    panel.unmount()
+    mount(openStore())
+    await showUpdates()
+    await updates().findByText(zh.updateStopped)
+    expect(playbooks.read(work.id).pendingSync).toHaveLength(2)
+    expect(execute).toHaveBeenCalledTimes(5)
+  })
+
+  it('确认后才派发下一集，失败后只重试该集，放弃后仍提示上游变化', async () => {
+    const { place, mount, work, first, execute, playbooks, documents, settle } = await affectedEpisodes()
+    mount(place)
+    await showUpdates()
+    fireEvent.click(updateButton(zh.updateSelected))
+    await waitFor(() => { expect(playbooks.read(work.id).pendingSync).toHaveLength(2) })
+    await settle(work.id)
+    const accept = await updates().findByText(zh.acceptAll)
+    expect(execute).toHaveBeenCalledTimes(5)
+    execute.mockResolvedValueOnce({ status: 'failed', errorCode: 'HUA_CHAIN_OUTPUT_INVALID',
+      usage: { currency: 'CNY', amount: 1, metrics: { calls: 1 } }, diagnostics: [] })
+    fireEvent.click(accept)
+    await waitFor(() => { expect(execute).toHaveBeenCalledTimes(6) })
+    await settle(work.id, 'failed')
+    expect(documents.read(first.documentId).version).toBe(3)
+    fireEvent.click(await updates().findByText(zh.retry))
+    await waitFor(() => { expect(execute).toHaveBeenCalledTimes(7) })
+    await settle(work.id)
+    fireEvent.click(await updates().findByText(zh.discardCandidate))
+    await waitFor(() => { expect(playbooks.read(work.id).pendingSync).toBeUndefined() })
+    expect(playbooks.read(work.id).affectedDrafts?.map(item => item.position.episode)).toEqual([2])
+    expect(documents.read(first.documentId).version).toBe(3)
+  })
+
   it('上游已更新可保持不变，原稿、进度不变且不生成', async () => {
     const { mount, work, adopt, playbooks, documents, execute } = setup()
     await adopt(at.outline)

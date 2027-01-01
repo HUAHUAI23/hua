@@ -32,7 +32,7 @@ export function ChangeCard({ title, before, after, status, t, documentCopy, sele
     <button className={styles.changeCard} onClick={open} type="button" aria-haspopup="dialog"
       data-testid={selection ? 'selection-change' : 'writing-change'}>
       <span className={styles.changeTitle} title={title}>{title}</span>
-      <span>{label}</span>
+      <span>{status === 'applied' && !selection && <>v{target} · </>}{label}</span>
       <span className={styles.cardRow}>
         {selection && <span>{t('suggestionLabel')}</span>}
         <span className={styles.added}>+{diff.stats.added}</span>
@@ -71,7 +71,10 @@ function Line({ row }: { row: SplitDiffRow }) {
   </div>
 }
 
-function Comparison({ diff, count, t, documentCopy }: {
+/** @param props - 同一份稿件或一处修改的逐行差异及文案。
+ * @returns 可跳转、可展开上下文的版本对照。
+ */
+export function Comparison({ diff, count, t, documentCopy }: {
   diff: VersionDiffModel, count: number, t: TranslateFn, documentCopy: DocumentCopy
 }) {
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set())

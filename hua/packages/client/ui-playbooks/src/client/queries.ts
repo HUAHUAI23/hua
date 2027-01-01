@@ -26,7 +26,7 @@ import type {
   AutoWriteView,
   WritingModel, WorkExport, WorkExportOptions,
   CreateScriptInput, CreateFromTextInput, ScriptChange,
-  Edit,
+  DraftDecision, Edit,
   Quote,
   RequestId,
   RunId,
@@ -93,7 +93,7 @@ export interface PlaybooksActions {
   readonly compose?: ComposeActions
   listCanvases(): Promise<readonly PlaybookCanvasSummary[]>
   listScripts(scope: DocumentScope, page?: Page): Promise<PageOf<ScriptSummary>>
-  readScript(id: ScriptId, focus?: Position): Promise<ScriptView>
+  readScript(id: ScriptId, focus?: Position, suggestions?: boolean): Promise<ScriptView>
   readHistory(id: ScriptId): Promise<ScriptHistory>
   createScript(scope: DocumentScope, input: CreateScriptInput): Promise<ScriptView>
   listModels?(scope: DocumentScope): Promise<readonly WritingModel[]>
@@ -124,7 +124,7 @@ export interface PlaybooksActions {
   run(step: Step, quoteId: Quote['id'], requestId: RequestId): Promise<RunView>
   cancel(runId: RunId): Promise<RunView>
   reconcile(runId: RunId): Promise<RunView>
-  decide(edit: Edit, runId: RunId, action: 'adopt' | 'reject' | { readonly restore: RunId }): Promise<ScriptView>
+  decide(edit: Edit, runId: RunId, action: DraftDecision): Promise<ScriptView>
   exportWork(id: ScriptId, options: WorkExportOptions): Promise<WorkExport>
   /** 在指定工作区打开独立的新会话，预填定稿引用并等待作者发送。 */
   startProduction(workspace: WorkspaceId, title: string, message: string, summary: QuoteSummary, signal: AbortSignal, work?: ScriptId): Promise<void>

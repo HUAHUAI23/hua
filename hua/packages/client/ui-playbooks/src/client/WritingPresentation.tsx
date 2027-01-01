@@ -81,7 +81,8 @@ function DraftResult({ results, draft, version }: { results: Results, draft: Dra
       const { content, receipt } = await read(id)
       const before = !base ? '' : 'chainRunId' in base ? base.text ?? (await read(base.chainRunId)).content
         : (await actions.readDraft(base.documentId, base.version)).content
-      return { before, after: content, applied: !!receipt }
+      const after = receipt ? (await actions.readDraft(receipt.documentId, receipt.version)).content : content
+      return { before, after, applied: receipt?.version }
     },
   })
   const retry = useHandler(() => { void query.refetch() })
@@ -92,7 +93,7 @@ function DraftResult({ results, draft, version }: { results: Results, draft: Dra
   if (query.isError) return <div role="alert">{title} · {t('draftError')} <Button onClick={retry}>{t('retry')}</Button></div>
   if (!query.data) return null
   const { before, after, applied } = query.data
-  return <ChangeCard version={version} title={title} t={t} documentCopy={documentCopy} before={before} after={after}
+  return <ChangeCard version={version} target={applied ?? version + 1} title={title} t={t} documentCopy={documentCopy} before={before} after={after}
     status={applied ? 'applied' : active ? undefined : 'discarded'} />
 }
 

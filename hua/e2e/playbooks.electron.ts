@@ -699,7 +699,8 @@ test('助手替换资料后，打开的已采纳稿件显示依据版本变化�
   const model = scriptedModel(() => target)
   await withApp(async app => {
     const { page } = app
-    const { createScript, button, primary, candidate, send } = workbench(app, model)
+    await useChinese(page)
+    const { createScript, button, primary, candidate, send, open, shot } = workbench(app, model)
     await createScript(1)
     await button(materialsName).click()
     const materials = page.getByRole('dialog', { name: materialsName })
@@ -761,8 +762,43 @@ test('助手替换资料后，打开的已采纳稿件显示依据版本变化�
     await primary(/^(Adopt my changes|采用我的修改)$/).click()
     await expect(candidate().getByText(/^(Adopted|已采用) v2$/)).toBeVisible()
     expect(model.writes).toHaveLength(1)
+    const count = /^1 份待更新$/
+    await expect(button(count)).toBeVisible()
+    await shot('updates-rail')
+    await button(count).click()
+    const dialog = () => app.page.getByTestId('draft-updates')
+    await expect(dialog().getByRole('checkbox')).toBeChecked()
+    await expect(dialog()).toContainText('渡口 · v1 → v2')
+    await shot('updates-list')
+    await dialog().getByRole('button', { name: /^(Update selected|更新所选)$/ }).click()
+    await expect(dialog()).toContainText('两盏红灯')
+    await app.resizeWindow(620, 760)
+    const accept = () => dialog().getByRole('button', { name: '全部接受' })
+    await expect(accept()).toBeInViewport()
+    await expect(dialog()).toContainText('两盏红灯')
+    await app.restart()
+    await app.resizeWindow(1440, 900)
+    await open()
+    await button(count).click()
+    await expect(dialog()).toContainText('两盏红灯')
+    await shot('updates-review')
+    await accept().click()
+    await expect(button(count)).toHaveCount(0)
+    const card = app.page.getByTestId('writing-change').filter({ hasText: /v2 · (Applied|已应用)/ })
+    await expect(card).toBeVisible()
+    await shot('updates-applied')
+    await card.click()
+    await expect(app.page.getByTestId('writing-comparison')).toContainText('两盏红灯')
+    expect(model.writes).toHaveLength(2)
   }, {
-    llm: options => createScriptedLlmServer({ apiKey: options.apiKey }, blocks => model.reply(blocks, options.defaultReply)),
+    llm: options => createScriptedLlmServer({ apiKey: options.apiKey }, blocks => {
+      if (blocks.some(block => block.type === 'text' && block.text?.includes(instruction)) && model.writes.length > 0) {
+        const update = '第一场 雾港 夜\n渡口亮起两盏红灯。林岚踏上栈桥，从船夫手里接过密信。'
+        model.writes.push(update)
+        return update
+      }
+      return model.reply(blocks, options.defaultReply)
+    }),
   })
 })
 
@@ -1588,7 +1624,7 @@ test('分集自动连写展示集范围与预计费用，实时推进多集并�
       for (let i = 0; i < count; i++) {
         const card = cards.nth(i)
         await expect(card).toContainText('第 ' + String(i + 1) + ' 集 · 剧本')
-        await expect(card).toContainText('已应用')
+        await expect(card).toContainText('v1 · 已应用')
         await card.click()
         await expect(app.page.getByTestId('writing-comparison')).toContainText(['接过密信', '锁定沉船海域', '解开密信'][i]!)
         await app.page.keyboard.press('Escape')
@@ -1850,7 +1886,7 @@ test('产品 profile 中新建作品、写作并采用，助手可用工作台�
     const checkChanges = async () => {
       const cards = page.getByTestId('playbooks-conversation-pane').getByTestId('writing-change')
       await expect(cards).toHaveCount(2)
-      await expect(cards.first()).toContainText(/Applied|已应用/)
+      await expect(cards.first()).toContainText(/v1 · (Applied|已应用)/)
       await expect(cards.last()).toContainText(/Discarded|已放弃/)
       await cards.last().click()
       await expect(page.getByTestId('writing-comparison')).toContainText('林岚望着远处的船灯')
