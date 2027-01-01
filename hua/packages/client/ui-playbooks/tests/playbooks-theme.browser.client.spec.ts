@@ -298,7 +298,7 @@ async function startFixture() {
 const chromium = loadChromium<BrowserInstance>()
 
 describe.skipIf(!chromium)('PlaybooksWorkspace real theme browser acceptance', () => {
-  it('跨稿件返回后，长差异、与当前稿对比和排版全文分别恢复原来的阅读位置', async () => {
+  it('切换页签或跨稿件返回后，正文、长差异、与当前稿对比和排版全文分别恢复原来的阅读位置', async () => {
     const { server, url } = await startFixture()
     try {
       const browser = await chromium!.launch({ headless: true })
@@ -345,6 +345,21 @@ describe.skipIf(!chromium)('PlaybooksWorkspace real theme browser acceptance', (
             await page.waitForSelector(viewport)
             expect(await scroll()).toBe(offset)
           }
+        }
+
+        await page.click('[role="tab"]:text-is("正文")')
+        await page.waitForSelector('[data-slate-editor] h1')
+        const nearEnd = await page.evaluate(() => {
+          const area = document.querySelector('[data-slate-editor]')!.parentElement!
+          area.scrollTop = area.scrollHeight - area.clientHeight - 10
+          return area.scrollTop
+        })
+        expect(nearEnd).toBeGreaterThan(0)
+        for (const tab of ['依据', '修订']) {
+          await page.click(`[role="tab"]:text-is("${tab}")`)
+          await page.click('[role="tab"]:text-is("正文")')
+          await page.waitForSelector('[data-slate-editor] h1')
+          expect(await page.evaluate(() => document.querySelector('[data-slate-editor]')!.parentElement!.scrollTop)).toBe(nearEnd)
         }
       } finally {
         await browser.close()

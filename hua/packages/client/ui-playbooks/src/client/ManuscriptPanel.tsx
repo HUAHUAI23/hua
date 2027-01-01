@@ -249,7 +249,14 @@ export function ManuscriptPanel({
         <UnfinishedManuscript key={unfinished.runId} fontSize={fontSize} onLeave={settled ? leaveUnfinished : undefined}
           t={t} title={passageTitle} unfinished={unfinished} place={place} conversation={conversation}
           disabled={locked || unfinished.state === 'unknown'} apply={writing.applyUnfinished} />
-      ) : <div className={styles.manuscriptBody} ref={tab === 'text' ? undefined : scrollRef} style={{ fontSize }} role="tabpanel">
+      ) : <div
+        // 按页签卸载整个阅读区。先移除正文页脚会扩大滚动区，截短靠近文末的阅读位置。
+        key={tab}
+        className={styles.manuscriptBody}
+        ref={tab === 'text' ? undefined : scrollRef}
+        style={{ fontSize }}
+        role="tabpanel"
+      >
         {tab === 'basis' ? (
           <div className={styles.basis}>
             <BasisPath openMaterial={openMaterial} navigate={navigate} pending={data} t={t} view={view} />
