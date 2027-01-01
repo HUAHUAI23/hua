@@ -60,9 +60,10 @@ export function draftChanges(before: string, after: string): DraftChange[] | und
 /** 将同一段内相隔的修改分开，按原稿坐标从后往前应用。
  * @param before - 选中的原文。
  * @param after - 助手建议的替换文字。
+ * @param mode - 处理建议时合并相邻修改，对照时保留中间每个未改字符。
  * @returns 逐处建议。计算量过大时将整个选区作为一处。
  */
-export function passageChanges(before: string, after: string): DraftChange[] {
+export function passageChanges(before: string, after: string, mode: 'suggestion' | 'highlight' = 'suggestion'): DraftChange[] {
   if (before === after) return []
   const whole = [{ beforeStart: 0, afterStart: 0, beforeText: before, afterText: after }]
   const parts = diffChars(before, after, { timeout: 100, maxEditLength: 2048 })
@@ -77,7 +78,7 @@ export function passageChanges(before: string, after: string): DraftChange[] {
     if (!removed) b += value.length
     if (!added && !removed) continue
     const last = edits.at(-1)
-    const merge = last && left - last.beforeStart - last.beforeText.length < 3
+    const merge = last && left - last.beforeStart - last.beforeText.length < (mode === 'highlight' ? 1 : 3)
     const beforeStart = merge ? last.beforeStart : left
     const afterStart = merge ? last.afterStart : right
     if (merge) edits.pop()

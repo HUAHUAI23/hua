@@ -24,6 +24,7 @@ const scripts = ['第一场 雾港 夜\n林岚提灯踏上栈桥，从船夫手�
 const stage = 'drafts'
 const step = 'write'
 const materialsName = /^(Story materials|故事资料)$/
+const revisionsTabName = /^(Revisions|修订)$/
 
 interface ToolResult { readonly text: string; readonly failed: boolean }
 
@@ -440,7 +441,7 @@ test('粘贴一段故事新建作品，完成首阶段各步骤并确认，进�
     await page.keyboard.type('林岚决定出海。')
     await page.keyboard.press('ControlOrMeta+s')
     await expect(panel().getByText(/v2 · (not adopted|未采用)$/)).toBeVisible()
-    await panel().getByRole('tab', { name: /^(Versions|版本)$/ }).click()
+    await panel().getByRole('tab', { name: revisionsTabName }).click()
     await expect(panel()).toContainText('林岚决定出海')
     await shotBoth('workspace-versions')
 
@@ -465,7 +466,9 @@ test('粘贴一段故事新建作品，完成首阶段各步骤并确认，进�
     await expect(panel().locator('[contenteditable="true"]')).toContainText('林岚决定出海')
     const adoptedV2 = /^(Adopted|已采用) v2$/
     await expect(panel().locator('header').getByText(adoptedV2)).toBeVisible()
-    await panel().getByRole('tab', { name: /^(Versions|版本)$/ }).click()
+    const revisionsTab = panel().getByRole('tab', { name: revisionsTabName })
+    await revisionsTab.click()
+    await expect(revisionsTab).toHaveAttribute('aria-selected', 'true')
     const history = panel().getByRole('navigation', { name: /^(Revision history|修改记录)$/ })
     await expect(history.getByRole('button', { name: /^v2 ·/ }).getByText(adoptedV2)).toBeVisible()
 
@@ -758,7 +761,7 @@ test('候选稿和正式稿只改第二处加粗文字，可逐版比较、撤�
     const tools = pane.getByRole('group', { name: '选段助手' })
     const remove = tools.getByRole('button', { name: '移除选段引用' })
     const bubbles = pane.locator('[data-message-bubble]')
-    const labels = pane.getByText('修改建议', { exact: true })
+    const labels = pane.getByTestId('selection-change')
     await select()
     await expect(tools).toBeVisible()
     await expect(tools).toContainText('灯塔2 字')
@@ -810,6 +813,15 @@ test('候选稿和正式稿只改第二处加粗文字，可逐版比较、撤�
     await expect(bubbles).toHaveCount(questions.length)
     await tools.getByRole('button', { name: '润色' }).click()
     await expect(candidate().locator('ins')).toContainText('旧')
+    await expect(labels).toHaveCount(1)
+    await input.fill('保留原文')
+    await input.press('Enter')
+    await expect(tools).toContainText('没有改动')
+    await expect(labels).toHaveCount(1)
+    await candidate().getByRole('button', { name: '再来一版' }).click()
+    await expect.poll(() => selectionPrompts.length).toBe(3)
+    await expect(tools).toContainText('没有改动')
+    await expect(labels).toHaveCount(1)
     await candidate().getByRole('button', { name: '再来一版' }).click()
     await expect(candidate().locator('ins')).toContainText('白色')
     await candidate().getByRole('button', { name: '上一版建议' }).click()
@@ -819,15 +831,27 @@ test('候选稿和正式稿只改第二处加粗文字，可逐版比较、撤�
     await expect(candidate().locator('ins')).toHaveText('白色航标')
     await expect(candidate().locator('del')).toHaveCSS('text-decoration-line', 'line-through')
     await expect(candidate().locator('ins')).toHaveCSS('text-decoration-line', 'underline')
-    await expect(bubbles).toHaveText([...questions.map(question => '灯塔' + question), '灯塔润色', '灯塔润色'])
+    await expect(bubbles).toHaveText([...questions.map(question => '灯塔' + question), '灯塔润色', '灯塔保留原文', '灯塔润色', '灯塔润色'])
     await expect(labels).toHaveCount(2)
     await expect(pane).not.toContainText(/只回复替换|上一版建议|scriptId|documentId|candidateRunId|playbook_rewrite_selection/u)
     expect(selectionPrompts[0]).toContain('只回复替换后的正文')
     expect(selectionPrompts[1]).toContain('上一版建议：\n> 旧灯塔')
+    await expect(pane).not.toContainText('白色航标')
+    await expect(labels.last()).toContainText('查看更改')
     await captureThemes(page, 'selection-review')
+    await labels.last().click()
+    const compare = page.getByTestId('writing-comparison')
+    await expect(compare).toContainText('v1 → v3')
+    await expect(compare).toContainText('白色航标')
+    await expect(compare).toContainText('灯塔')
+    await captureThemes(page, 'selection-comparison')
+    await page.keyboard.press('Escape')
+    await expect(compare).toHaveCount(0)
     await candidate().getByRole('button', { name: '接受', exact: true }).click()
     await expect(editor).toContainText('看见了灯塔')
     await expect(editor).toContainText('白色航标又亮了')
+    await expect(labels.first()).toContainText('已放弃')
+    await expect(labels.last()).toContainText('已应用')
     await candidate().getByRole('button', { name: '撤销修改', exact: true }).click()
     await expect(editor).not.toContainText('白色航标')
     await primary(/^确认/).click()
@@ -851,10 +875,12 @@ test('候选稿和正式稿只改第二处加粗文字，可逐版比较、撤�
     await expect(candidate().locator('ins')).toContainText('远处的')
     await expect(bubbles.last()).toHaveText('灯塔写出距离')
     await expect(labels).toHaveCount(3)
+    await expect(pane).not.toContainText('远处的灯塔')
     await input.press('Control+Enter')
     await expect(candidate().locator('ins')).toContainText('远处的')
     await candidate().getByRole('button', { name: '接受', exact: true }).press('Control+Enter')
     await expect(editor).toContainText('远处的灯塔又亮了')
+    await expect(labels.last()).toContainText('已应用')
     await expect(candidate()).toContainText('v2')
     await editor.focus()
     await editor.evaluate(root => {
@@ -876,6 +902,8 @@ test('候选稿和正式稿只改第二处加粗文字，可逐版比较、撤�
           return `已答第 ${received.length} 个问题`
         }
         selectionPrompts.push(last.text)
+        if (last.text.endsWith('保留原文')) return '### 修改建议\n灯塔'
+        if (selectionPrompts.length === 3) return '旧灯塔'
         if (last.text.endsWith('这里应该具体一点吗？')) return '可以写出距离，让镜头更清楚。'
         if (last.text.startsWith('只处理《')) return '### 修改建议\n' + suggestions[count++]
         return suggestions[count++] ?? options.defaultReply
@@ -910,6 +938,12 @@ test('文字创作只用会话输入框，开始写作带入草稿，发送修�
     await composer.fill(note)
     await primary(/^(Start writing: |开始写作：)剧本$/).click()
     await expect(candidate()).toContainText('从船夫手里接过密信')
+    const changes = pane.getByTestId('writing-change')
+    await expect(changes).toHaveCount(1)
+    await expect(changes).toContainText(/剧本.*(View changes|查看更改).*\+2−0.*(Changes: 1|1 处变更)/)
+    await candidate().getByRole('tab', { name: revisionsTabName }).click()
+    await expect(candidate()).toContainText('从船夫手里接过密信')
+    await candidate().getByRole('tab', { name: /正文|Text/ }).click()
     expect(requests[0]).toContain(note)
     await onlyComposer()
     await expect(composer).toHaveAccessibleName(/怎样修改|How should/)
@@ -936,12 +970,29 @@ test('文字创作只用会话输入框，开始写作带入草稿，发送修�
     expect(requests[1]).toContain('从船夫手里接过密信')
     await expect(detail.getByTestId('writing-episode')).toHaveAttribute('data-value', '1')
     await expect(primary(/^(Confirm and write: |确认并继续：)/)).toBeEnabled()
+    await expect(changes).toHaveCount(2)
+    await expect(changes.first()).toContainText(/Discarded|已放弃/)
+    await expect(changes.last()).toContainText(/\+1−1.*(Changes: 1|1 处变更)/)
     await shot('single-composer-revised-1440')
+    await changes.last().click()
+    const compare = app.page.getByTestId('writing-comparison')
+    await expect(compare).toContainText('枪声划破浓雾')
+    await expect(compare).toContainText('从船夫手里接过密信')
+    await expect(compare).toContainText('v1 → v2')
+    const row = compare.locator('[data-diff-kind="changed"]')
+    const columns = () => row.evaluate(item => getComputedStyle(item).display)
+    await expect.poll(columns).toBe('grid')
+    await expect(row.locator('mark').first()).toBeVisible()
+    await shot('writing-comparison-1440')
+    await app.resizeWindow(640, 700)
+    await expect.poll(columns).toBe('block')
+    await expect(row).toBeInViewport()
+    await app.page.keyboard.press('Escape')
     await app.resizeWindow(1100, 800)
     await onlyComposer()
     await expectMaterialEntries('icons')
     await shot('single-composer-revised-1100')
-    await candidate().getByRole('tab', { name: /版本|Versions/ }).click()
+    await candidate().getByRole('tab', { name: revisionsTabName }).click()
     await expect(candidate()).toContainText('从船夫手里接过密信')
   }, {
     llm: options => createScriptedLlmServer({ apiKey: options.apiKey }, blocks => {
@@ -1287,7 +1338,7 @@ test('写作时稿件逐段显示，途中插话接着写，停下后内容仍�
     await expect(live).toContainText('第 1 段')
 
     // 直接在对话中提要求，助手停下后从已写出的位置接着写。
-    await detail.getByRole('tab', { name: '版本' }).click()
+    await detail.getByRole('tab', { name: revisionsTabName }).click()
     await send(request)
     await expect.poll(() => requests.length).toBe(2)
     expect(requests[1]).toContain('第 25 段')
@@ -1474,7 +1525,24 @@ test('分集自动连写展示集范围与预计费用，实时推进多集并�
   let writes = 0
   await withApp(async app => {
     const { page } = app
-    const { createScript, chooseEpisode, candidate, send } = workbench(app, model)
+    const { createScript, chooseEpisode, candidate, send, open } = workbench(app, model)
+    const leave = async () => {
+      await page.getByTestId('script-detail-back').click()
+      await expect(page.getByTestId('playbooks-script-grid')).toBeVisible()
+    }
+    const resume = () => page.getByTestId('playbooks-script-grid').getByText(title, { exact: true }).click()
+    const checkCards = async (count: number) => {
+      const cards = app.page.getByTestId('writing-change')
+      await expect(cards).toHaveCount(count)
+      for (let i = 0; i < count; i++) {
+        const card = cards.nth(i)
+        await expect(card).toContainText('第 ' + String(i + 1) + ' 集 · 剧本')
+        await expect(card).toContainText('已应用')
+        await card.click()
+        await expect(app.page.getByTestId('writing-comparison')).toContainText(['接过密信', '锁定沉船海域', '解开密信'][i]!)
+        await app.page.keyboard.press('Escape')
+      }
+    }
     await app.resizeWindow(1440, 900)
     await useChinese(page)
     await createScript(4)
@@ -1499,9 +1567,13 @@ test('分集自动连写展示集范围与预计费用，实时推进多集并�
     await popover.getByTestId('auto-write-start').click()
     await expect(popover).toHaveCount(0)
     await expect.poll(() => writes).toBe(1)
+    await leave()
     episodes[0].write('# 第 1 集 雾港密信\n\n第一场 雾港 夜\n\n林岚提灯踏上栈桥，从船夫手里接过密信。')
     episodes[0].end()
     await expect.poll(() => writes).toBe(2)
+    await resume()
+    await checkCards(1)
+    await chooseEpisode(2)
     episodes[1].write('# 第 2 集 渡船失联\n\n第一场 栈桥 夜\n\n渡船失联，雾笛在海面回响，林岚快步跑向灯塔。\n\n')
     await expect(page.getByTestId('writing-episode')).toHaveAttribute('data-value', '2')
     await expect(live).toContainText('渡船失联，雾笛在海面回响')
@@ -1537,9 +1609,13 @@ test('分集自动连写展示集范围与预计费用，实时推进多集并�
     await page.getByRole('menuitem', { name: '直接生成', exact: true }).click()
     await send(agentRequest)
     await expect.poll(() => writes).toBe(3)
+    await leave()
     episodes[2].write('# 第 2 集 渡船失联\n\n第一场 栈桥 夜\n\n林岚在灯塔顶层截获求救信号，锁定沉船海域。')
     episodes[2].end()
     await expect.poll(() => writes).toBe(4)
+    await resume()
+    await checkCards(2)
+    await chooseEpisode(3)
     episodes[3].write('# 第 3 集 暗礁孤灯\n\n第一场 暗礁 黎明\n\n破晓时分，林岚在暗礁旁救起船长并解开密信。')
     // 等工作台收到最后一集的运行帧，再让模拟模型结束，验证连写期间的跟随。
     await expect(live).toContainText('解开密信')
@@ -1551,6 +1627,11 @@ test('分集自动连写展示集范围与预计费用，实时推进多集并�
     await expect(popover.getByText('已完成 3 / 4 集', { exact: true })).toBeVisible()
     await captureThemes(page, 'auto-write-4-completed')
     await page.keyboard.press('Escape')
+    await checkCards(3)
+    await app.restart()
+    await open()
+    await checkCards(3)
+    expect(writes).toBe(4)
   }, {
     llm: options => createScriptedLlmServer({ apiKey: options.apiKey }, blocks => {
       if (blocks.some(block => block.type === 'text' && block.text?.includes(instruction))) {
@@ -1653,6 +1734,11 @@ test('作品对话和模型上下文相互隔离，排队的改稿意见在切�
     await open(title)
     await expect(candidate()).toContainText('汽笛骤响')
     await expect(page.getByTestId('playbooks-conversation-pane')).not.toContainText(question)
+    const cards = page.getByTestId('writing-change')
+    await expect(cards).toHaveCount(2)
+    await cards.last().click()
+    await expect(page.getByTestId('writing-comparison')).toContainText(edited)
+    await page.keyboard.press('Escape')
   }, {
     llm: options => createScriptedLlmServer({ apiKey: options.apiKey }, blocks => {
       if (blocks.some(block => block.text?.includes(instruction))) {
@@ -1710,6 +1796,16 @@ test('产品 profile 中新建作品、写作并采用，助手可用工作台�
     await chooseEpisode(1)
     await expect(page.getByTestId('manuscript-panel').getByText(/^(Adopted|已采用) v1$/)).toBeVisible()
     await expect(primary(/^(Next step: |进入下一步：)/)).toBeEnabled()
+    const checkChanges = async () => {
+      const cards = page.getByTestId('playbooks-conversation-pane').getByTestId('writing-change')
+      await expect(cards).toHaveCount(2)
+      await expect(cards.first()).toContainText(/Applied|已应用/)
+      await expect(cards.last()).toContainText(/Discarded|已放弃/)
+      await cards.last().click()
+      await expect(page.getByTestId('writing-comparison')).toContainText('林岚望着远处的船灯')
+      await page.keyboard.press('Escape')
+    }
+    await checkChanges()
     await shot('workspace-adopted')
 
     const stored = () => {
@@ -1741,6 +1837,7 @@ test('产品 profile 中新建作品、写作并采用，助手可用工作台�
     await openWorkbench()
     await expect(page.getByTestId('writing-episode')).toHaveAttribute('data-value', '1')
     await expect(page.getByTestId('manuscript-panel').getByText(/^(Adopted|已采用) v1$/)).toBeVisible()
+    await checkChanges()
     await shot('restarted')
 
     // 重启后的助手读到同一检查点，直接续写下一集，工作区跟随到该集。
@@ -1753,6 +1850,7 @@ test('产品 profile 中新建作品、写作并采用，助手可用工作台�
     await expect.poll(() => stored().runs).toContainEqual(expect.objectContaining({ state: 'awaiting_checkpoint' }))
     await expect(page.getByTestId('writing-episode')).toHaveAttribute('data-value', '2')
     await expect(candidate()).toContainText('林岚望着远处的船灯')
+    await expect(page.getByTestId('writing-change')).toHaveCount(3)
     await shot('agent-candidate')
     expect(stored().checkpoints).toEqual(before.checkpoints)
     await chooseEpisode(1)

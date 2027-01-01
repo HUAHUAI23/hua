@@ -5,6 +5,7 @@ import type { ChatSnapshot } from '@deepseek-ai/dsh-client-ui-chat/client'
 
 /** 同一作品会话，回复从已落盘的轮次恢复。 */
 export interface SelectionConversation {
+  readonly sessionId?: string
   readonly registerMessageReference: SessionInput['registerMessageReference']
   /** 会话的提交限制独立于当前草稿是否为空。 */
   readonly submission: {
@@ -18,7 +19,7 @@ export interface SelectionConversation {
 }
 
 /** 插话可能留在当前轮或延至下一轮。只匹配发送后新增的消息与已结束的回复。 */
-export function selectionReply(chat: ChatSnapshot | undefined, prompt: string, after: number, steeringOffset?: number) {
+export function selectionTurn(chat: ChatSnapshot | undefined, prompt: string, after: number, steeringOffset?: number) {
   if (!chat) return
   for (const { turn } of chat.navigation.items()) {
     if (turn < after || (turn === after && steeringOffset === undefined)) continue
@@ -26,11 +27,18 @@ export function selectionReply(chat: ChatSnapshot | undefined, prompt: string, a
       ? chat.nodes.turnDataSource(turn, 'steering').getSnapshot().slice(steeringOffset)
       : [...chat.nodes.turnDataSource(turn, 'user').getSnapshot(), ...chat.nodes.turnDataSource(turn, 'steering').getSnapshot()]
     if (!users.some(user => user.content.some(block => block.type === 'text' && block.text === prompt))) continue
-    const tail = chat.nodes.turnDataSource(turn, 'turn-tail').getSnapshot()[0]
-    if (!tail) return
-    if (tail.closing?.status !== 'settled') return ''
-    return tail.closing.blocks.map(block => block.kind === 'text' ? block.text : '').join('').trim()
+    return turn
   }
+}
+
+/** 已结束的轮次只取最后一条正文，未结束时继续等待。 */
+export function selectionReply(chat: ChatSnapshot | undefined, prompt: string, after: number, steeringOffset?: number) {
+  const turn = selectionTurn(chat, prompt, after, steeringOffset)
+  if (!chat || turn === undefined) return
+  const tail = chat.nodes.turnDataSource(turn, 'turn-tail').getSnapshot()[0]
+  if (!tail) return
+  if (tail.closing?.status !== 'settled') return ''
+  return tail.closing.blocks.map(block => block.kind === 'text' ? block.text : '').join('').trim()
 }
 
 /** 编辑器内的原文范围。 */

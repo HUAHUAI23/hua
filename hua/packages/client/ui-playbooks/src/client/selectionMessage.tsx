@@ -17,9 +17,21 @@ export function suggestedText(reply: string) {
   if ([zh, en].some(locale => heading?.trim() === '### ' + locale.suggestionLabel)) return body.join('\n').trim()
 }
 
+/** @param request - 本轮选段消息中的原文和当前建议。
+ * @param reply - 已结束的助手正文。
+ * @returns 仅新的替换正文生成可处理的建议。
+ */
+export function selectionSuggestion(request: { intent: SelectionIntent, original: string, proposal?: string | undefined }, reply: string) {
+  const text = request.intent === 'rewrite' ? reply : request.intent === 'auto' ? suggestedText(reply) : undefined
+  if (!reply || text === '') return { kind: 'failed' } as const
+  if (text === undefined) return { kind: 'answer' } as const
+  if (text === request.original || text === request.proposal) return { kind: 'unchanged' } as const
+  return { kind: 'suggestion', text } as const
+}
+
 declare module '@deepseek-ai/dsh-client-ui-conversation/client' {
   interface UserTextDataMap {
-    playbookSelection: { original: string, instruction: string, intent: SelectionIntent }
+    playbookSelection: { title: string, original: string, proposal?: string, instruction: string, intent: SelectionIntent }
   }
 }
 
@@ -57,14 +69,16 @@ function readSelection(text: string) {
       }
       const original = quote()
       if (!original.trim()) return
+      let proposal
       if (lines[index] === locale.previousSuggestion) {
         index++
-        if (!quote().trim()) return
+        proposal = quote()
+        if (!proposal.trim()) return
       }
       const label = intent === 'ask' ? locale.selectionQuestion : locale.selectionRequest
       if (!lines[index]?.startsWith(label)) return
       const instruction = lines.slice(index).join('\n').slice(label.length)
-      if (instruction.trim()) return { original, instruction, intent }
+      if (instruction.trim()) return { title: header.slice(prefix.length, -suffix.length), original, ...(proposal && { proposal }), instruction, intent }
     }
   }
 }

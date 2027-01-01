@@ -10,6 +10,16 @@ it('同段中分开的建议可以分别处理，保留重复文字和表情', (
   expect(passageChanges('相同', '相同')).toEqual([])
 })
 
+it('对照不高亮两处改动之间相同的字，选段仍可一起接受', () => {
+  const original = '红花绿叶'
+  const revised = '黄花蓝叶'
+  expect(passageChanges(original, revised)).toHaveLength(1)
+  expect(passageChanges(original, revised, 'highlight')).toEqual([
+    { beforeStart: 0, beforeText: '红', afterStart: 0, afterText: '黄' },
+    { beforeStart: 2, beforeText: '绿', afterStart: 2, afterText: '蓝' },
+  ])
+})
+
 const before = 'Opening\nold first\nBridge\nold second\nEnding\n'
 const after = before.replaceAll('old', 'new')
 const input = { before, after, direction: 'undo' as const, current: after + 'Author epilogue\n' }

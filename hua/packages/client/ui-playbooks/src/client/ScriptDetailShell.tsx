@@ -32,7 +32,7 @@ import { useWriting } from './useWriting.ts'
 import { ScriptOutputsCard } from './ScriptOutputsCard.tsx'
 import { WorkspaceSplit } from './WorkspaceSplit.tsx'
 import { EpisodeActions, EpisodeGate } from './WorkActions.tsx'
-import { WritingResults, rememberWriting } from './WritingPresentation.tsx'
+import { WritingChanges, WritingResults, recoverWriting, rememberWriting } from './WritingPresentation.tsx'
 import { WritingCard } from './WritingCard.tsx'
 import styles from './workspace.module.css'
 
@@ -142,6 +142,8 @@ export function ScriptDetailShell({
   const target = useConversationTarget(dock)
 
   const currentView = useRef(initialView)
+  const lastTurn = useHandler(() => sessionId
+    ? actions.selectionConversation?.(sessionId)?.chat.getSnapshot()?.navigation.items().at(-1)?.turn : undefined)
   const sync = useMemo(() => new PlaybookScriptSync({
     transport: {
       read: async (id, position) => {
@@ -162,11 +164,12 @@ export function ScriptDetailShell({
     ...(focus ? { focus } : {}),
     ...(actions.watchScript && { reconnectDelayMs: RECONNECT_DELAY_MS }),
     onFrame: frame => {
-      if (frame.kind === 'run' && frame.event.scriptId === scriptId) rememberWriting(place, frame.event, currentView.current)
+      if (frame.kind === 'run' && frame.event.scriptId === scriptId) rememberWriting(place, frame.event, currentView.current, lastTurn())
     },
     onView: view => {
       currentView.current = view
-      if (view.activeRun) rememberWriting(place, view.activeRun, view)
+      recoverWriting(place, view, lastTurn())
+      if (view.activeRun) rememberWriting(place, view.activeRun, view, lastTurn())
       setSyncedView(view)
       const requested = lastFocus.current
       setFocus(previous => {
@@ -474,6 +477,7 @@ export function ScriptDetailShell({
             {item.title}
           </li>)}
         </ol>
+        <WritingChanges />
       </section>
     </div>
   )
@@ -616,7 +620,7 @@ export function ScriptDetailShell({
         <section aria-label={t('conversationHeading')} className={styles.conversation} data-testid="playbooks-conversation-pane"
           {...{ [WRITING_CONVERSATION]: '' }}>
           <div className={styles.conversationBody}>
-            <WritingResults value={view && { view, place, t, open: openManuscript }}>
+            <WritingResults value={view && { view, place, t, open: openManuscript, actions, documentCopy, sessionId }}>
               {conversation ?? intro}
               {target?.introHost && createPortal(intro, target.introHost)}
             </WritingResults>

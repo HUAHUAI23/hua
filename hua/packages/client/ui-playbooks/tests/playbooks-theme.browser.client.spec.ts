@@ -376,7 +376,7 @@ describe.skipIf(!chromium)('PlaybooksWorkspace real theme browser acceptance', (
           await captureWriting('notes-preview')
           await page.click('[role="dialog"] button[aria-label="关闭"]')
           await page.click('button[aria-label="重置字号"]')
-          await page.click('[role="tab"][aria-label="版本"]')
+          await page.click('[role="tab"]:text-is("修订")')
           await page.waitForSelector('text=运行编号')
           await captureWriting('history')
           await page.click('[role="tab"]:text-is("正文")')

@@ -1,11 +1,16 @@
 /** 写作工作区按链运行关联通知与稿件。原始会话仍供模型和其他视图读取。 */
 import { createContext, useCallback, useContext, useSyncExternalStore, type ReactNode } from 'react'
 import type { ChatNode, ChatNodeKind, ChatNodeStore } from '@deepseek-ai/dsh-client-ui-chat/client'
-import { writingReasons, type WritingReason } from '@hua/chains/types'
+import { writingReasons, type WritingReason, type ChainRunId } from '@hua/chains/types'
 import type { Position, RunView, ScriptView } from '@hua/playbooks/types'
 import { Button } from '@hua/ui-kit/client'
+import { useQuery } from '@tanstack/react-query'
+import type { SessionId } from '@deepseek-ai/dsh-session/types'
+import type { TranslateFn as DocumentCopy } from '@hua/ui-documents/client'
 import { formatMessage, type TranslateFn } from './locales.ts'
-import { selectionRule } from './selectionMessage.tsx'
+import type { PlaybooksActions } from './queries.ts'
+import { ChangeCard } from './ChangeCard.tsx'
+import { selectionRule, selectionSuggestion } from './selectionMessage.tsx'
 import type { PlaceStore } from './place.ts'
 import { useHandler } from './useHandler.ts'
 import styles from './workspace.module.css'
@@ -13,6 +18,9 @@ import styles from './workspace.module.css'
 interface Results {
   readonly view: ScriptView
   readonly place: PlaceStore
+  readonly actions: PlaybooksActions
+  readonly sessionId: SessionId | undefined
+  readonly documentCopy: DocumentCopy
   readonly t: TranslateFn
   readonly open: (position: Position) => void
 }
@@ -21,16 +29,95 @@ interface Results {
 export const WritingResults = createContext<Results | undefined>(undefined)
 
 /**
- * @param place - 只保存位置，不保存通知正文或稿件。
+ * @param place - 只保存定位信息。
  * @param run - 运行帧或重启后读到的活动运行。
  * @param view - 用于将显示集号转换为永久集键。
+ * @param turn - 写完时的最后一轮，首条消息前的稿件显示在引导页。
  */
-export function rememberWriting(place: PlaceStore, run: Pick<RunView, 'scriptId' | 'chainRunId' | 'position'>, view?: ScriptView) {
+export function rememberWriting(place: PlaceStore, run: Pick<RunView, 'scriptId' | 'chainRunId' | 'position' | 'state'>,
+  view?: ScriptView, turn?: number) {
   const { chainRunId, scriptId, position } = run
+  if (!chainRunId || view?.id !== scriptId) return
   const steps = place.read().writingSteps
-  if (!chainRunId || steps?.[chainRunId] || view?.id !== scriptId) return
+  const known = steps?.[chainRunId]
+  const ready = run.state === 'awaiting_checkpoint' || run.state === 'adopted' || run.state === 'rejected'
+  if (known && (!ready || known.turn !== undefined)) return
   const episode = position.episode === null ? null : view.episodeKeys[position.episode - 1]
-  if (episode !== undefined) place.write({ writingSteps: { ...steps, [chainRunId]: { ...position, episode, scriptId } } })
+  if (episode === undefined) return
+  const step = { ...position, episode, scriptId, ...(ready && { turn: turn ?? -1 }) }
+  place.write({ writingSteps: { ...steps, [chainRunId]: step } })
+}
+
+/** @param place - 本机会话中的稿件位置。
+ * @param view - 打开、重连或收到更新后读取的作品。
+ * @param turn - 未收到完成帧时，将稿件放在当前最后一轮。
+ */
+export function recoverWriting(place: PlaceStore, view: ScriptView, turn?: number) {
+  const steps = place.read().writingSteps
+  const missing = view.writingHistory?.filter(item => steps?.[item.chainRunId]?.turn === undefined)
+  if (!missing?.length) return
+  const writingSteps = { ...steps }
+  for (const { chainRunId, stageId, stepId, episodeKey } of missing) {
+    writingSteps[chainRunId] = { scriptId: view.id, stageId, stepId, episode: episodeKey, turn: turn ?? -1 }
+  }
+  place.write({ writingSteps })
+}
+
+type Draft = NonNullable<ScriptView['writingHistory']>[number]
+
+function DraftResult({ results, draft, version }: { results: Results, draft: Draft, version: number }) {
+  const { chainRunId: id, base } = draft
+  const { view, actions, sessionId, t, documentCopy } = results
+  const active = view.activeRun?.chainRunId === id
+  const query = useQuery({
+    queryKey: ['hua', 'playbooks', 'change', sessionId, id, active, base !== undefined],
+    enabled: !!sessionId,
+    queryFn: async () => {
+      const read = async (key: ChainRunId) => {
+        const outcome = sessionId && await actions.readChainOutcome(sessionId, key)
+        if (outcome?.status !== 'succeeded' || outcome.candidate.chain !== 'screenplay') throw new Error('HUA_PLY_NOT_FOUND')
+        return { content: outcome.candidate.content, receipt: outcome.receipts.find(item => item.kind === 'document') }
+      }
+      const { content, receipt } = await read(id)
+      const before = !base ? '' : 'chainRunId' in base ? base.text ?? (await read(base.chainRunId)).content
+        : (await actions.readDraft(base.documentId, base.version)).content
+      return { before, after: content, applied: !!receipt }
+    },
+  })
+  const retry = useHandler(() => { void query.refetch() })
+  const stage = view.method.stages.find(item => item.id === draft.stageId)
+  const name = stage?.steps.find(item => item.id === draft.stepId)?.title ?? view.title
+  const episode = draft.episodeKey === null ? 0 : view.episodeKeys.indexOf(draft.episodeKey) + 1
+  const title = episode ? formatMessage(t('episodeNumberLabel'), { episode }) + ' · ' + name : name
+  if (query.isError) return <div role="alert">{title} · {t('draftError')} <Button onClick={retry}>{t('retry')}</Button></div>
+  if (!query.data) return null
+  const { before, after, applied } = query.data
+  return <ChangeCard version={version} title={title} t={t} documentCopy={documentCopy} before={before} after={after}
+    status={applied ? 'applied' : active ? undefined : 'discarded'} />
+}
+
+/** @param props - 空会话显示全部记录，有对话后按写完时的轮次显示。
+ * @returns 按写作顺序排列的变更卡。
+ */
+export function WritingChanges({ turn }: { turn?: number }) {
+  const results = useContext(WritingResults)
+  if (!results?.sessionId) return null
+  return <DraftResults results={results} turn={turn} />
+}
+
+function DraftResults({ results, turn }: { results: Results, turn: number | undefined }) {
+  const { place, sessionId, actions, view } = results
+  const steps = useSyncExternalStore(place.subscribe, () => place.read().writingSteps)
+  const first = sessionId && actions.selectionConversation?.(sessionId)?.chat.getSnapshot()?.navigation.items()[0]?.turn
+  const versions = new Map<ChainRunId, number>()
+  return view.writingHistory?.map(draft => {
+    const { chainRunId, base } = draft
+    const version = !base ? 0 : 'chainRunId' in base ? versions.get(base.chainRunId) ?? 1 : base.version
+    versions.set(chainRunId, version + 1)
+    const saved = steps?.[chainRunId]?.turn ?? -1
+    if (turn !== undefined && turn !== (saved < 0 ? first : saved)) return null
+    return <DraftResult key={chainRunId} results={results} draft={draft} version={version} />
+  })
 }
 
 function isWritingReason(key: string): key is WritingReason {
@@ -86,21 +173,45 @@ function useRows<K extends ChatNodeKind>(nodes: ChatNodeStore, turn: number, kin
   return useSyncExternalStore(subscribe, () => source.getSnapshot())
 }
 
-function Reply({ nodes, turn, children, suggestion }: {
-  nodes: ChatNodeStore, turn: number, children: ReactNode, suggestion: string | undefined
+function SelectionResult({ results, turn, title, before, after }: {
+  results: Results, turn: number, title: string, before: string, after: string
+}) {
+  const { place, sessionId, t, documentCopy } = results
+  const key = sessionId ? sessionId + ':' + String(turn) : ''
+  const decision = useSyncExternalStore(place.subscribe, () => place.read().selectionResults?.[key])
+  const version = useSyncExternalStore(place.subscribe, () => {
+    for (const review of Object.values(place.read().reviews ?? {})) {
+      const index = review.resultKeys?.indexOf(key)
+      if (index !== undefined && index >= 0) return index + 2
+    }
+    return 2
+  })
+  return <ChangeCard selection version={1} target={decision?.version ?? version}
+    title={title} before={before} after={after} status={decision?.status} t={t} documentCopy={documentCopy} />
+}
+
+function Reply({ nodes, turn, children, results, node }: {
+  nodes: ChatNodeStore, turn: number, children: ReactNode, results: Results, node: ChatNode
 }) {
   const triggers = useRows(nodes, turn, 'turn-trigger')
   const users = useRows(nodes, turn, 'user')
   const steering = useRows(nodes, turn, 'steering')
   const context = useRows(nodes, turn, 'context')
   const tools = useRows(nodes, turn, 'tool-call')
-  if (steering.length || tools.some(tool => tool.root.name !== 'check_task')) return children
-  if (!tools.length && suggestion && users.length === 1 && users[0]?.content.length === 1) {
-    const block = users[0].content[0]
-    if (block?.type === 'text' && selectionRule.match(block.text, 0)?.data.intent === 'rewrite') {
-      return <><div className={styles.muted}>{suggestion}</div>{children}</>
+  const tails = useRows(nodes, turn, 'turn-tail')
+  const closing = tails[0]?.closing
+  if (node.kind === 'assistant-step' && closing?.status === 'settled' && closing.step === node.data.step) {
+    const user = steering.at(-1) ?? users.at(-1)
+    const block = user?.content.find(item => item.type === 'text')
+    const request = block && selectionRule.match(block.text, 0)?.data
+    if (request && request.intent !== 'ask') {
+      const reply = closing.blocks.map(item => item.kind === 'text' ? item.text : '').join('').trim()
+      const result = selectionSuggestion(request, reply)
+      if (result.kind === 'unchanged') return null
+      if (result.kind === 'suggestion') return <SelectionResult results={results} turn={turn} title={request.title} before={request.original} after={result.text} />
     }
   }
+  if (steering.length || tools.some(tool => tool.root.name !== 'check_task')) return children
   if (users.length || !triggers.length) return children
   // 独立的失败通知已经给出原因。核对任务后生成的说明不再重复展示。
   if (tools.length && !triggers.every(item => notice(item.source)?.key)) return children
@@ -110,7 +221,7 @@ function Reply({ nodes, turn, children, suggestion }: {
 
 /**
  * @param props - 聊天节点及默认渲染内容。
- * @returns 没有写成的记录。写好的稿件由进度卡列出，写作通知单独唤起的轮次收起重复回复。
+ * @returns 写作结果和选段建议。只由写作通知唤起的轮次收起重复回复。
  */
 export function WritingPresentation({ node, nodes, children }: { node: ChatNode, nodes: ChatNodeStore, children: ReactNode }) {
   const results = useContext(WritingResults)
@@ -119,12 +230,15 @@ export function WritingPresentation({ node, nodes, children }: { node: ChatNode,
     const result = notice(node.data.source)
     if (!result) return children
     const { id, key } = result
-    return key ? <ResultCard results={results} result={{ id, key, auto: result.auto }} /> : null
+    if (key) return <ResultCard results={results} result={{ id, key, auto: result.auto }} />
+    // 成功记录按链运行统一显示在轮次末尾，通知与运行帧的到达顺序不影响卡片数。
+    return null
   }
   const { location } = node
   if (location.kind !== 'turn' && location.kind !== 'step') return children
-  const suggestion = node.kind === 'assistant-step' && node.data.status === 'settled'
-    && node.data.blocks.some(block => block.kind === 'text' && block.text.trim())
-    ? results.t('suggestionLabel') : undefined
-  return <Reply nodes={nodes} turn={location.turn.turn} suggestion={suggestion}>{children}</Reply>
+  const turn = location.turn.turn
+  return <>
+    <Reply nodes={nodes} node={node} results={results} turn={turn}>{children}</Reply>
+    {node.kind === 'turn-tail' && <WritingChanges turn={turn} />}
+  </>
 }

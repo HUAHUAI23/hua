@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import {
-  IconClockOutlineRegular, IconCloseOutlineRegular, IconFullscreenOutlineRegular,
+  IconCloseOutlineRegular, IconFullscreenOutlineRegular,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { DocumentPlateEditor, VersionDiffView, type TranslateFn as DocumentCopy } from '@hua/ui-documents/client'
 import { Button, isSaveShortcut } from '@hua/ui-kit/client'
@@ -31,9 +31,10 @@ const FONT_SIZES = [12, 13, 14, 16, 18]
 const TABS = [['text', 'tabText'], ['versions', 'tabVersions'], ['basis', 'tabBasis']] as const
 
 function CandidateHistory({ view, writing, onTab, t }: Pick<Parameters<typeof ManuscriptPanel>[0], 'view' | 'writing' | 'onTab' | 't'>) {
-  const [selected, select] = useState<RunId>()
+  const [selected, select] = useState<RunId | 'current'>()
   const versions = view.candidateVersions ?? []
-  const version = versions.find(item => item.runId === selected) ?? versions[0]
+  const current = writing.candidate
+  const version = selected === 'current' && current !== undefined ? undefined : versions.find(item => item.runId === selected) ?? versions[0]
   const preview = useQuery({
     queryKey: ['hua', 'playbooks', 'candidate', version?.chainRunId],
     enabled: !!version,
@@ -46,22 +47,27 @@ function CandidateHistory({ view, writing, onTab, t }: Pick<Parameters<typeof Ma
     })
   })
   const choose = useHandler((event: React.MouseEvent<HTMLButtonElement>) => {
-    select(versions.find(item => item.runId === event.currentTarget.value)?.runId)
+    if (event.currentTarget.value === 'current') select('current')
+    else select(versions.find(item => item.runId === event.currentTarget.value)?.runId)
   })
-  if (!version) return null
+  if (!version && current === undefined) return null
   return (
     <div className={styles.versions}>
       <div className={styles.toolbar}>
+        {current !== undefined && (
+          <Button aria-pressed={!version} value="current" onClick={choose} variant="ghost">{t('writingCandidate')}</Button>
+        )}
         {versions.map((item, index) => (
           <Button aria-pressed={item === version} key={item.runId} value={item.runId} onClick={choose} variant="ghost">
             {formatMessage(t('candidateVersion'), { version: versions.length - index })}
           </Button>
         ))}
       </div>
-      {preview.isError ? <p role="alert">{t('draftError')}</p>
+      {!version ? <pre className={styles.excerpt}>{current}</pre>
+        : preview.isError ? <p role="alert">{t('draftError')}</p>
         : preview.isLoading ? <p role="status">{t('detailLoading')}</p>
         : <pre className={styles.excerpt}>{preview.data}</pre>}
-      {view.activeRun?.state === 'awaiting_checkpoint' && view.revision === version.revision && (
+      {version && view.activeRun?.state === 'awaiting_checkpoint' && view.revision === version.revision && (
         <div className={styles.toolbar}>
           <Button disabled={writing.busy || writing.candidateEdited || !preview.data} onClick={restore}>
             {t('candidateRestore')}
@@ -191,8 +197,6 @@ export function ManuscriptPanel({
           {TABS.map(([id, label]) => (
             <button
               aria-selected={tab === id}
-              aria-label={id === 'versions' ? t(label) : undefined}
-              title={id === 'versions' ? t(label) : undefined}
               className={styles.tab}
               key={id}
               onClick={() => {
@@ -202,7 +206,7 @@ export function ManuscriptPanel({
               role="tab"
               type="button"
             >
-              {id === 'versions' ? <IconClockOutlineRegular aria-hidden="true" size={16} /> : t(label)}{id === 'basis' && view.changes.length > 0 ? ` · ${String(view.changes.length)}` : ''}
+              {t(label)}{id === 'basis' && view.changes.length > 0 ? ` · ${String(view.changes.length)}` : ''}
             </button>
           ))}
         </div>
@@ -245,8 +249,8 @@ export function ManuscriptPanel({
           </div>
         ) : tab === 'versions' ? (
           <>
-            {view.candidateVersions?.length ? <CandidateHistory view={view} writing={writing} onTab={onTab} t={t} /> : null}
-            {saved || !view.candidateVersions?.length ? <RevisionHistory checkpoints={view.checkpoints} actions={actions} documentCopy={documentCopy} key={saved?.documentId} locked={locked || !!view.activeRun} manuscript={manuscript} t={t} /> : null}
+            {candidate !== undefined || view.candidateVersions?.length ? <CandidateHistory view={view} writing={writing} onTab={onTab} t={t} /> : null}
+            {saved || (candidate === undefined && !view.candidateVersions?.length) ? <RevisionHistory checkpoints={view.checkpoints} actions={actions} documentCopy={documentCopy} key={saved?.documentId} locked={locked || !!view.activeRun} manuscript={manuscript} t={t} /> : null}
           </>
         ) : candidate !== undefined && comparing && saved ? (
           <VersionDiffView

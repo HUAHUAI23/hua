@@ -209,9 +209,11 @@ test('候选稿选段建议断线后恢复，接受时不重复请求', async ({
       release.resolve()
       await expect(detail.locator('ins')).toContainText('深处')
       await expect(pane.locator('[data-message-bubble]').last()).toHaveText('雾港码头润色')
-      await expect(pane.getByText('修改建议', { exact: true })).toHaveCount(1)
+      await expect(pane.getByTestId('selection-change')).toHaveCount(1)
+      await expect(pane).not.toContainText('雾港深处')
       await detail.getByTestId('manuscript-panel').getByRole('button', { name: '接受', exact: true }).click()
       await expect(editor).toContainText('雾港深处，渡船靠岸。')
+      await expect(pane.getByTestId('selection-change')).toContainText('已应用')
       expect(count).toBe(1)
     } finally { release.resolve() }
   }, { replay: {
@@ -267,6 +269,11 @@ for (const doneOffline of [false, true]) {
           await expect(detail.getByTestId('manuscript-panel')).toContainText(part)
         }
         await expect(detail.getByRole('button', { name: /^确认并继续：/ })).toBeEnabled()
+        const card = detail.getByTestId('writing-change')
+        await expect(card).toHaveCount(1)
+        await card.click()
+        await expect(page.getByTestId('writing-comparison')).toContainText(ending)
+        await page.keyboard.press('Escape')
         expect(requests).toBe(1)
       } finally {
         resume.resolve()

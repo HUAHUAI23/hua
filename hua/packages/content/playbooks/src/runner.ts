@@ -22,7 +22,7 @@ import {
   type StoredAutoWrite,
 } from './stored-auto-writes.ts'
 import {
-  adoptedRevisions, candidateVersions, findActiveRun, findRunById, findRunByRequest, insertQueuedRun, recoveryIds, runLocation, savePartialText, toRunView, unfinishedRun, updateRunState,
+  adoptedRevisions, candidateVersions, findActiveRun, findRunById, findRunByRequest, insertQueuedRun, recoveryIds, runLocation, savePartialText, toRunView, unfinishedRun, updateRunState, writingHistory,
   type RunRuntimeMeta, type StoredScriptRun,
 } from './stored-runs.ts'
 import type {
@@ -1174,7 +1174,8 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
     read(id, focus) {
       const view = catalog.read(id, focus)
       const location = runLocation(view.episodeKeys, view.focus)
-      const { versions, unfinished } = storage(() => database.read(db => ({
+      const { versions, unfinished, history } = storage(() => database.read(db => ({
+        history: writingHistory(db, id),
         versions: candidateVersions(db, id, location), unfinished: unfinishedRun(db, id, location),
       })))
       const stopped = unfinished && unfinished.state !== 'cancelled' ? stoppedMeta(unfinished.runId, unfinished.chainRunId) : undefined
@@ -1183,6 +1184,7 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
         ...view,
         ...(versions.length && { candidateVersions: versions }),
         ...(unfinished?.referenceKey && view.referenceKey && { referencesConfirmed: unfinished.referenceKey === view.referenceKey }),
+        ...(history.length && { writingHistory: history }),
         ...(unfinished && { stoppedRun: { runId: unfinished.runId, state: unfinished.state, ...(reason && { reason }) } }),
         ...(unfinished?.text && { unfinished: {
           runId: unfinished.runId, state: unfinished.state, text: unfinished.text,

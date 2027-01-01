@@ -302,6 +302,28 @@ describe('持久单步写作运行与候选决策', () => {
     })
   })
 
+  it.each(['adopt', 'reject'] as const)('手改候选再改稿，%s 与重启后仍按同一提交正文对照', async action => {
+    const { runner, chains, work, makeRunner, runSpy } = setup()
+    const step = stepOf(work)
+    const first = runner.run(step, runner.estimate(step).id, reqId())
+    await vi.waitFor(() => { expect(chains.outcome(first.chainRunId!)?.status).toBe('succeeded') })
+    runner.reconcile(first.id)
+    const text = '# 作者的开场\n林舟靠岸。'
+    const edit = { ...step, candidate: { runId: first.id, text }, authorRequest: '只改第二行' }
+    const revised = runner.run(edit, runner.estimate(edit).id, reqId())
+    await vi.waitFor(() => { expect(chains.outcome(revised.chainRunId!)?.status).toBe('succeeded') })
+    runner.reconcile(revised.id)
+    const history = runner.read(work.id).writingHistory
+    expect(history).toMatchObject([
+      { chainRunId: first.chainRunId },
+      { chainRunId: revised.chainRunId, base: { chainRunId: first.chainRunId, text } },
+    ])
+    runner.decide(step, revised.id, action)
+    expect(runner.read(work.id).writingHistory).toEqual(history)
+    expect(makeRunner(undefined, true).read(work.id).writingHistory).toEqual(history)
+    expect(runSpy).toHaveBeenCalledTimes(2)
+  })
+
   it('未采纳稿逐轮修改，重启重放同一请求，能取回旧候选并从头重写', async () => {
     const { runner, chains, work, makeRunner, runSpy, applySpy } = setup()
     const step = stepOf(work)

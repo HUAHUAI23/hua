@@ -29,6 +29,17 @@ interface CandidateDraft {
   readonly typing: boolean
 }
 
+/** 整稿对照按永久集键和会话轮次定位。 */
+export interface WritingStep extends Position {
+  readonly scriptId: ScriptId
+  readonly turn?: number
+}
+
+interface SelectionResult {
+  readonly version: number
+  readonly status: 'applied' | 'discarded'
+}
+
 /** 本机记录。 */
 export interface Place {
   readonly open?: OpenPlace | undefined
@@ -39,7 +50,9 @@ export interface Place {
   /** 每部作品最近一次成功交接的工作区，打开选择器时从注册列表核对。 */
   readonly handoffs?: Readonly<Record<ScriptId, string>>
   /** 链运行对应的步骤，episode 保存永久集键。 */
-  readonly writingSteps?: Readonly<Record<string, Position & { readonly scriptId: ScriptId }>>
+  readonly writingSteps?: Readonly<Record<string, WritingStep>>
+  /** 各会话选段建议的最终决定，按轮次区分重复的要求。 */
+  readonly selectionResults?: Readonly<Record<string, SelectionResult>>
   /** 每部作品保留当前待审稿的本机手改，按运行标识隔离。 */
   readonly candidateDrafts?: Readonly<Record<string, CandidateDraft>>
   /** 各稿件的选段请求与建议，按文档或候选运行隔离。 */
@@ -49,6 +62,7 @@ export interface Place {
 
 /** 同步读写的本机记录。 */
 export interface PlaceStore {
+  subscribe(this: void, listener: () => void): () => void
   read(): Place
   write(change: Partial<Place>): void
 }
@@ -71,7 +85,8 @@ function isOpen(value: unknown): value is OpenPlace {
 
 function isWritingSteps(value: unknown): value is NonNullable<Place['writingSteps']> {
   return isRecord(value) && Object.values(value).every(item =>
-    isRecord(item) && typeof item.scriptId === 'string' && isPosition(item))
+    isRecord(item) && typeof item.scriptId === 'string' && isPosition(item)
+    && (item.turn === undefined || (typeof item.turn === 'number' && Number.isSafeInteger(item.turn) && item.turn >= -1)))
 }
 
 function isDrafts(value: unknown): value is Place['drafts'] {
@@ -90,6 +105,7 @@ function isReview(item: unknown): item is Review {
     && (item.visibleText === undefined || typeof item.visibleText === 'string')
     && typeof start === 'number' && Number.isInteger(start) && start >= 0
     && typeof end === 'number' && Number.isInteger(end) && end > start && end <= source.length
+    && (item.resultKeys === undefined || (texts(item.resultKeys) && texts(versions) && item.resultKeys.length === versions.length))
     && texts(versions) && typeof index === 'number' && Number.isInteger(index) && index >= 0 && index < Math.max(1, versions.length)
     && (item.decisions === undefined || (isRecord(item.decisions) && versions.length > 0
       && Object.entries(item.decisions).every(([key, value]) => /^(0|[1-9]\d*)$/u.test(key) && typeof value === 'boolean')))
@@ -123,6 +139,13 @@ function parse(raw: string | null): Place {
       Object.entries(value.handoffs).filter((entry): entry is [string, string] => typeof entry[1] === 'string'),
     ) }),
     ...(isWritingSteps(value.writingSteps) ? { writingSteps: value.writingSteps } : {}),
+    ...(isRecord(value.selectionResults) && { selectionResults: Object.fromEntries(
+      Object.entries(value.selectionResults).filter((entry): entry is [string, SelectionResult] => {
+        const item = entry[1]
+        return isRecord(item) && (item.status === 'applied' || item.status === 'discarded')
+          && typeof item.version === 'number' && Number.isSafeInteger(item.version) && item.version >= 2
+      }),
+    ) }),
     ...(isRecord(value.reviews) && { reviews: Object.fromEntries(
       Object.entries(value.reviews).filter((entry): entry is [string, Review] => isReview(entry[1]) && entry[0] === entry[1].key),
     ) }),
@@ -144,6 +167,7 @@ export function clampPanelWidth(width: number): number {
  * @returns 本机记录。存储不可用或内容损坏时从空记录开始，不影响写作。
  */
 export function createPlaceStore(storage?: Pick<Storage, 'getItem' | 'setItem'>): PlaceStore {
+  const listeners = new Set<() => void>()
   let current = EMPTY
   try {
     if (storage) current = parse(storage.getItem(STORAGE_KEY))
@@ -151,9 +175,14 @@ export function createPlaceStore(storage?: Pick<Storage, 'getItem' | 'setItem'>)
     console.error('hua-ui-playbooks: 无法读取本机位置', error)
   }
   return {
+    subscribe: listener => {
+      listeners.add(listener)
+      return () => { listeners.delete(listener) }
+    },
     read: () => current,
     write: change => {
       current = { ...current, ...change }
+      for (const listener of listeners) listener()
       try {
         storage?.setItem(STORAGE_KEY, JSON.stringify(current))
       } catch (error) {

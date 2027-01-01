@@ -12,6 +12,7 @@ import type { PlaybookChanged, PlaybookRunEvent } from './contract.ts'
 import { PlaybookError } from './errors.ts'
 import type { CandidateNotes } from './author-edits.ts'
 import { checkAutoDispatch, pausedProgress, planAutoWrite, progressKeys, type PlannedAutoWrite } from './auto-write-plan.ts'
+import { runLocation } from './stored-runs.ts'
 import type { Slot } from './positions.ts'
 import { sameBasis } from './history.ts'
 import type { ScriptState } from './script.ts'
@@ -35,6 +36,7 @@ export interface RunOptions {
 
 interface Entry {
   readonly script: ScriptState
+  readonly episodeKey: number | null
   readonly slot: Slot
   readonly authorRequest: string | null
   readonly quote: Quote
@@ -220,7 +222,7 @@ export function createRuns(
     const view: RunView = { id, scriptId: script.id, position: slot.position, quoteId, requestId, state: 'queued' }
     const autoOrigin = quote.checkpoint === 'auto_if_ready' ? options.origin() : null
     const entry: Entry = {
-      script, slot, quote, authorRequest: request.intent.authorRequest ?? null, autoOrigin,
+      script, slot, quote, episodeKey: runLocation(script.episodeKeys, slot.position).episodeKey, authorRequest: request.intent.authorRequest ?? null, autoOrigin,
       archived: false, notes, key: runIdempotencyKey(id), view, applying: false,
     }
     runs.set(id, entry)
@@ -411,7 +413,7 @@ export function createRuns(
     const reqId = brandString<RequestId>(`auto:${auto.id}:${String(auto.completedSteps + 1)}:${id}`)
     const view: RunView = { id, scriptId: script.id, position: slot.position, quoteId: quote.id, requestId: reqId, state: 'queued' }
     const entry: Entry = {
-      script, slot, quote, authorRequest: null, autoOrigin: quote.target.kind === 'create' ? origin : null, archived: false, notes, key: runIdempotencyKey(id), view, applying: false,
+      script, slot, quote, episodeKey: runLocation(script.episodeKeys, slot.position).episodeKey, authorRequest: null, autoOrigin: quote.target.kind === 'create' ? origin : null, archived: false, notes, key: runIdempotencyKey(id), view, applying: false,
     }
     runs.set(id, entry)
     requests.set(JSON.stringify([script.id, reqId]), entry)
@@ -681,8 +683,17 @@ export function createRuns(
       const state = last?.state
       const stoppedRun: import('./types.ts').ScriptView['stoppedRun'] = last && (state === 'failed' || state === 'cancelled' || state === 'interrupted' || state === 'unknown')
         ? { runId: last.id, state, ...(last.reason && { reason: last.reason }) } : undefined
+      const history = [...runs.values()].flatMap(({ script: owner, view: run, quote, episodeKey }) => {
+        if (owner !== script || !run.chainRunId || !['awaiting_checkpoint', 'adopted', 'rejected'].includes(run.state)) return []
+        const { candidate, authorRequest, stageId, stepId } = quote.step
+        const prior = candidate && runs.get(candidate.runId)?.view.chainRunId
+        const base = prior
+          ? { chainRunId: prior, ...(authorRequest?.trim() && candidate.text !== undefined && { text: candidate.text }) }
+          : quote.target.kind === 'save' ? { documentId: quote.target.documentId, version: quote.target.expectedVersion } : undefined
+        return [{ chainRunId: run.chainRunId, stageId, stepId, episodeKey, ...(base && { base }) }]
+      })
       return { ...view, ...(stoppedRun && view.referenceKey && entry?.notes?.referenceKey && { referencesConfirmed: entry.notes.referenceKey === view.referenceKey }),
-        ...(versions.length && { candidateVersions: versions }), ...(stoppedRun && { stoppedRun }) }
+        ...(history.length && { writingHistory: history }), ...(versions.length && { candidateVersions: versions }), ...(stoppedRun && { stoppedRun }) }
     },
     estimate: (script: ScriptState, step: Step) => structuredClone(estimate(script, step).quote),
     estimateAuto,
