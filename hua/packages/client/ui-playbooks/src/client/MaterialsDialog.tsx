@@ -1,16 +1,20 @@
 /** 参考 mina ScriptMaterialsPanel 的正文与参考列表，以及 ScriptMessageAttachments 的附件预览。 */
 import { readWritingAttachment } from './writingAttachment.ts'
-import { useEffect, useRef, useState, type ChangeEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react'
 import {
-  IconFlatListOutlineRegular, IconFolderOpenOutlineRegular, IconListPenOutlineRegular, IconLayersOutlineRegular, IconUsersOutlineRegular,
+  IconFlatListOutlineRegular, IconFolderOpenOutlineRegular, IconLayersOutlineRegular, IconUsersOutlineRegular,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { useQuery } from '@tanstack/react-query'
-import { Button, Dialog, Field, Notice, TextArea, TextInput, ToolbarButton } from '@hua/ui-kit/client'
-import { MAX_CREATIVE_NOTES_LENGTH } from '@hua/playbooks/types'
+import { Button, Dialog, Field, isSaveShortcut, Notice, TextArea, TextInput, ToolbarButton } from '@hua/ui-kit/client'
+import { DocumentPlateEditor, type TranslateFn as DocumentCopy } from '@hua/ui-documents/client'
+import { editorLabels } from './editorLabels.ts'
+import { locationLabel } from './BasisPath.tsx'
+import { samePosition } from './progress.ts'
+import { useCreativeNotes } from './useCreativeNotes.tsx'
 import type { CanvasId } from '@hua/ids'
-import { StepPreview } from './StepPreview.tsx'
+import { MethodPreview } from './MethodPreview.tsx'
 import type { EpisodeSpec, Position, ScriptChange, ScriptView, StageDefinition, StageProgress, WorkMaterial } from '@hua/playbooks/types'
-import { mapPlaybookErrorKey, MAX_SCRIPT_TITLE_LENGTH } from './domain.ts'
+import { isDocumentVersionConflict, mapPlaybookErrorKey, MAX_SCRIPT_TITLE_LENGTH } from './domain.ts'
 import { episodeLabel, formatMessage, type TranslateFn } from './locales.ts'
 import { playbooksKeys, type PlaybooksActions } from './queries.ts'
 import { useHandler } from './useHandler.ts'
@@ -18,6 +22,7 @@ import styles from './workspace.module.css'
 
 interface Draft {
   readonly item?: WorkMaterial
+  readonly revision?: number
   readonly original: string
   readonly text: string
   readonly title: string
@@ -32,7 +37,7 @@ interface MaterialsProps {
   readonly actions: PlaybooksActions
   readonly locked: boolean
   readonly reload: () => void
-  readonly onOpenMethod: () => void
+  readonly documentCopy: DocumentCopy
   readonly onClose: () => void
   readonly t: TranslateFn
 }
@@ -40,7 +45,6 @@ interface MaterialsProps {
 const entries = {
   episodeStructure: IconFlatListOutlineRegular,
   materials: IconFolderOpenOutlineRegular,
-  creativeNotes: IconListPenOutlineRegular,
   characterStage: IconUsersOutlineRegular,
   storyBible: IconLayersOutlineRegular,
 }
@@ -86,12 +90,10 @@ export function MaterialEntries(props: Omit<MaterialsProps, 'onClose'> & { selec
   return <>
     {episodic.some(item => item.stage.id === view.focus.stageId) && view.episodes.length > 0 && view.episodeCount !== null && entry('episodeStructure')}
     {entry('materials')}
-    {entry('creativeNotes')}
     {people.length > 0 && entry('characterStage')}
     {settings.length > 0 && entry('storyBible')}
     {assets.isError && <Button title={t('materialsError')} aria-label={`${t('materialsError')} · ${t('retry')}`} onClick={retry}>{t('retry')}</Button>}
-    {panel === 'creativeNotes' ? <CreativeNotesDialog key={view.id} {...props} onClose={onClose} />
-      : panel === 'materials' ? <MaterialsDialog {...props} onClose={onClose} /> : panel ? (
+    {panel === 'materials' ? <MaterialsDialog key={view.id} {...props} onClose={onClose} /> : panel ? (
       <Dialog size="lg" title={t(panel)} onClose={onClose} t={t}>
         {panel === 'episodeStructure' ? (
           <ol className={styles.episodeList}>
@@ -197,85 +199,164 @@ function EpisodeRow({ item, stages, view, actions, navigate, t, onClose }: Pick<
   </li>
 }
 
-function MaterialsDialog({ view, actions, locked, reload, onOpenMethod, onClose, t }: MaterialsProps) {
-  const steps = view.method.stages.flatMap(stage => stage.steps)
-  const step = steps.find(s => s.id === view.focus.stepId)
+type Selection = 'source' | 'notes' | 'method' | 'supplement' | Position
+
+/** 列出当前步骤之前已采用的稿件，分集阶段也可回看前集的交付稿。 */
+function previousDrafts(view: ScriptView) {
+  const drafts: Position[] = []
+  for (const stage of view.stages) {
+    const episode = view.focus.episode
+    const delivery = view.method.stages.find(item => item.id === stage.stageId)?.steps.at(-1)
+    if (episode && stage.episodes && delivery?.scope === 'episode') {
+      stage.episodes.slice(0, episode - 1).forEach((state, index) => {
+        if (state === 'done') drafts.push({ stageId: stage.stageId, stepId: delivery.id, episode: index + 1 })
+      })
+    }
+    for (const { state, position } of stage.steps) {
+      if (samePosition(position, view.focus)) return drafts
+      if (state !== 'waiting' && state !== 'ready') drafts.push(position)
+    }
+    if (stage.stageId === view.focus.stageId) break
+  }
+  return drafts
+}
+
+function MaterialsDialog({ view, actions, locked, reload, documentCopy, onClose, t }: MaterialsProps) {
+  const stage = view.method.stages.find(item => item.id === view.focus.stageId)
+  const step = stage?.steps.find(item => item.id === view.focus.stepId)
   const items = view.supplements ?? []
+  const labels = useMemo(() => editorLabels(documentCopy), [documentCopy])
   const file = useRef<HTMLInputElement>(null)
+  const [selection, select] = useState<Selection>('source')
   const [draft, setDraft] = useState<Draft>(empty)
-  const [busy, setBusy] = useState(false)
+  const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
-  const onOpenSource = useHandler(() => {
-    setError('')
-    void actions.openDocuments?.(view.id, view.source.documentId, undefined).then(ok => {
-      if (!ok) setError(t('contentUnavailable'))
-    }, () => { setError(t('contentUnavailable')) })
-  })
   const [removing, setRemoving] = useState(false)
+  const notes = useCreativeNotes({ view, actions, locked, reload, t })
+  const source = selection === 'source'
+  const adopted = typeof selection === 'object'
+  const supplement = selection === 'supplement'
+  const editingNotes = selection === 'notes'
+  const body = useQuery({
+    queryKey: ['hua', 'playbooks', 'material-body', view.id, selection],
+    enabled: source || adopted,
+    gcTime: 0,
+    retry: false,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+    queryFn: async () => {
+      if (typeof selection !== 'object') return actions.readDraft(view.source.documentId)
+      const saved = (await actions.readScript(view.id, selection)).checkpoints.at(-1)
+      if (!saved) throw new Error('HUA_PLY_MISSING_INPUT')
+      return actions.readDraft(saved.documentId, saved.version)
+    },
+  })
+  const [sourceEdit, setSourceEdit] = useState<{ text: string, version: number }>()
+  const content = sourceEdit?.text ?? body.data?.content ?? ''
   const { item, title, text, original, fileName } = draft
   const renamed = title !== (item?.title ?? '')
   const edited = text !== original || fileName !== undefined
-  const dirty = renamed || edited
+  const dirty = editingNotes ? notes.dirty : source ? !!sourceEdit : renamed || edited
+  const busy = pending || notes.busy
   const disabled = locked || busy
-  const saveDisabled = disabled || !dirty || !title.trim() || !text.trim()
-  const reset = useHandler(() => {
-    setDraft(empty)
+  const blocked = busy || dirty || removing
+  const saveDisabled = disabled || !dirty || (source ? !content.trim() : !title.trim() || !text.trim())
+
+  function open(next: Selection, value = empty) {
+    setDraft(value)
     setRemoving(false)
     setError('')
-  })
+    if (notes.preview) notes.toggle()
+    select(next)
+  }
 
   async function preview(material: WorkMaterial) {
-    setBusy(true)
+    setPending(true)
     setError('')
     try {
       const doc = await actions.readDraft(material.documentId, material.version)
-      setDraft({ item: material, title: material.title, original: doc.content, text: doc.content })
-      setRemoving(false)
+      open('supplement', { item: material, revision: view.revision, title: material.title, original: doc.content, text: doc.content })
     } catch (cause) {
       setError(t(mapPlaybookErrorKey(cause)))
     } finally {
-      setBusy(false)
+      setPending(false)
     }
   }
 
   async function attach(event: ChangeEvent<HTMLInputElement>) {
-    const source = event.target.files?.[0]
+    const attachment = event.target.files?.[0]
     event.target.value = ''
-    if (!source) return
-    setBusy(true)
+    if (!attachment) return
+    setPending(true)
     setError('')
     try {
-      const content = await readWritingAttachment(source)
-      setDraft({ ...draft, title: title || source.name, text: content, fileName: source.name })
+      const body = await readWritingAttachment(attachment)
+      setDraft({ ...draft, title: title || attachment.name, text: body, fileName: attachment.name })
     } catch (_unreadableFile) {
       setError(t('errorAttachment'))
     } finally {
-      setBusy(false)
+      setPending(false)
     }
   }
 
   async function update(change: ScriptChange) {
-    setBusy(true)
+    setPending(true)
     setError('')
     try {
-      await actions.updateScript({ scriptId: view.id, expectedRevision: view.revision }, change)
-      if (change.kind !== 'selectMaterials') reset()
+      const expectedRevision = change.kind === 'selectMaterials' ? view.revision : draft.revision ?? view.revision
+      const updated = await actions.updateScript({ scriptId: view.id, expectedRevision }, change)
+      if (change.kind !== 'selectMaterials') open('supplement')
+      else if (item && draft.revision === expectedRevision) setDraft({ ...draft, revision: updated.revision })
       reload()
     } catch (cause) {
       setError(t(mapPlaybookErrorKey(cause)))
+      reload()
     } finally {
-      setBusy(false)
+      setPending(false)
+    }
+  }
+
+  async function saveOriginal() {
+    if (!sourceEdit) return
+    setPending(true)
+    setError('')
+    try {
+      await actions.saveSource(view.source.documentId, sourceEdit.text, sourceEdit.version)
+      await body.refetch()
+      setSourceEdit(undefined)
+      reload()
+    } catch (cause) {
+      setError(t(isDocumentVersionConflict(cause) ? 'materialsConflict' : 'draftSaveFailed'))
+    } finally {
+      setPending(false)
     }
   }
 
   const save = useHandler(() => {
-    if (saveDisabled || removing) return
+    if (editingNotes) { void notes.save(); return }
+    if (saveDisabled || removing || (!source && !supplement)) return
+    if (source) { void saveOriginal(); return }
     const attachment = fileName === undefined ? {} : { fileName }
     if (!item) void update({ kind: 'addMaterial', title, text, ...attachment })
     else if (renamed) void update({ kind: 'renameMaterial', documentId: item.documentId, title })
     else void update({ kind: 'replaceMaterial', target: { documentId: item.documentId, version: item.version }, text, ...attachment })
   })
 
+  const cancel = useHandler(() => {
+    if (source) {
+      setSourceEdit(undefined)
+      void body.refetch()
+    }
+    open(selection)
+  })
+  const editSource = useHandler((value: string) => {
+    const doc = body.data
+    if (doc && source && !disabled && !body.isFetching) {
+      const version = sourceEdit?.version ?? doc.version
+      setSourceEdit(value === doc.content ? undefined : { text: value, version })
+    }
+  })
+  const addMaterial = useHandler(() => { open('supplement') })
   const askRemove = useHandler(() => { setRemoving(true) })
   const keep = useHandler(() => { setRemoving(false) })
   const remove = useHandler(() => {
@@ -284,175 +365,102 @@ function MaterialsDialog({ view, actions, locked, reload, onOpenMethod, onClose,
   const changeTitle = useHandler((event: ChangeEvent<HTMLInputElement>) => { setDraft({ ...draft, title: event.target.value }) })
   const changeText = useHandler((event: ChangeEvent<HTMLTextAreaElement>) => { setDraft({ ...draft, text: event.target.value }) })
   const chooseFile = useHandler(() => { file.current?.click() })
+  const retry = useHandler(() => { void body.refetch() })
 
   function toggle(material: WorkMaterial) {
     const selected = items.filter(s => s === material ? !s.selected : s.selected)
     void update({ kind: 'selectMaterials', position: view.focus, documentIds: selected.map(s => s.documentId) })
   }
 
+  function entry(next: Selection, label: string, detail?: string) {
+    const selected = typeof next === 'object' ? adopted && samePosition(selection, next) : next === selection && !item
+    return <button type="button" className={styles.materialName} aria-pressed={selected}
+      disabled={blocked} onClick={() => { open(next) }}>
+      {label}{detail && <span className={styles.muted}>{detail}</span>}
+    </button>
+  }
+
   return (
     <Dialog busy={busy} dirty={dirty} onClose={onClose} onSubmit={save} size="lg" t={t} testId="writing-materials"
       title={t('materials')} description={t('supplementHint')}
-      footer={removing && item ? <>
+      footer={editingNotes ? notes.footer : removing && item ? <>
         <span className={styles.muted}>{t('supplementRemoveHint')}</span>
         <Button disabled={busy} onClick={keep}>{t('kitCancel')}</Button>
-        <Button disabled={disabled} variant="danger" onClick={remove}>
-          {t('supplementConfirm')}
-        </Button>
-      </> : <>
+        <Button disabled={disabled} variant="danger" onClick={remove}>{t('supplementConfirm')}</Button>
+      </> : (source || supplement) && <>
         {item && <Button disabled={disabled || dirty} onClick={askRemove} variant="ghost">{t('composeRemove')}</Button>}
-        {(dirty || item) && <Button disabled={busy} onClick={reset}>{t('kitCancel')}</Button>}
-        <Button disabled={saveDisabled} type="submit" variant="primary">{item ? t('saveTitle') : t('supplementAdd')}</Button>
+        {dirty && <Button disabled={busy} onClick={cancel}>{t('kitCancel')}</Button>}
+        <Button disabled={saveDisabled} type="submit" variant="primary">{source || item ? t('saveTitle') : t('supplementAdd')}</Button>
       </>}>
+      {locked && <Notice>{t('materialsLocked')}</Notice>}
       {error && <Notice tone="error">{error}</Notice>}
       <div className={styles.materialLayout}>
-        <section className={styles.materialEditor}>
-          <Field label={t('supplementTitle')}>
-            <TextInput data-modal-autofocus="" disabled={disabled || removing || Boolean(item && edited)}
-              maxLength={MAX_SCRIPT_TITLE_LENGTH} value={title} onChange={changeTitle} />
-          </Field>
-          <Field label={t('supplementBody')}>
-            <TextArea className={styles.materialText} disabled={disabled || removing || Boolean(item && renamed)}
-              readOnly={fileName !== undefined} value={text} placeholder={t('supplementPlaceholder')}
-              onChange={changeText} />
-          </Field>
-          <div className={styles.materialUpload}>
-            <input type="file" hidden ref={file} accept=".txt,.md,.markdown" aria-label={t('supplementFile')}
-              onChange={event => { void attach(event) }} />
-            <Button disabled={disabled || removing || Boolean(item && renamed) || (edited && !fileName)}
-              onClick={chooseFile}>{item || fileName ? t('supplementReplace') : t('supplementFile')}</Button>
-            <span className={styles.muted}>{fileName ?? t('supplementFormats')}</span>
-            <span className={styles.muted}>{formatMessage(t('supplementCount'), { count: text.trim().length })}</span>
-          </div>
+        <section className={styles.materialEditor} onKeyDown={event => {
+          if (isSaveShortcut(event.nativeEvent)) {
+            event.preventDefault()
+            if (!event.repeat) save()
+          }
+        }}>
+          {editingNotes ? notes.body : selection === 'method' ? <>
+            <strong>{view.method.name}</strong>
+            <MethodPreview method={view.method} t={t} />
+          </> : supplement ? <>
+            <Field label={t('supplementTitle')}>
+              <TextInput disabled={disabled || removing || Boolean(item && edited)}
+                maxLength={MAX_SCRIPT_TITLE_LENGTH} value={title} onChange={changeTitle} />
+            </Field>
+            <Field label={t('supplementBody')}>
+              <TextArea className={styles.materialText} disabled={disabled || removing || Boolean(item && renamed)}
+                readOnly={fileName !== undefined} value={text} placeholder={t('supplementPlaceholder')} onChange={changeText} />
+            </Field>
+            <div className={styles.materialUpload}>
+              <input type="file" hidden ref={file} accept=".txt,.md,.markdown" aria-label={t('supplementFile')}
+                onChange={event => { void attach(event) }} />
+              <Button disabled={disabled || removing || Boolean(item && renamed) || (edited && !fileName)}
+                onClick={chooseFile}>{item || fileName ? t('supplementReplace') : t('supplementFile')}</Button>
+              <span className={styles.muted}>{fileName ?? t('supplementFormats')}</span>
+              <span className={styles.muted}>{formatMessage(t('supplementCount'), { count: text.trim().length })}</span>
+            </div>
+          </> : body.isError ? <>
+            <Notice tone="error">{t('contentUnavailable')}</Notice>
+            <Button onClick={retry}>{t('retry')}</Button>
+          </> : body.data ? <>
+            <div className={styles.materialUpload}>
+              <strong>{adopted ? locationLabel(view, selection, t) : t('sourceText')}</strong>
+              <span className={styles.muted}>{adopted ? formatMessage(t('adoptedDraft'), { version: body.data.version }) : 'v' + String(body.data.version)}</span>
+              <span className={styles.muted}>{formatMessage(t('supplementCount'), { count: content.trim().length })}</span>
+            </div>
+            <DocumentPlateEditor ariaLabel={adopted ? locationLabel(view, selection, t) : t('sourceText')}
+              format={body.data.document.kind === 'text' ? 'free' : 'protocol'} content={content}
+              labels={labels} onChange={editSource} readOnly={adopted || disabled || body.isFetching}
+              readOnlyHint={t(adopted ? 'materialsAdopted' : 'materialsLocked')} />
+          </> : <p role="status">{t('detailLoading')}</p>}
         </section>
         <aside className={styles.materialLibrary}>
           <strong>{formatMessage(t('supplementStep'), { step: step?.title ?? '' })}</strong>
-          <p className={styles.muted}>{t(items.length ? 'supplementChoice' : 'supplementEmpty')}</p>
+          <p className={styles.muted}>{t('supplementChoice')}</p>
           <ul className={styles.materials}>
+            <li>{entry('source', t('sourceText'))}</li>
             {items.map(material => (
               <li key={material.documentId}>
-                <input type="checkbox" aria-label={material.title} disabled={disabled || dirty || removing}
+                <input type="checkbox" aria-label={material.title} disabled={locked || blocked}
                   checked={material.selected} onChange={() => { toggle(material) }} />
                 <button type="button" className={styles.materialName} aria-pressed={material.documentId === item?.documentId}
-                  disabled={busy || dirty || removing} onClick={() => { void preview(material) }}>
+                  disabled={blocked} onClick={() => { void preview(material) }}>
                   {material.title}
                 </button>
-                <span className={styles.muted}>{material.version ? `v${String(material.version)}` : t('unavailable')}</span>
+                <span className={styles.muted}>{material.version ? 'v' + String(material.version) : t('unavailable')}</span>
               </li>
             ))}
-            <li>
-              <div><strong>{t('basisSource')}</strong><p className={styles.muted}>{t('materialsSource')}</p></div>
-              <Button disabled={busy || dirty || removing} onClick={onOpenSource}>{t('materialsOpen')}</Button>
-            </li>
-            <li>
-              <div>
-                <strong>{view.method.name}</strong>
-                <p className={styles.muted}>{formatMessage(t('materialsMethod'), { stages: view.method.stages.length, steps: steps.length })}</p>
-              </div>
-              <Button disabled={busy || dirty || removing} onClick={onOpenMethod}>{t('materialsView')}</Button>
-            </li>
+            <li><Button disabled={locked || blocked} onClick={addMaterial}>{t('materialsNew')}</Button></li>
+            <li>{entry('notes', t('creativeNotes'))}</li>
+            <li>{entry('method', t('materialsMethod'), view.method.name)}</li>
+            {previousDrafts(view).map(position => (
+              <li key={JSON.stringify(position)}>{entry(position, locationLabel(view, position, t), t('materialsAdopted'))}</li>
+            ))}
           </ul>
         </aside>
       </div>
     </Dialog>
   )
-}
-
-function CreativeNotesDialog({ view, actions, locked, reload, onClose, t }: MaterialsProps) {
-  const [saved, setSaved] = useState(view)
-  const [closing, setClosing] = useState(false)
-  const [text, setText] = useState(view.creativeNotes ?? '')
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<ReturnType<typeof mapPlaybookErrorKey>>()
-  const [preview, setPreview] = useState(false)
-  const [composing, setComposing] = useState(false)
-  const [conflict, setConflict] = useState(false)
-  const latest = saved.creativeNotes ?? ''
-  const dirty = text.trim() !== latest
-  if (!busy && !composing && view.revision > saved.revision) {
-    const incoming = view.creativeNotes ?? ''
-    setSaved(view)
-    if (!dirty) setText(incoming)
-    setConflict(dirty && text.trim() !== incoming && (conflict || incoming !== latest))
-    setError(undefined)
-  }
-  const stage = view.method.stages.find(item => item.id === view.focus.stageId)
-  const step = stage?.steps.find(item => item.id === view.focus.stepId)
-  const save = useHandler(async (close: boolean, replace = false) => {
-    if (busy || locked || composing || !dirty || conflict !== replace) return
-    setConflict(false)
-    setClosing(close)
-    setBusy(true)
-    setError(undefined)
-    try {
-      const next = await actions.updateScript({ scriptId: view.id, expectedRevision: saved.revision },
-        { kind: 'setCreativeNotes', text })
-      setSaved(next)
-      reload()
-      if (close) onClose()
-    } catch (cause) {
-      setClosing(false)
-      const key = mapPlaybookErrorKey(cause)
-      setError(key)
-      if (key === 'errorRevisionConflict') reload()
-    } finally {
-      setBusy(false)
-    }
-  })
-  useEffect(() => {
-    if (!dirty || busy || locked || composing || conflict || error) return
-    const timer = window.setTimeout(() => { void save(false) }, 600)
-    return () => { window.clearTimeout(timer) }
-  }, [dirty, text, busy, locked, composing, conflict, error, save])
-  const close = useHandler(() => {
-    if (dirty && !error && !locked && !conflict) void save(true)
-    else onClose()
-  })
-  const toggle = useHandler(() => { setPreview(value => !value) })
-  const retry = useHandler(() => {
-    if (error === 'errorRevisionConflict') reload()
-    else void save(false)
-  })
-  const acceptLatest = useHandler(() => {
-    setConflict(false)
-    setText(latest)
-    setError(undefined)
-  })
-  const replaceLatest = useHandler(() => { void save(false, true) })
-  const startComposition = useHandler(() => { setComposing(true) })
-  const endComposition = useHandler(() => { setComposing(false) })
-  const changeNotes = useHandler((event: ChangeEvent<HTMLTextAreaElement>) => {
-    setText(event.target.value)
-    if (event.target.value.trim() === latest) setConflict(false)
-  })
-  return <Dialog size="lg" title={t('creativeNotes')} description={t('notesHint')} t={t} testId="creative-notes"
-    onClose={close} busy={busy} dirty={dirty && (!!error || locked || conflict)}
-    footer={<>
-      <span className={styles.muted} role="status">
-        {busy ? t('draftUnsavedHint') : dirty ? t('draftUnsaved') : t('draftSaved')}
-      </span>
-      {error && !conflict && <Button onClick={retry} disabled={locked}>{t(error === 'errorRevisionConflict' ? 'detailReload' : 'retry')}</Button>}
-      {stage && step && <Button onClick={toggle}>{t(preview ? 'creativeNotes' : 'stepPreview')}</Button>}
-    </>}>
-    {conflict && <>
-      <Notice tone="error">{t('notesConflict')}</Notice>
-      <Field label={t('notesLatest')}>
-        <TextArea aria-label={t('notesLatest')} rows={3} readOnly value={latest} />
-      </Field>
-      <div className={styles.cardActions}>
-        <Button onClick={acceptLatest}>{t('draftUseLatest')}</Button>
-        <Button onClick={replaceLatest} disabled={locked}>{t('notesReplace')}</Button>
-      </div>
-    </>}
-    {error && !conflict && <Notice tone="error">{t(error)}</Notice>}
-    {locked && <Notice>{t('errorBusy')}</Notice>}
-    {preview && stage && step
-      ? <StepPreview method={view.method} stage={stage} step={step} creativeNotes={text.trim()} t={t} />
-      : <Field label={t('creativeNotes')} hint={`${String(text.length)} / ${String(MAX_CREATIVE_NOTES_LENGTH)}`}>
-        <TextArea aria-label={t('creativeNotes')} data-modal-autofocus="" rows={7} readOnly={locked || closing}
-          maxLength={MAX_CREATIVE_NOTES_LENGTH} value={text} placeholder={t('notesPlaceholder')}
-          onCompositionStart={startComposition} onCompositionEnd={endComposition}
-          onChange={changeNotes} />
-      </Field>}
-  </Dialog>
 }

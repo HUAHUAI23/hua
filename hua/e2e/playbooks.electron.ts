@@ -463,8 +463,18 @@ test('粘贴一段故事新建作品，完成首阶段各步骤并确认，进�
     await expect(primary(/^(Start writing: |开始写作：)/)).toBeEnabled()
     await button(materialsName).click()
     const materials = page.getByRole('dialog', { name: materialsName })
-    await expect(materials).toBeVisible()
+    const source = materials.getByTestId('document-plate-editor')
+    await expect(source.locator('[contenteditable="true"]')).toBeVisible()
     await shot('workspace-materials')
+    await materials.getByRole('button', { name: /Adopted draft|已采用稿件/ }).first().click()
+    await expect(source.locator('[contenteditable="true"]')).toHaveCount(0)
+    await expect(materials.getByText(/^(Adopted|已采用) v\d+$/)).toBeVisible()
+    await materials.getByRole('button', { name: /^(Creative notes|创作备注)$/ }).click()
+    await materials.getByRole('textbox', { name: /^(Creative notes|创作备注)$/ }).fill('避免旁白')
+    await expect(materials.getByText(/^(Autosaved|已自动保存)$/)).toBeVisible()
+    await materials.getByRole('button', { name: /Writing method|写作方法/ }).click()
+    await expect(materials.getByRole('button', { name: /Full preview|完整预览/ })).toBeVisible()
+    await expect(page.getByTestId('document-editor-dialog')).toHaveCount(0)
     await page.keyboard.press('Escape')
     await expect(materials).toHaveCount(0)
     page = await app.restart()
@@ -615,8 +625,12 @@ test('助手替换资料后，打开的已采纳稿件显示依据版本变化�
     await createScript(1)
     await button(materialsName).click()
     const materials = page.getByRole('dialog', { name: materialsName })
+    await materials.getByRole('button', { name: /^(New material|新建资料)$/ }).click()
     await materials.getByRole('textbox', { name: /^(Material name|资料名称)$/ }).fill('渡口')
-    await materials.getByRole('textbox', { name: /^(Content|资料正文)$/ }).fill('一盏蓝灯')
+    await materials.locator('input[type="file"]').setInputFiles({
+      name: '渡口.md', mimeType: 'text/markdown', buffer: Buffer.from('一盏蓝灯'),
+    })
+    await expect(materials.getByRole('textbox', { name: /^(Content|资料正文)$/ })).toHaveValue('一盏蓝灯')
     await materials.getByRole('button', { name: /^(Add material|添加资料)$/ }).click()
     const checkbox = materials.getByRole('checkbox', { name: '渡口' })
     await checkbox.click()
@@ -789,7 +803,8 @@ test('文字创作只用会话输入框，开始写作带入草稿，发送修�
     await onlyComposer()
     await expect(composer).toHaveAccessibleName(/怎样修改|How should/)
     const expectMaterialEntries = async (mode: 'labelled' | 'icons') => {
-      for (const name of [/^(Episode structure|分集结构)$/, /^(Story materials|故事资料)$/, /^(Creative notes|创作备注)$/]) {
+      await expect(detail.getByRole('button', { name: /^(Creative notes|创作备注)$/ })).toHaveCount(0)
+      for (const name of [/^(Episode structure|分集结构)$/, materialsName]) {
         const entry = detail.getByRole('button', { name })
         await expect(entry).toBeVisible()
         if (mode === 'labelled') await expect(entry.getByText(name)).toBeVisible()

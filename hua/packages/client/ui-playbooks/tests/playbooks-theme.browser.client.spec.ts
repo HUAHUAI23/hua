@@ -300,12 +300,14 @@ describe.skipIf(!chromium)('PlaybooksWorkspace real theme browser acceptance', (
           expect(await page.evaluate(() => document.querySelectorAll('[data-testid="playbooks-conversation-pane"] textarea').length)).toBe(0)
           await captureWriting('text')
           const notes = '保持克制的语气，用动作表达情绪。每集不超过 800 字，避免旁白。'
-          await page.click('button[aria-label="创作备注"]')
-          await page.fill('[data-testid="creative-notes"] textarea', notes)
-          await page.waitForSelector('[data-testid="creative-notes"] [role="status"]:text-is("已自动保存")')
+          await page.click('button[aria-label="故事资料"]')
+          await page.click('[data-testid="writing-materials"] button:text-is("创作备注")')
+          await page.fill('[data-testid="writing-materials"] textarea', notes)
+          await page.waitForSelector('[data-testid="writing-materials"] [role="status"]:text-is("已自动保存")')
           await captureWriting('notes')
           await page.click('[role="dialog"] button[aria-label="关闭"]')
-          await page.click('button[aria-label="创作备注"]')
+          await page.click('button[aria-label="故事资料"]')
+          await page.click('[data-testid="writing-materials"] button:text-is("创作备注")')
           await page.click('[role="dialog"] button:text-is("预览")')
           await page.waitForSelector('[role="dialog"] details[open] summary:has-text("本次内容")')
           expect(await page.evaluate(() => document.querySelector('[role="dialog"] details[open] pre')?.textContent)).toContain(notes)
@@ -322,7 +324,10 @@ describe.skipIf(!chromium)('PlaybooksWorkspace real theme browser acceptance', (
             await page.click(`button[aria-label="${title}"]`)
             await page.waitForSelector(`[role="dialog"] :text("${content}")`, { timeout: 5000 })
             if (title === '设定集') await captureWriting('assets')
-            if (title === '故事资料') await captureWriting('materials')
+            if (title === '故事资料') {
+              await page.waitForSelector('[data-testid="writing-materials"] [data-slate-editor]')
+              await captureWriting('materials')
+            }
             await page.click('[role="dialog"] button[aria-label="关闭"]')
           }
         }

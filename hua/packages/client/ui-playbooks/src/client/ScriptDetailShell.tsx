@@ -10,7 +10,7 @@ import { HandoffDialog, ProductionCanvases, type Destinations } from './HandoffD
 import { WorkExportButton } from './WorkExportButton.tsx'
 import { Button } from '@hua/ui-kit/client'
 import { PlaybookScriptSync } from '@hua/playbooks/sync'
-import type { MethodId, Position, ScriptId, ScriptView } from '@hua/playbooks/types'
+import type { Position, ScriptId, ScriptView } from '@hua/playbooks/types'
 import { useConversationTarget, WRITING_CONVERSATION, type ConversationDock } from './conversationDock.tsx'
 import { extractPlaybookErrorCode, isSamePlaybookScope, mapPlaybookErrorKey } from './domain.ts'
 import { EpisodeScopePicker } from './EpisodeScopePicker.tsx'
@@ -55,7 +55,6 @@ export interface ScriptDetailShellProps {
   readonly conversation: ReactNode
   readonly dock?: ConversationDock | undefined
   readonly onBackToList: () => void
-  readonly onOpenMethodLibrary: (methodId?: MethodId) => void
   /** 位置或标题变化时通知，供下次打开恢复。 */
   readonly onPlace?: ((title: string, position: Position) => void) | undefined
   /** 作品已不存在。 */
@@ -113,7 +112,7 @@ function StageNav({ view, focus, onSelect, t }: {
  */
 export function ScriptDetailShell({
   actions, place, destinations, sessionId, selectedCanvas, sessionNotice, scope, scriptId, initialFocus, initialTitle, initialView, conversation, dock,
-  onBackToList, onOpenMethodLibrary, onPlace, onMissing, t, documentCopy,
+  onBackToList, onPlace, onMissing, t, documentCopy,
 }: ScriptDetailShellProps) {
   const [focus, setFocus] = useState<Position | undefined>(initialFocus ?? initialView?.focus)
   const [syncedView, setSyncedView] = useState<ScriptView | undefined>(initialView)
@@ -369,7 +368,6 @@ export function ScriptDetailShell({
     openManuscript(next.focus)
     reload()
   })
-  const openMethod = useHandler(() => { onOpenMethodLibrary(view?.method.id) })
   const openDocument = useHandler(() => {
     if (manuscript.saved) editDocument(manuscript.saved.documentId)
   })
@@ -537,7 +535,7 @@ export function ScriptDetailShell({
               {stage?.episodic && view.episodes.length > 0 ? <EpisodeActions actions={actions} onUpdated={updateEpisodes} script={view} t={t} /> : null}
               <ProductionCanvases view={view} actions={actions} t={t} />
               <MaterialEntries actions={actions} selectedCanvas={selectedCanvas} navigate={openManuscript} locked={locked} reload={reload}
-                onOpenMethod={openMethod} t={t} view={view} />
+                documentCopy={documentCopy} t={t} view={view} />
             </div>
           </>
         ) : null}
