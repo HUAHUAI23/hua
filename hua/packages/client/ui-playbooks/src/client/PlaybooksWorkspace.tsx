@@ -233,11 +233,6 @@ function PlaybooksWorkspaceInner({
     setView('scripts')
   }, [])
 
-  const handleOpenMethodLibrary = useCallback((methodId?: MethodId) => {
-    setFocusedMethodId(methodId)
-    setView('methods')
-  }, [])
-
   const handleUseMethod = useCallback((method: MethodSummary) => {
     openCreateModal('', method)
   }, [openCreateModal])
@@ -330,7 +325,6 @@ function PlaybooksWorkspaceInner({
               initialTitle={openedScript.title}
               initialView={openedScript.snapshot}
               onBackToList={handleBackToList}
-              onOpenMethodLibrary={handleOpenMethodLibrary}
               scope={activeScope}
               scriptId={openedScript.id}
               t={t}

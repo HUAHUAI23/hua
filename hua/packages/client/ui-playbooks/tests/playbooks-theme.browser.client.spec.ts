@@ -9,7 +9,7 @@ import { describe, expect, it } from 'vitest'
 interface BrowserPage {
   on?(event: 'pageerror' | 'console', listener: (arg: unknown) => void): void
   goto(url: string, options?: { waitUntil?: string }): Promise<unknown>
-  waitForSelector(selector: string, options?: { timeout?: number }): Promise<unknown>
+  waitForSelector(selector: string, options?: { timeout?: number; state?: 'attached' }): Promise<unknown>
   locator(selector: string): { screenshot(options: { path: string }): Promise<Buffer> }
   hover(selector: string): Promise<void>
   fill(selector: string, text: string): Promise<void>
@@ -80,6 +80,8 @@ const writingModel = { provider: 'local', model: 'Qwen3.5-Plus' }
 stage.steps[1].model = writingModel
 const focus = { stageId: stage.id, stepId: stage.steps[1].id, episode: null }
 const documentId = uuidv7()
+const supplements = [{ title: '雾港航线与潮汐记录', documentId: uuidv7(), version: 1, selected: true }]
+const previousDrafts = [{ position: { ...focus, stepId: stage.steps[0].id }, documentId: uuidv7(), version: 1 }]
 const source = { documentId: uuidv7(), version: 1 }
 const checkpoint = { id: uuidv7(), kind: 'adopt', seq: 1, position: focus, documentId, version: 1, runId: uuidv7(), inputs: [] }
 const result = '大雨封港的那一晚，末班渡轮载来了一位故人。\\n\\n灯塔守夜人林澈在码头认出了失踪多年的妹妹。她递过一封写给十年前的信，信封上的邮戳却是明天。'
@@ -146,7 +148,7 @@ const actions = {
   readScript: async id => id === scriptId2 ? {
     ...(await actions.listScripts()).items[1], method, focus, source, checkpoints: [], revision: 1,
     episodes: [], episodeKeys: [], stages: [], activeRun: null, waiting: [], changes: [], actions: [],
-    finalDrafts: [], following: null, suggestedEpisodeCount: 5,
+    previousDrafts: [], finalDrafts: [], following: null, suggestedEpisodeCount: 5,
   } : ({
     ...(await actions.listScripts()).items[0], method, focus, source, checkpoints: [checkpoint], creativeNotes, revision,
     stages: method.stages.map((item, i) => ({
@@ -156,6 +158,7 @@ const actions = {
       })),
     })),
     episodes: ['夜渡', '旧信', '灯塔', '归途', '风暴', '清晨'].map((title, i) => ({ title, episode: i + 1 })),
+    supplements, previousDrafts,
     finalDrafts: [], episodeKeys: [1, 2, 3, 4, 5, 6], activeRun: null, waiting: [], changes: [], actions: ['estimate'],
     following: { position: { ...focus, stepId: stage.steps[2].id }, missing: null },
   }),
@@ -327,12 +330,14 @@ describe.skipIf(!chromium)('PlaybooksWorkspace real theme browser acceptance', (
           await captureWriting('checkpoints')
           await page.click('[role="dialog"] button[aria-label="关闭"]')
           const notes = '保持克制的语气，用动作表达情绪。每集不超过 800 字，避免旁白。'
-          await page.click('button[aria-label="创作备注"]')
-          await page.fill('[data-testid="creative-notes"] textarea', notes)
-          await page.waitForSelector('[data-testid="creative-notes"] [role="status"]:text-is("已自动保存")')
+          await page.click('button[aria-label="故事资料"]')
+          await page.click('[data-testid="writing-materials"] button:has-text("创作备注")')
+          await page.fill('[data-testid="writing-materials"] textarea', notes)
+          await page.waitForSelector('[data-testid="writing-materials"] [role="status"]:text-is("已自动保存")')
           await captureWriting('notes')
           await page.click('[role="dialog"] button[aria-label="关闭"]')
-          await page.click('button[aria-label="创作备注"]')
+          await page.click('button[aria-label="故事资料"]')
+          await page.click('[data-testid="writing-materials"] button:has-text("创作备注")')
           await page.click('[role="dialog"] button:text-is("预览")')
           await page.waitForSelector('[role="dialog"] details[open] summary:has-text("本次内容")')
           expect(await page.evaluate(() => document.querySelector('[role="dialog"] details[open] pre')?.textContent)).toContain(notes)
@@ -349,7 +354,39 @@ describe.skipIf(!chromium)('PlaybooksWorkspace real theme browser acceptance', (
             await page.click(`button[aria-label="${title}"]`)
             await page.waitForSelector(`[role="dialog"] :text("${content}")`, { timeout: 5000 })
             if (title === '设定集') await captureWriting('assets')
-            if (title === '故事资料') await captureWriting('materials')
+            if (title === '故事资料') {
+              await page.waitForSelector('[data-testid="writing-materials"] [data-slate-editor]')
+              expect(await page.evaluate(() => {
+                const panel = document.querySelector('[data-testid="writing-materials"]')!
+                const library = panel.querySelector('aside')!
+                const sidebar = library.parentElement!
+                return {
+                  headings: [...library.querySelectorAll('h3, h4')].map(item => item.textContent),
+                  add: library.querySelector('h4 + button')?.getAttribute('aria-label'),
+                  icons: [...library.querySelectorAll('button')].every(button => button.querySelector('svg')),
+                  checked: library.querySelector('input:checked')?.getAttribute('aria-label'),
+                  height: sidebar.clientHeight === panel.clientHeight,
+                  border: getComputedStyle(sidebar).borderLeftStyle,
+                  overflow: sidebar.scrollWidth > sidebar.clientWidth,
+                }
+              })).toEqual({
+                headings: ['本步参考', '我的资料', '已采用稿件', '写作方法'], add: '新增资料', icons: true,
+                checked: '雾港航线与潮汐记录', height: true, border: 'solid', overflow: false,
+              })
+              await captureWriting('materials')
+              if (width === 1100) {
+                await page.setViewportSize({ width: 640, height: 700 })
+                expect(await page.evaluate(() => {
+                  const panel = document.querySelector('[data-testid="writing-materials"]')!
+                  const sidebar = panel.querySelector('aside')!
+                  return sidebar.getBoundingClientRect().top >= panel.querySelector('[data-slate-editor]')!.getBoundingClientRect().bottom
+                    && panel.scrollWidth <= panel.clientWidth
+                })).toBe(true)
+                await page.click('[data-testid="writing-materials"] button[aria-label="新增资料"]')
+                await page.waitForSelector('[data-testid="writing-materials"] input[type="file"]', { state: 'attached' })
+                await page.setViewportSize({ width, height: 900 })
+              }
+            }
             await page.click('[role="dialog"] button[aria-label="关闭"]')
           }
         }

@@ -17,7 +17,6 @@ import { MOCK_PNG_BASE64 } from '../fixtures/three-shot-media.ts'
 import { startAccountCloud } from '../fixtures/account-cloud.ts'
 import { approveSpend } from '../helpers/approval.ts'
 import { captureThemes, dropVideo, openFirstSession, sendMessage, sendOrdinaryMessage, useChinese } from '../helpers/creation.ts'
-import { editDocument } from '../helpers/documents.ts'
 import { annotateUpload, checkAnnotationWarning } from '../helpers/image-annotation.ts'
 import { collageUploads } from '../helpers/image-collage.ts'
 import { cropUpload } from '../helpers/image-crop.ts'
@@ -370,14 +369,18 @@ test('个人浏览器版支持文字创作、原件下载、画布编辑、生�
     await form.getByTestId('create-script-story').fill('天色将明，码头上的渔船陆续离港。')
     await form.getByRole('button', { name: '新建作品', exact: true }).click()
     await page.getByRole('button', { name: '故事资料', exact: true }).click()
-    await page.getByTestId('writing-materials').getByRole('button', { name: '打开', exact: true }).click()
-    await editDocument(page, { text: '远处的灯塔又闪了一下。', save: false })
-    await expect(page.getByRole('button', { name: '保存', exact: true })).toBeEnabled()
+    const materials = page.getByTestId('writing-materials')
+    const source = materials.locator('[contenteditable="true"]')
+    await expect(source).toContainText('码头上的渔船')
+    await source.click()
+    await page.keyboard.press(modifier + '+End')
+    await page.keyboard.type('远处的灯塔又闪了一下。')
+    await expect(materials.getByRole('button', { name: '保存', exact: true })).toBeEnabled()
     await page.keyboard.press(modifier + '+s')
-    await expect(page.getByTestId('document-save-status')).toHaveText('已保存')
-    await captureThemes(page, 'writing')
-    await page.keyboard.press('Escape')
+    await expect(materials.getByText('v2', { exact: true })).toBeVisible()
+    await expect(source).toContainText('远处的灯塔又闪了一下。')
     await expect(page.getByTestId('document-editor-dialog')).toHaveCount(0)
+    await captureThemes(page, 'writing')
     await page.keyboard.press('Escape')
     await expect(page.getByTestId('writing-materials')).toHaveCount(0)
     await panel('资产').click()

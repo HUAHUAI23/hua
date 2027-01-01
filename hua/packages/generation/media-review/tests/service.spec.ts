@@ -1,6 +1,7 @@
 import { localS3, storageInput } from './local-s3.ts'
 import { ReadableStream } from 'node:stream/web'
 import { Context } from '@deepseek-ai/cordis'
+import { HarnessError } from '@deepseek-ai/dsh-error'
 import * as plugin from '../src/index.ts'
 import { afterEach, expect, it, vi } from 'vitest'
 import { z } from 'zod'
@@ -1838,6 +1839,62 @@ it.each([true, false])('checks acceptance before changing relay and retries old 
   await start().cleanup()
   expect([...mock.objects]).toEqual([['user-file', 'untouched']])
   expect(database.read(db => db.all('SELECT * FROM media_review_routes'))).toEqual([])
+})
+
+it.each([own, adapter])('resumes an accepted review when the $credential keychain stops before the Host', async plugin => {
+  const { service, id, host, input, start, mediaObjectId } = fixture()
+  const lookup = vi.spyOn(host.credentials, 'resolve')
+  const submit = vi.fn(async () => {
+    lookup.mockRejectedValue(new HarnessError('storage unavailable', 'HUA_KEYCHAIN_STORAGE_UNAVAILABLE'))
+    return 'accepted'
+  })
+  const registration = { ...plugin, source: 'file' as const, submit }
+  service.register(registration)
+  await service.configure(id, plugin.id, plugin === own ? { token: 'own-key' } : {})
+  const work = expect(service.prepare(input)).rejects.toBeInstanceOf(Error)
+  await vi.waitFor(() => { expect(service.list()[0]?.failure).toBeTruthy() })
+  expect(service.list()).toMatchObject([{ state: 'processing', remote_id: 'accepted', failure: 'transient', tasks: [input.taskId] }])
+  expect(service.settings(id).available).toBe(true)
+  await service.dispose()
+  await work
+  lookup.mockRestore()
+  const restarted = start()
+  restarted.register(registration)
+  expect((await restarted.prepare(input)).references.get(mediaObjectId)).toBe('asset://accepted')
+  expect(submit).toHaveBeenCalledOnce()
+})
+
+it.each([own, adapter])('fails a review with a missing $credential key', async plugin => {
+  const { service, id, host, input } = fixture()
+  const submit = vi.fn(plugin.submit)
+  service.register({ ...plugin, source: 'file', submit })
+  await service.configure(id, plugin.id, plugin === own ? { token: 'own-key' } : {})
+  host.credentials.resolve = async () => undefined
+  await expect(service.prepare(input)).rejects.toMatchObject({ failure: 'auth_failed' })
+  expect(service.settings(id)).toMatchObject({ available: false, failure: 'auth_failed' })
+  expect(submit).not.toHaveBeenCalled()
+})
+
+it('retries shared relay keychain unavailability before the first submission', async () => {
+  const { service, id, host, input } = fixture()
+  const mock = await localS3(host)
+  cleanup.push(mock.close)
+  const submit = vi.fn(own.submit)
+  service.register({ ...own, submit })
+  expect(await service.configureRelay(storageInput)).toMatchObject({ ok: true })
+  await service.configure(id, own.id, { token: 'own-key' })
+  const resolve = host.credentials.resolve
+  let interrupted = false
+  host.credentials.resolve = async ref => {
+    if (!interrupted && ref.startsWith('HUA_RELAY_')) {
+      interrupted = true
+      throw new HarnessError('storage unavailable', 'HUA_KEYCHAIN_STORAGE_UNAVAILABLE')
+    }
+    return resolve(ref)
+  }
+  await service.prepare(input)
+  expect(interrupted).toBe(true)
+  expect(submit).toHaveBeenCalledOnce()
 })
 
 it('polls an accepted review with the repaired token when the previous query fails late', async () => {

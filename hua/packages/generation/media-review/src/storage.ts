@@ -4,7 +4,7 @@ import { lookup } from 'node:dns/promises'
 import { BlockList, isIP } from 'node:net'
 import { credentialRef } from '@deepseek-ai/dsh-credentials'
 import { z } from 'zod'
-import { ReviewError, type MediaRelay } from './adapter.ts'
+import { credentialFailure, ReviewError, type MediaRelay } from './adapter.ts'
 import type { ReviewHost } from './bindings.ts'
 import { S3Client, StorageError } from './s3.ts'
 import { destination, keys, relayInput, relayPresets, type Destination, type RelayCheck, type RelayWarning, type RelaySettings, type RelayInput } from './settings.ts'
@@ -152,8 +152,8 @@ export class RelayStorage {
       const result = await this.host.credentials.resolve(credentialRef(ref))
       if (!result || !['keychain', 'hua-encrypted'].includes(result.source)) throw new ReviewError('auth_failed')
       return new S3Client({ signal, transport: this.host.transport }, { region, ...keys.parse(JSON.parse(result.value)) })
-    } catch {
-      throw new ReviewError('auth_failed')
+    } catch (error) {
+      throw credentialFailure(error)
     }
   }
 

@@ -557,6 +557,8 @@ export interface ScriptView extends ScriptSummary {
   /** 阶段末为 `null`。 */
   readonly following: FollowingStep | null
   readonly checkpoints: readonly Checkpoint[]
+  /** 前序步骤及前集各阶段交付稿的最后采用版本，包含已手改或需重写的位置。 */
+  readonly previousDrafts: readonly (BasisRef & { readonly position: Position })[]
   /** 交付步骤仍有效的已采纳版本，按集号排列，不分集时集号为 null。 */
   readonly finalDrafts: readonly (BasisRef & { readonly episode: number | null })[]
   /** 当前位置被替换的候选，按生成时间倒序。正文由对应的链保留。 */

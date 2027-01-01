@@ -25,6 +25,8 @@ export interface DialogProps {
   readonly dirty?: boolean
   /** Fixed content between the heading and the scrolling area, such as a step indicator. */
   readonly banner?: ReactNode
+  /** Full-height references alongside the header, body and footer. Stacks below them in narrow windows. */
+  readonly sidebar?: ReactNode
   /** Action row contents, aligned to the end. */
   readonly footer?: ReactNode
   /** Scrolling content. Mark the initial-focus control with `data-modal-autofocus`, never React `autoFocus`. */
@@ -45,7 +47,7 @@ export interface DialogProps {
  * @returns The dialog, portaled to the document body.
  */
 export function Dialog({
-  title, heading, description, size, busy = false, dirty = false, banner, footer, children, testId, t, onSubmit, onClose,
+  title, heading, description, size, busy = false, dirty = false, banner, sidebar, footer, children, testId, t, onSubmit, onClose,
 }: DialogProps) {
   const width = size ?? (onSubmit ? 'md' : children == null ? 'sm' : 'lg')
   const panel = useRef<HTMLElement | null>(null)
@@ -113,7 +115,7 @@ export function Dialog({
     onSubmit?.()
   }
 
-  const content = (
+  const main = (
     <>
       <div className={css.header}>
         {heading ?? <h2 className={css.title} id={titleId}>{title}</h2>}
@@ -128,6 +130,14 @@ export function Dialog({
           <Button data-kit-keep="" onClick={keepEditing} variant="primary">{t('kitDiscardKeep')}</Button>
         </div>
       ) : footer ? <div className={css.footer}>{footer}</div> : null}
+    </>
+  )
+  const content = (
+    <>
+      {sidebar ? <div className={css.columns}>
+        <div className={css.main}>{main}</div>
+        <div className={css.sidebar}>{sidebar}</div>
+      </div> : main}
       <CloseButton label={t('kitClose')} className={css.close} disabled={busy} onClick={requestClose} />
     </>
   )

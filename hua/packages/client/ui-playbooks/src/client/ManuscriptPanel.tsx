@@ -4,9 +4,10 @@ import { useQuery } from '@tanstack/react-query'
 import {
   IconClockOutlineRegular, IconCloseOutlineRegular, IconFullscreenOutlineRegular,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
-import { DocumentPlateEditor, VersionDiffView, type DocumentEditorLabels, type TranslateFn as DocumentCopy } from '@hua/ui-documents/client'
+import { DocumentPlateEditor, VersionDiffView, type TranslateFn as DocumentCopy } from '@hua/ui-documents/client'
 import { Button, isSaveShortcut } from '@hua/ui-kit/client'
 import type { Position, RunId, ScriptView } from '@hua/playbooks/types'
+import { editorLabels } from './editorLabels.ts'
 import { RevisionHistory } from './RevisionHistory.tsx'
 import { SelectionEditor } from './SelectionEditor.tsx'
 import type { SelectionConversation } from './selection.ts'
@@ -28,18 +29,6 @@ export type ManuscriptTab = 'text' | 'versions' | 'basis'
 const FONT_SIZES = [12, 13, 14, 16, 18]
 
 const TABS = [['text', 'tabText'], ['versions', 'tabVersions'], ['basis', 'tabBasis']] as const
-
-function editorLabels(t: DocumentCopy): DocumentEditorLabels {
-  return {
-    formatting: t('toolbarFormatting'), readOnly: t('toolbarReadOnly'), bold: t('toolbarBold'), italic: t('toolbarItalic'),
-    code: t('toolbarCode'), subheading: t('toolbarSubheading'), bulletList: t('toolbarBulletList'),
-    orderedList: t('toolbarOrderedList'), quote: t('toolbarQuote'), insert: t('slashInsert'),
-    recordCharacter: t('slashRecordChar'), recordSequence: t('slashRecordSeq'), recordEpisode: t('slashRecordEp'),
-    recordKindLabels: {
-      char: t('recordKindChar'), ep: t('recordKindEp'), seq: t('recordKindSeq'), state: t('recordKindState'), thread: t('recordKindThread'),
-    },
-  }
-}
 
 function CandidateHistory({ view, writing, onTab, t }: Pick<Parameters<typeof ManuscriptPanel>[0], 'view' | 'writing' | 'onTab' | 't'>) {
   const [selected, select] = useState<RunId>()

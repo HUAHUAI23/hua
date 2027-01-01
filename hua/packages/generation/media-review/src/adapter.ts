@@ -26,6 +26,11 @@ export function safeFailure(error: unknown): ReviewError {
   return new ReviewError('transient')
 }
 
+/** 桌面退出时钥匙串可能先于备案服务停用，保留原备案和连接以便恢复。 */
+export function credentialFailure(error: unknown): ReviewError {
+  return new ReviewError(error instanceof HarnessError && error.code === 'HUA_KEYCHAIN_STORAGE_UNAVAILABLE' ? 'transient' : 'auth_failed')
+}
+
 const text = z.string().trim().min(1).max(256)
 const label = z.strictObject({ zh: text, en: text })
 const kind = z.enum(['image', 'video', 'audio'])
