@@ -140,7 +140,7 @@ claude 会话只带读写文件与运行命令的工具，不加载技能清单�
 
 未合并的 PR 达到 7 个，或有 PR 正在等审查名额时，只派 M0 新任务，名额优先用于修复和审查。跨池审查 2 分钟内没有名额，或其他池都还要冷却 2 分钟以上时，由同池的另一名工程师审查。自动合并先处理最早开的 PR。需要让某个 PR 先合时，B0 把 PR 号写入 `~/pro/hua-mina/.hua-dispatch/merge-first`，它打开期间其他 PR 不合并，关闭后自动失效。
 
-B0 保持每 30 分钟一次巡检（[13 §1.3](13-team-and-handover.md#13-b0-如何工作)）：方向性 PR、`b0` 与 `blocked` Issue、补足就绪队列、按产品负责人要求改 `pools.conf`、更新 STATUS。B0 不写实现代码、不合并 PR。
+B0 保持每 2 小时一次巡检（[13 §1.3](13-team-and-handover.md#13-b0-如何工作)）：方向性 PR、`b0` 与 `blocked` Issue、补足就绪队列、按产品负责人要求改 `pools.conf`、更新 STATUS。B0 不写实现代码、不合并 PR。
 
 常用命令：`hua/scripts/dispatch.sh status`（各池并发、运行中任务、暂停的池、卡住的任务），`dispatch.sh pause|resume [池]`，启动：`tmux new-session -d -s hua-dispatch 'hua/scripts/dispatch.sh run 2>&1 | tee -a ~/pro/hua-mina/.hua-logs/dispatch.log'`。
 

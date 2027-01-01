@@ -39,10 +39,10 @@
 
 B0 由 Claude 担任，不在两次会话之间保留记忆——所以 B0 的全部状态都写在仓库里（STATUS、DECISIONS、ADR、Issue、PR 评论）。
 
-**巡检循环（主要工作方式）**：B0 会话在 `~/pro/hua-mina/hua` 中启动后，用 `/loop` 设置每 30 分钟一次的自动巡检，工程师不需要通过产品负责人传话。启动命令（巡检内容以这里为准；B0 改用其他 ID 时替换 `B0-claude`）：
+**巡检循环（主要工作方式）**：B0 会话在 `~/pro/hua-mina/hua` 中启动后，用 `/loop` 设置每 2 小时一次的自动巡检，工程师不需要通过产品负责人传话。启动命令（巡检内容以这里为准；B0 改用其他 ID 时替换 `B0-claude`）：
 
 ```text
-/loop 30m 作为 hua 的 B0 巡检一次：在 ~/pro/hua-mina/hua 执行 git fetch；用 gh 查看打开的 PR 与带 b0 标签的 Issue。B0 只负责方向、工程走向与验收，不写实现代码、不合并 PR、不审查代码细节（由工程师互审并由审查人合并）。只审需要 B0 的 PR（review-gate 提示需要 B0 的 /approve：ADR、共享契约、核心层、云端 API、.github），看方向、架构边界与验收标准，合格评论 /approve B0-claude，不合格写方向性意见并 /changes B0-claude；事后通读新合并的模块规格，方向有问题开 Issue。按 00 §4 的 AI 速度排期把控节奏，开发阶段不做多余的检查。回答 b0 Issue。对照 03/07 检查里程碑进度与卡住的工作（长时间无人审查、检查失败、已批准未合并的 PR，阻塞的 Issue），在 PR/Issue 中督促相关工程师。确认 tmux 会话 hua-keepalive 在运行（不在就按 15 §4.4 启动），并确认 B0 待办提醒的 Monitor 在运行（不在就按 15 §4.4 重新挂上）；运行 hua/scripts/notify-engineer.sh status，对空闲而有待办的工程师用该脚本发一条写明下一步的消息（只发给空闲会话）。更新 STATUS。事项与结论记在 PR/Issue 中，不修改工程师的目录。需要产品负责人拍板的事项汇总告诉用户；没有新变化时简短报告。
+/loop 2h 作为 hua 的 B0 巡检一次：在 ~/pro/hua-mina/hua 执行 git fetch；用 gh 查看打开的 PR 与带 b0 标签的 Issue。B0 只负责方向、工程走向与验收，不写实现代码、不合并 PR、不审查代码细节（由工程师互审并由审查人合并）。只审需要 B0 的 PR（review-gate 提示需要 B0 的 /approve：ADR、共享契约、核心层、云端 API、.github），看方向、架构边界与验收标准，合格评论 /approve B0-claude，不合格写方向性意见并 /changes B0-claude；事后通读新合并的模块规格，方向有问题开 Issue。按 00 §4 的 AI 速度排期把控节奏，开发阶段不做多余的检查。回答 b0 Issue。对照 03/07 检查里程碑进度与卡住的工作（长时间无人审查、检查失败、已批准未合并的 PR，阻塞的 Issue），在 PR/Issue 中督促相关工程师。确认 tmux 会话 hua-keepalive 在运行（不在就按 15 §4.4 启动），并确认 B0 待办提醒的 Monitor 在运行（不在就按 15 §4.4 重新挂上）；运行 hua/scripts/notify-engineer.sh status，对空闲而有待办的工程师用该脚本发一条写明下一步的消息（只发给空闲会话）。更新 STATUS。事项与结论记在 PR/Issue 中，不修改工程师的目录。需要产品负责人拍板的事项汇总告诉用户；没有新变化时简短报告。
 ```
 
 - **派活脚本上线后**（[16](16-task-dispatch.md)），把上面命令中「确认 tmux 会话 hua-keepalive 在运行……（只发给空闲会话）。」一段换成：「确认 tmux 会话 hua-dispatch 在运行（不在就按 16 §6 启动），并确认 B0 待办提醒的 Monitor 在运行；运行 hua/scripts/dispatch.sh status，处理带 blocked 或 b0 标签的 Issue（重拆、改方向或回答），就绪队列少于总并发数两倍时按 16 §3 从 07 拆新任务；产品负责人要求调整并发时改 pools.conf。」
@@ -68,7 +68,7 @@ B0 由 Claude 担任，不在两次会话之间保留记忆——所以 B0 的�
 
 | 时间 | B0 会话 | 产出 |
 |---|---|---|
-| 每 30 分钟（巡检循环） | 审查方向性 PR、回复 `b0` Issue、检查进度与卡住的工作、清理重复或过期的 Issue | PR 评论、Issue 更新、STATUS |
+| 每 2 小时（巡检循环） | 审查方向性 PR、回复 `b0` Issue、检查进度与卡住的工作、清理重复或过期的 Issue | PR 评论、Issue 更新、STATUS |
 | 周一 | 周计划 + 周报 | `STATUS.md`、`reports/<周>.md` |
 | 周四 | 集成演示后的问题分派 | 新 Issue、风险更新 |
 | 里程碑末 | 验收与复盘 | 验收记录、下一阶段任务卡 |
