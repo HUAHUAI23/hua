@@ -19,7 +19,7 @@ import type { LexicalEditor } from 'lexical'
 import type { QuoteSummary } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type {
   CommandClaim, ConsumeTokenRequest, DraftAttachmentId, DraftInitializationOptions, DraftInitializationResult,
-  InputActions, InputEffect, InputNotice, InputState, InputTriggerController, PickOutcome,
+  InputActions, InputEffect, InputNotice, InputState, InputTriggerController, MessageReference, PickOutcome,
   SessionInput, SubmitAttempt, SubmitAttachment, SubmitOutcome,
 } from '../contract/input.ts'
 import type {
@@ -194,6 +194,29 @@ export class SessionInputShell implements SessionInput {
     removeAttachment: (id) => { this.removeAttachment(id) },
     pruneAttachments: (ids) => { this.pruneAttachments(ids) },
     submit: () => { this.submit('queue') },
+  }
+
+  private reference: MessageReference | undefined
+  private primaryMode: (() => InputSubmitMode | undefined) | undefined
+
+  /** @inheritdoc */
+  bindPrimaryMode(read: () => InputSubmitMode | undefined): () => void {
+    this.primaryMode = read
+    return () => { if (this.primaryMode === read) this.primaryMode = undefined }
+  }
+
+  /** @inheritdoc */
+  readonly registerMessageReference: SessionInput['registerMessageReference'] = (provide) => {
+    const reference: MessageReference = message => provide(message)
+    this.reference = reference
+    return {
+      dispose: () => { if (this.reference === reference) this.reference = undefined },
+      submit: (text) => {
+        const mode = this.primaryMode?.()
+        if (mode === undefined || this.reference !== reference || this.snapshot.phase !== 'plain' || !this.canInsertReferences()) return
+        this.submit(mode, 'click', false, text)
+      },
+    }
   }
 
   private readonly core = new SubmitMachine()
@@ -465,12 +488,14 @@ export class SessionInputShell implements SessionInput {
    * (adjudicating/submitting/sending) force-closes the transient layers: the
    * popup dismisses and the menu tracks frozen.
    * @param allowEmpty - explicitly admit empty continuation input through the default sink.
+   * @param fixedText - A reference action supplies its own text and leaves the editor untouched.
    */
-  submit(mode: InputSubmitMode = 'queue', source?: 'click' | 'enter', allowEmpty = false): void {
+  submit(mode: InputSubmitMode = 'queue', source?: 'click' | 'enter', allowEmpty = false, fixedText?: string): void {
     if (this.disposed) return
+    const fixed = fixedText !== undefined
     const timestamp = Date.now()
     let state: MessageSubmissionState | undefined
-    if (this.snapshot.phase === 'plain' && (this.snapshot.draft.trim() !== '' || this.attachmentIds.length > 0)) {
+    if (this.snapshot.phase === 'plain' && (fixed || this.snapshot.draft.trim() !== '' || this.attachmentIds.length > 0)) {
       try { state = this.deps.submissionState?.() } catch (_error) { /* Optional Session observations cannot interrupt submission. */ }
     }
     const submission: MessageSubmission = Object.freeze({
@@ -485,18 +510,22 @@ export class SessionInputShell implements SessionInput {
       this.notify('error', this.deps.commandAttachments.unsupportedNotice(before.claim?.token ?? before.draft))
       return
     }
-    this.dispatchRun({
+    const effects = this.core.dispatch({
       type: 'enter',
+      ...fixed && { fixed: true },
+      ...!allowEmpty && this.reference && { reference: this.reference },
       ...allowEmpty ? { allowEmpty: true } : {},
       mode,
-      draft: this.projection.clipboardText,
-      occurrences: [...this.projection.occurrences],
-      quotes: [...this.projection.quotes],
-      attachmentIds: [...this.attachmentIds],
+      draft: fixedText ?? this.projection.clipboardText,
+      occurrences: fixed ? [] : [...this.projection.occurrences],
+      quotes: fixed ? [] : [...this.projection.quotes],
+      attachmentIds: fixed ? [] : [...this.attachmentIds],
       submission,
     })
+    // A command source can open its own popup synchronously during adjudication.
+    if (effects.length) this.deps.popup?.()?.dismiss()
+    this.run(effects)
     if (frozen(this.snapshot.phase)) {
-      this.deps.popup?.()?.dismiss()
       this.deps.inputTriggers?.()?.track(this.projection.detectText, 0, { tier: 'frozen' }, this.rev)
     }
   }
@@ -826,7 +855,6 @@ export class SessionInputShell implements SessionInput {
     draft: string,
     mode: InputSubmitMode,
   ): void {
-    this.notifySubmission(attempt.submission)
     const { occurrences, quotes, attachmentIds } = attempt
     const inputTriggers = this.deps.inputTriggers?.()
     const prompt = serializeDraftPrompt(snapshotDraft(draft, occurrences, undefined, quotes), async (source, ref) => {
@@ -839,7 +867,25 @@ export class SessionInputShell implements SessionInput {
         this.settleSink(attempt, Promise.resolve({ kind: 'success' }))
         return
       }
-      this.settleSink(attempt, this.deps.defaultSink(text, attachmentIds, mode, attempt.signal, () => { this.acceptSink(attempt) }))
+      let reject: (() => void) | undefined
+      try {
+        if (attempt.reference) {
+          const prepared = this.reference === attempt.reference && this.sessionAcceptsInsertion()
+            ? attempt.reference({ text, draft, mode, fixed: attempt.fixed === true })
+            : undefined
+          if (!prepared) {
+            this.dispatchRun({ type: 'sink-settled', attempt, ok: false })
+            return
+          }
+          text = prepared.text
+          reject = prepared.onSubmit?.()
+        }
+        this.notifySubmission(attempt.submission)
+        const pending = this.deps.defaultSink(text, attachmentIds, mode, attempt.signal, () => { this.acceptSink(attempt) })
+        this.settleSink(attempt, pending, reject)
+      } catch (error) {
+        this.failSink(attempt, error, reject)
+      }
     }
     if (!(prompt instanceof Promise)) { send(prompt); return }
     void prompt.then(send, (error: unknown) => { this.failSink(attempt, error) })
@@ -859,10 +905,15 @@ export class SessionInputShell implements SessionInput {
   private settleSink(
     attempt: SubmitAttempt,
     pending: Promise<SubmitOutcome>,
+    reject?: () => void,
   ): void {
     pending.then(
-      (outcome) => { if (!this.dead(attempt)) this.applySinkOutcome(attempt, outcome) },
-      (error: unknown) => { this.failSink(attempt, error) },
+      (outcome) => {
+        if (this.dead(attempt) || this.core.sendingAttempt !== attempt) return
+        this.applySinkOutcome(attempt, outcome)
+        if (outcome.kind !== 'success') reject?.()
+      },
+      (error: unknown) => { this.failSink(attempt, error, reject) },
     )
   }
 
@@ -882,24 +933,26 @@ export class SessionInputShell implements SessionInput {
   }
 
   /** Settle a send that ended without a Host outcome; the draft stays for correction. */
-  private failSink(attempt: SubmitAttempt, error: unknown): void {
-    if (this.dead(attempt)) return
+  private failSink(attempt: SubmitAttempt, error: unknown, reject?: () => void): void {
+    if (this.dead(attempt) || this.core.sendingAttempt !== attempt) return
     this.dispatchRun(({ type: 'sink-settled', attempt, ok: false, message: errorText(error) }))
+    reject?.()
   }
 
   /** Enter adjudication: poll the session controller; failure = notice + draft retained (never a silent downgrade). */
   private adjudicate(attempt: SubmitAttempt, draft: string): void {
+    const settle = (outcome: PickOutcome) => {
+      if (this.dead(attempt)) return
+      this.dispatchRun({ type: 'adjudicated', attempt, outcome })
+    }
     const inputTriggers = this.deps.inputTriggers?.()
     if (inputTriggers === undefined) {
       // No pipeline mounted: the '/' line is an ordinary message.
-      this.dispatchRun(({ type: 'adjudicated', attempt, outcome: undefined }))
+      settle(undefined)
       return
     }
     inputTriggers.adjudicate(draft.trim(), attempt.signal, { attachments: this.attachmentIds.length }).then(
-      (outcome: PickOutcome) => {
-        if (this.dead(attempt)) return
-        this.dispatchRun(({ type: 'adjudicated', attempt, outcome }))
-      },
+      settle,
       (error: unknown) => {
         if (this.dead(attempt)) return
         const message = error instanceof Error ? error.message : String(error)

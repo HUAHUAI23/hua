@@ -4,10 +4,10 @@ import { createPortal } from 'react-dom'
 import type { KeyboardEvent, ReactNode } from 'react'
 import type { PropsLocale, PropsRenderSlots, PropsRenderFactories, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { SessionReference } from '@deepseek-ai/dsh-api-session-controller/client'
-import type { ReferenceInsert } from '@deepseek-ai/dsh-client-ui-conversation/client'
+import type { ReferenceInsert, SessionInput } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import { SessionId } from '@deepseek-ai/dsh-session/types'
 import { IconChevronLeftOutlineRegular, IconFullscreenOutlineRegular, IconPanelLeftOutlineRegular, IconSettingsOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
-import { CloseButton, Select, ToolbarButton } from '@hua/ui-kit/client'
+import { CloseButton, Select, ToolbarButton, TopicButton } from '@hua/ui-kit/client'
 import type { CanvasManagement, CanvasMeta } from '@hua/canvas/types'
 import type { CanvasId, NodeId } from '@hua/ids'
 import type { CanvasListValue, CanvasPreview, CanvasView } from '@hua/canvas-yjs/types'
@@ -29,20 +29,13 @@ interface Topic extends CanvasTopic {
 
 const TopicContext = createContext<{ topic: Topic | undefined; embedded: boolean }>({ topic: undefined, embedded: false })
 
-function TopicButton({ topic, t }: { topic: Topic } & PropsLocale<'huaCanvas'>) {
-  const label = t('topic') + topic.reference.label
-  return <div className={css.topic}>
-    <button type="button" onClick={topic.dismiss} aria-label={t('removeTopic')} title={label}>
-      <span>{label}</span><span aria-hidden="true">×</span>
-    </button>
-  </div>
-}
-
 /** Attach the canvas subject only to an ordinary send, preserving the editor's draft and explicit references.
  * @param props - Input state and commands for the mounted conversation.
  * @returns A removable subject above the message field.
  */
-export function CanvasTopicDock({ session, input, inputActions, t }: PropsRuntime<'conversation.input.dock'> & PropsLocale<'huaCanvas'>) {
+export function CanvasTopicDock({ session, input, inputActions, t, registerTopic }: PropsRuntime<'conversation.input.dock'> & PropsLocale<'huaCanvas'> & {
+  registerTopic: (id: SessionId, provide: Parameters<SessionInput['registerMessageReference']>[0]) => () => void
+}) {
   const { topic, embedded } = useContext(TopicContext)
   const blank = embedded && session.blank && !session.promptAttempted && !session.running
   const [scroll, setScroll] = useState<HTMLElement | null>(null)
@@ -52,32 +45,14 @@ export function CanvasTopicDock({ session, input, inputActions, t }: PropsRuntim
   }, [blank])
   const token = topic?.reference.clipboardText
   const implicit = topic && input.phase === 'plain' && !topic.mentionedIn(input.draft)
+  const mentionedIn = topic?.mentionedIn
   useLayoutEffect(() => {
-    const seat = host.current?.closest<HTMLElement>('[data-composer-seat]')
-    if (!seat || !implicit || !token || (!input.draft.trim() && !input.attachmentIds.length)) return
-    const attach = (event: Event) => {
-      if (!inputActions.insertText(token + ' ', { start: 0, end: 0, draftRev: input.draftRev })) {
-        event.preventDefault()
-        event.stopPropagation()
-      }
-    }
-    const key = (event: globalThis.KeyboardEvent) => {
-      if (event.key !== 'Enter' || event.isComposing || event.shiftKey || event.altKey || event.defaultPrevented) return
-      if (!(event.target instanceof HTMLElement) || !event.target.matches('[data-composer-input]')) return
-      if (seat.querySelector('[data-composer-overlay] [role=listbox]')) return
-      attach(event)
-    }
-    const click = (event: MouseEvent) => {
-      if (event.target instanceof Element && event.target.closest('[data-composer-card] button[aria-busy=false]:enabled')) attach(event)
-    }
-    seat.addEventListener('keydown', key, true)
-    seat.addEventListener('click', click, true)
-    return () => {
-      seat.removeEventListener('keydown', key, true)
-      seat.removeEventListener('click', click, true)
-    }
-  }, [implicit, token, input, inputActions])
-  if (!blank && !implicit) return null
+    if (!token || !mentionedIn) return
+    return registerTopic(session.sessionId, ({ text, draft }) => ({
+      text: mentionedIn(draft) ? text : token + ' ' + text,
+    }))
+  }, [registerTopic, session.sessionId, token, mentionedIn])
+  if (!blank && !topic) return null
   const append = (text: string) => {
     const end = input.draft.length
     const addition = input.draft.trim() ? '\n' + text : text
@@ -87,7 +62,8 @@ export function CanvasTopicDock({ session, input, inputActions, t }: PropsRuntim
   }
   return <>
     <div ref={host} className={css.topicSeat} hidden={!implicit}>
-      {implicit && <TopicButton topic={topic} t={t} />}
+      {implicit && <TopicButton label={t('topic') + topic.reference.label} removeLabel={t('removeTopic')}
+        dismiss={topic.dismiss} />}
     </div>
     {blank && scroll && createPortal(<div className={css.guide}>
       <section>

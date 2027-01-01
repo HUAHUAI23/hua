@@ -1,22 +1,30 @@
 /** 选区坐标沿用 mina DocumentPanel 的 UTF-16 半开区间。 */
 import { freeMarkdownToPlate, plateToScriptMarkdown, scriptMarkdownToPlate } from '@hua/ui-documents/client'
+import type { SessionInput } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type { ChatSnapshot } from '@deepseek-ai/dsh-client-ui-chat/client'
 
 /** 同一作品会话，回复从已落盘的轮次恢复。 */
 export interface SelectionConversation {
-  send(prompt: string): Promise<void>
+  readonly registerMessageReference: SessionInput['registerMessageReference']
+  /** 会话的提交限制独立于当前草稿是否为空。 */
+  readonly submission: {
+    subscribe(listener: () => void): () => void
+    getSnapshot(): 'ready' | 'locked' | 'command'
+  }
   readonly chat: {
     subscribe(listener: () => void): () => void
     getSnapshot(): ChatSnapshot | undefined
   }
 }
 
-/** 只消费此请求之后，与请求原文相符的已结束轮次。 */
-export function selectionReply(chat: ChatSnapshot | undefined, prompt: string, after: number) {
+/** 插话可能留在当前轮或延至下一轮。只匹配发送后新增的消息与已结束的回复。 */
+export function selectionReply(chat: ChatSnapshot | undefined, prompt: string, after: number, steeringOffset?: number) {
   if (!chat) return
   for (const { turn } of chat.navigation.items()) {
-    if (turn <= after) continue
-    const users = chat.nodes.turnDataSource(turn, 'user').getSnapshot()
+    if (turn < after || (turn === after && steeringOffset === undefined)) continue
+    const users = turn === after
+      ? chat.nodes.turnDataSource(turn, 'steering').getSnapshot().slice(steeringOffset)
+      : [...chat.nodes.turnDataSource(turn, 'user').getSnapshot(), ...chat.nodes.turnDataSource(turn, 'steering').getSnapshot()]
     if (!users.some(user => user.content.some(block => block.type === 'text' && block.text === prompt))) continue
     const tail = chat.nodes.turnDataSource(turn, 'turn-tail').getSnapshot()[0]
     if (!tail) return
@@ -102,22 +110,21 @@ function renderedPassage(root: HTMLElement, range: Range, source: string): Passa
 /** @param root - 仅包含此稿件的编辑器容器。
  * @param source - 当前 Markdown。
  * @param free - 是否为自由格式文档。
- * @returns 正反向选择均按原文顺序定位，另取浏览器选中的可见文字供工具条预览。
+ * @returns 正反向选择均按原文顺序定位，另取浏览器选中的可见文字供聊天框引用。
  */
 export function selectedPassage(root: HTMLElement, source: string, free: boolean) {
   const field = root.querySelector('textarea')
-  if (field && field.value === source) return { start: field.selectionStart, end: field.selectionEnd, rect: field.getBoundingClientRect() }
+  if (field && field.value === source) return { start: field.selectionStart, end: field.selectionEnd }
   const selection = window.getSelection()
   if (!selection?.rangeCount || selection.isCollapsed) return
   const range = selection.getRangeAt(0)
   if (!root.contains(range.commonAncestorContainer)) return
   const rendered = root.querySelector<HTMLElement>('[data-manuscript-markdown]')
   if (rendered && rendered.contains(range.commonAncestorContainer)) {
-    const rect = range.getBoundingClientRect()
     const passage = rendered.hasAttribute('data-writing') ? undefined : renderedPassage(rendered, range, source)
-    if (passage) return { ...passage, visibleText: selection.toString(), rect }
+    if (passage) return { ...passage, visibleText: selection.toString() }
     const quote = selection.toString()
-    return { start: 0, end: quote.length, quote, rect }
+    return { start: 0, end: quote.length, quote }
   }
   const spans = Array.from(root.querySelectorAll('[data-slate-string]'))
   function point(node: Node, offset: number) {
@@ -132,5 +139,7 @@ export function selectedPassage(root: HTMLElement, source: string, free: boolean
   const start = point(range.startContainer, range.startOffset)
   const end = point(range.endContainer, range.endOffset)
   const passage = start && end && markdownRange(source, free, start, end)
-  if (passage) return { ...passage, visibleText: selection.toString(), rect: range.getBoundingClientRect() }
+  const visibleText = selection.toString()
+  if (passage) return { ...passage, visibleText }
+  if (spans.length) return { start: 0, end: visibleText.length, quote: visibleText }
 }

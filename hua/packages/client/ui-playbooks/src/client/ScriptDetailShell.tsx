@@ -11,7 +11,7 @@ import { WorkExportButton } from './WorkExportButton.tsx'
 import { Button } from '@hua/ui-kit/client'
 import { PlaybookScriptSync } from '@hua/playbooks/sync'
 import type { Position, ScriptId, ScriptView } from '@hua/playbooks/types'
-import { useConversationTarget, WRITING_CONVERSATION, type ConversationDock } from './conversationDock.tsx'
+import { PassageDock, useConversationTarget, WRITING_CONVERSATION, type ConversationDock } from './conversationDock.tsx'
 import { extractPlaybookErrorCode, isSamePlaybookScope, mapPlaybookErrorKey } from './domain.ts'
 import { EpisodeScopePicker } from './EpisodeScopePicker.tsx'
 import { formatMessage, type TranslateFn } from './locales.ts'
@@ -286,10 +286,13 @@ export function ScriptDetailShell({
   const positionKey = JSON.stringify([
     activeFocus?.stageId, activeFocus?.stepId, activeFocus?.episode ? view?.episodeKeys[activeFocus.episode - 1] : null,
   ])
-  const placeholder = step && formatMessage(t(
+  const [passageHint, setHint] = useState<string>()
+  const [fallback, setFallback] = useState<HTMLDivElement | null>(null)
+  const passageDock = useMemo(() => ({ target, fallback, setHint }), [target, fallback])
+  const placeholder = passageHint ?? (step && formatMessage(t(
     isWriting(activeRun) ? 'requestWriting'
       : step.status === 'review' || step.status === 'done' || step.status === 'redo' ? 'requestRewrite' : 'requestWrite',
-  ), { step: step.title })
+  ), { step: step.title }))
   useLayoutEffect(() => {
     if (sessionId && target && placeholder) return actions.showPlaceholder?.(sessionId, placeholder)
   }, [actions, sessionId, target, placeholder])
@@ -389,13 +392,13 @@ export function ScriptDetailShell({
     } else reload()
   })
   const write = async () => {
-    const draft = target?.takeDraft?.()
+    const draft = passageHint ? undefined : target?.takeDraft?.()
     if (await writing.write(draft?.text || undefined)) draft?.clear()
   }
   const send = useHandler(() => { void write() })
   const resume = useHandler(async () => {
     const runId = view?.unfinished?.runId
-    const draft = target?.takeDraft?.()
+    const draft = passageHint ? undefined : target?.takeDraft?.()
     if (runId && await writing.continueFrom(runId, draft?.text || undefined)) draft?.clear()
   })
   const continueWritten = useHandler(() => { void resume() })
@@ -450,7 +453,7 @@ export function ScriptDetailShell({
     </div>
   )
   // 关闭状态只影响本次运行。候选稿和手改稿仍可按原流程采用。
-  const covered = split && !panel.closed && (expanded || narrow)
+  const compact = split && !panel.closed && (expanded || narrow)
   const visible = stopped && dismissed !== stoppedId
   const inPanel = split && !panel.closed
   const resumePrimary = canResume && (action?.kind === 'write'
@@ -501,7 +504,7 @@ export function ScriptDetailShell({
   )
   const card = focused && (
     <>
-      {covered ? null : progress}
+      {compact ? null : progress}
       {availableModel && <span className={styles.stepModel} title={availableModel.model}>
         {formatMessage(t('writingModel'), { model: availableModel.model })}
       </span>}
@@ -509,7 +512,7 @@ export function ScriptDetailShell({
   )
 
   return (
-    <div className={styles.workspace} data-testid="playbook-script-detail" ref={setWorkspace}>
+    <div className={styles.workspace} data-testid="playbook-script-detail" data-writing-workspace="" ref={setWorkspace}>
       <header className={styles.header} data-window-drag>
         <button aria-label={t('detailBackToList')} className={styles.iconButton} data-testid="script-detail-back"
           onClick={onBackToList} title={t('detailBackToList')} type="button">
@@ -551,30 +554,32 @@ export function ScriptDetailShell({
 
       <WorkspaceSplit
         aside={!split || panel.closed ? undefined : focused ? (
-          <ManuscriptPanel
-            place={place}
-            actions={actions}
-            status={status}
-            documentCopy={documentCopy}
-            expanded={expanded}
-            key={positionKey}
-            locked={updating
-              || (!!activeRun && (activeRun.state !== 'awaiting_checkpoint' || !samePosition(activeRun.position, focused.focus)))}
-            manuscript={manuscript}
-            navigate={navigate}
-            onClose={closePanel}
-            openMaterial={editDocument}
-            onOpenDocument={openDocument}
-            onTab={setTab}
-            onToggleExpanded={toggleExpanded}
-            source={live}
-            step={step}
-            t={t}
-            tab={tab}
-            conversation={sessionId ? actions.selectionConversation?.(sessionId) : undefined}
-            view={focused}
-            writing={writing}
-          />
+          <PassageDock.Provider value={passageDock}>
+            <ManuscriptPanel
+              place={place}
+              actions={actions}
+              status={status}
+              documentCopy={documentCopy}
+              expanded={expanded}
+              key={positionKey}
+              locked={updating
+                || (!!activeRun && (activeRun.state !== 'awaiting_checkpoint' || !samePosition(activeRun.position, focused.focus)))}
+              manuscript={manuscript}
+              navigate={navigate}
+              onClose={closePanel}
+              openMaterial={editDocument}
+              onOpenDocument={openDocument}
+              onTab={setTab}
+              onToggleExpanded={toggleExpanded}
+              source={live}
+              step={step}
+              t={t}
+              tab={tab}
+              conversation={sessionId ? actions.selectionConversation?.(sessionId) : undefined}
+              view={focused}
+              writing={writing}
+            />
+          </PassageDock.Provider>
         ) : <p className={styles.empty} role="status">{t('detailLoading')}</p>}
         expanded={expanded}
         onResize={resizePanel}
@@ -590,6 +595,7 @@ export function ScriptDetailShell({
             </WritingResults>
           </div>
           {card && (target ? createPortal(card, target.element) : card)}
+          {!target && <div ref={setFallback} />}
         </section>
       </WorkspaceSplit>
 
@@ -620,7 +626,7 @@ export function ScriptDetailShell({
       {focused && action ? (
         <StageActionBar
           action={action}
-          progress={covered && working ? progress : null}
+          progress={compact && working ? progress : null}
           resume={resumePrimary}
           gate={action.kind === 'gate' && <EpisodeGate actions={actions} count={action.count} disabled={locked}
             key={focused.id + ':' + String(action.count)} onUpdated={enterEpisodes} script={focused} t={t} />}

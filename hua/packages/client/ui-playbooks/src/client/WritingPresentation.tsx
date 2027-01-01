@@ -97,7 +97,7 @@ function Reply({ nodes, turn, children, suggestion }: {
   if (steering.length || tools.some(tool => tool.root.name !== 'check_task')) return children
   if (!tools.length && suggestion && users.length === 1 && users[0]?.content.length === 1) {
     const block = users[0].content[0]
-    if (block?.type === 'text' && selectionRule.match(block.text, 0)?.data.ask === false) {
+    if (block?.type === 'text' && selectionRule.match(block.text, 0)?.data.intent === 'rewrite') {
       return <><div className={styles.muted}>{suggestion}</div>{children}</>
     }
   }

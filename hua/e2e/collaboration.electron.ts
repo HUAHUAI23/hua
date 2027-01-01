@@ -125,13 +125,31 @@ test('首条消息和后续发送可引用所选节点，取消后只发草稿',
     await expect(input).toHaveText('第二条问题')
     await send.click()
     await expect(page.getByText('收到第 2 条')).toBeVisible()
-    await input.fill('第三条问题')
+    await input.fill('// 第三条问题')
+    await expect(send).toBeEnabled()
+    await input.press('Enter')
+    await expect(page.getByText('收到第 3 条')).toBeVisible()
+    await input.fill('/ 第四条问题')
+    await send.click()
+    await expect(page.getByText('收到第 4 条')).toBeVisible()
+    await input.fill('/model')
+    await expect(page.getByRole('option', { name: /^(Model|模型)/ })).toHaveAttribute('aria-selected', 'true')
+    await input.press('Enter')
+    const search = page.getByPlaceholder(/^(Search models|搜索模型)…$/)
+    await expect(search).toBeVisible()
+    await search.press('Escape')
+    await expect(page.locator('[data-message-bubble]')).toHaveCount(4)
+    await input.fill('第五条问题')
     await remove.click()
     await send.click()
-    await expect(page.getByText('收到第 3 条')).toBeVisible()
-    expect(messages[0]).toContain(`(node:${id}) 第一条问题`)
-    expect(messages[1]).toContain(`(node:${id}) 第二条问题`)
-    expect(messages[2]).not.toContain(`(node:${id})`)
+    await expect(page.getByText('收到第 5 条')).toBeVisible()
+    expect(messages).toEqual([
+      expect.stringContaining(`(node:${id}) 第一条问题`),
+      expect.stringContaining(`(node:${id}) 第二条问题`),
+      expect.stringContaining(`(node:${id}) // 第三条问题`),
+      expect.stringContaining(`(node:${id}) / 第四条问题`),
+      '第五条问题',
+    ])
   }, {
     llm: options => createScriptedLlmServer({ apiKey: options.apiKey }, (blocks, tools) => {
       if (!tools.includes('canvas_read')) return options.defaultReply

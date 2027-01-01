@@ -441,6 +441,14 @@ function registerCanvas(ctx: Context): void {
   })
   ctx.slots.inject('conversation.input.dock', () => ctx.slots.register({
     name: 'conversation.input.dock', id: 'hua-canvas-topic', order: 10, locale: NS,
+    inject: (): Pick<Parameters<typeof CanvasTopicDock>[0], 'registerTopic'> => ({
+      registerTopic: (id, provide) => {
+        const binding = ctx.sessions.binding(id)
+        const conversation = ctx.get('conversation')
+        if (!binding || !conversation) throw new Error('Canvas topic requires a mounted conversation')
+        return conversation.input.for(binding.ctx).registerMessageReference(provide).dispose
+      },
+    }),
   }, CanvasTopicDock))
   ctx.slots.inject('hua.canvas.conversation', () => ctx.slots.register({
     name: 'hua.canvas.conversation',
