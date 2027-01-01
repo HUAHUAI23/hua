@@ -1,6 +1,7 @@
 /** 参照 mina ScriptCastPanel，人物和本步选择均来自当前作品的修订。 */
 import { useState, type ChangeEvent } from 'react'
-import { Button, Dialog, Field, Notice, Select, TextArea, TextInput } from '@hua/ui-kit/client'
+import { IconPlusOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { Button, Dialog, Field, Notice, Select, TextArea, TextInput, ToolbarButton } from '@hua/ui-kit/client'
 import type { CharacterField, CharacterId, CharacterSync, ScriptChange, ScriptView, WorkCharacter } from '@hua/playbooks/types'
 import { mapPlaybookErrorKey } from './domain.ts'
 import { useHistoryRows } from './history.ts'
@@ -138,20 +139,24 @@ export function CharacterDialog({ view, locked, actions, reload, onClose, t }: P
   const sidebar = <aside className={styles.materialLibrary} aria-label={t('characterStage')}>
     <TextInput aria-label={t('castSearch')} placeholder={t('castSearch')} value={search} disabled={!!mode || busy}
       onChange={filter} />
-    <Button disabled={blocked} onClick={add}>{t('castAdd')}</Button>
-    {cards.length > 0 && <section>
-      {canSelect && <h4>{t('castReference')}</h4>}
+    <section>
+      <div className={styles.materialHeading}>
+        <h4>{t(canSelect ? 'castReference' : 'characterStage')}</h4>
+        <ToolbarButton label={t('castAdd')} className={styles.materialAdd} disabled={blocked} onClick={add}>
+          <IconPlusOutlineRegular aria-hidden="true" size={16} />
+        </ToolbarButton>
+      </div>
       <ul className={styles.materials}>
         {visible.map(item => <li key={item.id}>
+          {canSelect && <input type="checkbox" aria-label={formatMessage(t('castUse'), { name: item.name })}
+            checked={item.selected} disabled={blocked} onChange={() => { toggle(item) }} />}
           <button type="button" className={styles.materialName} aria-pressed={current === item && !mode}
             disabled={!!mode || busy} onClick={() => { select(item.id); setError('') }}>
             <span>{item.name}{item.differences.length > 0 && <span className={styles.muted}>{t('castCheck')}</span>}</span>
           </button>
-          {canSelect && <input type="checkbox" aria-label={formatMessage(t('castUse'), { name: item.name })}
-            checked={item.selected} disabled={blocked} onChange={() => { toggle(item) }} />}
         </li>)}
       </ul>
-    </section>}
+    </section>
   </aside>
 
   const cancel = <Button disabled={busy} onClick={cancelEdit}>{t('cancel')}</Button>
@@ -205,7 +210,7 @@ export function CharacterDialog({ view, locked, actions, reload, onClose, t }: P
 
   const title = mode?.kind === 'edit' ? t(mode.original ? 'castEdit' : 'castAdd')
     : mode ? t(mode.kind === 'merge' ? 'castMerge' : 'castRemove') : current?.name ?? t('characterStage')
-  return <Dialog title={formatMessage(t('castCount'), { count: cards.length })} testId="writing-characters" size="lg" t={t} busy={busy} dirty={dirty}
+  return <Dialog title={t('characterStage')} testId="writing-characters" size="lg" t={t} busy={busy} dirty={dirty}
     footer={footer} onClose={onClose}>
     <div className={styles.castLayout}>
       {sidebar}
@@ -266,15 +271,17 @@ function Profile({ card, disabled, submit, t }: CardActions & { card: WorkCharac
       return <div key={field}>
         <dt>{t(labels[field])}{card.edited.includes(field) && <small> · {t('castEdited')}</small>}</dt>
         <dd>
-          <p>{card[field] || t('castUnset')}</p>
-          {source && <details><summary>{t('castSource')} · v{source.version}</summary>{source.quote}</details>}
-          {differences.map((item, index) => <section key={index}>
-            <strong>{t('castSuggestion')} · v{item.version}</strong>
-            <p>{item.proposed}</p>
-            <p className={styles.muted}>{item.quote}</p>
-            <Button disabled={disabled} name={field} value={item.proposed} onClick={resolve}>{t('castAccept')}</Button>
+          {!differences.length && <p>{card[field] || t('castUnset')}</p>}
+          {differences.map((item, index) => <section className={styles.castComparison} key={index}>
+            <div><strong>{t('castCurrent')}</strong><p>{card[field] || t('castUnset')}</p></div>
+            <div><strong>{t('castSuggestion')}</strong><p>{item.proposed}</p></div>
+            <small className={styles.muted}>{t('castSource')} · v{item.version} · {item.quote}</small>
+            <div className={styles.castActions}>
+              <Button disabled={disabled} name={field} value={card[field]} onClick={resolve}>{t('keepCurrent')}</Button>
+              <Button disabled={disabled} name={field} value={item.proposed} onClick={resolve}>{t('castAccept')}</Button>
+            </div>
           </section>)}
-          {differences.length > 0 && <Button disabled={disabled} name={field} value={card[field]} onClick={resolve}>{t('keepCurrent')}</Button>}
+          {source && <details><summary>{t('castSource')} · v{source.version}</summary>{source.quote}</details>}
         </dd>
       </div>
     })}

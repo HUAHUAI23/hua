@@ -86,7 +86,7 @@ Host 为目录传入与 Controller 共用的 Cordis 上下文 `ctx`。方法发�
 
 ## 作品人物
 
-`ScriptView.characters` 返回焦点的选择状态与逐字段差异，`characterSync` 列出待整理、失败或结果未知的检查点及原因。`update` 沿用作品修订校验，`handoff` 附带当前设定副本。采用后的人物整理与写作用量见 [PLY §3.3](../../../docs/modules/PLY.md#33-作品人物)。
+`ScriptView.characters` 返回焦点步骤的有效选择与逐字段差异。未指定选择时参考全部人物，指定后仅使用所列人物，空列表表示全部取消，`characterSync` 列出待整理、失败或结果未知的检查点及原因。`update` 沿用作品修订校验，`handoff` 附带当前设定副本。采用后的人物整理与写作用量见 [PLY §3.3](../../../docs/modules/PLY.md#33-作品人物)。
 
 ## 分集推进
 

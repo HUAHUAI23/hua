@@ -170,7 +170,6 @@ const actions = {
     })),
     finalDrafts: [], episodeKeys: [1, 2, 3, 4, 5, 6], activeRun: null, waiting: [], changes: [], actions: ['estimate'],
     referenceKey: 'preview',
-    characters: [{ id: 'keeper', name: '林澈', selected: true }, { id: 'other', name: '未勾选人物', selected: false }],
     references: [
       { ...source, position: null, title: '雾港来信' },
       { ...supplements[0], position: null },
@@ -390,13 +389,51 @@ describe.skipIf(!chromium)('PlaybooksWorkspace real theme browser acceptance', (
               expect(await page.evaluate(() => {
                 const panel = document.querySelector('[data-testid="writing-characters"]')!
                 const left = panel.querySelector('aside')!
-                return left.getBoundingClientRect().right <= panel.querySelector('dl')!.getBoundingClientRect().left
-                  && panel.scrollWidth <= panel.clientWidth
-              })).toBe(true)
+                const heading = left.querySelector('h4')!
+                const add = left.querySelector('[aria-label="新增人物"]')!
+                const checkbox = left.querySelector('input[type="checkbox"]')!
+                const comparison = panel.querySelector('dd section')!
+                const [current, suggestion] = comparison.querySelectorAll('strong')
+                const [keep, accept] = comparison.querySelectorAll('button')
+                const rect = (item: Element) => item.getBoundingClientRect()
+                return {
+                  title: panel.querySelector('h2')?.textContent,
+                  aligned: Math.abs(rect(heading).left - rect(checkbox).left) < 1,
+                  icon: !!add.querySelector('svg') && rect(add).left > rect(heading).right,
+                  shaded: getComputedStyle(comparison).backgroundColor !== getComputedStyle(panel.closest('[role="dialog"]')!).backgroundColor
+                    && getComputedStyle(comparison).backgroundColor !== 'rgba(0, 0, 0, 0)',
+                  labels: [current!.textContent, suggestion!.textContent],
+                  sideBySide: rect(current!).right < rect(suggestion!).left && rect(current!).top === rect(suggestion!).top,
+                  source: comparison.querySelector('small')?.textContent,
+                  actions: rect(keep!).top === rect(accept!).top && rect(keep!).right <= rect(accept!).left,
+                  fits: rect(left).right <= rect(panel.querySelector('dl')!).left && panel.scrollWidth <= panel.clientWidth
+                    && comparison.scrollWidth <= comparison.clientWidth,
+                }
+              })).toEqual({
+                title: '人物', aligned: true, icon: true, shaded: true, labels: ['当前', '建议'], sideBySide: true,
+                source: '原文 · v2 · 林澈决定追查这封旧信。', actions: true, fits: true,
+              })
               await page.waitForSelector('[data-testid="writing-characters"] button[aria-label^="重试"][aria-label*="第 2 集"]')
               expect(await page.evaluate(() => Array.from(document.querySelectorAll('[data-testid="writing-characters"] [role="status"]'),
                 row => row.textContent))).toEqual([expect.stringContaining('第 1 集 · 夜渡'), expect.stringContaining('第 2 集 · 旧信')])
               await captureWriting('characters')
+              if (width === 1100) {
+                await page.evaluate(() => {
+                  const comparison = document.querySelector('[data-testid="writing-characters"] dd section')!
+                  comparison.querySelector('p')!.textContent = 'Averylongcharacterdescription'.repeat(12)
+                })
+                for (const narrow of [681, 680]) {
+                  await page.setViewportSize({ width: narrow, height: 700 })
+                  expect(await page.evaluate(() => {
+                    const panel = document.querySelector('[data-testid="writing-characters"]')!
+                    const comparison = panel.querySelector('dd section')!
+                    const [keep, accept] = comparison.querySelectorAll('button')
+                    return panel.scrollWidth <= panel.clientWidth && comparison.scrollWidth <= comparison.clientWidth
+                      && keep!.getBoundingClientRect().top === accept!.getBoundingClientRect().top
+                  })).toBe(true)
+                }
+                await page.setViewportSize({ width, height: 900 })
+              }
             }
             if (title === '故事资料') {
               await page.waitForSelector('[data-testid="writing-materials"] [data-slate-editor]')

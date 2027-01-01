@@ -16,15 +16,18 @@ const addition = profile.partial({ goal: true, personality: true, relationships:
 const patch = profile.partial().refine(item => Object.values(item).some(v => v !== undefined))
 const source = z.strictObject({ documentId: DocumentIdSchema, version: z.int().positive() })
 const evidence = source.extend({ quote: z.string().min(1).max(500) })
+const characterId = id.transform(v => brandString<CharacterId>(v))
 const card = profile.extend({
-  id: id.transform(v => brandString<CharacterId>(v)),
+  id: characterId,
   aliases: z.array(name),
   edited: z.array(field),
   sources: z.partialRecord(field, evidence),
   differences: z.array(evidence.extend({ field, proposed: value })),
-  selections: z.array(z.strictObject({
-    stepId: z.string().min(1).transform(v => brandString<StepId>(v)), episodeKey: z.int().positive().nullable(),
-  })),
+})
+const selection = z.strictObject({
+  stepId: z.string().min(1).transform(v => brandString<StepId>(v)),
+  episodeKey: z.int().positive().nullable(),
+  ids: z.array(characterId),
 })
 const job = source.extend({
   checkpointId: id.transform(v => brandString<CheckpointId>(v)),
@@ -34,7 +37,11 @@ const job = source.extend({
   reason: z.enum(['model_unavailable', 'budget_exceeded', 'budget_unavailable', 'not_started', 'invalid_result', 'chain_failed', 'outcome_unknown']).optional(),
   state: z.enum(['pending', 'failed', 'unknown']),
 })
-export const characterStore = z.strictObject({ cards: z.array(card), jobs: z.array(job) })
+export const characterStore = z.strictObject({
+  cards: z.array(card), jobs: z.array(job),
+  // 未设置的步骤参考全部人物。保存空数组表示作者主动取消了全部参考。
+  selections: z.array(selection).default([]),
+})
 export type CharacterStore = z.infer<typeof characterStore>
 type Card = CharacterStore['cards'][number]
 export type CharacterJob = CharacterStore['jobs'][number]
@@ -56,7 +63,7 @@ function aliases(current: string, previous: string[]) {
 }
 
 function makeCard(title: string): Card {
-  return { id: brandString<CharacterId>(uuidv7()), name: title, ...empty, aliases: [], edited: [], sources: {}, differences: [], selections: [] }
+  return { id: brandString<CharacterId>(uuidv7()), name: title, ...empty, aliases: [], edited: [], sources: {}, differences: [] }
 }
 
 /** @param item - 工作台人物卡。
@@ -136,14 +143,15 @@ export function changeCharacter(store: CharacterStore, change: Extract<ScriptCha
     }
     merged.edited = [...new Set([...keep.edited, ...removed.edited, ...fields.filter(key => removed[key])])]
     merged.differences.push(...removed.differences)
-    for (const s of removed.selections) {
-      if (!merged.selections.some(k => k.stepId === s.stepId && k.episodeKey === s.episodeKey)) merged.selections.push(s)
+    for (const selection of store.selections) {
+      if (selection.ids.includes(removed.id) && !selection.ids.includes(keep.id)) selection.ids.push(keep.id)
     }
     cards[cards.indexOf(keep)] = merged
   }
   if (change.kind === 'deleteCharacter') {
     for (const job of store.jobs) job.ignored.push(removed.name, ...removed.aliases)
   }
+  for (const selection of store.selections) selection.ids = selection.ids.filter(id => id !== removed.id)
   cards.splice(cards.indexOf(removed), 1)
 }
 

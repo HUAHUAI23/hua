@@ -1864,7 +1864,10 @@ test('逐集写作改稿并采用，重启后交给助手制作分镜，在画�
       name: '林岚', goal: suggestion, personality: '沉着', relationships: '', address: '守夜人', quote: revised.split('\n')[1],
     })
     const text = blocks.map(block => block.text ?? '').join('\n')
-    if (text.includes(instruction)) return text.includes(revision) ? revised : scripts[0]
+    if (text.includes(instruction)) {
+      if (!text.includes(goal)) return '未收到默认参考的人物目标。'
+      return text.includes(revision) ? revised : scripts[0]
+    }
     const start = blocks.findLastIndex(block => block.text?.includes(cut) || handoff.test(block.text ?? '') || block.text === revision)
     if (start < 0) return model.reply(blocks, defaultReply)
     const request = blocks[start].text!
@@ -1919,6 +1922,8 @@ test('逐集写作改稿并采用，重启后交给助手制作分镜，在画�
     await cast.getByRole('textbox', { name: '目标' }).fill(goal)
     await cast.getByRole('textbox', { name: '性格' }).fill('寡言')
     await cast.getByRole('button', { name: '保存' }).click()
+    await expect(cast.getByRole('heading', { level: 2 })).toHaveText('人物')
+    await expect(cast.getByRole('checkbox', { name: '参考林岚' })).toBeChecked()
     await expect(cast.getByText(goal)).toBeVisible()
     await cast.getByRole('button', { name: '关闭' }).click()
     await primary(/^(Start writing: |开始写作：)剧本$/).click()

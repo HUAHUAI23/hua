@@ -1278,12 +1278,24 @@
 }
 .castProfile dt, .castProfile details { color: var(--dsw-alias-label-secondary); font-size: 13px; }
 .castProfile summary { cursor: pointer; }
-.castProfile dd, .castProfile section { display: grid; gap: 8px; margin: 0; justify-items: start; }
+.castProfile dd { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; margin: 0; }
 .castProfile p, .castProfile details { white-space: pre-wrap; line-height: 1.7; }
-.castProfile strong { color: var(--dsw-alias-state-warn-label); }
+.castLayout .materials > li input { margin: 0 0 0 8px; }
+.castComparison {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 16px;
+  padding: 12px;
+  border-radius: var(--dsw-radius-sm);
+  background: var(--dsw-alias-bg-multi-select);
+}
+.castComparison strong { font-size: 13px; }
+.castComparison > small { grid-column: 1 / -1; white-space: pre-wrap; }
+.castActions { grid-column: 1 / -1; display: flex; gap: 8px; }
+.castComparison .castActions button { flex-shrink: 1; height: auto; min-height: 32px; white-space: normal; }
 
 @media (max-width: 680px) {
-  .castLayout { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .castLayout, .castProfile > div { grid-template-columns: minmax(0, 1fr); gap: 12px; }
   .castLayout .materialLibrary { border-right: 0; max-height: 24vh; padding: 0; }
   .castLayout .materialEditor { height: 36vh; }
 }

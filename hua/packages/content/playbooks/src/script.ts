@@ -86,7 +86,7 @@ interface Supplement {
 export class ScriptState {
   slots: Slot[]
   supplements: Supplement[] = []
-  cast: CharacterStore = { cards: [], jobs: [] }
+  cast: CharacterStore = { cards: [], jobs: [], selections: [] }
   characterOrigin: () => TaskInitiator = () => ({ author: 'person' })
   creativeNotes = ''
   archived = false
@@ -190,17 +190,27 @@ export class ScriptState {
     return { stepId, episodeKey }
   }
 
-  private select<T extends Pick<Supplement, 'selections'>>(position: Position, items: T[], selected: Set<T>) {
+  private selectMaterials(position: Position, selected: Set<Supplement>) {
     const key = this.selectionKey(locate(this.slots, position).position)
-    for (const item of items) {
+    for (const item of this.supplements) {
       item.selections = item.selections.filter(s => s.stepId !== key.stepId || s.episodeKey !== key.episodeKey)
       if (selected.has(item)) item.selections.push(key)
     }
   }
 
-  private selected(item: Pick<Supplement, 'selections'>, position: Position) {
+  private selected(item: Supplement, position: Position) {
     const key = this.selectionKey(position)
     return item.selections.some(s => s.stepId === key.stepId && s.episodeKey === key.episodeKey)
+  }
+
+  private characterSelection(position: Position) {
+    const { stepId, episodeKey } = this.selectionKey(position)
+    return this.cast.selections.find(s => s.stepId === stepId && s.episodeKey === episodeKey)
+  }
+
+  private selectedCharacters(position: Position) {
+    const selection = this.characterSelection(position)
+    return new Set(selection ? selection.ids : this.cast.cards.map(card => card.id))
   }
 
   /** @param documentId - 只能修改本作品的资料。 */
@@ -227,9 +237,14 @@ export class ScriptState {
       case 'deleteCharacter':
         changeCharacter(this.cast, change)
         break
-      case 'selectCharacters':
-        this.select(change.position, this.cast.cards, new Set(change.ids.map(id => character(this.cast.cards, id))))
+      case 'selectCharacters': {
+        const { position } = locate(this.slots, change.position)
+        const ids = [...new Set(change.ids.map(id => character(this.cast.cards, id).id))]
+        const selection = this.characterSelection(position)
+        if (selection) selection.ids = ids
+        else this.cast.selections.push({ ...this.selectionKey(position), ids })
         break
+      }
       case 'retryCharacters': {
         const job = this.cast.jobs.find(j => j.checkpointId === change.checkpointId)
         const cp = this.slots.map(slot => slot.history.at(-1)).find(c => c?.id === change.checkpointId)
@@ -250,7 +265,7 @@ export class ScriptState {
         this.supplements.splice(this.supplements.indexOf(this.supplement(change.documentId)), 1)
         break
       case 'selectMaterials':
-        this.select(change.position, this.supplements, new Set(change.documentIds.map(id => this.supplement(id))))
+        this.selectMaterials(change.position, new Set(change.documentIds.map(id => this.supplement(id))))
         break
       case 'setCreativeNotes':
         if (typeof change.text !== 'string' || change.text.length > MAX_CREATIVE_NOTES_LENGTH) {
@@ -275,8 +290,7 @@ export class ScriptState {
         if (count < episodes.length) {
           if (!confirmed) throw new PlaybookError('HUA_PLY_APPROVAL_REQUIRED', { scriptId: this.id })
           episodes.splice(count)
-          const removed = new Set(this.episodeKeys.splice(count))
-          for (const item of [...this.supplements, ...this.cast.cards]) item.selections = item.selections.filter(s => s.episodeKey === null || !removed.has(s.episodeKey))
+          this.episodeKeys.splice(count)
         }
         while (episodes.length < count) {
           const episode = episodes.length + 1
@@ -306,8 +320,7 @@ export class ScriptState {
               throw new PlaybookError('HUA_PLY_APPROVAL_REQUIRED', { scriptId: this.id })
             }
             episodes.splice(index, 1)
-            const [removed] = this.episodeKeys.splice(index, 1)
-            for (const item of [...this.supplements, ...this.cast.cards]) item.selections = item.selections.filter(s => s.episodeKey !== removed)
+            this.episodeKeys.splice(index, 1)
           }
         }
         this.input = { ...this.input, episodes: episodes.map((e, i) => ({ title: e.title, episode: i + 1 })) }
@@ -315,6 +328,10 @@ export class ScriptState {
       }
     }
     if (change.kind === 'deleteEpisode' || change.kind === 'setEpisodeCount') {
+      const keys = new Set(this.episodeKeys)
+      const retained = ({ episodeKey }: Supplement['selections'][number]) => episodeKey === null || keys.has(episodeKey)
+      for (const item of this.supplements) item.selections = item.selections.filter(retained)
+      this.cast.selections = this.cast.selections.filter(retained)
       const live = new Set(this.slots.map(slot => slot.history.at(-1)?.id))
       this.cast.jobs = this.cast.jobs.filter(job => live.has(job.checkpointId))
     }
@@ -436,10 +453,13 @@ export class ScriptState {
    * @returns 按当前 DOC 版本计算的独立视图。
    */
   view(focus?: Position): ScriptView {
-    const characters = (position?: Position) => this.cast.cards.map(item => ({
-      ...characterProfile(item), edited: item.edited, sources: item.sources, differences: item.differences,
-      selected: position ? this.selected(item, position) : false,
-    }))
+    const characters = (position?: Position) => {
+      const selected = position && this.selectedCharacters(position)
+      return this.cast.cards.map(item => ({
+        ...characterProfile(item), edited: item.edited, sources: item.sources, differences: item.differences,
+        selected: selected?.has(item.id) ?? false,
+      }))
+    }
     const status = this.inspect()
     const { valid, completed, changes, versions, blocked, titles } = status
     const gate = this.pendingStage()
@@ -646,7 +666,8 @@ export class ScriptState {
    * @returns 作者备注和当前步骤选中的最新人物文字。
    */
   writingNotes(position: Position): string {
-    const characters = this.cast.cards.filter(item => this.selected(item, position)).map(characterProfile)
+    const selected = this.selectedCharacters(position)
+    const characters = this.cast.cards.filter(item => selected.has(item.id)).map(characterProfile)
     const label = this.method.language === 'en' ? 'Character references' : '人物参考'
     return [this.creativeNotes, characters.length && label + '\n' + JSON.stringify(characters)].filter(Boolean).join('\n\n')
   }
