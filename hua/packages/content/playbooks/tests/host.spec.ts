@@ -481,6 +481,10 @@ it('工作台逐集写作与采纳只产生三次写稿请求，不向会话投�
     await first.waitForWriting(run, agent.id)
     await agent.whenIdle()
     expect(first.adapter.requests).toHaveLength(episode)
+    if (episode > 1) {
+      expect(current.characters).toMatchObject([{ name: '阿海', selected: true }])
+      expect(JSON.stringify(first.adapter.requests[episode - 1]?.messages)).toContain('渡河')
+    }
     current = await first.invoke<ScriptView>(ownerA, 'decide', {
       edit: { scriptId: current.id, expectedRevision: current.revision }, runId: run.id, action: 'adopt',
     })
@@ -914,7 +918,7 @@ it.each(['person', 'agent', 'open'])('冷启动核对 %s 发起的中断写作�
   if (author !== 'person') expect(JSON.stringify(restarted.adapter.requests[0]?.messages)).toContain(runA.id)
 }, 15_000)
 
-it('人物参考进入会话记录，整理失败保留采用稿，显式重试复用写作用量且不覆盖作者', async () => {
+it('默认人物参考进入模型请求和会话记录，整理失败保留采用稿，显式重试复用写作用量且不覆盖作者', async () => {
   const { first, ownerA, agent, step, work } = await openWritingStep(1)
   const { ctx, invoke } = first
   ctx.huaPolicy.setDirect(agent.session, true)
@@ -923,14 +927,14 @@ it('人物参考进入会话记录，整理失败保留采用稿，显式重试�
   })
   const created = await change(step.expectedRevision, { kind: 'addCharacter', profile: { name: '阿海', goal: '寻找渡船' } })
   const id = created.characters![0]!.id
-  const selected = await change(created.revision, { kind: 'selectCharacters', position: work.focus, ids: [id] })
-  const writing = { ...step, expectedRevision: selected.revision }
+  const writing = { ...step, expectedRevision: created.revision }
   const quote = await invoke<Quote>(ownerA, 'estimate', { step: writing })
   const run = await invoke<RunView>(ownerA, 'run', { step: writing, quoteId: quote.id, requestId: uuidv7() })
   await first.waitForWriting(run, agent.id)
   const log = (await agent.session.readEvents()).filter(event => event.type === 'hua/chain-request')
+  expect(JSON.stringify(first.adapter.requests[0]?.messages)).toContain('寻找渡船')
   expect(JSON.stringify(log)).toContain('寻找渡船')
-  const decision = { edit: { scriptId: work.id, expectedRevision: selected.revision }, runId: run.id, action: 'adopt' }
+  const decision = { edit: { scriptId: work.id, expectedRevision: created.revision }, runId: run.id, action: 'adopt' }
   const adopted = await invoke<ScriptView>(ownerA, 'decide', decision)
   expect(adopted.checkpoints).toHaveLength(1)
   const read = () => ctx.playbooks.read(work.id)
@@ -1063,15 +1067,41 @@ it.each(['budget_exceeded', 'model_unavailable', 'not_started'])('未整理时�
   [playbooks.writingSessionId(work.id)]))).toEqual({ call_id: 'retry' })
 })
 
-it('连写跨步骤和集时只派发最后一份采用稿的整理，早先的表格也不回写', async () => {
+const outline = brandString<StepId>('outline')
+
+function twoStepMethod(): MethodDefinition {
   const stage = METHOD_DEF.stages[0]!
-  const outline = brandString<StepId>('outline')
-  const { state, first, ownerA, work, agent } = await openWritingStep(3, undefined, 2, {
+  return {
     ...METHOD_DEF, stages: [{
       ...stage, episodic: { batchSize: 1, resumeStep: outline, continuity: 0 },
       steps: [{ ...stage.steps[0]!, id: outline, title: '提纲' }, ...stage.steps],
     }],
-  })
+  }
+}
+
+it('连写逐步估价与实际派发都遵循各集的选择，清空后新增人物只进入未改步骤', async () => {
+  const { state, first, ownerA, work } = await openWritingStep(3, undefined, 2, twoStepMethod())
+  state.llmReply.current = tableDraft
+  const { playbooks: service, playbookChains } = first.ctx
+  const edit = (change: playbooks.ScriptChange) =>
+    service.update({ scriptId: work.id, expectedRevision: service.read(work.id).revision }, change)
+  const card = edit({ kind: 'addCharacter', profile: { name: '林澈', goal: '寻找灯塔' } }).characters![0]!
+  edit({ kind: 'selectCharacters', position: { stageId, stepId, episode: 1 }, ids: [] })
+  edit({ kind: 'selectCharacters', position: { stageId, stepId: outline, episode: 2 }, ids: [card.id] })
+  const added = edit({ kind: 'addCharacter', profile: { name: '阿明', goal: '修复旧船' } })
+  const request = { scriptId: work.id, expectedRevision: added.revision, stageId, toEpisode: 2 }
+  const estimate = vi.spyOn(playbookChains, 'estimate')
+  const quote = await first.invoke<playbooks.AutoWriteQuote>(ownerA, 'estimateAutoWrite', { request })
+  const goals = (value: unknown) => ['寻找灯塔', '修复旧船'].filter(goal => JSON.stringify(value).includes(goal))
+  const expected = [['寻找灯塔', '修复旧船'], [], ['寻找灯塔'], ['寻找灯塔', '修复旧船']]
+  expect(estimate.mock.calls.map(([input]) => goals(input.intent))).toEqual(expected)
+  await first.invoke(ownerA, 'startAutoWrite', { request, quoteId: quote.id, requestId: uuidv7() })
+  await vi.waitFor(() => { expect(service.read(work.id).finalDrafts).toHaveLength(2) }, { timeout: 5000 })
+  expect(first.adapter.requests.map(input => goals(input.messages))).toEqual(expected)
+})
+
+it('连写跨步骤和集时只派发最后一份采用稿的整理，早先的表格也不回写', async () => {
+  const { state, first, ownerA, work, agent } = await openWritingStep(3, undefined, 2, twoStepMethod())
   const latest = '小林要渡河。'
   let beforeDispatch: string | undefined
   const prepare = first.ctx.playbookChains.prepareModel.bind(first.ctx.playbookChains)

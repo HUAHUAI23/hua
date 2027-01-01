@@ -84,19 +84,20 @@ const supplements = [{ title: '雾港航线与潮汐记录', documentId: uuidv7(
 const previousDrafts = [{ position: { ...focus, stepId: stage.steps[0].id }, documentId: uuidv7(), version: 1 }]
 const source = { documentId: uuidv7(), version: 1 }
 const checkpoint = { id: uuidv7(), kind: 'adopt', seq: 1, position: focus, documentId, version: 1, runId: uuidv7(), inputs: [] }
+const episodeJobs = [1, 2].map(episode => ({
+  position: { ...method.delivery, episode }, documentId: uuidv7(),
+  records: [{ id: uuidv7(), kind: 'adopt', version: 1 }],
+}))
 const result = '大雨封港的那一晚，末班渡轮载来了一位故人。\\n\\n灯塔守夜人林澈在码头认出了失踪多年的妹妹。她递过一封写给十年前的信，信封上的邮戳却是明天。'
 let creativeNotes = ''
 let revision = 3
 const actions = {
-  listStoryAssets: async () => [
-    { type: 'character', name: '林澈', description: '守夜人，十年来每晚都去码头等最后一班船。', refKey: 'c1' },
-    { type: 'scene', name: '旧港灯塔', description: '入夜后，灯塔的光扫过停航的渡口。', refKey: 's1' },
-  ],
   retainSession: sessionId => ({
     sessionId, ready: Promise.resolve(), release() {},
     binding: { session: { projections: { faceOf: () => ({ subscribe: () => () => {}, getSnapshot: () => canvasId }) } } },
   }),
-  listCanvases: async () => [{ id: canvasId, title: '主画布 · 第一集', sessionId: 'writing' }],
+  listCanvases: async () => [{ id: canvasId, title: '雨夜归客 · 第一集', sessionId: 'writing',
+    draft: { scriptId: scriptId1, documentId: episodeJobs[0].documentId, version: 1 } }],
   listScripts: async () => ({
     items: [
       {
@@ -143,7 +144,7 @@ const actions = {
     return actions.readScript()
   },
   readHistory: async id => ({ scope, revision: id === scriptId2 ? 1 : revision,
-    groups: id === scriptId2 ? [] : [{ documentId, position: focus, records: [checkpoint] }],
+    groups: id === scriptId2 ? [] : [{ documentId, position: focus, records: [checkpoint] }, ...episodeJobs],
   }),
   readScript: async id => id === scriptId2 ? {
     ...(await actions.listScripts()).items[1], method, focus, source, checkpoints: [], revision: 1,
@@ -159,9 +160,16 @@ const actions = {
     })),
     episodes: ['夜渡', '旧信', '灯塔', '归途', '风暴', '清晨'].map((title, i) => ({ title, episode: i + 1 })),
     supplements, previousDrafts,
+    characterSync: episodeJobs.map(({ documentId, records }) => ({
+      checkpointId: records[0].id, documentId, version: 1, state: 'failed', reason: 'model_unavailable',
+    })),
+    characters: ['林澈', '林舟', '老船长'].map((name, i) => ({
+      name, id: String(i), selected: !i, goal: '找回失踪的妹妹', personality: '谨慎，重承诺', relationships: '林舟的哥哥', address: '守夜人',
+      edited: ['goal'], sources: { personality: { version: 1, documentId, quote: '他总是最后一个离开码头。' } },
+      differences: i ? [] : [{ field: 'goal', version: 2, proposed: '查清旧信的来历', quote: '林澈决定追查这封旧信。', documentId }],
+    })),
     finalDrafts: [], episodeKeys: [1, 2, 3, 4, 5, 6], activeRun: null, waiting: [], changes: [], actions: ['estimate'],
     referenceKey: 'preview',
-    characters: [{ id: 'keeper', name: '林澈', selected: true }, { id: 'other', name: '未勾选人物', selected: false }],
     references: [
       { ...source, position: null, title: '雾港来信' },
       { ...supplements[0], position: null },
@@ -327,6 +335,11 @@ describe.skipIf(!chromium)('PlaybooksWorkspace real theme browser acceptance', (
           expect(new Set(listed.slice(0, 3).map(row => row.right)).size).toBe(1)
           await captureWriting('rerun')
           await page.click('[role="dialog"] button[aria-label="关闭"]')
+          await page.click('footer button:text-is("交给助手制作")')
+          await page.waitForSelector('[data-testid="handoff-dialog"] button:text-is("打开画布")')
+          expect(await page.evaluate(() => document.querySelector('[data-testid="handoff-dialog"] button[type="submit"]')?.hasAttribute('disabled'))).toBe(true)
+          await captureWriting('linked-canvases')
+          await page.click('[data-testid="handoff-dialog"] button[aria-label="关闭"]')
           await page.click('footer button:text-is("创作历史")')
           await page.waitForSelector('[data-testid="writing-checkpoints"] button:text-is("下载")')
           const row = await page.evaluate(() => {
@@ -369,10 +382,59 @@ describe.skipIf(!chromium)('PlaybooksWorkspace real theme browser acceptance', (
           await page.click('[role="tab"]:text-is("正文")')
           // 即使作品已有集数，回看梗概也不展示分集入口。
           expect(await page.evaluate(() => document.querySelector('[aria-label="分集结构"]'))).toBeNull()
-          for (const [title, content] of [['人物', '林澈'], ['设定集', '旧港灯塔'], ['故事资料', '原文']] as const) {
+          for (const [title, content] of [['人物 3', '林澈'], ['故事资料', '原文']] as const) {
             await page.click(`button[aria-label="${title}"]`)
             await page.waitForSelector(`[role="dialog"] :text("${content}")`, { timeout: 5000 })
-            if (title === '设定集') await captureWriting('assets')
+            if (title === '人物 3') {
+              expect(await page.evaluate(() => {
+                const panel = document.querySelector('[data-testid="writing-characters"]')!
+                const left = panel.querySelector('aside')!
+                const heading = left.querySelector('h4')!
+                const add = left.querySelector('[aria-label="新增人物"]')!
+                const checkbox = left.querySelector('input[type="checkbox"]')!
+                const comparison = panel.querySelector('dd section')!
+                const [current, suggestion] = comparison.querySelectorAll('strong')
+                const [keep, accept] = comparison.querySelectorAll('button')
+                const rect = (item: Element) => item.getBoundingClientRect()
+                return {
+                  title: panel.querySelector('h2')?.textContent,
+                  aligned: Math.abs(rect(heading).left - rect(checkbox).left) < 1,
+                  icon: !!add.querySelector('svg') && rect(add).left > rect(heading).right,
+                  shaded: getComputedStyle(comparison).backgroundColor !== getComputedStyle(panel.closest('[role="dialog"]')!).backgroundColor
+                    && getComputedStyle(comparison).backgroundColor !== 'rgba(0, 0, 0, 0)',
+                  labels: [current!.textContent, suggestion!.textContent],
+                  sideBySide: rect(current!).right < rect(suggestion!).left && rect(current!).top === rect(suggestion!).top,
+                  source: comparison.querySelector('small')?.textContent,
+                  actions: rect(keep!).top === rect(accept!).top && rect(keep!).right <= rect(accept!).left,
+                  fits: rect(left).right <= rect(panel.querySelector('dl')!).left && panel.scrollWidth <= panel.clientWidth
+                    && comparison.scrollWidth <= comparison.clientWidth,
+                }
+              })).toEqual({
+                title: '人物', aligned: true, icon: true, shaded: true, labels: ['当前', '建议'], sideBySide: true,
+                source: '原文 · v2 · 林澈决定追查这封旧信。', actions: true, fits: true,
+              })
+              await page.waitForSelector('[data-testid="writing-characters"] button[aria-label^="重试"][aria-label*="第 2 集"]')
+              expect(await page.evaluate(() => Array.from(document.querySelectorAll('[data-testid="writing-characters"] [role="status"]'),
+                row => row.textContent))).toEqual([expect.stringContaining('第 1 集 · 夜渡'), expect.stringContaining('第 2 集 · 旧信')])
+              await captureWriting('characters')
+              if (width === 1100) {
+                await page.evaluate(() => {
+                  const comparison = document.querySelector('[data-testid="writing-characters"] dd section')!
+                  comparison.querySelector('p')!.textContent = 'Averylongcharacterdescription'.repeat(12)
+                })
+                for (const narrow of [681, 680]) {
+                  await page.setViewportSize({ width: narrow, height: 700 })
+                  expect(await page.evaluate(() => {
+                    const panel = document.querySelector('[data-testid="writing-characters"]')!
+                    const comparison = panel.querySelector('dd section')!
+                    const [keep, accept] = comparison.querySelectorAll('button')
+                    return panel.scrollWidth <= panel.clientWidth && comparison.scrollWidth <= comparison.clientWidth
+                      && keep!.getBoundingClientRect().top === accept!.getBoundingClientRect().top
+                  })).toBe(true)
+                }
+                await page.setViewportSize({ width, height: 900 })
+              }
+            }
             if (title === '故事资料') {
               await page.waitForSelector('[data-testid="writing-materials"] [data-slate-editor]')
               expect(await page.evaluate(() => {

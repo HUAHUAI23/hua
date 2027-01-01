@@ -1,6 +1,5 @@
 /** TanStack Query keys, hooks, and Host action contract for `@hua/ui-playbooks`. */
 import type { SoundtrackList, WritingFocus } from '../types.ts'
-import type { AssetView } from '@hua/story-assets/types'
 import type { ChainRunId, ChainSnapshot, RemoteChainOutcome } from '@hua/chains/types'
 import { QueryClient, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { WorkspaceId } from '@deepseek-ai/dsh-api-workspace-controller/client'
@@ -48,6 +47,7 @@ import type {
   ReopenTarget,
   ScriptHistory,
   ScriptView,
+  ScriptHandoff,
   Step,
   WritingFrame,
 } from '@hua/playbooks/types'
@@ -89,7 +89,6 @@ export interface ComposeActions {
 /** Host remote and client navigation operations consumed by `PlaybooksWorkspace`. */
 export interface PlaybooksActions {
   readonly compose?: ComposeActions
-  listStoryAssets(selectedCanvas: CanvasId | undefined): Promise<readonly Pick<AssetView, 'type' | 'name' | 'description' | 'refKey'>[]>
   listCanvases(): Promise<readonly PlaybookCanvasSummary[]>
   listScripts(scope: DocumentScope, page?: Page): Promise<PageOf<ScriptSummary>>
   readScript(id: ScriptId, focus?: Position): Promise<ScriptView>
@@ -128,7 +127,7 @@ export interface PlaybooksActions {
   exportWork(id: ScriptId, options: WorkExportOptions): Promise<WorkExport>
   /** 在指定工作区打开独立的新会话，预填定稿引用并等待作者发送。 */
   startProduction(workspace: WorkspaceId, title: string, message: string, summary: QuoteSummary, signal: AbortSignal, work?: ScriptId): Promise<void>
-  handoff(id: ScriptId, episode: number | null): Promise<BasisRef>
+  handoff(id: ScriptId, episode: number | null): Promise<ScriptHandoff>
   watchChain(sessionId: SessionId, id: ChainRunId, signal: AbortSignal): AsyncIterable<ChainSnapshot>
   amend(step: Step, draft: BasisRef): Promise<ScriptView>
   previewReopen(target: ReopenTarget): Promise<ReopenPreview>
@@ -201,7 +200,7 @@ export function createPlaybooksQueryClient(): QueryClient {
 }
 
 /**
- * Query canvases to resolve the workspace for composition.
+ * Query canvases for composition or a final draft handoff.
  * @param actions - Playbooks client actions.
  * @returns TanStack Query result of canvas summaries.
  */

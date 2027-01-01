@@ -16,6 +16,19 @@ describe.each([zh, en])('交接引用 $handoffPrepare', locale => {
     formatMessage(locale.handoffReference, { id: 'script-1' }),
   ].join('\n')
 
+  it('人物副本保留换行，摘要只显示人数，无法解析时显示原文', () => {
+    const data = [{ name: '阿海', goal: '找回妹妹\n> 再回家' }]
+    const payload = locale.handoffCast + JSON.stringify(data)
+    const lines = message.split('\n')
+    lines.splice(-1, 0, payload)
+    const copy = lines.join('\n')
+    const summary = handoffRule.match(formatQuoteText(copy), 0)?.data.body
+    expect(summary).toContain(formatMessage(locale.handoffCastHint, { count: 1 }))
+    expect(summary).not.toContain(data[0]!.name)
+    expect(handoffSummary(copy.replace(payload, locale.handoffCast + '['))).toBeUndefined()
+    expect(handoffSummary(copy.replace(payload, locale.handoffCast + '[]'))).toBeUndefined()
+  })
+
   it('发送和回放只在完整引用范围内显示作品、集号、版本', () => {
     const quote = formatQuoteText(message)
     const text = `要求\n\n${quote}\n\n附言`

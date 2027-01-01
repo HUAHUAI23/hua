@@ -2248,28 +2248,17 @@ describe('位置与资料', () => {
     expect(await dialog.findByRole('button', { name: /标题 3 · Episode Drafting · 未开始/ })).toBeTruthy()
   })
 
-  it('旧版方法按作品分集和故事资产展示资料，沿用原有写作记录', async () => {
-    const { open, actions, adopt, work, playbooks } = setup()
+  it('分集结构和人物分别打开，切换阶段仍可看写作记录', async () => {
+    const { open, adopt, work, playbooks } = setup()
     await adopt(at.outline)
     await adopt(at.cast)
-    const listStoryAssets = vi.spyOn(actions, 'listStoryAssets').mockResolvedValue([
-      { type: 'character', name: '阿明', refKey: 'char-1', description: '信使' },
-      { type: 'scene', name: '灯塔', refKey: 'scene-1', description: null },
-    ])
     await open()
     fireEvent.click(button(zh.episodeStructure))
     const episodes = within(await screen.findByRole('dialog', { name: zh.episodeStructure }))
     expect(episodes.getByText(/标题 2/)).toBeTruthy()
-    expect(episodes.queryByText('信使')).toBeNull()
     fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' })
-    fireEvent.click(await screen.findByRole('button', { name: zh.characterStage }))
-    const people = within(await screen.findByRole('dialog', { name: zh.characterStage }))
-    expect(people.getByText('信使')).toBeTruthy()
-    expect(people.queryByText('灯塔')).toBeNull()
-    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' })
-    fireEvent.click(button(zh.storyBible))
-    expect(within(await screen.findByRole('dialog', { name: zh.storyBible })).getByText('灯塔')).toBeTruthy()
-    expect(listStoryAssets).toHaveBeenCalledWith(undefined)
+    fireEvent.click(button(/^人物 0/))
+    expect(await screen.findByTestId('writing-characters')).toBeTruthy()
     fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' })
     fireEvent.click(stages()[0]!)
     await waitFor(() => { expect(steps()).toHaveLength(2) })
@@ -2345,44 +2334,124 @@ describe('位置与资料', () => {
     expect(editor().value).toBe('本机修改')
   })
 
-  it('助手新增人物后轮询显示入口，打开时重新读取，弹窗内继续更新', async () => {
-    const { open, actions } = setup()
-    const list = vi.spyOn(actions, 'listStoryAssets').mockResolvedValue([])
-    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+  it('空作品可以新增人物、查找设定、勾选参考、合并和删除', async () => {
+    const { open, playbooks, work } = setup()
     await open()
-    expect(screen.queryByRole('button', { name: zh.characterStage })).toBeNull()
-    const person = { type: 'character', name: '阿明', refKey: 'char-1', description: null } as const
-    list.mockResolvedValue([person])
-    await act(async () => { await vi.advanceTimersByTimeAsync(10_000) })
-    const entry = await screen.findByRole('button', { name: zh.characterStage })
-    list.mockResolvedValue([{ ...person, name: '小明' }])
-    fireEvent.click(entry)
-    expect(await screen.findByText('小明')).toBeTruthy()
-    list.mockResolvedValue([{ ...person, name: '明叔' }])
-    await act(async () => { await vi.advanceTimersByTimeAsync(10_000) })
-    expect(await screen.findByText('明叔')).toBeTruthy()
+    fireEvent.click(button('人物 0'))
+    const dialog = within(await screen.findByTestId('writing-characters'))
+    const click = (name: string) => { fireEvent.click(dialog.getByRole('button', { name })) }
+    const fill = (name: string, value: string) => { fireEvent.change(dialog.getByRole('textbox', { name }), { target: { value } }) }
+    const people = () => playbooks.read(work.id, at.outline).characters
+    click(zh.castAdd)
+    fill(zh.castName, '   ')
+    expect(dialog.getByRole<HTMLButtonElement>('button', { name: zh.saveTitle }).disabled).toBe(true)
+    fill(zh.castName, ' 林澈 ')
+    fill(zh.castGoal, '寻找妹妹')
+    click(zh.saveTitle)
+    await dialog.findByRole('button', { name: '林澈' })
+    expect(people()?.[0]?.edited).toEqual(['goal'])
+    expect(dialog.getByRole('heading', { level: 2 }).textContent).toBe('人物')
+    const referenceBox = (name: string) => dialog.getByRole<HTMLInputElement>('checkbox', { name: '参考' + name })
+    expect(referenceBox('林澈').checked).toBe(true)
+    fireEvent.click(referenceBox('林澈'))
+    await waitFor(() => { expect(referenceBox('林澈').checked).toBe(false) })
+    click(zh.castAdd)
+    fill(zh.castName, '林澈')
+    click(zh.saveTitle)
+    expect(await dialog.findByText(zh.castDuplicate)).toBeTruthy()
+    fill(zh.castName, '守夜人')
+    fill(zh.castAddress, '哥哥')
+    click(zh.saveTitle)
+    await dialog.findByRole('button', { name: '守夜人' })
+    expect(referenceBox('守夜人').checked).toBe(false)
+    fireEvent.click(referenceBox('林澈'))
+    await waitFor(() => { expect(referenceBox('林澈').checked).toBe(true) })
+    fill(zh.castSearch, '寻找')
+    expect(dialog.queryByRole('button', { name: '守夜人' })).toBeNull()
+    click(zh.castMerge)
+    click(zh.castKeepName + ' ' + zh.castChoose)
+    fireEvent.click(await screen.findByRole('menuitem', { name: '守夜人' }))
+    click(zh.castMerge)
+    await waitFor(() => { expect(people()).toHaveLength(1) })
+    expect(people()).toMatchObject([{ name: '守夜人', goal: '寻找妹妹', address: '哥哥', selected: true }])
+    click(zh.methodDelete)
+    click(zh.methodDelete)
+    await dialog.findByText(zh.castEmpty)
+    expect(people()).toEqual([])
   })
 
-  it('方法未提人物时也按故事资产展示人物入口', async () => {
-    const step = STAGED_METHOD.stages[0]!.steps[0]!
-    const method = { ...STAGED_METHOD, stages: [{ ...STAGED_METHOD.stages[0]!, steps: [step] }], delivery: at.outline }
-    const { open, actions } = setup({ method, episodes: 1 })
-    vi.spyOn(actions, 'listStoryAssets').mockResolvedValue([
-      { type: 'character', name: '阿明', refKey: 'char-1', description: null },
+  it('助手同步不覆盖正在编辑的字段，取消后显示新设定', async () => {
+    const { open, playbooks, work, announceChange } = setup()
+    const added = playbooks.update({ scriptId: work.id, expectedRevision: work.revision }, { kind: 'addCharacter', profile: { name: '林澈' } })
+    await open()
+    fireEvent.click(button('人物 1'))
+    const dialog = within(await screen.findByTestId('writing-characters'))
+    fireEvent.click(dialog.getByRole('button', { name: zh.editCopy }))
+    const goal = dialog.getByRole<HTMLTextAreaElement>('textbox', { name: zh.castGoal })
+    fireEvent.change(goal, { target: { value: '寻找妹妹' } })
+    const next = playbooks.update({ scriptId: work.id, expectedRevision: added.revision },
+      { kind: 'editCharacter', id: added.characters![0]!.id, patch: { goal: '等船' } })
+    await announceChange({ ...next, scriptId: work.id })
+    await dialog.findByText(zh.castChanged)
+    expect(goal.value).toBe('寻找妹妹')
+    expect(dialog.getByRole<HTMLButtonElement>('button', { name: zh.saveTitle }).disabled).toBe(true)
+    fireEvent.click(dialog.getByRole('button', { name: zh.cancel }))
+    expect(dialog.getByText('等船')).toBeTruthy()
+  })
+
+  it.each(['pending', 'failed', 'unknown'] as const)('人物整理 %s 只允许重试已失败的稿件', async state => {
+    const { open, actions, work, playbooks, adopt } = setup()
+    await adopt(at.outline)
+    const { id: checkpointId, documentId, version } = playbooks.read(work.id, at.outline).checkpoints[0]!
+    vi.spyOn(actions, 'readScript').mockImplementation(async (id, position) => ({
+      ...playbooks.read(id, position), characterSync: [{ documentId, version, checkpointId, state }],
+    }))
+    const update = vi.spyOn(actions, 'updateScript').mockResolvedValue(work)
+    await open()
+    fireEvent.click(button(/^人物 0/))
+    const dialog = within(await screen.findByTestId('writing-characters'))
+    await dialog.findByText(/故事梗概 · v1/)
+    expect(dialog.getByRole('status').textContent).toContain(state === 'pending' ? zh.castPending : state === 'failed' ? zh.castFailed : zh.castUnknown)
+    if (state === 'failed') {
+      fireEvent.click(dialog.getByRole('button', { name: /重试.*故事梗概 · v1/ }))
+      expect(update).toHaveBeenCalledWith({ scriptId: work.id, expectedRevision: playbooks.read(work.id).revision }, { kind: 'retryCharacters', checkpointId })
+    } else {
+      expect(dialog.queryByRole('button', { name: /^重试/ })).toBeNull()
+    }
+  })
+
+  it('同版分集整理失败时按集号重试，目录修订过期时不派发，未知结果不提供重试', async () => {
+    const { open, actions, work, playbooks, adopt } = setup()
+    for (const position of [at.outline, at.cast, at.episode(1), at.episode(2)]) await adopt(position)
+    const jobs = [at.episode(2), at.episode(1), at.cast].map(position => {
+      const { id: checkpointId, documentId, version } = playbooks.read(work.id, position).checkpoints[0]!
+      return { checkpointId, documentId, version, ...(position.episode === null
+        ? { state: 'unknown', reason: 'outcome_unknown' } as const
+        : { state: 'failed', reason: 'model_unavailable' } as const) }
+    })
+    vi.spyOn(actions, 'readScript').mockImplementation(async (id, position) => ({
+      ...playbooks.read(id, position), characterSync: jobs,
+    }))
+    const history = playbooks.history(work.id)
+    vi.spyOn(actions, 'readHistory').mockResolvedValueOnce({ ...history, revision: history.revision - 1 })
+    const update = vi.spyOn(actions, 'updateScript').mockResolvedValue(playbooks.read(work.id))
+    await open()
+    fireEvent.click(button(/^人物 0/))
+    const dialog = within(await screen.findByTestId('writing-characters'))
+    await dialog.findByText(zh.castDraftUnavailable)
+    expect(dialog.queryByRole('button', { name: /^重试/ })).toBeNull()
+    fireEvent.click(dialog.getByRole('button', { name: zh.detailReload }))
+    await dialog.findByText(/第 2 集 · 标题 2.*分集正文 · v1/)
+    const rows = dialog.getAllByRole('status')
+    expect(rows.map(row => row.textContent)).toEqual([
+      expect.stringMatching(/第 2 集.*分集正文 · v1.*请先选择可用的对话模型/),
+      expect.stringMatching(/第 1 集.*分集正文 · v1.*请先选择可用的对话模型/),
+      expect.stringContaining('人物设定 · v1' + zh.castUnknown),
     ])
-    await open()
-    expect(await screen.findByRole('button', { name: zh.characterStage })).toBeTruthy()
-    expect(screen.queryByRole('button', { name: zh.episodeStructure })).toBeNull()
-    expect(screen.queryByRole('button', { name: zh.storyBible })).toBeNull()
-  })
-
-  it('方法提及人物但故事资产为空时隐藏两个入口', async () => {
-    const { open, actions } = setup()
-    const list = vi.spyOn(actions, 'listStoryAssets')
-    await open()
-    await waitFor(() => { expect(list).toHaveBeenCalled() })
-    expect(screen.queryByRole('button', { name: zh.characterStage })).toBeNull()
-    expect(screen.queryByRole('button', { name: zh.storyBible })).toBeNull()
+    expect(dialog.getAllByRole('button', { name: /^重试/ })).toHaveLength(2)
+    fireEvent.click(dialog.getByRole('button', { name: /重试.*第 1 集.*分集正文 · v1/ }))
+    expect(update.mock.calls).toEqual([[{ scriptId: work.id, expectedRevision: history.revision },
+      { kind: 'retryCharacters', checkpointId: jobs[1]!.checkpointId }]])
   })
 
   it('故事资料中的备注跟进助手更新，预览和下一次保存使用新修订', async () => {
@@ -2539,6 +2608,11 @@ describe('位置与资料', () => {
 })
 
 describe('交给助手制作', () => {
+  function renderHandoff(dialog: React.ReactElement) {
+    const client = createPlaybooksQueryClient()
+    return render(dialog, { wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider> })
+  }
+
   it.each(['zh', 'en'] as const)('撤销结果未知时标明工作区路径和待核对的库名（%s）', async locale => {
     const { playbooks, actions, adopt, work } = setup({ episodes: 1 })
     for (const position of [at.outline, at.cast, at.episode(1)]) await adopt(position)
@@ -2546,7 +2620,7 @@ describe('交给助手制作', () => {
     const start = vi.spyOn(actions, 'startProduction')
       .mockRejectedValueOnce(new UnconfirmedReferences(['渡口', '灯塔'], new Error('offline')))
     const ready = vi.fn()
-    render(<HandoffDialog view={playbooks.read(work.id, at.episode(1))} actions={actions} t={t}
+    renderHandoff(<HandoffDialog view={playbooks.read(work.id, at.episode(1))} actions={actions} t={t}
       onClose={vi.fn()} onReady={ready} destinations={destinations} place={createPlaceStore()} />)
     const toggle = screen.getByRole('switch', { name: t('handoffBooks') })
     fireEvent.click(toggle)
@@ -2565,7 +2639,7 @@ describe('交给助手制作', () => {
     const view = playbooks.read(work.id, at.episode(1))
     const start = vi.spyOn(actions, 'startProduction')
     const handoff = vi.spyOn(actions, 'handoff')
-    render(<HandoffDialog view={view} actions={actions} t={createTranslator('zh')} onClose={vi.fn()} onReady={vi.fn()}
+    renderHandoff(<HandoffDialog view={view} actions={actions} t={createTranslator('zh')} onClose={vi.fn()} onReady={vi.fn()}
       destinations={destinations} place={createPlaceStore()} />)
     const boxes = screen.getAllByRole<HTMLInputElement>('checkbox')
     expect(boxes.map(box => box.checked)).toEqual([true, false, false])
@@ -2592,7 +2666,7 @@ describe('交给助手制作', () => {
     await adopt(at.outline)
     await adopt(at.cast)
     const start = vi.spyOn(actions, 'startProduction')
-    render(<HandoffDialog view={playbooks.read(work.id, at.cast)} actions={actions} t={createTranslator('zh')}
+    renderHandoff(<HandoffDialog view={playbooks.read(work.id, at.cast)} actions={actions} t={createTranslator('zh')}
       onClose={vi.fn()} onReady={vi.fn()} destinations={destinations} place={createPlaceStore()} />)
     fireEvent.click(screen.getByText(zh.handoffPrepare))
     await waitFor(() => { expect(start.mock.calls[0]?.[1]).toBe('制作《雾港密信》') })
@@ -2604,7 +2678,7 @@ describe('交给助手制作', () => {
     for (const position of [at.outline, at.cast, at.episode(1), at.episode(2), at.episode(3)]) await adopt(position)
     const view = playbooks.read(work.id, at.episode(1))
     const start = vi.spyOn(actions, 'startProduction')
-    render(<HandoffDialog view={view} actions={actions} t={createTranslator('en')} onClose={vi.fn()} onReady={vi.fn()}
+    renderHandoff(<HandoffDialog view={view} actions={actions} t={createTranslator('en')} onClose={vi.fn()} onReady={vi.fn()}
       destinations={destinations} place={createPlaceStore()} />)
     fireEvent.click(screen.getAllByRole('checkbox')[2]!)
     fireEvent.click(screen.getByText('Add to conversation'))
@@ -2628,6 +2702,44 @@ describe('交给助手制作', () => {
     expect(composer().value).toBe('保留要求')
   })
 
+  it('从全剧步骤打开交接窗口，分集作品只允许选择有效定稿', async () => {
+    const { work, playbooks, actions, adopt } = setup()
+    for (const position of [at.outline, at.cast, at.episode(1)]) await adopt(position)
+    const view = playbooks.read(work.id, at.outline)
+    const handoff = vi.spyOn(actions, 'handoff')
+    renderHandoff(<HandoffDialog view={view} actions={actions} t={createTranslator('zh')} onClose={vi.fn()} onReady={vi.fn()}
+      destinations={destinations} place={createPlaceStore()} />)
+    const boxes = screen.getAllByRole<HTMLInputElement>('checkbox')
+    expect(boxes.map(box => [box.disabled, box.checked])).toEqual([[false, false], [true, false]])
+    expect(button(zh.handoffPrepare).disabled).toBe(true)
+    fireEvent.click(boxes[0]!)
+    fireEvent.click(button(zh.handoffPrepare))
+    await waitFor(() => { expect(handoff.mock.calls).toEqual([[work.id, 1]]) })
+  })
+
+  it('交接时人物整理结算保留所选集，跨集只附一份最新人物副本', async () => {
+    const { open, adopt, actions, playbooks, work, announceChange } = setup()
+    for (const position of [at.outline, at.cast, at.episode(1), at.episode(2)]) await adopt(position)
+    const start = vi.spyOn(actions, 'startProduction')
+    await open()
+    fireEvent.click(await screen.findByRole('button', { name: zh.barHandoff }))
+    const dialog = within(await screen.findByTestId('handoff-dialog'))
+    for (const box of dialog.getAllByRole<HTMLInputElement>('checkbox')) {
+      if (!box.checked) fireEvent.click(box)
+    }
+    const next = playbooks.update({ scriptId: work.id, expectedRevision: playbooks.read(work.id).revision },
+      { kind: 'addCharacter', profile: { name: '林澈', goal: '等妹妹回家' } })
+    await announceChange({ ...next, scriptId: work.id })
+    await dialog.findByText('附带 1 份人物文字设定')
+    fireEvent.click(dialog.getByText(zh.handoffPrepare))
+    await waitFor(() => { expect(start).toHaveBeenCalledOnce() })
+    const message = start.mock.calls[0]![2]
+    expect(message).toContain('第 1 集')
+    expect(message).toContain('第 2 集')
+    expect(message.match(/等妹妹回家/gu)).toHaveLength(1)
+    expect(message).not.toContain(next.characters![0]!.id)
+  })
+
   it('定稿版本变化时停止整次交接，不把缺集的要求带到新会话', async () => {
     const { open, adopt, actions, playbooks, work } = setup({ episodes: 1 })
     for (const position of [at.outline, at.cast, at.episode(1)]) await adopt(position)
@@ -2640,20 +2752,62 @@ describe('交给助手制作', () => {
     expect(start).not.toHaveBeenCalled()
   })
 
-  it('制作画布按作品和文档匹配，旧稿与最新定稿可分别打开', async () => {
+  it.each(['单稿', '分集'])('%s全部定稿失效后仍可从交接窗口打开旧画布，不能发起新交接', async kind => {
+    const series = kind === '分集'
+    const { open, adopt, actions, playbooks, work, documents, source } = setup({ method: series ? STAGED_METHOD : {
+      ...STAGED_METHOD, stages: STAGED_METHOD.stages.slice(0, 1),
+      delivery: { stageId: at.cast.stageId, stepId: at.cast.stepId },
+    } })
+    await adopt(at.outline)
+    await adopt(at.cast)
+    if (series) {
+      await adopt(at.episode(1))
+      await adopt(at.episode(2))
+    }
+    const canvases = (series ? [1, 2] : [null]).map(episode => ({
+      id: newCanvasId(), title: '旧画布', draft: { ...playbooks.handoff(work.id, episode), scriptId: work.id },
+    }))
+    documents.save(source.id, '新版原文', { author: 'person', expectedVersion: 1 })
+    const view = playbooks.read(work.id)
+    expect(view.finalDrafts).toEqual([])
+    expect(view.actions).not.toContain('handoff')
+    const list = vi.spyOn(actions, 'listCanvases').mockResolvedValue(canvases)
+    const navigate = vi.spyOn(actions, 'openCanvas')
+    const handoff = vi.spyOn(actions, 'handoff')
+    const start = vi.spyOn(actions, 'startProduction')
+    await open()
+    expect(list).not.toHaveBeenCalled()
+    const show = button(zh.barHandoff)
+    expect(show).not.toBe(primary())
+    fireEvent.click(show)
+    const dialog = within(await screen.findByTestId('handoff-dialog'))
+    await dialog.findByText(zh.productionCanvases)
+    expect(list).toHaveBeenCalledOnce()
+    expect(dialog.getAllByText(/旧稿 · v1/)).toHaveLength(canvases.length)
+    expect(dialog.getByRole<HTMLButtonElement>('button', { name: zh.handoffPrepare }).disabled).toBe(true)
+    fireEvent.submit(screen.getByTestId('handoff-dialog'))
+    expect(handoff).not.toHaveBeenCalled()
+    expect(start).not.toHaveBeenCalled()
+    for (const link of dialog.getAllByRole('button', { name: zh.backToCanvas })) fireEvent.click(link)
+    expect(navigate.mock.calls).toEqual(canvases.map(canvas => [canvas.id]))
+  })
+
+  it('只在交接窗口按作品列出画布，旧稿与最新定稿可分别打开', async () => {
     const { open, adopt, actions, playbooks, work } = setup({ episodes: 1 })
     for (const position of [at.outline, at.cast, at.episode(1)]) await adopt(position)
     const draft = { ...playbooks.handoff(work.id, 1), scriptId: work.id }
     const old = newCanvasId()
     const latest = newCanvasId()
-    vi.spyOn(actions, 'listCanvases').mockResolvedValue([
+    const list = vi.spyOn(actions, 'listCanvases').mockResolvedValue([
       { id: old, title: '雨声', workspaceTitle: '雾港', draft: { ...draft, version: 2 } },
       { id: latest, title: '雨声', workspaceTitle: '晴川', draft },
       { id: newCanvasId(), title: '别的作品', draft: { ...draft, scriptId: brandString<ScriptId>(uuidv7()) } },
     ])
     const navigate = vi.spyOn(actions, 'openCanvas')
     await open()
-    fireEvent.click(await screen.findByRole('button', { name: zh.productionCanvases }))
+    expect(list).not.toHaveBeenCalled()
+    fireEvent.click(primary())
+    await screen.findByText(zh.productionCanvases)
     expect(screen.getByText(/雾港 · 旧稿 · v2/)).toBeTruthy()
     expect(screen.getByText(/晴川 · 当前定稿 · v1/)).toBeTruthy()
     expect(screen.queryByText('别的作品')).toBeNull()
@@ -2669,7 +2823,7 @@ describe('交给助手制作', () => {
     const place = createPlaceStore()
     place.write({ handoffs: { [work.id]: 'removed' } })
     const props = { actions, place, view: playbooks.read(work.id, at.episode(1)), t: createTranslator('zh'), onClose: vi.fn(), onReady: vi.fn() }
-    const modal = render(<HandoffDialog {...props} destinations={{ items: [] }} />)
+    const modal = renderHandoff(<HandoffDialog {...props} destinations={{ items: [] }} />)
     expect(screen.getByRole<HTMLButtonElement>('button', { name: zh.handoffPrepare }).disabled).toBe(true)
     modal.rerender(<HandoffDialog {...props} destinations={{ ...destinations, current: second }} />)
     expect(screen.getByTestId('handoff-workspace').title).toBe('/b')

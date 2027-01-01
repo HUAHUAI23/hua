@@ -6,7 +6,6 @@ import { IconListPenOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives
 import type { ISessions } from '@deepseek-ai/dsh-api-session-controller/client'
 import type {} from '@hua/canvas-yjs/remote'
 import type {} from '@hua/documents/remote'
-import type {} from '@hua/story-assets/remote'
 import { findDocumentOwner } from './document-owner.ts'
 import type {} from '@hua/ui-layout/client'
 import type {} from '@deepseek-ai/dsh-client-ui-workspace/client'
@@ -230,7 +229,7 @@ export async function apply(ctx: Context): Promise<() => Promise<void>> {
   try {
     disposeWriting = await ctx.remote.$mount(writingRemote)
     disposeCompose = await ctx.remote.$mount(composeRemote)
-    ctx.inject(['remote.knowledge', 'remote.playbooks', 'remote.writingContext', 'remote.composeAudio', 'remote.compose', 'remote.chains', 'remote.storyAssets'], registerPlaybooks)
+    ctx.inject(['remote.knowledge', 'remote.playbooks', 'remote.writingContext', 'remote.composeAudio', 'remote.compose', 'remote.chains'], registerPlaybooks)
     return dispose
   } catch (error) {
     await dispose()
@@ -321,14 +320,6 @@ function registerPlaybooks(ctx: Context): void {
     readMethod: (id) => ctx.remote.playbooks.method(id).then(unwrap),
     publishMethod: (scope, definition) => ctx.remote.playbooks.publish(scope, definition).then(unwrap),
     // Remote 按声明的参数个数校验调用，省略的可选参数也要占位。
-    listStoryAssets: async selectedCanvas => {
-      const { items, workspaces } = await ctx.remote.canvas.list(undefined).then(unwrap)
-      const registered = workspaces?.filter(item => item.registered) ?? []
-      if (!selectedCanvas && registered.length !== 1) return []
-      const projectId = selectedCanvas ? items.find(item => item.id === selectedCanvas)?.projectId : registered[0]?.projectId
-      if (!projectId || !registered.some(item => item.projectId === projectId)) return []
-      return ctx.remote.storyAssets.list({ kind: 'project', id: projectId }, undefined).then(unwrap)
-    },
     listSourceDocuments: (scope) => ctx.remote.documents.list(scope, undefined).then(unwrap),
     createFromText: async (scope, input) => {
       const created = unwrap(await ctx.remote.playbooks.createFromText(scope, input))

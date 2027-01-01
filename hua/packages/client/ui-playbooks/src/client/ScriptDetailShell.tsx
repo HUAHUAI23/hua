@@ -3,10 +3,9 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { createPortal } from 'react-dom'
 import { IconChevronLeftOutlineRegular, IconCloseOutlineRegular, IconWarningOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
-import type { CanvasId } from '@hua/ids'
 import type { DocumentId, DocumentScope } from '@hua/documents/types'
 import type { TranslateFn as DocumentCopy } from '@hua/ui-documents/client'
-import { HandoffDialog, ProductionCanvases, type Destinations } from './HandoffDialog.tsx'
+import { HandoffDialog, type Destinations } from './HandoffDialog.tsx'
 import { WorkExportButton } from './WorkExportButton.tsx'
 import { Button } from '@hua/ui-kit/client'
 import { PlaybookScriptSync } from '@hua/playbooks/sync'
@@ -42,7 +41,6 @@ export interface ScriptDetailShellProps {
   /** 已接通的作品会话。 */
   readonly sessionId?: SessionId | undefined
   readonly destinations?: Destinations | undefined
-  readonly selectedCanvas?: CanvasId | undefined
   /** 会话未接通时的说明。 */
   readonly sessionNotice?: string | undefined
   readonly actions: PlaybooksActions
@@ -113,7 +111,7 @@ function StageNav({ view, focus, onSelect, t }: {
  * @returns 作品工作区。
  */
 export function ScriptDetailShell({
-  actions, place, destinations, sessionId, selectedCanvas, sessionNotice, scope, scriptId, initialFocus, initialTitle, initialView, conversation, dock,
+  actions, place, destinations, sessionId, sessionNotice, scope, scriptId, initialFocus, initialTitle, initialView, conversation, dock,
   onBackToList, onPlace, onMissing, t, documentCopy,
 }: ScriptDetailShellProps) {
   const [focus, setFocus] = useState<Position | undefined>(initialFocus ?? initialView?.focus)
@@ -564,8 +562,7 @@ export function ScriptDetailShell({
                 />
               ) : null}
               {stage?.episodic && view.episodes.length > 0 ? <EpisodeActions actions={actions} onUpdated={updateEpisodes} script={view} t={t} /> : null}
-              <ProductionCanvases view={view} actions={actions} t={t} />
-              <MaterialEntries actions={actions} selectedCanvas={selectedCanvas} navigate={openManuscript} locked={locked} reload={reload}
+              <MaterialEntries actions={actions} navigate={openManuscript} locked={locked} reload={reload}
                 documentCopy={documentCopy} t={t} view={view} />
             </div>
           </>
@@ -661,7 +658,7 @@ export function ScriptDetailShell({
           gate={action.kind === 'gate' && <EpisodeGate actions={actions} count={action.count} disabled={locked}
             key={focused.id + ':' + String(action.count)} onUpdated={enterEpisodes} script={focused} t={t} />}
           busy={writing.busy || (manuscript.busy && !!focused.checkpoints.length)}
-          canHandoff={focused.actions.includes('handoff') && !activeRun}
+          canOpenHandoff={!activeRun && !autoRunning && !failed}
           canRewrite={connected && step?.status === 'done' && focused.actions.includes('estimate') && !manuscript.dirty}
           disabled={failed || (writing.candidateEdited && action.kind === 'confirm') || (!connected && (resumePrimary !== undefined || action.kind === 'write' || action.kind === 'confirm'))}
           exportButton={<WorkExportButton actions={actions} key={focused.id} script={focused} t={t} />}
@@ -678,7 +675,8 @@ export function ScriptDetailShell({
         <footer className={styles.actionBar}><p className={styles.actionHint} data-testid="script-detail-loading" role="status">{failed ? '' : t('detailLoading')}</p></footer>
       )}
 
-      {handoffOpen && focused && <HandoffDialog actions={actions} key={focused.id + ':' + String(focused.revision)}
+      {handoffOpen && focused && <HandoffDialog actions={actions}
+        key={JSON.stringify([focused.id, focused.episodeKeys, focused.finalDrafts])}
         onClose={closeHandoff} onReady={ready} t={t} destinations={destinations} place={place} view={focused} />}
       {rerun && focused && step && <RerunDialog options={rerun} key={positionKey} view={focused}
         step={step.title} writing={writing} t={t} hasDraft={hasDraft} onClose={closeRerun}
