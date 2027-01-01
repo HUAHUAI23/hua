@@ -140,6 +140,9 @@ const actions = {
     revision++
     return actions.readScript()
   },
+  readHistory: async id => ({ scope, revision: id === scriptId2 ? 1 : revision,
+    groups: id === scriptId2 ? [] : [{ documentId, position: focus, records: [checkpoint] }],
+  }),
   readScript: async id => id === scriptId2 ? {
     ...(await actions.listScripts()).items[1], method, focus, source, checkpoints: [], revision: 1,
     episodes: [], episodeKeys: [], stages: [], activeRun: null, waiting: [], changes: [], actions: [],
@@ -161,7 +164,7 @@ const actions = {
   publishMethod: unused,
   listSourceDocuments: async () => [],
   readChainOutcome: async () => null,
-  readDraft: async () => ({ documentId, version: 1, content: result, document: { kind: 'text' } }),
+  readDraft: async () => ({ documentId, version: 1, content: result, document: { kind: 'text', title: '雨夜归客' } }),
   draftStaleness: unused,
   draftHistory: async () => [{ id: documentId, version: 1, author: 'agent', createdAt: Date.UTC(2026, 11, 21, 9, 15) }],
   restoreDraft: unused,
@@ -280,6 +283,9 @@ describe.skipIf(!chromium)('PlaybooksWorkspace real theme browser acceptance', (
         if (process.env.CAPTURE_SCREENSHOTS === '1') {
           await page.screenshot({ animations: 'disabled', path: resolve(screenshotDir, `episode-gate-${theme}.png`) })
         }
+        await page.click('footer button:text-is("创作历史")')
+        await page.waitForSelector('[data-testid="writing-checkpoints"] :text-is("采用稿件后，就能在这里查看。")')
+        await page.click('[role="dialog"] button[aria-label="关闭"]')
         await page.click('[data-testid="script-detail-back"]')
         await page.click('[data-testid^="playbook-script-card-"] >> nth=0')
         await page.waitForSelector('[data-testid="document-plate-editor"]', { timeout: 6000 })
@@ -299,6 +305,27 @@ describe.skipIf(!chromium)('PlaybooksWorkspace real theme browser acceptance', (
           await page.waitForSelector('[data-testid="playbooks-conversation-pane"] :text-is("步骤模型 · Qwen3.5-Plus")')
           expect(await page.evaluate(() => document.querySelectorAll('[data-testid="playbooks-conversation-pane"] textarea').length)).toBe(0)
           await captureWriting('text')
+          await page.click('footer button:text-is("创作历史")')
+          await page.waitForSelector('[data-testid="writing-checkpoints"] button:text-is("下载")')
+          const row = await page.evaluate(() => {
+            const nav = document.querySelector('[data-testid="writing-checkpoints"] nav')!
+            const selected = nav.querySelector('button[aria-current="true"]')!
+            const style = getComputedStyle(selected)
+            return {
+              separateHeading: !!nav.querySelector('h4'),
+              label: selected.querySelector('span')?.textContent,
+              detail: selected.querySelector('small')?.textContent,
+              shadow: style.boxShadow, fill: style.backgroundColor, fits: selected.scrollWidth <= selected.clientWidth,
+            }
+          })
+          expect(row.separateHeading).toBe(false)
+          expect(row.label).toMatch(/^2[.] /)
+          expect(row.detail).toMatch(/v1.*[0-9]:[0-9]{2}/)
+          expect(row.shadow).toBe('none')
+          expect(row.fill).not.toBe('rgba(0, 0, 0, 0)')
+          expect(row.fits).toBe(true)
+          await captureWriting('checkpoints')
+          await page.click('[role="dialog"] button[aria-label="关闭"]')
           const notes = '保持克制的语气，用动作表达情绪。每集不超过 800 字，避免旁白。'
           await page.click('button[aria-label="创作备注"]')
           await page.fill('[data-testid="creative-notes"] textarea', notes)

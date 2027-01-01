@@ -7,7 +7,7 @@ import type { BasisRef } from '@hua/documents'
 import { newCanvasId, uuidv7 } from '@hua/ids'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { WRITING_SCOPE, writingSessionId } from '@hua/playbooks/types'
-import type { Position, RequestId, RunId, ScriptId } from '@hua/playbooks'
+import type { CheckpointId, Position, RequestId, RunId, ScriptId } from '@hua/playbooks'
 import { UnconfirmedReferences } from '../src/client/handoffLibraries.ts'
 import { HandoffDialog } from '../src/client/HandoffDialog.tsx'
 import { QueryClientProvider } from '@tanstack/react-query'
@@ -1022,6 +1022,185 @@ describe('写作过程', () => {
 })
 
 describe('步骤历史', () => {
+  it('尚无采用稿时可打开创作历史，查询失败后可重试', async () => {
+    const { open, actions } = setup()
+    const read = vi.spyOn(actions, 'readDraft')
+    vi.spyOn(actions, 'readHistory').mockRejectedValueOnce(new Error('offline'))
+    await open()
+    fireEvent.click(button(zh.stepHistory))
+    const dialog = within(await screen.findByTestId('writing-checkpoints'))
+    fireEvent.click(await dialog.findByRole('button', { name: zh.retry }))
+    await dialog.findByText(zh.historyEmpty)
+    expect(dialog.queryByRole('button', { name: zh.redoStep })).toBeNull()
+    expect(read).not.toHaveBeenCalled()
+  })
+
+  it('从没有稿件的步骤查找其他集，复制并下载选中的正文，确认重做才跳转', async () => {
+    const { open, actions, work, adopt, playbooks, execute } = setup()
+    await adopt(at.outline)
+    await adopt(at.cast)
+    await adopt(at.episode(1))
+    const preview = vi.spyOn(actions, 'previewReopen')
+    const copy = vi.fn(async () => {})
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: copy } })
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+    const blob = vi.fn((_file: Blob | MediaSource) => 'blob:history')
+    vi.stubGlobal('URL', class extends URL {
+      static override createObjectURL = blob
+      static override revokeObjectURL = vi.fn()
+    })
+    onTestFinished(() => {
+      click.mockRestore()
+      vi.unstubAllGlobals()
+      Reflect.deleteProperty(navigator, 'clipboard')
+    })
+    await open()
+    expect(screen.getByTestId('writing-episode').dataset.value).toBe('2')
+    fireEvent.click(button(zh.stepHistory))
+    const dialog = within(await screen.findByTestId('writing-checkpoints'))
+    const input = await dialog.findByRole('searchbox')
+    fireEvent.change(input, { target: { value: '第3集' } })
+    await dialog.findByText(zh.noMatches)
+    expect(dialog.queryByRole('button', { name: zh.continueHere })).toBeNull()
+    fireEvent.change(input, { target: { value: '第1集 分集正文' } })
+    await dialog.findByText('稿件 3')
+    fireEvent.click(dialog.getByRole('button', { name: zh.copyText }))
+    await waitFor(() => { expect(copy).toHaveBeenCalledWith('稿件 3') })
+    fireEvent.click(button(zh.historyDownload))
+    expect(click.mock.instances[0]).toHaveProperty('download', expect.stringMatching(/v1[.]txt$/u))
+    const file = blob.mock.calls[0]![0]
+    if (!(file instanceof Blob)) throw new Error('未下载稿件')
+    const reader = new FileReader()
+    reader.readAsText(file)
+    await waitFor(() => { expect(reader.result).toBe('稿件 3') })
+    const before = playbooks.read(work.id).revision
+    fireEvent.click(button(zh.redoStep))
+    await dialog.findByText(zh.noAffectedSteps)
+    expect(preview).toHaveBeenCalledWith(expect.objectContaining({ position: at.episode(1), expectedRevision: before }))
+    expect(playbooks.read(work.id).revision).toBe(before)
+    fireEvent.click(button(zh.confirmRedo))
+    await waitFor(() => { expect(screen.getByTestId('writing-episode').dataset.value).toBe('1') })
+    expect(playbooks.read(work.id).revision).toBe(before + 1)
+    expect(execute).toHaveBeenCalledTimes(3)
+  })
+
+  it('重开作品后当前稿件的未保存修改仍会阻止回退到其他步骤', async () => {
+    const { mount, work, playbooks, adopt } = setup()
+    await adopt(at.outline)
+    await adopt(at.cast)
+    const id = playbooks.read(work.id, at.cast).checkpoints[0]!.documentId
+    const storage = new Map<string, string>()
+    const store = () => createPlaceStore({ getItem: key => storage.get(key) ?? null, setItem: (key, value) => { storage.set(key, value) } })
+    store().write({ open: { scriptId: work.id, title: work.title, position: at.cast }, drafts: { [id]: { base: 1, content: '' } } })
+    mount(store())
+    await waitFor(() => { expect(editor().value).toBe('') })
+    fireEvent.click(button(zh.stepHistory))
+    const dialog = within(await screen.findByTestId('writing-checkpoints'))
+    fireEvent.click(await dialog.findByRole('button', { name: /故事梗概.*v1/ }))
+    await dialog.findByText('稿件 1')
+    expect(dialog.getByRole('alert').textContent).toBe(zh.reopenDirty)
+    expect(button(zh.continueHere).disabled).toBe(true)
+    expect(button(zh.redoStep).disabled).toBe(true)
+    expect(store().read().drafts[id]?.content).toBe('')
+  })
+
+  it.each([
+    [zh.continueHere, zh.confirmContinue],
+    [zh.redoStep, zh.confirmRedo],
+  ])('跨步骤%s在预览和确认前都保护目标稿件的本机修改', async (start, confirm) => {
+    const { mount, work, actions, playbooks, adopt, documents } = setup()
+    await adopt(at.outline)
+    await adopt(at.cast)
+    const before = playbooks.read(work.id, at.outline)
+    const id = before.checkpoints[0]!.documentId
+    const place = createPlaceStore()
+    place.write({ open: { scriptId: work.id, title: work.title, position: at.outline } })
+    const reopen = vi.spyOn(actions, 'reopen')
+    mount(place)
+    await waitFor(() => { expect(editor().value).toBe('稿件 1') })
+    fireEvent.change(editor(), { target: { value: '未保存的梗概' } })
+    const draft = { base: 1, content: '未保存的梗概' }
+    const unchanged = () => {
+      expect(reopen).not.toHaveBeenCalled()
+      expect(documents.read(id)).toMatchObject({ version: 1, content: '稿件 1' })
+      expect(playbooks.read(work.id).revision).toBe(before.revision)
+      expect(place.read().drafts[id]).toEqual(draft)
+    }
+    const selectOutline = async () => {
+      fireEvent.click(button(zh.stepHistory))
+      const dialog = within(await screen.findByTestId('writing-checkpoints'))
+      fireEvent.click(await dialog.findByRole('button', { name: /故事梗概.*v1/ }))
+      await dialog.findByText('稿件 1')
+      return dialog
+    }
+    fireEvent.click(steps()[1]!)
+    await waitFor(() => { expect(editor().value).toBe('稿件 2') })
+    const preview = vi.spyOn(actions, 'previewReopen')
+    const dialog = await selectOutline()
+    expect(dialog.getByRole('alert').textContent).toBe(zh.reopenTargetDirty)
+    expect(button(zh.copyText).disabled).toBe(false)
+    expect(button(zh.historyDownload).disabled).toBe(false)
+    expect(button(start).disabled).toBe(true)
+    fireEvent.click(button(start))
+    expect(preview).not.toHaveBeenCalled()
+    unchanged()
+
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' })
+    await waitFor(() => { expect(screen.queryByTestId('writing-checkpoints')).toBeNull() })
+    fireEvent.click(steps()[0]!)
+    await waitFor(() => { expect(editor().value).toBe(draft.content) })
+    fireEvent.change(editor(), { target: { value: '稿件 1' } })
+    fireEvent.click(steps()[1]!)
+    await waitFor(() => { expect(editor().value).toBe('稿件 2') })
+    await selectOutline()
+    fireEvent.click(button(start))
+    const submit = await screen.findByRole('button', { name: confirm })
+    place.write({ drafts: { [id]: draft } })
+    fireEvent.click(submit)
+    await screen.findByText(zh.reopenTargetDirty)
+    expect(button(confirm).disabled).toBe(true)
+    unchanged()
+
+    place.write({ drafts: {} })
+    fireEvent.click(button(zh.backToResult))
+    await waitFor(() => { expect(button(start).disabled).toBe(false) })
+    fireEvent.click(button(start))
+    fireEvent.click(await screen.findByRole('button', { name: confirm }))
+    await waitFor(() => { expect(screen.queryByTestId('writing-checkpoints')).toBeNull() })
+    expect(reopen).toHaveBeenCalledOnce()
+    expect(documents.read(id)).toMatchObject({ version: 2, content: '稿件 1' })
+    expect(playbooks.read(work.id).revision).toBe(before.revision + 1)
+    expect(place.read().drafts[id]).toBeUndefined()
+  })
+
+  it('百集创作历史只渲染一页，翻页和搜索只读取选中的正文', async () => {
+    const { open, actions, work, adopt, playbooks } = setup({ episodes: 100 })
+    await adopt(at.outline)
+    await adopt(at.cast)
+    const view = playbooks.read(work.id)
+    const read = vi.spyOn(actions, 'readDraft')
+    const directory = vi.spyOn(actions, 'readHistory').mockResolvedValue({
+      scope: view.scope, revision: view.revision,
+      groups: view.episodes.map(({ episode }) => ({
+        position: at.episode(episode), documentId: work.source.documentId,
+        records: Array.from({ length: 25 }, () => ({ id: brandString<CheckpointId>(uuidv7()), kind: 'adopt' as const, version: 1 })),
+      })),
+    })
+    await open()
+    read.mockClear()
+    fireEvent.click(button(zh.stepHistory))
+    const dialog = within(await screen.findByTestId('writing-checkpoints'))
+    await dialog.findByText('雾港')
+    expect(dialog.getAllByRole('button', { name: /^v1 ·/ })).toHaveLength(40)
+    expect(read).toHaveBeenCalledTimes(1)
+    fireEvent.click(button(zh.historyNext))
+    await waitFor(() => { expect(read).toHaveBeenCalledTimes(2) })
+    fireEvent.change(dialog.getByRole('searchbox'), { target: { value: 'Episode 100' } })
+    await waitFor(() => { expect(read).toHaveBeenCalledTimes(3) })
+    expect(dialog.getAllByRole('button', { name: /^v1 ·/ })).toHaveLength(25)
+    expect(directory).toHaveBeenCalledTimes(1)
+  })
+
   it('完成三步后从第一步旧结果重做，后两步需更新，旧稿可读且能切回继续', async () => {
     const { mount, work, playbooks, adopt, documents, execute } = setup({ episodes: 1 })
     await adopt(at.outline)
@@ -1036,7 +1215,8 @@ describe('步骤历史', () => {
     mount(place)
     await waitFor(() => { expect(editor().value).toBe('稿件 2') })
     fireEvent.click(button(zh.stepHistory))
-    fireEvent.click(button(/v1 ·/))
+    const list = within(await screen.findByTestId('writing-checkpoints'))
+    fireEvent.click((await list.findAllByRole('button', { name: /^v1 ·/ }))[0]!)
     await screen.findByText('稿件 1')
     fireEvent.click(button(zh.redoStep))
     const dialog = within(await screen.findByTestId('writing-checkpoints'))
@@ -1052,13 +1232,12 @@ describe('步骤历史', () => {
     fireEvent.click(steps()[1]!)
     await waitFor(() => { expect(editor().value).toBe('稿件 3') })
     expect(documents.read(last.documentId, { version: last.version }).content).toBe('稿件 4')
-    fireEvent.click(steps()[0]!)
-    await waitFor(() => { expect(editor().value).toBe('稿件 1') })
     fireEvent.click(button(zh.stepHistory))
-    fireEvent.click(button(/v2 ·/))
+    fireEvent.click(await screen.findByRole('button', { name: /^v2 ·/ }))
     await screen.findByText('稿件 2')
     fireEvent.click(button(zh.continueHere))
     fireEvent.click(await screen.findByRole('button', { name: zh.confirmContinue }))
+    await waitFor(() => { expect(screen.queryByTestId('writing-checkpoints')).toBeNull() })
     await waitFor(() => { expect(steps()[1]!.getAttribute('aria-current')).toBe('step') })
     expect(steps()[0]!.dataset.status).toBe('done')
     const latest = playbooks.read(work.id, at.outline).checkpoints.at(-1)!
