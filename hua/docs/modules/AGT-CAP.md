@@ -148,6 +148,7 @@
 | `chains.watch` | 纯显示状态 | — | 链进度与结束通知 |
 | `playbooks.list` | 已有工具 | `playbook_read` | 作品列表 |
 | `playbooks.read` | 已有工具 | `playbook_read` | 焦点、阶段、剧本创作备注、检查点和历史候选 |
+| `playbooks.history` | 已有工具 | `playbook_read` | 整部作品的检查点目录，助手用 history 按位置分页查看 |
 | `playbooks.listModels` | 已有工具 | `playbook_read` | models 分页列出写作步骤可选的模型名称与标识 |
 | `playbooks.listMethods` | 已有工具 | `playbook_read` | 方法列表 |
 | `playbooks.method` | 已有工具 | `playbook_read` | 方法步骤与发送内容预览 |

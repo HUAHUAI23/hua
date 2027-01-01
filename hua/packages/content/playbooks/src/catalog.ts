@@ -215,8 +215,8 @@ export function createPlaybookCatalogCore(
   }
 
   // HuaDb 的读连接独立于所有写连接。只在此连接上比较 data_version，事务和派发复核另行加载。
-  let preview: { version: number; work: Pick<ScriptState, 'id' | 'listItem' | 'view'> } | undefined
-  function previewScript(db: SqliteSession, id: ScriptId, row = scriptRow(db, id)): Pick<ScriptState, 'listItem' | 'view'> {
+  let preview: { version: number; work: Pick<ScriptState, 'id' | 'listItem' | 'view' | 'history'> } | undefined
+  function previewScript(db: SqliteSession, id: ScriptId, row = scriptRow(db, id)): Pick<ScriptState, 'listItem' | 'view' | 'history'> {
     const version = number(db.get('PRAGMA data_version')?.data_version)
     if (preview?.version === version && preview.work.id === id) return preview.work
     const work = load(db, row, new Map())
@@ -315,7 +315,7 @@ export function createPlaybookCatalogCore(
   }
 
   const catalog: Pick<Playbooks,
-    'publish' | 'copyMethod' | 'renameMethod' | 'setDefaultMethod' | 'deleteMethod' | 'listMethods' | 'method' | 'create' | 'createFromText' | 'update' | 'remove' | 'list' | 'read' | 'exportWork' | 'handoff' | 'amend' | 'previewReopen' | 'reopen'> & {
+    'publish' | 'copyMethod' | 'renameMethod' | 'setDefaultMethod' | 'deleteMethod' | 'listMethods' | 'method' | 'create' | 'createFromText' | 'update' | 'remove' | 'list' | 'read' | 'history' | 'exportWork' | 'handoff' | 'amend' | 'previewReopen' | 'reopen'> & {
       /** Host 持有 CHN 的文档回执后，提交正在采纳的运行。 */
       commitAdoption(edit: Edit, runId: RunId, receipt: DocumentReceipt): void
     } = {
@@ -447,6 +447,9 @@ export function createPlaybookCatalogCore(
       return storage(() => database.read(db => pageOf(db, scriptRows, scope, page, row =>
         row.has_history === 0 ? scriptSummary(row) : previewScript(db, brandString<ScriptId>(text(row.id)), row).listItem())))
     },
+    history(id) {
+      return storage(() => database.read(db => previewScript(db, id)).history())
+    },
     read(id, focus) {
       return storage(() => database.read(db => previewScript(db, id)).view(focus))
     },
@@ -530,7 +533,7 @@ export function createPlaybookCatalogCore(
 
 /** @param options - 每次调用时复核权限，提交后才通知监听器。 */
 export function createPlaybookCatalog(options: PlaybookCatalogOptions): Pick<Playbooks,
-  'publish' | 'copyMethod' | 'renameMethod' | 'setDefaultMethod' | 'deleteMethod' | 'listMethods' | 'method' | 'create' | 'createFromText' | 'update' | 'remove' | 'list' | 'read' | 'exportWork' | 'handoff' | 'amend' | 'previewReopen' | 'reopen'> & {
+  'publish' | 'copyMethod' | 'renameMethod' | 'setDefaultMethod' | 'deleteMethod' | 'listMethods' | 'method' | 'create' | 'createFromText' | 'update' | 'remove' | 'list' | 'read' | 'history' | 'exportWork' | 'handoff' | 'amend' | 'previewReopen' | 'reopen'> & {
     /** Host 持有 CHN 的文档回执后，提交正在采纳的运行。 */
     commitAdoption(edit: Edit, runId: RunId, receipt: DocumentReceipt): void
   } {

@@ -58,7 +58,7 @@ export function StageActionBar({ action, view, gate, progress, resume, exportBut
   /** 已采用的步骤仍可重写。 */
   readonly canRewrite: boolean
   readonly canHandoff: boolean
-  readonly onHistory: (() => void) | undefined
+  readonly onHistory: () => void
   readonly onPrimary: () => void
   readonly onRewrite: () => void
   readonly onHandoff: () => void
@@ -67,9 +67,9 @@ export function StageActionBar({ action, view, gate, progress, resume, exportBut
   const { label, hint } = actionCopy(action, view, t)
   return (
     <footer aria-label={t('barLabel')} className={styles.actionBar} data-action={action.kind} role="toolbar">
-      {onHistory ? <Button onClick={onHistory} variant="ghost">
+      <Button onClick={onHistory} variant="ghost">
         <IconClockOutlineRegular aria-hidden="true" size={16} />{t('stepHistory')}
-      </Button> : null}
+      </Button>
       {progress ?? <p className={styles.actionHint}>{notice ?? (resume ? '' : hint)}</p>}
       {exportButton}
       {canRewrite && !resume ? <Button disabled={disabled || busy} onClick={onRewrite} variant="ghost">{t('rewrite')}</Button> : null}

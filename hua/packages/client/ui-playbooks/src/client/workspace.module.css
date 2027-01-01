@@ -1537,10 +1537,52 @@
 
 .checkpoints {
   display: grid;
-  grid-template-columns: minmax(140px, 26%) minmax(0, 1fr);
+  grid-template-columns: minmax(210px, 32%) minmax(0, 1fr);
   height: min(52vh, 480px);
   margin-inline: -8px;
   font-size: 13px;
+}
+
+.historyNav {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  min-height: 0;
+  padding: 0 12px 0 8px;
+  border-inline-end: 0.5px solid var(--dsw-alias-border-l3);
+}
+
+.historyNav .timeline {
+  flex: 1;
+  padding: 0;
+  border: 0;
+  overflow-wrap: anywhere;
+}
+
+.historyNav h3, .historyNav h4 {
+  margin: 12px 8px 4px;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.historyNav h3 {
+  color: var(--dsw-alias-label-secondary);
+}
+
+.historyNav h3:first-child, .historyNav h3 + h4 {
+  margin-top: 4px;
+}
+
+.historyPages, .historyHeader {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.historyPages {
+  justify-content: space-between;
 }
 
 .checkpointBody {
@@ -1551,10 +1593,19 @@
   line-height: 1.65;
 }
 
-.checkpointBody h3 {
+.checkpointBody > h3, .historyHeader h3 {
   margin: 0 0 12px;
   font-size: 14px;
-  font-weight: 600;
+  font-weight: 500;
+}
+
+.historyHeader h3 {
+  flex: 1 1 120px;
+  margin: 0;
+}
+
+.checkpointBody > .muted {
+  margin: 0 0 4px;
 }
 
 .checkpointBody .notice {
@@ -1568,12 +1619,14 @@
   flex: none;
 }
 
-.resultText {
-  white-space: pre-wrap;
+.checkpointBody .liveText {
+  padding: 16px 0;
+  user-select: text;
 }
 
 .checkpoints .timeline button[aria-current='true'] {
-  background: var(--dsw-alias-bg-layer-1);
+  background: var(--dsw-alias-interactive-bg-hover);
+  box-shadow: none;
 }
 
 .checkpointBody .materials {

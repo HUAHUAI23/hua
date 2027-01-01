@@ -255,7 +255,7 @@ it('适配全部 Remote 查询与命令，由 Host 解析作者、绑定作用�
 
   expect(remoteMethods(harness.ctx.playbooksRemote).map(m => m.exportName ?? m.method).sort()).toEqual([
     'amend', 'cancel', 'copyMethod', 'create', 'createFromText', 'decide', 'deleteMethod', 'estimate', 'estimateAutoWrite',
-    'exportWork', 'handoff', 'list', 'listMethods', 'listModels', 'method', 'previewMethodImport', 'previewReopen', 'publish',
+    'exportWork', 'handoff', 'history', 'list', 'listMethods', 'listModels', 'method', 'previewMethodImport', 'previewReopen', 'publish',
     'read', 'reconcile', 'removeScript', 'renameMethod', 'reopen', 'run', 'setDefaultMethod', 'startAutoWrite', 'stopAutoWrite',
     'update', 'watch', 'watchWriting',
   ])
@@ -382,6 +382,11 @@ it('适配全部 Remote 查询与命令，由 Host 解析作者、绑定作用�
     draft: { documentId: delivered.documentId, version: delivered.version + 1 },
   })
   expect(amended.revision).toBe(4)
+  const history = await harness.invoke<ReturnType<Playbooks['history']>>(peer, 'history', { id: created.id })
+  expect(history.groups).toMatchObject([{
+    position: amended.focus, documentId: delivered.documentId,
+    records: [{ kind: 'amend', version: 2 }, { kind: 'adopt', version: 1 }],
+  }])
 
   // 验证跨进程错误编码只透传 code 和 details，不泄露原始 cause/路径。
   harness.documents.save(delivered.documentId, '再次手改稿', { expectedVersion: delivered.version + 1, author: 'person' })
@@ -469,6 +474,7 @@ it('拦截越权访问、同 ID 跨类型作用域、非授权 Peer，且订阅�
     }),
     () => harness.invoke(peerA, 'method', { id: inB.method.id }),
     () => harness.invoke(peerA, 'read', { id: inB.work.id }),
+    () => harness.invoke(peerA, 'history', { id: inB.work.id }),
     () => harness.invoke(peerA, 'estimate', { step: stepB }),
     () => harness.invoke(peerA, 'run', { step: stepB, quoteId: quoteB.id, requestId: nextRequestId() }),
     () => harness.invoke(peerA, 'cancel', { runId: runB.id }),
