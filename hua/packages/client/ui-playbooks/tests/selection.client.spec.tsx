@@ -95,6 +95,25 @@ it.each([zh, en])('稿件锁定且会话未就绪时仍显示引用和限制（$
   expect(screen.getByRole('button', { name: locale.selectionRemove }).textContent).toContain('雾港')
 })
 
+it('浏览器折叠选区后仍引用原文，在稿件内移动光标才清除', () => {
+  render(<SelectionEditor identity="draft" title="稿件" source="海港和灯塔" free={false} disabled={false}
+    conversation={undefined} apply={vi.fn()} place={createPlaceStore()} t={key => zh[key]}>
+    <textarea defaultValue="海港和灯塔" />
+  </SelectionEditor>)
+  const editor = screen.getByRole<HTMLTextAreaElement>('textbox')
+  editor.focus()
+  editor.setSelectionRange(0, 2)
+  fireEvent.select(editor)
+  expect(screen.getByText('海港')).toBeTruthy()
+  editor.setSelectionRange(3, 5)
+  fireEvent.select(editor)
+  editor.setSelectionRange(5, 5)
+  fireEvent.select(editor)
+  expect(screen.getByText('灯塔')).toBeTruthy()
+  fireEvent.keyUp(editor, { key: 'ArrowLeft' })
+  expect(screen.queryByRole('group', { name: zh.selectionTitle })).toBeNull()
+})
+
 it.each([zh, en])('按发送时的语言还原多行选段，区分原文、上版和要求（$selectionTitle）', locale => {
   expect(suggestedText('### ' + locale.suggestionLabel + '\r\n雾港\n\n## 灯塔')).toBe('雾港\n\n## 灯塔')
   expect(suggestedText('答案\n### ' + locale.suggestionLabel + '\n雾港')).toBeUndefined()

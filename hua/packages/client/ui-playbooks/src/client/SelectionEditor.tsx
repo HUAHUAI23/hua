@@ -117,14 +117,15 @@ export function SelectionEditor({ children, identity, title, source, free, disab
     focusChat()
     close()
   })
-  const select = useHandler(() => {
+  const select = useHandler((clearCollapsed = false) => {
     if (!editor.current || pending || preview) return
     const range = selectedPassage(editor.current, source, free)
     const quote = range && 'quote' in range ? range.quote : undefined
     const selected = quote ?? source
     const passage = range && selected.slice(range.start, range.end)
     if (!range || !passage?.trim()) {
-      if (current) update()
+      // 聚焦聊天框或切窗也会折叠浏览器选区。只有稿件里的光标操作才能取消引用。
+      if (current && clearCollapsed) update()
       return
     }
     if (range.start === current?.start && range.end === current.end && current.source === selected) return
@@ -276,9 +277,10 @@ export function SelectionEditor({ children, identity, title, source, free, disab
   return <div ref={editor} className={styles.selectionEditor} onSelect={event => {
     if (event.currentTarget.contains(document.activeElement)) select()
   }} onMouseUp={event => {
-    if (event.button === 0 && event.currentTarget.contains(event.target as Node)) select()
+    if (event.button === 0 && event.currentTarget.contains(event.target as Node)) select(true)
   }} onKeyUp={event => {
-    if (event.shiftKey && event.currentTarget.contains(event.target as Node)) select()
+    if (!event.currentTarget.contains(event.target as Node)) return
+    if (event.shiftKey || event.key.startsWith('Arrow') || event.key === 'Home' || event.key === 'End') select(true)
   }} onKeyDown={event => {
     if (event.nativeEvent.isComposing || !event.currentTarget.contains(event.target as Node)) return
     const modifier = event.ctrlKey || event.metaKey
