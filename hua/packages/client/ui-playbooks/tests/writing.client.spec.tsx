@@ -813,7 +813,7 @@ describe('写作过程', () => {
     const dialog = within(await screen.findByRole('dialog', { name: zh.materials }))
     expect(dialog.getByText(zh.materialsLocked)).toBeTruthy()
     expect(await dialog.findByDisplayValue('雾港')).toMatchObject({ readOnly: true })
-    fireEvent.click(dialog.getByRole('button', { name: new RegExp(zh.materialsAdopted) }))
+    fireEvent.click(dialog.getByRole('button', { name: '故事梗概 故事梳理 · v1' }))
     expect(await dialog.findByDisplayValue('稿件 1')).toMatchObject({ readOnly: true })
     fireEvent.click(dialog.getByRole('button', { name: zh.creativeNotes }))
     expect(dialog.getByRole('textbox')).toMatchObject({ readOnly: true })
@@ -1632,6 +1632,41 @@ describe('位置与资料', () => {
     } })
   }
 
+  it.each(['done', 'edited', 'redo'] as const)('第 2 集故事资料只读第 1 集最后采用的交付稿（%s）', async state => {
+    const { open, work, playbooks, adopt, documents, source } = setup({ method: SAMPLE_METHOD_DEF })
+    await adopt(at.episode(1))
+    const saved = playbooks.read(work.id, at.episode(1)).checkpoints.at(-1)!
+    if (state !== 'done') {
+      documents.save(state === 'edited' ? saved.documentId : source.id, '尚未采用', { author: 'person', expectedVersion: 1 })
+    }
+    expect(playbooks.read(work.id, at.episode(2)).stages[0]!.episodes?.[0]).toBe(state)
+    await open()
+    if (state !== 'done') await choose('writing-episode', /^第 2 集/)
+    await waitFor(() => { expect(screen.getByTestId('writing-episode').dataset.value).toBe('2') })
+    fireEvent.click(button(zh.materials))
+    const dialog = within(await screen.findByRole('dialog', { name: zh.materials }))
+    const list = within(dialog.getByRole('list', { name: zh.materialsAdopted }))
+    fireEvent.click(list.getByRole('button', { name: 'Script Draft Episode Drafting · 第 1 集 · v1' }))
+    expect(await dialog.findByDisplayValue('稿件 1')).toMatchObject({ readOnly: true })
+  })
+
+  it('前集仅中间步骤手改时，不列出尚未采用的交付稿', async () => {
+    const { open, work, playbooks, adopt, documents } = setupThreeStepEpisode()
+    const first = { ...at.episode(1), stepId: at.outline.stepId }
+    const middle = { ...at.episode(1), stepId: at.cast.stepId }
+    await adopt(first)
+    await adopt(middle)
+    const saved = playbooks.read(work.id, middle).checkpoints.at(-1)!
+    documents.save(saved.documentId, '中间步骤的新稿', { author: 'person', expectedVersion: 1 })
+    expect(playbooks.read(work.id, at.episode(2)).stages[0]!.episodes?.[0]).toBe('edited')
+    await open()
+    await switchToSecondEpisode()
+    fireEvent.click(button(zh.materials))
+    const dialog = within(await screen.findByRole('dialog', { name: zh.materials }))
+    expect(dialog.getByText(zh.materialsEmpty)).toBeTruthy()
+    expect(within(dialog.getByRole('list', { name: zh.materialsAdopted })).queryByRole('button')).toBeNull()
+  })
+
   it('从分集结构点击进行中，直接展开非末步的待确认稿', async () => {
     const { open, playbooks, work, settle } = setupThreeStepEpisode()
     await open()
@@ -1954,7 +1989,7 @@ describe('位置与资料', () => {
     fireEvent.click(dialog.getByRole('button', { name: zh.saveTitle }))
     await dialog.findByText('v3')
     expect(documents.read(source.id).content).toBe('雾港来信')
-    fireEvent.click(dialog.getByRole('button', { name: new RegExp(zh.materialsMethod) }))
+    fireEvent.click(dialog.getByRole('button', { name: STAGED_METHOD.name }))
     expect(dialog.getByText(zh.kitFullPreview)).toBeTruthy()
     fireEvent.click(dialog.getByRole('button', { name: zh.sourceText }))
     const reopened = await dialog.findByDisplayValue('雾港来信')

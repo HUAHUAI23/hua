@@ -1589,21 +1589,11 @@
   margin-inline-end: auto;
 }
 
-.materialLayout {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(240px, 32%);
+.materialEditor {
   height: min(54vh, 500px);
-  gap: 20px;
-  font-size: 14px;
-}
-
-.materialEditor,
-.materialLibrary {
-  min-height: 0;
   overflow: auto;
   overflow-wrap: anywhere;
   display: flex;
-  min-width: 0;
   flex-direction: column;
   gap: 12px;
 }
@@ -1624,21 +1614,30 @@
 .materialUpload > :last-child { margin-left: auto; }
 
 .materialLibrary {
+  display: grid;
+  gap: 16px;
   padding: 16px;
-  border-radius: var(--dsw-radius-md);
-  background: var(--dsw-alias-bg-base);
+  overflow-wrap: anywhere;
 }
 
-.materialLayout strong { font-weight: 500; }
-.materialLayout p { margin: 0; }
+.materialEditor strong { font-weight: 500; }
+.materialEditor p { margin: 0; }
+.materialLibrary h3,
+.materialLibrary h4 { margin: 0; font: inherit; font-weight: 500; }
+.materialLibrary h3 { padding: 0 52px 0 8px; font-size: 16px; }
+.materialLibrary h4,
+.materialLibrary p { margin: 4px 8px; color: var(--dsw-alias-label-secondary); font-size: 13px; }
+.materialHeading { display: flex; align-items: center; justify-content: space-between; }
+.materialAdd > span { display: none; }
 .materialLibrary .materials { gap: 4px; }
-.materialLibrary .materials > li {
-  padding: 4px 0;
-  gap: 8px;
-  border-top: 0.5px solid var(--dsw-alias-border-l3);
-}
+.materialLibrary .materials > li { gap: 8px; }
+.materialLibrary .materials input { margin: 0 8px 0 0; }
 
 .materialName {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  width: 100%;
   flex: 1;
   min-width: 0;
   padding: 8px;
@@ -1655,7 +1654,8 @@
 .materialName:focus-visible { outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary)); }
 .materialName:disabled { cursor: default; }
 
-.materialName > span { display: block; margin-top: 4px; }
+.materialName > svg { flex: none; margin-top: 2px; }
+.materialName .muted { display: block; margin-top: 2px; font-weight: 400; }
 .materialName[aria-pressed='true'] { background: var(--dsw-alias-interactive-bg-hover); font-weight: 500; }
 
 @media (hover: hover) {
@@ -1663,7 +1663,6 @@
 }
 
 @media (max-width: 680px) {
-  .materialLayout { grid-template-columns: minmax(0, 1fr); height: auto; }
   .materialEditor { height: 44vh; }
 }
 

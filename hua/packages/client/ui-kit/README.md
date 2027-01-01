@@ -2,7 +2,7 @@
 
 Hua 客户端共用的弹窗和表单组件。新弹窗、新表单都用这里的组件，不再手写遮罩、`role="dialog"` 或原生 `<select>`；`hua/scripts/verify-dialog-controls.ts` 会在 CI 中拒绝新增。
 
-控件高 32px、圆角 8px，卡片圆角 12px，弹窗圆角 14px，标题、正文和页脚左右留 28px。标题上下留 16px，正文上下留 16px（表单 28px），页脚上下留 12px。标题与页脚固定，仅正文滚动。面板关闭用 `CloseButton`，顶部工具用 `ToolbarButton`，容器窄时可隐藏文字 span，保留图标和提示。正文 14px，辅助文字 13px。底层是基线 `ui-primitives` 的 `Modal`、`Menu` 和 `Button`；颜色只用 `--dsw-alias-*`，明暗主题自动跟随。
+控件高 32px、圆角 8px，卡片圆角 12px，弹窗圆角 14px，标题、正文和页脚左右留 28px。标题上下留 16px，正文上下留 16px（表单 28px），页脚上下留 12px。标题与页脚固定，仅正文滚动。`Dialog` 可用 `sidebar` 在右侧显示独立滚动的通栏内容，窄窗下排在正文和页脚之后。面板关闭用 `CloseButton`，顶部工具用 `ToolbarButton`，容器窄时可隐藏文字 span，保留图标和提示。正文 14px，辅助文字 13px。底层是基线 `ui-primitives` 的 `Modal`、`Menu` 和 `Button`；颜色只用 `--dsw-alias-*`，明暗主题自动跟随。
 
 页面内容区没有可列出的东西时用 `EmptyState`：线性图标、一句标题、一句说明、可选的一个操作，无边框无底色。默认撑满内容区、停在视觉中心偏上；下面还有其他内容时加 `inline`。树节点、分组和菜单里的一行提示不用它。
 

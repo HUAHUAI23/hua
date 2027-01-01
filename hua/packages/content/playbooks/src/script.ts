@@ -405,7 +405,7 @@ export class ScriptState {
       if (focus && !samePosition(position, focus)) throw new PlaybookError('HUA_PLY_INVALID_POSITION')
       return structuredClone({
         ...shared, focus: position, suggestedEpisodeCount: this.suggestion(versions, gate.episodic.batchSize),
-        stages: [], checkpoints: [], following: null, waiting: [], changes: [], actions: [], finalDrafts: [],
+        stages: [], checkpoints: [], previousDrafts: [], following: null, waiting: [], changes: [], actions: [], finalDrafts: [],
         supplements: this.supplements.map(item => ({
           documentId: item.documentId, title: item.title, version: versions.get(item.documentId) ?? 0, selected: false,
         })),
@@ -443,6 +443,18 @@ export class ScriptState {
     } else if (!this.active && !autoWriting && !waiting.length && !blocked.has(slot)) {
       actions.push(edited(slot) ? 'amend' : 'estimate')
     }
+    const stages = progression(this.slots, valid, changes, slot.position.episode)
+    const shown = new Set(stages.flatMap(stage => stage.steps.map(step => step.position)))
+    const deliveries = new Set(this.method.stages.map(stage => stage.steps.at(-1)?.id))
+    const previousDrafts = []
+    for (const { position, history } of this.slots) {
+      if (position === slot.position) break
+      const saved = history.at(-1)
+      if (!saved) continue
+      const earlierDelivery = position.episode !== null && slot.position.episode !== null
+        && position.episode < slot.position.episode && deliveries.has(position.stepId)
+      if (shown.has(position) || earlierDelivery) previousDrafts.push({ position, ...basis(saved) })
+    }
     return structuredClone({
       ...shared,
       ...(gate?.episodic && !this.active && slot === this.slots.at(-1) && valid.size === this.slots.length
@@ -451,7 +463,7 @@ export class ScriptState {
         documentId: item.documentId, title: item.title, version: versions.get(item.documentId) ?? 0,
         selected: this.selected(item, slot.position),
       })),
-      stages: progression(this.slots, valid, changes, slot.position.episode), focus: slot.position,
+      stages, previousDrafts, focus: slot.position,
       following: followingStep(this.slots, slot, valid, next => !blocked.has(next) && !edited(next)),
       finalDrafts: this.slots.filter(item => valid.has(item) && item.position.stageId === this.method.delivery.stageId
         && item.position.stepId === this.method.delivery.stepId).map(item => ({ ...basis(latest(item)), episode: item.position.episode })),

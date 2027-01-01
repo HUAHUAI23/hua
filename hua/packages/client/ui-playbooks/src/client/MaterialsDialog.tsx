@@ -2,14 +2,14 @@
 import { readWritingAttachment } from './writingAttachment.ts'
 import { useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react'
 import {
-  IconFlatListOutlineRegular, IconFolderOpenOutlineRegular, IconLayersOutlineRegular, IconUsersOutlineRegular,
+  IconEditOutlineRegular, IconFlatListOutlineRegular, IconFolderOpenOutlineRegular, IconLayersOutlineRegular,
+  IconListPenOutlineRegular, IconPaperclipOutlineRegular, IconPlusOutlineRegular, IconSkillOutlineRegular, IconUsersOutlineRegular,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { useQuery } from '@tanstack/react-query'
 import { Button, Dialog, Field, isSaveShortcut, Notice, TextArea, TextInput, ToolbarButton } from '@hua/ui-kit/client'
 import { DocumentPlateEditor, type TranslateFn as DocumentCopy } from '@hua/ui-documents/client'
 import { editorLabels } from './editorLabels.ts'
 import { locationLabel } from './BasisPath.tsx'
-import { samePosition } from './progress.ts'
 import { useCreativeNotes } from './useCreativeNotes.tsx'
 import type { CanvasId } from '@hua/ids'
 import { MethodPreview } from './MethodPreview.tsx'
@@ -199,31 +199,9 @@ function EpisodeRow({ item, stages, view, actions, navigate, t, onClose }: Pick<
   </li>
 }
 
-type Selection = 'source' | 'notes' | 'method' | 'supplement' | Position
-
-/** 列出当前步骤之前已采用的稿件，分集阶段也可回看前集的交付稿。 */
-function previousDrafts(view: ScriptView) {
-  const drafts: Position[] = []
-  for (const stage of view.stages) {
-    const episode = view.focus.episode
-    const delivery = view.method.stages.find(item => item.id === stage.stageId)?.steps.at(-1)
-    if (episode && stage.episodes && delivery?.scope === 'episode') {
-      stage.episodes.slice(0, episode - 1).forEach((state, index) => {
-        if (state === 'done') drafts.push({ stageId: stage.stageId, stepId: delivery.id, episode: index + 1 })
-      })
-    }
-    for (const { state, position } of stage.steps) {
-      if (samePosition(position, view.focus)) return drafts
-      if (state !== 'waiting' && state !== 'ready') drafts.push(position)
-    }
-    if (stage.stageId === view.focus.stageId) break
-  }
-  return drafts
-}
+type Selection = 'source' | 'notes' | 'method' | 'supplement' | Pick<WorkMaterial, 'documentId'>
 
 function MaterialsDialog({ view, actions, locked, reload, documentCopy, onClose, t }: MaterialsProps) {
-  const stage = view.method.stages.find(item => item.id === view.focus.stageId)
-  const step = stage?.steps.find(item => item.id === view.focus.stepId)
   const items = view.supplements ?? []
   const labels = useMemo(() => editorLabels(documentCopy), [documentCopy])
   const file = useRef<HTMLInputElement>(null)
@@ -235,20 +213,21 @@ function MaterialsDialog({ view, actions, locked, reload, documentCopy, onClose,
   const notes = useCreativeNotes({ view, actions, locked, reload, t })
   const source = selection === 'source'
   const adopted = typeof selection === 'object'
+    ? view.previousDrafts.find(entry => entry.documentId === selection.documentId)
+    : undefined
   const supplement = selection === 'supplement'
   const editingNotes = selection === 'notes'
   const body = useQuery({
-    queryKey: ['hua', 'playbooks', 'material-body', view.id, selection],
-    enabled: source || adopted,
+    queryKey: ['hua', 'playbooks', 'material-body', view.id, selection, adopted?.version],
+    enabled: source || typeof selection === 'object',
     gcTime: 0,
     retry: false,
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
     queryFn: async () => {
       if (typeof selection !== 'object') return actions.readDraft(view.source.documentId)
-      const saved = (await actions.readScript(view.id, selection)).checkpoints.at(-1)
-      if (!saved) throw new Error('HUA_PLY_MISSING_INPUT')
-      return actions.readDraft(saved.documentId, saved.version)
+      if (!adopted) throw new Error('HUA_PLY_MISSING_INPUT')
+      return actions.readDraft(adopted.documentId, adopted.version)
     },
   })
   const [sourceEdit, setSourceEdit] = useState<{ text: string, version: number }>()
@@ -372,17 +351,68 @@ function MaterialsDialog({ view, actions, locked, reload, documentCopy, onClose,
     void update({ kind: 'selectMaterials', position: view.focus, documentIds: selected.map(s => s.documentId) })
   }
 
-  function entry(next: Selection, label: string, detail?: string) {
-    const selected = typeof next === 'object' ? adopted && samePosition(selection, next) : next === selection && !item
+  function entry(next: Selection, Icon: typeof IconLayersOutlineRegular, label: string, detail?: string) {
+    const selected = typeof next === 'object' ? adopted?.documentId === next.documentId : next === selection
     return <button type="button" className={styles.materialName} aria-pressed={selected}
-      disabled={blocked} onClick={() => { open(next) }}>
-      {label}{detail && <span className={styles.muted}>{detail}</span>}
+      aria-label={detail ? label + ' ' + detail : undefined} disabled={blocked} onClick={() => { open(next) }}>
+      <Icon aria-hidden="true" size={16} />
+      <span>{label}{detail && <span className={styles.muted}>{detail}</span>}</span>
     </button>
   }
 
+  const library = (
+    <aside className={styles.materialLibrary} aria-label={t('supplementStep')}>
+      <h3>{t('supplementStep')}</h3>
+      <section>
+        <div className={styles.materialHeading}>
+          <h4>{t('materialsMine')}</h4>
+          <ToolbarButton label={t('materialsNew')} className={styles.materialAdd} disabled={locked || blocked} onClick={addMaterial}>
+            <IconPlusOutlineRegular aria-hidden="true" size={16} />
+          </ToolbarButton>
+        </div>
+        <ul className={styles.materials}>
+          <li>{entry('source', IconFlatListOutlineRegular, t('sourceText'))}</li>
+          {items.map(material => (
+            <li key={material.documentId}>
+              <button type="button" className={styles.materialName} aria-pressed={material.documentId === item?.documentId}
+                disabled={blocked} onClick={() => { void preview(material) }}>
+                <IconPaperclipOutlineRegular aria-hidden="true" size={16} />
+                <span>{material.title}</span>
+              </button>
+              <span className={styles.muted}>{material.version ? 'v' + String(material.version) : t('unavailable')}</span>
+              <input type="checkbox" aria-label={material.title} disabled={locked || blocked}
+                checked={material.selected} onChange={() => { toggle(material) }} />
+            </li>
+          ))}
+          <li>{entry('notes', IconEditOutlineRegular, t('creativeNotes'))}</li>
+        </ul>
+      </section>
+      <section>
+        <h4>{t('materialsAdopted')}</h4>
+        <ul className={styles.materials} aria-label={t('materialsAdopted')}>
+          {view.previousDrafts.map(({ position, documentId, version }) => {
+            const stage = view.method.stages.find(item => item.id === position.stageId)
+            const step = stage?.steps.find(item => item.id === position.stepId)
+            const meta = [
+              stage?.title ?? position.stageId,
+              position.episode && formatMessage(t('episodeNumberLabel'), { episode: position.episode }),
+              'v' + String(version),
+            ].filter(Boolean).join(' · ')
+            return <li key={documentId}>{entry({ documentId }, IconListPenOutlineRegular, step?.title ?? position.stepId, meta)}</li>
+          })}
+        </ul>
+        {!view.previousDrafts.length && <p className={styles.muted}>{t('materialsEmpty')}</p>}
+      </section>
+      <section>
+        <h4>{t('materialsMethod')}</h4>
+        {entry('method', IconSkillOutlineRegular, view.method.name)}
+      </section>
+    </aside>
+  )
+
   return (
     <Dialog busy={busy} dirty={dirty} onClose={onClose} onSubmit={save} size="lg" t={t} testId="writing-materials"
-      title={t('materials')} description={t('supplementHint')}
+      title={t('materials')} description={t('supplementHint')} sidebar={library}
       footer={editingNotes ? notes.footer : removing && item ? <>
         <span className={styles.muted}>{t('supplementRemoveHint')}</span>
         <Button disabled={busy} onClick={keep}>{t('kitCancel')}</Button>
@@ -394,73 +424,47 @@ function MaterialsDialog({ view, actions, locked, reload, documentCopy, onClose,
       </>}>
       {locked && <Notice>{t('materialsLocked')}</Notice>}
       {error && <Notice tone="error">{error}</Notice>}
-      <div className={styles.materialLayout}>
-        <section className={styles.materialEditor} onKeyDown={event => {
-          if (isSaveShortcut(event.nativeEvent)) {
-            event.preventDefault()
-            if (!event.repeat) save()
-          }
-        }}>
-          {editingNotes ? notes.body : selection === 'method' ? <>
-            <strong>{view.method.name}</strong>
-            <MethodPreview method={view.method} t={t} />
-          </> : supplement ? <>
-            <Field label={t('supplementTitle')}>
-              <TextInput disabled={disabled || removing || Boolean(item && edited)}
-                maxLength={MAX_SCRIPT_TITLE_LENGTH} value={title} onChange={changeTitle} />
-            </Field>
-            <Field label={t('supplementBody')}>
-              <TextArea className={styles.materialText} disabled={disabled || removing || Boolean(item && renamed)}
-                readOnly={fileName !== undefined} value={text} placeholder={t('supplementPlaceholder')} onChange={changeText} />
-            </Field>
-            <div className={styles.materialUpload}>
-              <input type="file" hidden ref={file} accept=".txt,.md,.markdown" aria-label={t('supplementFile')}
-                onChange={event => { void attach(event) }} />
-              <Button disabled={disabled || removing || Boolean(item && renamed) || (edited && !fileName)}
-                onClick={chooseFile}>{item || fileName ? t('supplementReplace') : t('supplementFile')}</Button>
-              <span className={styles.muted}>{fileName ?? t('supplementFormats')}</span>
-              <span className={styles.muted}>{formatMessage(t('supplementCount'), { count: text.trim().length })}</span>
-            </div>
-          </> : body.isError ? <>
-            <Notice tone="error">{t('contentUnavailable')}</Notice>
-            <Button onClick={retry}>{t('retry')}</Button>
-          </> : body.data ? <>
-            <div className={styles.materialUpload}>
-              <strong>{adopted ? locationLabel(view, selection, t) : t('sourceText')}</strong>
-              <span className={styles.muted}>{adopted ? formatMessage(t('adoptedDraft'), { version: body.data.version }) : 'v' + String(body.data.version)}</span>
-              <span className={styles.muted}>{formatMessage(t('supplementCount'), { count: content.trim().length })}</span>
-            </div>
-            <DocumentPlateEditor ariaLabel={adopted ? locationLabel(view, selection, t) : t('sourceText')}
-              format={body.data.document.kind === 'text' ? 'free' : 'protocol'} content={content}
-              labels={labels} onChange={editSource} readOnly={adopted || disabled || body.isFetching}
-              readOnlyHint={t(adopted ? 'materialsAdopted' : 'materialsLocked')} />
-          </> : <p role="status">{t('detailLoading')}</p>}
-        </section>
-        <aside className={styles.materialLibrary}>
-          <strong>{formatMessage(t('supplementStep'), { step: step?.title ?? '' })}</strong>
-          <p className={styles.muted}>{t('supplementChoice')}</p>
-          <ul className={styles.materials}>
-            <li>{entry('source', t('sourceText'))}</li>
-            {items.map(material => (
-              <li key={material.documentId}>
-                <input type="checkbox" aria-label={material.title} disabled={locked || blocked}
-                  checked={material.selected} onChange={() => { toggle(material) }} />
-                <button type="button" className={styles.materialName} aria-pressed={material.documentId === item?.documentId}
-                  disabled={blocked} onClick={() => { void preview(material) }}>
-                  {material.title}
-                </button>
-                <span className={styles.muted}>{material.version ? 'v' + String(material.version) : t('unavailable')}</span>
-              </li>
-            ))}
-            <li><Button disabled={locked || blocked} onClick={addMaterial}>{t('materialsNew')}</Button></li>
-            <li>{entry('notes', t('creativeNotes'))}</li>
-            <li>{entry('method', t('materialsMethod'), view.method.name)}</li>
-            {previousDrafts(view).map(position => (
-              <li key={JSON.stringify(position)}>{entry(position, locationLabel(view, position, t), t('materialsAdopted'))}</li>
-            ))}
-          </ul>
-        </aside>
-      </div>
+      <section className={styles.materialEditor} onKeyDown={event => {
+        if (isSaveShortcut(event.nativeEvent)) {
+          event.preventDefault()
+          if (!event.repeat) save()
+        }
+      }}>
+        {editingNotes ? notes.body : selection === 'method' ? <>
+          <strong>{view.method.name}</strong>
+          <MethodPreview method={view.method} t={t} />
+        </> : supplement ? <>
+          <Field label={t('supplementTitle')}>
+            <TextInput disabled={disabled || removing || Boolean(item && edited)}
+              maxLength={MAX_SCRIPT_TITLE_LENGTH} value={title} onChange={changeTitle} />
+          </Field>
+          <Field label={t('supplementBody')}>
+            <TextArea className={styles.materialText} disabled={disabled || removing || Boolean(item && renamed)}
+              readOnly={fileName !== undefined} value={text} placeholder={t('supplementPlaceholder')} onChange={changeText} />
+          </Field>
+          <div className={styles.materialUpload}>
+            <input type="file" hidden ref={file} accept=".txt,.md,.markdown" aria-label={t('supplementFile')}
+              onChange={event => { void attach(event) }} />
+            <Button disabled={disabled || removing || Boolean(item && renamed) || (edited && !fileName)}
+              onClick={chooseFile}>{item || fileName ? t('supplementReplace') : t('supplementFile')}</Button>
+            <span className={styles.muted}>{fileName ?? t('supplementFormats')}</span>
+            <span className={styles.muted}>{formatMessage(t('supplementCount'), { count: text.trim().length })}</span>
+          </div>
+        </> : body.isError ? <>
+          <Notice tone="error">{t('contentUnavailable')}</Notice>
+          <Button onClick={retry}>{t('retry')}</Button>
+        </> : body.data ? <>
+          <div className={styles.materialUpload}>
+            <strong>{adopted ? locationLabel(view, adopted.position, t) : t('sourceText')}</strong>
+            <span className={styles.muted}>{adopted ? formatMessage(t('adoptedDraft'), { version: body.data.version }) : 'v' + String(body.data.version)}</span>
+            <span className={styles.muted}>{formatMessage(t('supplementCount'), { count: content.trim().length })}</span>
+          </div>
+          <DocumentPlateEditor ariaLabel={adopted ? locationLabel(view, adopted.position, t) : t('sourceText')}
+            format={body.data.document.kind === 'text' ? 'free' : 'protocol'} content={content}
+            labels={labels} onChange={editSource} readOnly={!!adopted || disabled || body.isFetching}
+            readOnlyHint={t(adopted ? 'materialsAdopted' : 'materialsLocked')} />
+        </> : <p role="status">{t('detailLoading')}</p>}
+      </section>
     </Dialog>
   )
 }

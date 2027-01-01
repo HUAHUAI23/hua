@@ -56,6 +56,28 @@
   line-height: 20px;
 }
 
+.columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(256px, 32%);
+  min-height: 0;
+}
+
+.main {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.sidebar {
+  overflow-y: auto;
+  border-left: 0.5px solid var(--dsw-alias-border-l2);
+}
+
+@media (max-width: 680px) {
+  .columns { display: block; overflow-y: auto; }
+  .sidebar { border-left: 0; border-top: 0.5px solid var(--dsw-alias-border-l2); }
+}
+
 .header {
   flex: none;
   display: grid;
