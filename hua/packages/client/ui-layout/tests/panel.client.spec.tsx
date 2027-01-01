@@ -178,12 +178,7 @@ it('shows canvases from other workspaces only while all workspaces is selected',
   expect(view.queryByText('分镜乙')).toBeNull()
 })
 
-it.each([
-  { bound: true, trigger: 'Enter', dismissed: true },
-  { bound: true, trigger: 'Send', dismissed: false },
-  { bound: false, trigger: 'Send', dismissed: true },
-  { bound: false, trigger: 'Send', dismissed: false },
-])('preserves references on rename without a picker (bound=$bound, $trigger, dismissed=$dismissed)', async ({ bound, trigger, dismissed }) => {
+async function canvasComposer(bound: boolean, running = false, busyEnter: 'queue' | 'steer' = 'queue') {
   Range.prototype.getBoundingClientRect = () => new DOMRect()
   onTestFinished(() => { Reflect.deleteProperty(Range.prototype, 'getBoundingClientRect') })
   Object.defineProperty(document, 'fonts', { configurable: true, value: new EventTarget() })
@@ -192,20 +187,22 @@ it.each([
   onTestFinished(() => runtime.dispose())
   const sessionId = SessionId('blank-canvas')
   const prompt = vi.fn<import('@deepseek-ai/dsh-api-session-controller/client').ISession['prompt']>(async () => ({ ok: true, value: { accepted: true } } as const))
-  await runtime.sessions.add({ id: sessionId, snapshot: { blank: true }, summary: { blank: true, projectionValues: { agentPreset: 'hua-general' } }, session: { prompt } })
+  await runtime.sessions.add({ id: sessionId, snapshot: { blank: !running, running }, summary: { blank: !running, projectionValues: { agentPreset: 'hua-general' } }, session: { prompt } })
   const locale = new LocaleRuntime(runtime.ctx)
   runtime.ctx.provide('locale', locale)
   runtime.slots.installLocale(locale)
   runtime.ctx.effect(() => locale.register('huaCanvas', { en, zh }), 'canvas test locale')
+  const settings = stubConfigForm<{ busyEnter: 'queue' | 'steer' }>()
+  settings.publish({ status: 'ready', value: { busyEnter } })
   runtime.ctx.provide('configForms', {
     developerTools: { enabled: { getSnapshot: () => false, subscribe: () => vi.fn() } },
-    get: () => stubConfigForm().scope,
+    get: () => settings.scope,
   } as never)
   runtime.ctx.provide('uiWorkspace', { openSession: vi.fn() } as never)
   const id = newCanvasId()
   await runtime.root.declare({ main: { kind: 'keyed', scope: 'root' } }, ({ renderSlot }) =>
     renderSlot('main', {}, { entryKey: 'hua-canvas' }))
-  await runtime.mount({ inject: [...inject], apply }, syncedConfig({ busyEnter: 'queue', maxConcurrentFileUploads: 2 }))
+  await runtime.mount({ inject: [...inject], apply }, syncedConfig({ busyEnter, maxConcurrentFileUploads: 2 }))
   const actions: CanvasPanelInjected = {
     onNavigate: () => vi.fn(), onReset: () => vi.fn(),
     saveView: async () => {},
@@ -224,7 +221,12 @@ it.each([
   }, CanvasHome)
   const nodeId = newNodeId()
   const other = newNodeId()
-  runtime.slots.register({ name: 'conversation.input.dock', id: 'hua-canvas-topic', locale: 'huaCanvas' }, CanvasTopicDock)
+  runtime.slots.register({
+    name: 'conversation.input.dock', id: 'hua-canvas-topic', locale: 'huaCanvas',
+    inject: (): Pick<Parameters<typeof CanvasTopicDock>[0], 'registerTopic'> => ({
+      registerTopic: (id, provide) => runtime.ctx.conversation.input.for(runtime.sessions.scope(id)!).registerMessageReference(provide).dispose,
+    }),
+  }, CanvasTopicDock)
   runtime.slots.register({ name: 'hua.canvas.surface' }, ({ onTopicChange }) => <>
     {['Original', 'Renamed', 'Other'].map(label => {
       const id = label === 'Other' ? other : nodeId
@@ -254,8 +256,63 @@ it.each([
   expect(topic()?.textContent).toContain('Other')
   fireEvent.click(view.getByText('Original'))
   expect(topic()?.textContent).toContain('Original')
-  const draft = dismissed ? 'Keep this draft' : `@[Original](node:${nodeId}) Keep this draft`
   const input = runtime.ctx.conversation.input.for(runtime.sessions.scope(sessionId)!)
+  return { runtime, sessionId, view, editor, topic, nodeId, prompt, input }
+}
+
+it.each([
+  { state: 'idle', running: false, busyEnter: 'steer', normal: 'queue', reverse: 'queue' },
+  { state: 'steering', running: true, busyEnter: 'steer', normal: 'steer', reverse: 'queue' },
+  { state: 'queueing', running: true, busyEnter: 'queue', normal: 'queue', reverse: 'steer' },
+  { state: 'blocked', running: false, busyEnter: 'queue', normal: null, reverse: null },
+] as const)('delivers ordinary and slash drafts once with the selected mode ($state)', async ({ running, busyEnter, normal, reverse }) => {
+  const { runtime, sessionId, view, editor, topic, nodeId, prompt, input } = await canvasComposer(true, running, busyEnter)
+  if (!normal) act(() => { runtime.ctx.conversation.blocks.set(sessionId, { reason: 'Paused', allowDraftEditing: true }) })
+  for (const referenced of [true, false]) {
+    if (!referenced) fireEvent.click(topic()!)
+    for (const draft of ['question', '// question', '/ question']) {
+      for (const trigger of ['Enter', 'Send', 'Ctrl', 'Cmd']) {
+        await act(async () => { input.setDraft(draft) })
+        await act(async () => {
+          if (trigger === 'Send') fireEvent.click(view.getByRole('button', { name: /^(Send( message)?|Queue message|Steer message|发送(消息)?|插话发送|排队发送)$/ }))
+          else fireEvent.keyDown(editor, { key: 'Enter', code: 'Enter', ctrlKey: trigger === 'Ctrl', metaKey: trigger === 'Cmd' })
+        })
+        const mode = trigger === 'Ctrl' || trigger === 'Cmd' ? reverse : normal
+        if (!mode) {
+          expect(prompt).not.toHaveBeenCalled()
+          expect(input.state.getSnapshot().draft).toBe(draft)
+          continue
+        }
+        await vi.waitFor(() => { expect(input.state.getSnapshot().draft).toBe('') }, { interval: 5 })
+        const text = referenced ? `@[Original](node:${nodeId}) ${draft}` : draft
+        expect(prompt.mock.calls.map(([content, delivery]) => [content, delivery])).toEqual([[[{ type: 'text', text }], mode]])
+        prompt.mockClear()
+      }
+    }
+  }
+}, 15000)
+
+it.each([
+  { bound: true, trigger: 'Enter', dismissed: true },
+  { bound: true, trigger: 'Send', dismissed: false },
+  { bound: false, trigger: 'Send', dismissed: true },
+  { bound: false, trigger: 'Send', dismissed: false },
+])('preserves references on rename without a picker (bound=$bound, $trigger, dismissed=$dismissed)', async ({ bound, trigger, dismissed }) => {
+  const { view, editor, topic, nodeId, prompt, input } = await canvasComposer(bound)
+  if (trigger === 'Enter') {
+    await act(async () => { input.setDraft('候选词') })
+    fireEvent.keyDown(editor, { key: 'Enter', code: 'Enter', keyCode: 229 })
+    expect(input.state.getSnapshot().draft).toBe('候选词')
+    expect(prompt).not.toHaveBeenCalled()
+  }
+  await act(async () => { input.setDraft('/unregistered question') })
+  if (trigger === 'Enter') fireEvent.keyDown(editor, { key: 'Enter', code: 'Enter' })
+  else fireEvent.click(view.getByRole('button', { name: /^(Send( message)?|发送(消息)?)$/ }))
+  await vi.waitFor(() => { expect(prompt).toHaveBeenCalledOnce() })
+  expect(prompt.mock.calls[0]?.[0]).toEqual([{ type: 'text', text: `@[Original](node:${nodeId}) /unregistered question` }])
+  await vi.waitFor(() => { expect(input.state.getSnapshot().draft).toBe('') })
+  prompt.mockClear()
+  const draft = dismissed ? 'Keep this draft' : `@[Original](node:${nodeId}) Keep this draft`
   await act(async () => { input.setDraft(draft) })
   if (!bound) {
     const example = await view.findByRole('button', { name: en.scene })

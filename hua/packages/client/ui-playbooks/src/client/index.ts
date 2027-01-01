@@ -407,10 +407,24 @@ function registerPlaybooks(ctx: Context): void {
       if (!sessions || !isClientSessions(sessions)) return
       const binding = sessions.binding(id)
       const conversation = ctx.get('uiConversation')
-      if (!binding || !conversation) return
+      const composer = ctx.get('conversation')
+      if (!binding || !conversation || !composer) return
+      const input = composer.input.for(binding.ctx)
+      const blocks = composer.blocks.storeFor(id)
       return {
+        submission: {
+          subscribe(listener) {
+            const offInput = input.state.subscribe(listener)
+            const offBlock = blocks.subscribe(listener)
+            return () => { offInput(); offBlock() }
+          },
+          getSnapshot() {
+            if (input.state.getSnapshot().phase === 'claimed') return 'command'
+            return input.canInsertReferences() ? 'ready' : 'locked'
+          },
+        },
         chat: conversation.binding(binding).target('chat'),
-        send: async text => { unwrap(await binding.session.prompt([{ type: 'text', text }], 'queue')) },
+        registerMessageReference: input.registerMessageReference,
       }
     },
     showPlaceholder: (session, text) => ctx.slots.register({

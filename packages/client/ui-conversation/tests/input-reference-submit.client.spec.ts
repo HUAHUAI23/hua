@@ -324,9 +324,11 @@ it.each(['capture', 'report'])('analytics %s failure does not interrupt a messag
 })
 
 
-it.each(['handled', 'claim', 'message'] as const)('counts only a message after asynchronous slash adjudication: %s', async (kind) => {
+it.each(['handled', 'claim', 'message', 'unmounted', 'blocked', 'failed', 'declined'] as const)('counts only a message after asynchronous slash adjudication: %s', async (kind) => {
   const pending = Promise.withResolvers<PickOutcome>()
   const report = vi.fn()
+  const dismiss = vi.fn()
+  let blocked = false
   const submissionState = vi.fn(() => ({ runMode: 'default' as const, running: false, newSession: false }))
   const command = vi.fn(async (): Promise<SubmitOutcome> => ({ kind: 'success' }))
   const sink = vi.fn(async (): Promise<SubmitOutcome> => ({ kind: 'success' }))
@@ -335,17 +337,39 @@ it.each(['handled', 'claim', 'message'] as const)('counts only a message after a
     lexicon: { getSnapshot: () => new Map(), subscribe: () => () => {} },
     track: () => {}, arbitrate: () => 'pass', onSpace: () => false,
     serializeReference: async () => '', openReference: () => false, toggleSource: () => {},
-    adjudicate: () => pending.promise,
+    adjudicate: () => {
+      expect(dismiss).toHaveBeenCalledOnce()
+      return pending.promise
+    },
     resolveClaim: () => Promise.resolve(undefined),
   }
   const shell = new SessionInputShell({ actx: {} as Context, inputTriggers: () => inputTriggers,
-    submissionState, messageSubmitted: report, defaultSink: sink, commandAttachments })
+    composerBlock: () => blocked ? { reason: 'Paused' } : undefined,
+    popup: () => ({ dismiss }), submissionState, messageSubmitted: report, defaultSink: sink, commandAttachments })
   try {
     shell.setDraft('/compact')
-    shell.submit('queue', 'enter')
+    const prepare = vi.fn(({ text }: { text: string }) => {
+      if (kind === 'failed') throw new Error('Selection unavailable')
+      return kind === 'declined' ? undefined : { text: 'reference ' + text }
+    })
+    const handle = shell.registerMessageReference(prepare)
+    shell.submit('steer', 'enter')
+    shell.actions.submit()
+    if (kind === 'unmounted') handle.dispose()
+    expect(dismiss).toHaveBeenCalledOnce()
     expect(report).not.toHaveBeenCalled()
+    blocked = kind === 'blocked'
     pending.resolve(kind === 'handled' ? 'handled' : kind === 'claim' ? { claim: { name: 'compact', token: '/compact', submit: command } } : undefined)
     await vi.waitFor(() => { expect(shell.snapshot.phase).toBe('plain') })
+    expect(prepare).toHaveBeenCalledTimes(['message', 'failed', 'declined'].includes(kind) ? 1 : 0)
+    if (kind === 'message') {
+      expect(sink).toHaveBeenCalledWith('reference /compact', [], 'steer', expect.any(AbortSignal), expect.any(Function))
+      expect(report).toHaveBeenCalledWith(expect.objectContaining({ mode: 'steer', source: 'enter' }))
+    } else if (kind !== 'claim') expect(shell.snapshot.draft).toBe('/compact')
+    if (kind === 'failed') expect(shell.notices.getSnapshot()?.text).toBe('Selection unavailable')
+    handle.dispose()
+    blocked = false
+    expect(command).toHaveBeenCalledTimes(kind === 'claim' ? 1 : 0)
     expect(report).toHaveBeenCalledTimes(kind === 'message' ? 1 : 0)
     expect(sink).toHaveBeenCalledTimes(kind === 'message' ? 1 : 0)
     expect(submissionState).toHaveBeenCalledOnce()
@@ -402,4 +426,41 @@ it('retains occurrence time and Session facts across arbitration and failed send
     shell.dispose()
     clock.mockRestore()
   }
+})
+
+it('uses one reference, preserves attachments on fixed actions, and rolls back a refused receipt once', async () => {
+  const reject = vi.fn()
+  const receipt = vi.fn(() => reject)
+  const sink = vi.fn(async (): Promise<SubmitOutcome> => ({ kind: 'success' }))
+    .mockResolvedValueOnce({ kind: 'error' })
+  const shell = new SessionInputShell({ actx: {} as Context, defaultSink: sink, commandAttachments })
+  try {
+    const id = 'photo' as DraftAttachmentId
+    shell.setDraft('draft')
+    shell.addAttachments([id])
+    const old = shell.registerMessageReference(() => ({ text: 'old' }))
+    const current = shell.registerMessageReference(({ text, fixed }) => ({
+      text: (fixed ? 'action ' : 'message ') + text, onSubmit: receipt,
+    }))
+    old.dispose()
+    const unbind = shell.bindPrimaryMode(() => 'steer')
+    old.submit('stale')
+    current.submit('polish')
+    current.submit('double click')
+    await vi.waitFor(() => { expect(shell.snapshot.phase).toBe('plain') })
+    expect(sink).toHaveBeenCalledExactlyOnceWith('action polish', [], 'steer', expect.any(AbortSignal), expect.any(Function))
+    expect(reject).toHaveBeenCalledOnce()
+    current.submit('/another')
+    await vi.waitFor(() => { expect(shell.snapshot.phase).toBe('plain') })
+    expect(shell.snapshot).toMatchObject({ draft: 'draft', attachmentIds: [id] })
+    unbind()
+    current.submit('no bar')
+    shell.submit('queue', 'click')
+    await vi.waitFor(() => { expect(shell.snapshot.phase).toBe('plain') })
+    expect(sink).toHaveBeenCalledTimes(3)
+    expect(sink).toHaveBeenLastCalledWith('message draft', [id], 'queue', expect.any(AbortSignal), expect.any(Function))
+    expect(receipt).toHaveBeenCalledTimes(3)
+    expect(reject).toHaveBeenCalledOnce()
+    expect(shell.snapshot).toMatchObject({ draft: '', attachmentIds: [] })
+  } finally { shell.dispose() }
 })

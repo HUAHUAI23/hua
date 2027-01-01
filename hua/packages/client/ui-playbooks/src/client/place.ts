@@ -86,15 +86,18 @@ function texts(value: unknown): value is string[] {
 
 function isReview(item: unknown): item is Review {
   if (!isRecord(item)) return false
-  const { key, source, instruction, start, end, versions, index, pending, answer } = item
+  const { key, source, instruction, start, end, versions, index, pending, unchanged } = item
   return typeof key === 'string' && typeof source === 'string' && typeof instruction === 'string'
     && (item.visibleText === undefined || typeof item.visibleText === 'string')
     && typeof start === 'number' && Number.isInteger(start) && start >= 0
     && typeof end === 'number' && Number.isInteger(end) && end > start && end <= source.length
     && texts(versions) && typeof index === 'number' && Number.isInteger(index) && index >= 0 && index < Math.max(1, versions.length)
-    && (answer === undefined || typeof answer === 'string')
+    && (item.decisions === undefined || (isRecord(item.decisions) && versions.length > 0
+      && Object.entries(item.decisions).every(([key, value]) => /^(0|[1-9]\d*)$/u.test(key) && typeof value === 'boolean')))
+    && (unchanged === undefined || typeof unchanged === 'boolean')
     && (pending === undefined || (isRecord(pending) && typeof pending.prompt === 'string'
-      && typeof pending.ask === 'boolean' && typeof pending.after === 'number' && Number.isInteger(pending.after)))
+      && (pending.steeringOffset === undefined || (typeof pending.steeringOffset === 'number' && Number.isSafeInteger(pending.steeringOffset) && pending.steeringOffset >= 0))
+      && (pending.intent === 'ask' || pending.intent === 'auto' || pending.intent === 'rewrite') && typeof pending.after === 'number' && Number.isInteger(pending.after)))
 }
 
 function isCandidateDrafts(value: unknown): value is NonNullable<Place['candidateDrafts']> {

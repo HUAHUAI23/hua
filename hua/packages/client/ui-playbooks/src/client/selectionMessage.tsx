@@ -4,9 +4,22 @@ import { formatQuoteText } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { en, formatMessage, zh, type TranslateFn } from './locales.ts'
 import styles from './workspace.module.css'
 
+/** 只读选段只提问，快捷操作只改写，主输入框由助手按要求判断。 */
+export type SelectionIntent = 'ask' | 'rewrite' | 'auto'
+
+const headers = { ask: 'discussPrompt', rewrite: 'rewritePrompt', auto: 'passagePrompt' } as const
+
+/** @param reply - 助手的完整回复。
+ * @returns 明确标为修改建议的正文。普通回答留在对话里。
+ */
+export function suggestedText(reply: string) {
+  const [heading, ...body] = reply.split(/\r?\n/u)
+  if ([zh, en].some(locale => heading?.trim() === '### ' + locale.suggestionLabel)) return body.join('\n').trim()
+}
+
 declare module '@deepseek-ai/dsh-client-ui-conversation/client' {
   interface UserTextDataMap {
-    playbookSelection: { original: string, instruction: string, ask: boolean }
+    playbookSelection: { original: string, instruction: string, intent: SelectionIntent }
   }
 }
 
@@ -16,14 +29,14 @@ declare module '@deepseek-ai/dsh-client-ui-conversation/client' {
  * @returns 可区分正文与指令的完整消息，引用中的同名行仍属于引用。
  */
 export function selectionMessage(t: TranslateFn, request: {
-  title: string, original: string, proposal?: string | undefined, instruction: string, ask: boolean
+  title: string, original: string, proposal?: string | undefined, instruction: string, intent: SelectionIntent
 }) {
-  const { title, original, proposal, instruction, ask } = request
+  const { title, original, proposal, instruction, intent } = request
   return [
-    formatMessage(t(ask ? 'discussPrompt' : 'rewritePrompt'), { title: title.replace(/[\r\n]+/gu, ' ') }),
+    formatMessage(t(headers[intent]), { title: title.replace(/[\r\n]+/gu, ' ') }),
     formatQuoteText(original),
     ...(proposal ? [t('previousSuggestion'), formatQuoteText(proposal)] : []),
-    t(ask ? 'selectionQuestion' : 'selectionRequest') + instruction.trim(),
+    t(intent === 'ask' ? 'selectionQuestion' : 'selectionRequest') + instruction.trim(),
   ].join('\n')
 }
 
@@ -32,8 +45,8 @@ function readSelection(text: string) {
   if (end < 0) return
   const header = text.slice(0, end)
   for (const locale of [zh, en]) {
-    for (const ask of [false, true]) {
-      const [prefix, suffix] = (ask ? locale.discussPrompt : locale.rewritePrompt).split('{title}')
+    for (const intent of ['ask', 'rewrite', 'auto'] as const) {
+      const [prefix, suffix] = locale[headers[intent]].split('{title}')
       if (!prefix || !suffix || !header.startsWith(prefix) || !header.endsWith(suffix)) continue
       const lines = text.slice(end + 1).split('\n')
       let index = 0
@@ -48,10 +61,10 @@ function readSelection(text: string) {
         index++
         if (!quote().trim()) return
       }
-      const label = ask ? locale.selectionQuestion : locale.selectionRequest
+      const label = intent === 'ask' ? locale.selectionQuestion : locale.selectionRequest
       if (!lines[index]?.startsWith(label)) return
       const instruction = lines.slice(index).join('\n').slice(label.length)
-      if (instruction.trim()) return { original, instruction, ask }
+      if (instruction.trim()) return { original, instruction, intent }
     }
   }
 }

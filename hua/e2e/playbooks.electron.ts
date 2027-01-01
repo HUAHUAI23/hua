@@ -377,13 +377,13 @@ test('粘贴一段故事新建作品，完成首阶段各步骤并确认，进�
     await expect(panel()).toContainText('失去记忆的灯塔守夜人林岚')
     await shotBoth('workspace-candidate')
 
-    // 采用失败时，放大和窄窗只剩稿件一栏，也能看到原因并再试。
+    // 放大和窄窗时保留聊天框，采用失败后仍能看到原因并再试。
     const confirm = primary(/^(Confirm and write: |确认并继续：)/)
     const failure = page.getByTestId('playbook-script-detail').getByRole('alert')
     const conversation = page.getByTestId('playbooks-conversation-pane')
     const repairAdoption = breakWrites(app.home, "UPDATE ON script_runs WHEN NEW.state = 'applying'")
     await button(/^(Expand draft|放大稿件)$/).click()
-    await expect(conversation).toBeHidden()
+    await expect(conversation.getByRole('textbox')).toBeInViewport()
     await confirm.click()
     await expect(failure).toHaveText(/^(Failed to save or load Writing data\.|读写文字创作数据失败)/)
     await expect(failure).toBeInViewport({ ratio: 1 })
@@ -392,7 +392,7 @@ test('粘贴一段故事新建作品，完成首阶段各步骤并确认，进�
     await expect(conversation).toBeVisible()
     await onlyComposer()
     await app.resizeWindow(620, 800)
-    await expect(conversation).toBeHidden()
+    await expect(conversation.getByRole('textbox')).toBeInViewport()
     await confirm.click()
     await expect(failure).toBeInViewport({ ratio: 1 })
     await expect(confirm).toBeEnabled()
@@ -725,6 +725,8 @@ test('候选稿和正式稿只改第二处加粗文字，可逐版比较、撤�
   const draft = '第一场 雾港 夜\n\n林岚在雾中看见了**灯塔**。\n\n渡船靠岸时，**灯塔**又亮了。'
   const suggestions = ['旧灯塔', '白色航标', '远处的灯塔']
   const selectionPrompts: string[] = []
+  const questions = ['// 在这里可以表示转场吗？', '/ 表示停顿合适吗？', '/没有这个命令']
+  const received: string[] = []
   let count = 0
   await withApp(async app => {
     const { page } = app
@@ -744,35 +746,80 @@ test('候选稿和正式稿只改第二处加粗文字，可逐版比较、撤�
         document.dispatchEvent(new Event('selectionchange'))
       })
     }
-    const tools = page.getByRole('group', { name: '选段助手' })
-    await select()
-    await expect(tools).toBeVisible()
-    await expect(tools.getByText('灯塔', { exact: true })).toBeVisible()
+    await app.resizeWindow(1440, 900)
     const pane = page.getByTestId('playbooks-conversation-pane')
+    const input = pane.getByRole('textbox')
+    const tools = pane.getByRole('group', { name: '选段助手' })
+    const remove = tools.getByRole('button', { name: '移除选段引用' })
     const bubbles = pane.locator('[data-message-bubble]')
     const labels = pane.getByText('修改建议', { exact: true })
-    const mode = tools.getByRole('radiogroup')
-    await expect(mode.getByRole('radio', { name: '修改' })).toBeChecked()
-    await expect(tools.getByRole('textbox')).toHaveAttribute('placeholder', '希望怎么改？')
-    await captureThemes(page, 'selection-toolbar')
+    await select()
+    await expect(tools).toBeVisible()
+    await expect(tools).toContainText('灯塔2 字')
+    await expect(tools.getByRole('radiogroup')).toHaveCount(0)
+    await expect(page.getByRole('group', { name: '选段助手' })).toHaveCount(1)
+    await page.keyboard.press('ControlOrMeta+c')
+    await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe('灯塔')
+    const sameRow = () => tools.evaluate(group => {
+      const buttons = Array.from(group.querySelectorAll('button'))
+      const centers = buttons.map(button => {
+        const rect = button.getBoundingClientRect()
+        return rect.top + rect.height / 2
+      })
+      return buttons.length === 5 && Math.max(...centers) - Math.min(...centers) < 2
+    })
+    await captureThemes(page, 'selection-toolbar', async () => { expect(await sameRow()).toBe(true) })
+    await app.electron().evaluate(({ BrowserWindow }) => {
+      const main = BrowserWindow.getAllWindows()[0]!
+      main.blur()
+      main.focus()
+    })
+    await input.click()
+    await expect(remove).toBeVisible()
+    await input.press('Escape')
+    await expect(tools).toHaveCount(0)
+    await expect(input).toHaveAccessibleName(/怎样修改/)
+    await select()
+    await remove.click()
+    await expect(tools).toHaveCount(0)
+    await select()
+    const send = pane.getByRole('button', { name: '发送消息' })
+    for (const [index, question] of questions.entries()) {
+      await input.fill(question)
+      await expect(send).toBeEnabled()
+      if (index === 1) await send.click()
+      else await input.press('Enter')
+      await expect(pane).toContainText(`已答第 ${index + 1} 个问题`)
+      await expect(remove).toContainText('灯塔')
+      await expect(bubbles.last()).toHaveText('灯塔' + question)
+    }
+    expect(received).toEqual(questions.map(question => expect.stringContaining('\n> 灯塔\n要求：' + question)))
+    await input.fill('/model')
+    await send.click()
+    const search = page.getByPlaceholder('搜索模型…')
+    await expect(search).toBeVisible()
+    await page.getByRole('option', { name: /mock-model/ }).click()
+    await expect(search).toBeHidden()
+    await expect(input).toHaveText('')
+    await expect(bubbles).toHaveCount(questions.length)
     await tools.getByRole('button', { name: '润色' }).click()
     await expect(candidate().locator('ins')).toContainText('旧')
-    await tools.getByRole('button', { name: '再来一版' }).click()
+    await candidate().getByRole('button', { name: '再来一版' }).click()
     await expect(candidate().locator('ins')).toContainText('白色')
-    await tools.getByRole('button', { name: '上一版建议' }).click()
+    await candidate().getByRole('button', { name: '上一版建议' }).click()
     await expect(candidate().locator('ins')).toContainText('旧')
-    await tools.getByRole('button', { name: '下一版建议' }).click()
+    await candidate().getByRole('button', { name: '下一版建议' }).click()
     await expect(candidate().locator('del')).toHaveText('灯塔')
     await expect(candidate().locator('ins')).toHaveText('白色航标')
     await expect(candidate().locator('del')).toHaveCSS('text-decoration-line', 'line-through')
     await expect(candidate().locator('ins')).toHaveCSS('text-decoration-line', 'underline')
-    await expect(bubbles).toHaveText(['灯塔润色', '灯塔润色'])
+    await expect(bubbles).toHaveText([...questions.map(question => '灯塔' + question), '灯塔润色', '灯塔润色'])
     await expect(labels).toHaveCount(2)
     await expect(pane).not.toContainText(/只回复替换|上一版建议|scriptId|documentId|candidateRunId|playbook_rewrite_selection/u)
     expect(selectionPrompts[0]).toContain('只回复替换后的正文')
     expect(selectionPrompts[1]).toContain('上一版建议：\n> 旧灯塔')
     await captureThemes(page, 'selection-review')
-    await tools.getByRole('button', { name: '接受', exact: true }).click()
+    await candidate().getByRole('button', { name: '接受', exact: true }).click()
     await expect(editor).toContainText('看见了灯塔')
     await expect(editor).toContainText('白色航标又亮了')
     await candidate().getByRole('button', { name: '撤销修改', exact: true }).click()
@@ -780,34 +827,51 @@ test('候选稿和正式稿只改第二处加粗文字，可逐版比较、撤�
     await primary(/^确认/).click()
     await expect(candidate()).toContainText('已采用 v1')
     await select()
-    await mode.getByRole('radio', { name: '提问' }).check()
-    await expect(tools.getByRole('textbox')).toHaveAttribute('placeholder', '想了解这段的什么内容？')
-    await expect(tools.getByRole('button', { name: '润色' })).toHaveCount(0)
+    await candidate().getByRole('button', { name: '放大稿件' }).click()
+    await expect(input).toBeInViewport({ ratio: 1 })
+    await expect.poll(sameRow).toBe(false)
+    await expect(tools.getByRole('button', { name: '换个说法' })).toBeInViewport({ ratio: 1 })
+    await input.fill('这里应该具体一点吗？')
     await captureThemes(page, 'selection-ask')
-    await tools.getByRole('textbox').fill('这里应该具体一点吗？')
-    await tools.getByRole('textbox').press('Enter')
-    await expect(tools).toContainText('可以写出距离')
+    await pane.getByRole('button', { name: '发送消息' }).click()
+    await expect(pane).toContainText('可以写出距离')
     await expect(bubbles.last()).toHaveText('灯塔这里应该具体一点吗？')
+    await expect(candidate().locator('ins')).toHaveCount(0)
     await expect(labels).toHaveCount(2)
     await app.resizeWindow(1024, 700)
-    await mode.getByRole('radio', { name: '提问' }).press('ArrowLeft')
-    await expect(mode.getByRole('radio', { name: '修改' })).toBeChecked()
-    await expect(tools.getByRole('button', { name: '润色' })).toBeVisible()
-    await tools.getByRole('textbox').fill('写出距离')
-    await tools.getByRole('textbox').press('Enter')
+    await expect(tools.getByRole('button', { name: '润色' })).toBeEnabled()
+    await input.fill('写出距离')
+    await input.press('Enter')
     await expect(candidate().locator('ins')).toContainText('远处的')
     await expect(bubbles.last()).toHaveText('灯塔写出距离')
     await expect(labels).toHaveCount(3)
-    await tools.getByRole('textbox').press('Control+Enter')
+    await input.press('Control+Enter')
+    await expect(candidate().locator('ins')).toContainText('远处的')
+    await candidate().getByRole('button', { name: '接受', exact: true }).press('Control+Enter')
     await expect(editor).toContainText('远处的灯塔又亮了')
     await expect(candidate()).toContainText('v2')
+    await editor.focus()
+    await editor.evaluate(root => {
+      const first = root.querySelector('[data-slate-string]')!.firstChild!
+      window.getSelection()?.setBaseAndExtent(first, 0, first, 1)
+      document.dispatchEvent(new Event('selectionchange'))
+    })
+    await expect(remove).toBeVisible()
+    await page.keyboard.insertText('首')
+    await expect(editor).toContainText('首一场')
+    await expect(tools).toHaveCount(0)
     expect(count).toBe(3)
   }, {
     llm: options => createScriptedLlmServer({ apiKey: options.apiKey }, (blocks, tools) => {
-      const last = blocks.findLast(block => block.text?.startsWith('请修改《') || block.text?.startsWith('只讨论《'))
+      const last = blocks.findLast(block => block.type === 'text' && (block.text?.startsWith('请修改《') || block.text?.startsWith('只处理《') || questions.includes(block.text ?? '')))
       if (last?.text && tools.length) {
+        if (questions.some(question => last.text?.endsWith(question))) {
+          received.push(last.text)
+          return `已答第 ${received.length} 个问题`
+        }
         selectionPrompts.push(last.text)
-        if (last.text.startsWith('只讨论《')) return '可以写出距离，让镜头更清楚。'
+        if (last.text.endsWith('这里应该具体一点吗？')) return '可以写出距离，让镜头更清楚。'
+        if (last.text.startsWith('只处理《')) return '### 修改建议\n' + suggestions[count++]
         return suggestions[count++] ?? options.defaultReply
       }
       if (blocks.some(block => block.text?.includes(instruction))) return draft
@@ -939,8 +1003,9 @@ test('跨标题选段，写作中可提问，停下后逐处修改未完成稿�
     await form.getByRole('button', { name: '新建作品', exact: true }).click()
     const detail = page.getByTestId('playbook-script-detail')
     const tools = page.getByRole('group', { name: '选段助手' })
-    const edit = tools.getByRole('radio', { name: '修改' })
-    const input = tools.getByRole('textbox')
+    const pane = detail.getByTestId('playbooks-conversation-pane')
+    const edit = tools.getByRole('button', { name: '润色' })
+    const input = pane.getByRole('textbox')
     const select = async (shortcut: string) => {
       const body = candidate().locator('[data-manuscript-markdown]')
       await expect(body).toContainText('一封密信')
@@ -969,13 +1034,13 @@ test('跨标题选段，写作中可提问，停下后逐处修改未完成稿�
     await expect(hint).toBeVisible()
     draft.write(opening)
     await select('Control+j')
-    await expect(edit).toBeDisabled()
+    await expect(edit).toHaveCount(0)
     await expect(tools).toContainText('写完或停下后可修改')
     await input.fill('这里的悬念是什么？')
     draft.write(ending)
     await expect(candidate()).toContainText('汽笛从海面上响起')
     await input.press('Enter')
-    await expect(tools).toContainText('密信从何而来。')
+    await expect(pane).toContainText('密信从何而来。')
     expect(prompts[0]).toContain('灯塔')
     expect(prompts[0]).not.toContain('汽笛')
     await expect(hint).toBeHidden({ timeout: 8000 })
@@ -993,8 +1058,14 @@ test('跨标题选段，写作中可提问，停下后逐处修改未完成稿�
     await expect(unfinished.locator('ins')).toHaveCount(2)
     expect(prompts[1]).toContain('> ## 灯塔')
     await captureThemes(page, 'uf11-review')
-    await unfinished.getByRole('button', { name: '接受', exact: true }).first().click()
-    await unfinished.getByRole('button', { name: '放弃', exact: true }).first().click()
+    await unfinished.getByRole('button', { name: '放弃', exact: true }).nth(1).click()
+    await expect(unfinished.locator('ins')).toHaveText('清晨')
+    await expect(tools).toBeVisible()
+    await input.fill('保留栈桥可以吗？')
+    await input.press('Enter')
+    await expect(pane).toContainText('可以保留原来的地点。')
+    await expect(unfinished.locator('ins')).toHaveCount(1)
+    await unfinished.getByRole('button', { name: '全部接受' }).click()
     await expect(tools).toHaveCount(0)
     await expect(unfinished).toContainText('清晨，渡船驶入港口。')
     await expect(unfinished).toContainText('林岚在栈桥尽头')
@@ -1007,10 +1078,11 @@ test('跨标题选段，写作中可提问，停下后逐处修改未完成稿�
     await expect(candidate()).toContainText('她拆开密信。')
   }, {
     llm: options => createScriptedLlmServer({ apiKey: options.apiKey }, (blocks, tools) => {
-      const prompt = blocks.findLast(block => block.text?.startsWith('只讨论《') || block.text?.startsWith('请修改《'))?.text
+      const prompt = blocks.findLast(block => block.text?.startsWith('只讨论《') || block.text?.startsWith('只处理《'))?.text
       if (tools.length && prompt) {
         prompts.push(prompt)
-        return prompt.startsWith('只讨论《') ? '密信从何而来。' : '清晨，渡船驶入港口。\n\n## 灯塔\n\n林岚在码头尽头发现一封密信。'
+        if (prompt.includes('保留栈桥可以吗？')) return '可以保留原来的地点。'
+        return prompt.startsWith('只讨论《') ? '密信从何而来。' : '### 修改建议\n清晨，渡船驶入港口。\n\n## 灯塔\n\n林岚在码头尽头发现一封密信。'
       }
       if (!blocks.some(block => block.text?.includes(story))) return options.defaultReply
       requests.push(blocks.map(block => block.text ?? '').join('\n'))

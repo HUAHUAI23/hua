@@ -1,10 +1,11 @@
 /** 原位选段建议。助手只返回文字，写入仍复用作者的稿件编辑与版本操作。 */
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { Button, SegmentedControl } from '@hua/ui-kit/client'
+import { Button, TopicButton } from '@hua/ui-kit/client'
 import { passageChanges } from '@hua/playbooks/types'
-import { selectionMessage } from './selectionMessage.tsx'
-import type { TranslateFn } from './locales.ts'
+import { PassageDock } from './conversationDock.tsx'
+import { selectionMessage, selectionRule, suggestedText, type SelectionIntent } from './selectionMessage.tsx'
+import { formatMessage, type TranslateFn } from './locales.ts'
 import type { PlaceStore } from './place.ts'
 import { selectedPassage, selectionReply, type Passage, type SelectionConversation } from './selection.ts'
 import { PassagePreview } from './PassagePreview.tsx'
@@ -14,20 +15,23 @@ import styles from './workspace.module.css'
 interface Request {
   prompt: string
   after: number
-  ask: boolean
+  steeringOffset?: number
+  intent: SelectionIntent
 }
 
 /** 版本只绑定当前稿件、原文及选区，不会应用到同名作品或后来的稿件。 */
 export interface Review extends Passage {
   key: string
   source: string
-  /** 可见文字与原文不同时，仅用于恢复工具条预览。 */
+  /** 可见文字与原文不同时，仅用于恢复引用预览。 */
   visibleText?: string
   instruction: string
+  /** 仅针对当前版本已处理的差异。 */
+  decisions?: Record<number, boolean> | undefined
   versions: string[]
   index: number
   pending?: Request | undefined
-  answer?: string | undefined
+  unchanged?: boolean
 }
 
 interface Props {
@@ -52,7 +56,7 @@ function Waiting({ conversation, request, finish }: {
   const { chat } = conversation
   const reply = useSyncExternalStore(
     listener => chat.subscribe(listener),
-    () => selectionReply(chat.getSnapshot(), request.prompt, request.after),
+    () => selectionReply(chat.getSnapshot(), request.prompt, request.after, request.steeringOffset),
   )
   useEffect(() => {
     if (reply !== undefined) finish(request, reply)
@@ -63,25 +67,24 @@ function Waiting({ conversation, request, finish }: {
 const actions = ['polish', 'expandPassage', 'shorten', 'rephrase'] as const
 
 /** @param props - 当前稿件及对应作品会话。
- * @returns 编辑器、贴近选区的操作条与逐处处理的原位建议。
+ * @returns 编辑器、聊天框引用条与逐处处理的原位建议。
  */
 export function SelectionEditor({ children, identity, title, source, free, disabled, place, conversation, apply, live = false, t }: Props) {
   const editor = useRef<HTMLDivElement>(null)
   const toolbar = useRef<HTMLDivElement>(null)
-  const input = useRef<HTMLInputElement>(null)
-  const [rect, anchor] = useState<DOMRect>()
+  const dock = useContext(PassageDock)
+  const target = dock?.target
+  const setHint = dock?.setHint
   const [reviews, setReviews] = useState(() => place.read().reviews)
   const state = reviews?.[identity]
   // 流式正文仍会增长。提问只保留选中的文字，不把整份实时稿写入本机记录。
-  const [quoteReview, setQuoteReview] = useState<Review>()
+  const [transientReview, setQuoteReview] = useState<Review>()
+  const quoteReview = transientReview?.key === identity ? transientReview : undefined
   const current = quoteReview ?? (state?.key === identity && state.source === source ? state : undefined)
   const [saving, setSaving] = useState(false)
   const readOnly = live || !!quoteReview || disabled
-  const [mode, setMode] = useState<'edit' | 'ask'>('edit')
-  const ask = readOnly || mode === 'ask'
-  const [value, write] = useState('')
   const [failed, fail] = useState(false)
-  const [decisions, decide] = useState<Record<number, boolean>>({})
+  const decisions = current?.decisions ?? {}
   const original = current ? current.source.slice(current.start, current.end) : ''
   const proposal = current?.versions[current.index]
   const changes = useMemo(() => proposal === undefined ? [] : passageChanges(original, proposal), [original, proposal])
@@ -92,75 +95,100 @@ export function SelectionEditor({ children, identity, title, source, free, disab
     listener => conversation?.chat.subscribe(listener) ?? (() => {}),
     () => conversation?.chat.getSnapshot() !== undefined,
   )
-  const sendDisabled = busy || !ready
+  const submission = useSyncExternalStore(
+    listener => conversation?.submission.subscribe(listener) ?? (() => {}),
+    () => conversation?.submission.getSnapshot(),
+  )
+  const sendDisabled = busy || !ready || submission !== 'ready'
 
   function update(review?: Review, transient = !!quoteReview) {
     setQuoteReview(transient ? review : undefined)
-    decide({})
     fail(false)
-    if (transient) return
+    if (transient && !state) return
     const { [identity]: _, ...others } = place.read().reviews ?? {}
-    const next = review ? { ...others, [identity]: review } : others
+    const next = review && !transient ? { ...others, [identity]: review } : others
     setReviews(next)
     place.write({ reviews: next })
   }
   const close = useHandler(() => {
     update()
-    write('')
-    requestAnimationFrame(() => editor.current?.querySelector<HTMLElement>('[contenteditable], textarea')?.focus({ preventScroll: true }))
+    const range = window.getSelection()
+    if (range?.anchorNode && editor.current?.contains(range.anchorNode)) range.collapseToEnd()
   })
-  const select = useHandler(() => {
+  const focusChat = useHandler(() => {
+    target?.element.closest('[data-composer-seat]')?.querySelector<HTMLElement>('[data-composer-input]')?.focus()
+  })
+  const remove = useHandler(() => {
+    focusChat()
+    close()
+  })
+  const select = useHandler((clearCollapsed = false) => {
     if (!editor.current || pending || preview) return
     const range = selectedPassage(editor.current, source, free)
     const quote = range && 'quote' in range ? range.quote : undefined
     const selected = quote ?? source
     const passage = range && selected.slice(range.start, range.end)
     if (!range || !passage?.trim()) {
-      if (current && !current.answer && !value) update()
+      // 聚焦聊天框或切窗也会折叠浏览器选区。只有稿件里的光标操作才能取消引用。
+      if (current && clearCollapsed) update()
       return
     }
-    anchor(range.rect)
-    if (range.start === current?.start && range.end === current.end && current.source === selected) return
-    setMode(disabled || quote !== undefined ? 'ask' : 'edit')
-    write('')
+    const transient = quote !== undefined
+    if (range.start === current?.start && range.end === current.end && current.source === selected && !!quoteReview === transient) return
     update({
       key: identity, source: selected, start: range.start, end: range.end, instruction: '', versions: [], index: 0,
       ...('visibleText' in range && range.visibleText !== passage && { visibleText: range.visibleText }),
-    }, quote !== undefined)
+    }, transient)
   })
 
   const finish = useHandler((request: Request, reply: string) => {
     const review = quoteReview ?? place.read().reviews?.[identity]
     if (!review || request !== review.pending || (!quoteReview && review.source !== source) || review.key !== identity) return
     const next = { ...review, pending: undefined }
-    if (!reply) {
+    const replacement = request.intent === 'auto' ? suggestedText(reply) : request.intent === 'rewrite' ? reply : undefined
+    if (!reply || replacement === '') {
       update(next)
       fail(true)
-    } else if (request.ask || reply === original) {
-      update({ ...next, answer: request.ask ? reply : t('noPassageChanges') })
+    } else if (replacement === undefined || replacement === original || replacement === proposal) {
+      update({ ...next, unchanged: replacement !== undefined })
     } else {
-      update({ ...next, versions: [...review.versions, reply], index: review.versions.length, answer: undefined })
+      const instruction = selectionRule.match(request.prompt, 0)?.data.instruction ?? review.instruction
+      update({ ...next, instruction, decisions: undefined, versions: [...review.versions, replacement], index: review.versions.length, unchanged: false })
     }
   })
-  const sending = useRef(false)
-  async function send(instruction: string, question: boolean) {
-    if (!current || busy || sending.current || (!question && readOnly) || !instruction.trim()) return
+  type Register = SelectionConversation['registerMessageReference']
+  const registration = useRef<ReturnType<Register> | undefined>(undefined)
+  const register = conversation?.registerMessageReference
+  const prepare: Parameters<Register>[0] = useHandler(({ text, fixed, mode }) => {
+    if (!current || busy || (fixed && readOnly)) return
+    if (!quoteReview && place.read().reviews?.[identity] !== current) return
     const snapshot = conversation?.chat.getSnapshot()
-    if (!conversation || !snapshot) return
-    const prompt = selectionMessage(t, { title, original, proposal, instruction, ask: question })
-    const request = { prompt, ask: question, after: snapshot.navigation.items().at(-1)?.turn ?? -1 }
-    update({ ...current, pending: request, instruction: question ? current.instruction : instruction })
-    write('')
-    sending.current = true
-    try {
-      await conversation.send(prompt)
-    } catch {
-      finish(request, '')
-      write(instruction)
-    } finally {
-      sending.current = false
+    if (!snapshot) return
+    let intent: SelectionIntent = readOnly ? 'ask' : 'auto'
+    if (fixed) intent = 'rewrite'
+    const prompt = selectionMessage(t, { title, original, proposal, instruction: text, intent })
+    const after = snapshot.navigation.items().at(-1)?.turn ?? -1
+    const request = {
+      prompt, intent, after,
+      ...mode === 'steer' && after >= 0 && { steeringOffset: snapshot.nodes.turnDataSource(after, 'steering').getSnapshot().length },
     }
-  }
+    return {
+      text: prompt,
+      onSubmit: () => {
+        update({ ...current, pending: request, unchanged: false })
+        return () => { finish(request, '') }
+      },
+    }
+  })
+  useLayoutEffect(() => {
+    if (!current || !register) return
+    const handle = register(prepare)
+    registration.current = handle
+    return () => {
+      registration.current = undefined
+      handle.dispose()
+    }
+  }, [current, register, prepare])
 
   function resolve(choices: Record<number, boolean>) {
     if (!current || busy || readOnly || !apply) return
@@ -180,55 +208,57 @@ export function SelectionEditor({ children, identity, title, source, free, disab
     })
   }
   function choose(index: number, accept: boolean) {
+    if (!current || busy || readOnly) return
     const next = { ...decisions, [index]: accept }
     if (Object.keys(next).length === changes.length) resolve(next)
-    else decide(next)
+    else update({ ...current, decisions: next })
   }
+  const hint = current && t(readOnly ? 'askHint' : 'selectionPlaceholder')
   useLayoutEffect(() => {
-    if (!current || preview) return
-    const panel = toolbar.current
-    if (!panel) return
-    const position = () => {
-      const bounds = rect ?? editor.current?.getBoundingClientRect()
-      if (!bounds) return
-      const top = bounds.bottom + 8 + panel.offsetHeight <= window.innerHeight
-        ? bounds.bottom + 8 : bounds.top - panel.offsetHeight - 8
-      panel.style.left = String(Math.max(8, Math.min(bounds.left, window.innerWidth - panel.offsetWidth - 8))) + 'px'
-      panel.style.top = String(Math.max(8, Math.min(top, window.innerHeight - panel.offsetHeight - 8))) + 'px'
-    }
-    position()
-    window.addEventListener('resize', position)
-    return () => { window.removeEventListener('resize', position) }
-  }, [rect, current, preview, failed, ask, ready, readOnly])
+    if (!hint) return
+    setHint?.(hint)
+    return () => { setHint?.(undefined) }
+  }, [hint, setHint])
   useLayoutEffect(() => {
-    if (preview) {
-      toolbar.current?.scrollIntoView({ block: 'nearest' })
-      input.current?.focus({ preventScroll: true })
-    }
+    if (preview) toolbar.current?.scrollIntoView({ block: 'nearest' })
   }, [preview, proposal])
-  useEffect(() => {
-    if (!current || preview) return
-    function outside(event: PointerEvent) {
-      if (!(event.target instanceof Node) || toolbar.current?.contains(event.target) || editor.current?.contains(event.target)) return
-      if (!pending && !value) update()
+  const shortcut = useHandler((event: KeyboardEvent) => {
+    // 兼容只报告 229 的输入法，避免确认候选时接受修改。
+    // oxlint-disable-next-line typescript/no-deprecated
+    if (event.isComposing || event.keyCode === 229 || event.defaultPrevented || saving) return
+    if (event.target instanceof Element && event.target.closest('[data-composer-seat]')) {
+      if (target?.element.closest('[data-composer-seat]')?.querySelector('[data-composer-overlay] [role=listbox]')) return
+      if (event.key !== 'Escape') return
     }
-    document.addEventListener('pointerdown', outside)
-    return () => { document.removeEventListener('pointerdown', outside) }
-  }, [current, pending, preview, value])
+    const modifier = event.ctrlKey !== event.metaKey && !event.altKey && !event.shiftKey && !event.getModifierState('AltGraph')
+    if (event.key === 'Escape' || (preview && modifier && event.key === 'Backspace')) {
+      event.preventDefault()
+      event.stopPropagation()
+      close()
+    } else if (preview && modifier && event.key === 'Enter') {
+      event.preventDefault()
+      event.stopPropagation()
+      resolve(decisions)
+    }
+  })
+  useLayoutEffect(() => {
+    if (!current) return
+    const root = editor.current?.closest('[data-writing-workspace]') ?? editor.current
+    if (!(root instanceof HTMLElement)) return
+    root.addEventListener('keydown', shortcut, true)
+    return () => { root.removeEventListener('keydown', shortcut, true) }
+  }, [current, shortcut])
 
-  const previousVersion = useHandler(() => { if (current) update({ ...current, index: current.index - 1 }) })
-  const nextVersion = useHandler(() => { if (current) update({ ...current, index: current.index + 1 }) })
+  const previousVersion = useHandler(() => { if (current) update({ ...current, decisions: undefined, index: current.index - 1 }) })
+  const nextVersion = useHandler(() => { if (current) update({ ...current, decisions: undefined, index: current.index + 1 }) })
   const accept = useHandler(() => { resolve(decisions) })
-  const regenerate = useHandler(() => { if (current) void send(current.instruction, false) })
-  const quick = useHandler((event: React.MouseEvent<HTMLButtonElement>) => { void send(event.currentTarget.value, false) })
-  const submit = useHandler(() => { void send(value, ask) })
+  const regenerate = useHandler(() => { if (current) registration.current?.submit(current.instruction) })
+  const quick = useHandler((event: React.MouseEvent<HTMLButtonElement>) => { registration.current?.submit(event.currentTarget.value) })
   const acceptOne = useHandler((event: React.MouseEvent<HTMLButtonElement>) => { choose(Number(event.currentTarget.value), true) })
   const discardOne = useHandler((event: React.MouseEvent<HTMLButtonElement>) => { choose(Number(event.currentTarget.value), false) })
-  const tools = current && (
-    <div ref={toolbar} className={preview ? styles.inlineTools : styles.selection} aria-label={t('selectionTitle')} role="group">
-      {!preview && <div className={styles.selectionText}>{current.visibleText ?? original}</div>}
-      {current.answer && <div className={styles.answer}>{current.answer}</div>}
-      {preview && <div className={styles.toolbar}>
+  const tools = current && preview && (
+    <div ref={toolbar} className={styles.inlineTools}>
+      <div className={styles.toolbar}>
         {current.versions.length > 1 && <>
           <Button disabled={busy || current.index === 0} aria-label={t('earlierSuggestion')} onClick={previousVersion}>‹</Button>
           <span>{current.index + 1} / {current.versions.length}</span>
@@ -237,23 +267,18 @@ export function SelectionEditor({ children, identity, title, source, free, disab
         <Button disabled={busy || readOnly} variant="primary" onClick={accept}>{t(changes.length > 1 ? 'acceptAll' : 'acceptPassage')}</Button>
         <Button disabled={busy} onClick={close}>{t('dropPassage')}</Button>
         <Button disabled={sendDisabled || readOnly} onClick={regenerate}>{t('anotherSuggestion')}</Button>
-      </div>}
-      {!preview && !ask && <div className={styles.toolbar}>{actions.map(action =>
-        <Button key={action} disabled={sendDisabled} value={t(action)} onClick={quick}>{t(action)}</Button>)}</div>}
-      <div className={styles.selectionInput}>
-        <SegmentedControl aria-label={t('selectionTitle')} value={ask ? 'ask' : 'edit'} onChange={setMode}
-          options={[{ value: 'edit', label: t('rewriteSelection'), disabled: readOnly || !ready }, { value: 'ask', label: t('discussSelection') }]} />
-        <input ref={input} value={value} onChange={event => { write(event.target.value) }}
-          placeholder={t(ask ? 'askHint' : 'editHint')} aria-label={t(ask ? 'askHint' : 'editHint')}
-          onKeyDown={event => {
-            if (event.key === 'Enter' && !event.nativeEvent.isComposing && !event.ctrlKey && !event.metaKey) {
-              event.preventDefault()
-              void send(value, ask)
-            }
-          }} />
-        <Button disabled={sendDisabled || !value.trim()} onClick={submit}>{t('sendSelection')}</Button>
-        <Button variant="ghost" aria-label={t('cancel')} onClick={close}>×</Button>
       </div>
+    </div>
+  )
+  const host = target?.element ?? dock?.fallback
+  const text = current?.visibleText ?? original
+  const bar = current && (
+    <div className={styles.selection} aria-label={t('selectionTitle')} role="group">
+      <TopicButton label={text} count={formatMessage(t('previewChars'), { count: Array.from(text).length })}
+        removeLabel={t('selectionRemove')} dismiss={remove} />
+      {!readOnly && <div className={styles.toolbar}>{actions.map(action =>
+        <Button key={action} disabled={sendDisabled} value={t(action)} onClick={quick}>{t(action)}</Button>)}</div>}
+      {current.unchanged && <span role="status">{t('noPassageChanges')}</span>}
       {saving ? <span role="status">{t('selectionSaving')}</span>
         : readOnly && <span role="status">{t(live ? 'selectionLive' : quoteReview ? 'selectionUnmapped' : 'selectionLocked')}</span>}
       {!pending && !ready && <span role="status">{t('selectionLoading')}</span>}
@@ -263,28 +288,19 @@ export function SelectionEditor({ children, identity, title, source, free, disab
     </div>
   )
   return <div ref={editor} className={styles.selectionEditor} onSelect={event => {
-    if (!toolbar.current?.contains(event.target as Node)) select()
+    if (event.currentTarget.contains(document.activeElement)) select()
   }} onMouseUp={event => {
-    if (event.button === 0 && !toolbar.current?.contains(event.target as Node)) select()
+    if (event.button === 0 && event.currentTarget.contains(event.target as Node)) select(true)
   }} onKeyUp={event => {
-    if (event.shiftKey && !toolbar.current?.contains(event.target as Node)) select()
+    if (!event.currentTarget.contains(event.target as Node)) return
+    if (event.shiftKey || event.key.startsWith('Arrow') || event.key === 'Home' || event.key === 'End') select(true)
   }} onKeyDown={event => {
-    if (event.nativeEvent.isComposing) return
+    if (event.nativeEvent.isComposing || !event.currentTarget.contains(event.target as Node)) return
     const modifier = event.ctrlKey || event.metaKey
     if (modifier && event.key.toLowerCase() === 'j') {
       event.preventDefault()
       select()
-      requestAnimationFrame(() => input.current?.focus())
-    }
-    if (!current) return
-    if (event.key === 'Escape' || (preview && modifier && event.key === 'Backspace')) {
-      event.preventDefault()
-      event.stopPropagation()
-      close()
-    }
-    if (preview && modifier && event.key === 'Enter') {
-      event.preventDefault()
-      resolve(decisions)
+      requestAnimationFrame(focusChat)
     }
   }}>
     <div className={styles.editorContent} hidden={preview}>{children}</div>
@@ -300,6 +316,6 @@ export function SelectionEditor({ children, identity, title, source, free, disab
           </span>}
         </span>
       })} />}
-    {!preview && tools && createPortal(tools, document.body)}
+    {bar && (host ? createPortal(bar, host) : !dock && bar)}
   </div>
 }
