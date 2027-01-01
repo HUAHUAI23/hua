@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import {
-  IconCloseOutlineRegular, IconFullscreenOutlineRegular,
+  IconChevronLeftOutlineRegular, IconCloseOutlineRegular, IconFullscreenOutlineRegular,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { DocumentPlateEditor, VersionDiffView, type TranslateFn as DocumentCopy } from '@hua/ui-documents/client'
 import { Button, isSaveShortcut } from '@hua/ui-kit/client'
@@ -199,7 +199,9 @@ export function ManuscriptPanel({
       }}
     >
       <header className={styles.manuscriptHeader}>
-        {onBack && <Button variant="ghost" onClick={onBack}>{t('manuscriptBack')}</Button>}
+        {onBack && <Button className={styles.manuscriptBack} variant="ghost" onClick={onBack}>
+          <IconChevronLeftOutlineRegular aria-hidden="true" size={16} />{t('manuscriptBack')}
+        </Button>}
         <strong className={styles.manuscriptTitle} title={title}>{title}</strong>
         {chip ? <span className={styles.chip}>{chip}</span> : null}
         <div aria-label={t('manuscriptViews')} className={styles.tabs} role="tablist">

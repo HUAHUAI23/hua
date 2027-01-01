@@ -1920,7 +1920,7 @@ describe('稿件', () => {
     act(() => { emitNavigate(link) })
     const panel = () => within(screen.getByRole('tabpanel'))
     await panel().findByText('稿件 1')
-    expect(screen.queryByTestId('editor')).toBeNull()
+    expect(editor().readOnly).toBe(true)
     fireEvent.click(screen.getByRole('tab', { name: zh.tabText }))
     expect(editor().value).toBe('稿件 2')
     fireEvent.click(button(zh.discardCandidate))
@@ -1959,7 +1959,7 @@ describe('稿件', () => {
     expect(editor().scrollTop).toBe(163)
   })
 
-  it('返回版本页恢复手选的旧版、全文和内层滚动位置', async () => {
+  it('返回修订页恢复手选的旧版、全文和内层滚动位置', async () => {
     const { open, adopt, work, playbooks, documents, emitNavigate } = setup({ method: SAMPLE_METHOD_DEF })
     await adopt(at.episode(1))
     await adopt(at.episode(2))
@@ -1969,13 +1969,14 @@ describe('稿件', () => {
     fireEvent.click(await screen.findByRole('tab', { name: zh.tabVersions }))
     fireEvent.click(await screen.findByRole('button', { name: /^v1 ·/ }))
     const first = await screen.findByText('稿件 1')
-    first.parentElement!.scrollTop = 129
+    const versions = () => screen.getByRole('navigation', { name: zh.revisionHistory }).nextElementSibling!
+    versions().scrollTop = 129
     first.scrollTop = 81
     act(() => { emitNavigate({ scriptId: work.id, position: at.episode(2) }) })
     await waitFor(() => { expect(editor().value).toBe('稿件 2') })
     fireEvent.click(button(zh.manuscriptBack))
     const restored = await screen.findByText('稿件 1')
-    expect(restored.parentElement!.scrollTop).toBe(129)
+    expect(versions().scrollTop).toBe(129)
     expect(restored.scrollTop).toBe(81)
     expect(button(/^v1 ·/).getAttribute('aria-current')).toBe('true')
   })
@@ -2554,7 +2555,7 @@ describe('位置与资料', () => {
     const episodes = within(await screen.findByRole('dialog', { name: zh.episodeStructure }))
     expect(episodes.getByText(/标题 2/)).toBeTruthy()
     fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' })
-    fireEvent.click(button(/^人物 0/))
+    fireEvent.click(button(/^人物$/))
     expect(await screen.findByTestId('writing-characters')).toBeTruthy()
     fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' })
     fireEvent.click(stages()[0]!)
@@ -2565,8 +2566,10 @@ describe('位置与资料', () => {
     const record = playbooks.read(work.id, at.outline).checkpoints[0]!
     expect(record.kind).toBe('adopt')
     if (record.kind !== 'adopt' || !record.runId) throw new Error('Missing run')
-    expect(await screen.findByText(record.runId)).toBeTruthy()
     expect(await screen.findByText('稿件 1')).toBeTruthy()
+    expect(editor().readOnly).toBe(true)
+    expect(screen.queryByText(record.runId)).toBeNull()
+    expect(screen.queryByText('运行编号')).toBeNull()
   })
 
   it('首次读稿失败后后台重试不锁定故事资料', async () => {
@@ -2634,7 +2637,7 @@ describe('位置与资料', () => {
   it('空作品可以新增人物、查找设定、勾选参考、合并和删除', async () => {
     const { open, playbooks, work } = setup()
     await open()
-    fireEvent.click(button('人物 0'))
+    fireEvent.click(button(zh.characterStage))
     const dialog = within(await screen.findByTestId('writing-characters'))
     const click = (name: string) => { fireEvent.click(dialog.getByRole('button', { name })) }
     const fill = (name: string, value: string) => { fireEvent.change(dialog.getByRole('textbox', { name }), { target: { value } }) }
@@ -2705,7 +2708,7 @@ describe('位置与资料', () => {
     }))
     const update = vi.spyOn(actions, 'updateScript').mockResolvedValue(work)
     await open()
-    fireEvent.click(button(/^人物 0/))
+    fireEvent.click(button(/^人物$/))
     const dialog = within(await screen.findByTestId('writing-characters'))
     await dialog.findByText(/故事梗概 · v1/)
     expect(dialog.getByRole('status').textContent).toContain(state === 'pending' ? zh.castPending : state === 'failed' ? zh.castFailed : zh.castUnknown)
@@ -2733,7 +2736,7 @@ describe('位置与资料', () => {
     vi.spyOn(actions, 'readHistory').mockResolvedValueOnce({ ...history, revision: history.revision - 1 })
     const update = vi.spyOn(actions, 'updateScript').mockResolvedValue(playbooks.read(work.id))
     await open()
-    fireEvent.click(button(/^人物 0/))
+    fireEvent.click(button(/^人物$/))
     const dialog = within(await screen.findByTestId('writing-characters'))
     await dialog.findByText(zh.castDraftUnavailable)
     expect(dialog.queryByRole('button', { name: /^重试/ })).toBeNull()

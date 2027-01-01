@@ -21,6 +21,8 @@ export interface VersionDiffViewProps {
   readonly isLoading?: boolean | undefined
   readonly errorMessage?: string | undefined
   readonly defaultLayout?: VersionDiffLayout | undefined
+  /** The scrollable diff rows, separate from the layout controls. */
+  readonly scrollRef?: React.Ref<HTMLDivElement>
   readonly contextMargin?: number | undefined
   readonly t: TranslateFn
   readonly onRetry?: (() => void) | undefined
@@ -105,6 +107,7 @@ export function VersionDiffView({
   errorMessage,
   defaultLayout = 'unified',
   contextMargin = 3,
+  scrollRef,
   t,
   onRetry,
 }: VersionDiffViewProps) {
@@ -169,7 +172,7 @@ export function VersionDiffView({
           <p className={styles.stateDescription}>{t('diffNoChanges')}</p>
         </div>
       ) : (
-        <div className={styles.versionDiffViewport} data-testid="version-diff-content" data-layout={layout}>
+        <div className={styles.versionDiffViewport} ref={scrollRef} data-testid="version-diff-content" data-layout={layout}>
           {layout === 'split' ? (
             <div className={styles.versionDiffSplitHeader}>
               <span>{t('diffBeforeHeading', { version: baseVersion })}</span>

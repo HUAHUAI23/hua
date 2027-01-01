@@ -240,7 +240,7 @@ test('普通对话用默认方法新建并读取作品，从回执打开独立�
     await expect(pane).not.toContainText(request)
     await expect(page.locator('[data-row-key^="session:writing-"]')).toHaveCount(0)
     await expect(page.getByRole('button', { name: '设定集' })).toHaveCount(0)
-    await page.getByRole('button', { name: '人物 0' }).click()
+    await page.getByRole('button', { name: '人物', exact: true }).click()
     const dialog = page.getByTestId('writing-characters')
     await expect(dialog.getByRole('button', { name: '新增人物' })).toBeEnabled()
     await expect(dialog).not.toContainText('守塔人')
@@ -447,8 +447,8 @@ test('粘贴一段故事新建作品，完成首阶段各步骤并确认，进�
     await basis.click()
     await panel().getByRole('button', { name: / \/ .* · v1$/ }).last().click()
     const back = panel().getByRole('button', { name: /^(Back|返回)$/ })
-    await expect(back).toBeVisible()
-    await expect(panel().getByRole('tab', { name: /^(Versions|版本)$/ })).toHaveAttribute('aria-selected', 'true')
+    await expect(back.locator('svg')).toBeVisible()
+    await expect(panel().getByRole('tab', { name: revisionsTabName })).toHaveAttribute('aria-selected', 'true')
     await expect(panel().getByRole('button', { name: /^v1 ·/ })).toHaveAttribute('aria-current', 'true')
     await expect(page.getByTestId('document-editor-dialog')).toHaveCount(0)
     await app.resizeWindow(1440, 900)
@@ -590,7 +590,7 @@ test('粘贴一段故事新建作品，完成首阶段各步骤并确认，进�
     llm: options => createScriptedLlmServer({ apiKey: options.apiKey }, blocks => {
       if (!blocks.some(block => block.type === 'text' && block.text?.includes(story))) return model.reply(blocks, options.defaultReply)
       return blocks.some(block => block.text?.includes('完整大纲') || block.text?.includes('Complete outline'))
-        ? '全剧共四集。\n\n' + synopsis : synopsis
+        ? '全剧共四集。\n\n' + synopsis + '\n\n## 后续线索\n\n第一集，林岚在灯塔里发现旧航海图。\n\n第二集，船夫带回一张没有日期的船票。\n\n第三集，林岚登上消失的渡船。\n\n第四集，姐妹在旧码头重逢。' : synopsis
     }),
   })
 })
@@ -2089,7 +2089,7 @@ test('逐集写作改稿并采用，重启后交给画布制作分镜，在画�
     const shot = (name: string) => captureThemes(app.page, name)
     await useChinese(app.page)
     await createScript(1)
-    await app.page.getByRole('button', { name: '人物 0' }).click()
+    await app.page.getByRole('button', { name: '人物', exact: true }).click()
     const cast = app.page.getByTestId('writing-characters')
     await cast.getByRole('button', { name: '新增人物' }).click()
     await cast.getByRole('textbox', { name: '姓名', exact: true }).fill('林岚')

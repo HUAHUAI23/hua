@@ -38,6 +38,8 @@ export interface DocumentPlateEditorProps {
   readonly placeholder?: string
   readonly readOnly?: boolean
   readonly readOnlyHint?: string
+  /** Omit formatting controls for a read-only version preview. */
+  readonly hideToolbar?: boolean
   /** Allows a work to restore its reading position when the editor mounts. */
   readonly scrollRef?: React.Ref<HTMLDivElement>
 }
@@ -209,6 +211,7 @@ function PlateEditorSession({
   onChange,
   placeholder,
   scrollRef,
+  hideToolbar,
   readOnly = false,
   readOnlyHint,
 }: DocumentPlateEditorProps) {
@@ -263,7 +266,7 @@ function PlateEditorSession({
         readOnly={readOnly}
       >
         <div className={styles.plateShell} data-testid="document-plate-editor">
-          <FormattingToolbar labels={labels} readOnly={readOnly} readOnlyHint={readOnlyHint} />
+          {!(readOnly && hideToolbar) && <FormattingToolbar labels={labels} readOnly={readOnly} readOnlyHint={readOnlyHint} />}
           <div className={styles.plateScrollArea} ref={scrollRef}>
             <PlateContent
               aria-label={ariaLabel}

@@ -895,10 +895,10 @@ describe('ui-playbooks Cordis client plugin registration', () => {
     const view = runtime.renderRoot()
     fireEvent.click(await view.findByText('Plugin Seeded Script'))
     await waitFor(() => { expect(runtime.sessions.retainInfo(sessionId).getSnapshot().referenceCount).toBeGreaterThan(0) })
-    await view.findByRole('button', { name: 'Characters 0' })
+    await view.findByRole('button', { name: /^Characters$/ })
     expect(readScript.mock.calls[0]?.[2]).toBe(false)
     await act(() => runtime.sessions.setProjection(sessionId, 'huaCanvas', canvasId))
-    expect(view.getByRole('button', { name: 'Characters 0' })).toBeTruthy()
+    expect(view.getByRole('button', { name: /^Characters$/ })).toBeTruthy()
     expect(listAssets).not.toHaveBeenCalled()
   })
 

@@ -81,7 +81,8 @@ export function MaterialEntries(props: Omit<MaterialsProps, 'onClose'>) {
   const entry = (id: keyof typeof entries, label = t(id)) => <MaterialEntry id={id} open={open} label={label} />
   const count = view.characters?.length ?? 0
   const pending = view.characterSync?.some(job => job.state === 'pending')
-  const label = formatMessage(t('castCount'), { count }) + (pending ? ' · ' + t('castPending') : '')
+  const cast = count ? formatMessage(t('castCount'), { count }) : t('characterStage')
+  const label = count > 0 && pending ? cast + ' · ' + t('castPending') : cast
 
   return <>
     {episodic.some(item => item.stage.id === view.focus.stageId) && view.episodes.length > 0 && view.episodeCount !== null && entry('episodeStructure')}

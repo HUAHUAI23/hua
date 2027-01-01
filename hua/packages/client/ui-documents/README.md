@@ -1,6 +1,6 @@
 # @hua/ui-documents
 
-作品的「故事资料」、稿件面板与画布共用 Plate 编辑器。插件挂载 `remote.documents`，在 `shell.overlay` 注册画布的编辑弹窗。文字创作链接交给作品页处理，不打开弹窗。
+作品的「故事资料」、稿件面板与画布共用 Plate 编辑器。只读稿件预览可用 `hideToolbar` 隐藏格式工具栏。编辑器和版本差异通过 `scrollRef` 暴露内容滚动区域，供稿件面板记录和恢复阅读位置。插件挂载 `remote.documents`，在 `shell.overlay` 注册画布的编辑弹窗。文字创作链接交给作品页处理，不打开弹窗。
 
 `hua/documents/navigate` 先读取指定文档和版本。文字创作域通过 `hua/documents/locate-writing` 查找仍引用它的作品和步骤。即使请求当前保存版也保留版本号，以便区分保存版与候选稿。独立画布按 ID 定位，项目内优先核对来源画布，没有来源时仅在能确定唯一画布时打开。查不到归属或版本就返回 false，调用处显示提示。
 

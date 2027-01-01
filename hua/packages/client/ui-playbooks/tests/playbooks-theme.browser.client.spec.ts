@@ -90,6 +90,11 @@ const episodeJobs = [1, 2].map(episode => ({
   records: [{ id: uuidv7(), kind: 'adopt', version: 1 }],
 }))
 const result = '大雨封港的那一晚，末班渡轮载来了一位故人。\\n\\n灯塔守夜人林澈在码头认出了失踪多年的妹妹。她递过一封写给十年前的信，信封上的邮戳却是明天。'
+const long = params.has('long')
+const previous = previousDrafts[0]
+const versions = long ? [2, 1] : [1]
+const draft = version => '# 雾港来信 ' + version + '\\n\\n## 雨夜\\n\\n' +
+  Array.from({ length: 400 }, (_, i) => '第' + i + '段 · ' + (version === 1 ? '潮水涨了' : '雨停了')).join('\\n')
 let creativeNotes = ''
 let revision = 3
 const actions = {
@@ -147,12 +152,19 @@ const actions = {
   readHistory: async id => ({ scope, revision: id === scriptId2 ? 1 : revision,
     groups: id === scriptId2 ? [] : [{ documentId, position: focus, records: [checkpoint] }, ...episodeJobs],
   }),
-  readScript: async id => id === scriptId2 ? {
+  onNavigate: listener => {
+    const jump = event => listener({ scriptId: scriptId1, position: previous.position,
+      ...(event.detail && { document: { documentId: previous.documentId, version: 1 } }) })
+    window.addEventListener('open-previous', jump)
+    return () => window.removeEventListener('open-previous', jump)
+  },
+  readScript: async (id, position = focus) => id === scriptId2 ? {
     ...(await actions.listScripts()).items[1], method, focus, source, checkpoints: [], revision: 1,
     episodes: [], episodeKeys: [], stages: [], activeRun: null, waiting: [], changes: [], actions: [],
     previousDrafts: [], finalDrafts: [], following: null, suggestedEpisodeCount: 5,
   } : ({
-    ...(await actions.listScripts()).items[0], method, focus, source, checkpoints: [checkpoint], creativeNotes, revision,
+    ...(await actions.listScripts()).items[0], method, focus: position, source, creativeNotes, revision,
+    checkpoints: [position.stepId === previous.position.stepId ? { ...checkpoint, ...previous } : checkpoint],
     stages: method.stages.map((item, i) => ({
       stageId: item.id, total: item.steps.length, completed: i ? 0 : 2, locked: i > 0, redo: false, batch: null,
       resume: focus, steps: item.steps.map((step, j) => ({
@@ -183,8 +195,13 @@ const actions = {
   publishMethod: unused,
   listSourceDocuments: async () => [],
   readChainOutcome: async () => null,
-  readDraft: async () => ({ documentId, version: 1, content: result, basisRefs: inputs.map(({ documentId, version }) => ({ documentId, version })), document: { kind: 'text', title: '雨夜归客' } }),
-  draftHistory: async () => [{ id: documentId, version: 1, author: 'agent', createdAt: Date.UTC(2026, 11, 21, 9, 15) }],
+  readDraft: async (id, version = id === documentId ? versions[0] : 1) => ({
+    documentId: id, version, content: long && id === documentId ? draft(version) : result,
+    basisRefs: inputs.map(({ documentId, version }) => ({ documentId, version })), document: { kind: 'text', title: '雨夜归客' },
+  }),
+  draftHistory: async id => (id === documentId ? versions : [1]).map(version => ({
+    id: id + version, version, author: 'agent', createdAt: Date.UTC(2026, 11, 21, 9, 15),
+  })),
   restoreDraft: unused,
   estimate: unused,
   openModelPrice: () => undefined,
@@ -256,29 +273,89 @@ createRoot(document.getElementById('root')).render(React.createElement(App))
   }
 }
 
+async function startFixture() {
+  const repoRoot = process.cwd()
+  const pkgRoot = resolve(repoRoot, 'hua/packages/client/ui-playbooks')
+  const server = await createServer({
+    root: pkgRoot,
+    configFile: false,
+    logLevel: 'silent',
+    server: { host: '127.0.0.1', port: 0, strictPort: false, fs: { allow: [repoRoot] } },
+    plugins: [
+      tsconfigPaths({ projects: [resolve(repoRoot, 'tsconfig.base.json')] }),
+      fixturePlugin(repoRoot),
+    ],
+  })
+  await server.listen()
+  const address = server.httpServer?.address()
+  if (!address || typeof address === 'string') {
+    await server.close()
+    throw new Error('Failed to resolve fixture server port')
+  }
+  return { server, pkgRoot, url: `http://127.0.0.1:${address.port}/` }
+}
+
 const chromium = loadChromium<BrowserInstance>()
 
 describe.skipIf(!chromium)('PlaybooksWorkspace real theme browser acceptance', () => {
-  it.each(['light', 'dark'])('renders writing, materials, history and method libraries under the %s theme', async theme => {
-    const repoRoot = process.cwd()
-    const pkgRoot = resolve(repoRoot, 'hua/packages/client/ui-playbooks')
-    const server = await createServer({
-      root: pkgRoot,
-      configFile: false,
-      logLevel: 'silent',
-      server: { host: '127.0.0.1', port: 0, strictPort: false, fs: { allow: [repoRoot] } },
-      plugins: [
-        tsconfigPaths({ projects: [resolve(repoRoot, 'tsconfig.base.json')] }),
-        fixturePlugin(repoRoot),
-      ],
-    })
-    await server.listen()
-    const address = server.httpServer?.address()
-    if (!address || typeof address === 'string') {
+  it('跨稿件返回后，长差异、与当前稿对比和排版全文分别恢复原来的阅读位置', async () => {
+    const { server, url } = await startFixture()
+    try {
+      const browser = await chromium!.launch({ headless: true })
+      try {
+        const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
+        await page.goto(url + '?long', { waitUntil: 'networkidle' })
+        await page.click('[data-testid^="playbook-script-card-"] >> nth=0')
+        await page.waitForSelector('[data-slate-editor] h1')
+        await page.click('[role="tab"]:text-is("修订")')
+        for (const [version, mode, offset] of [[2, '差异', 310], [2, '全文', 320], [1, '与当前稿对比', 330], [1, '全文', 340]] as const) {
+          const row = `nav[aria-label="修改记录"] button:has-text("v${version} ·")`
+          await page.click(row)
+          await page.click(`button:text-is("${mode}")`)
+          const viewport = mode === '全文' ? '[data-slate-editor]' : '[data-testid="version-diff-content"]'
+          await page.waitForSelector(viewport)
+          if (mode === '全文') {
+            expect(await page.evaluate(() => {
+              const text = document.querySelector('[data-slate-editor]')!
+              return text.querySelector('h2')?.textContent === '雨夜' && !text.textContent?.includes('#')
+                && text.parentElement!.clientHeight > document.querySelector('[role="tabpanel"]')!.clientHeight * 0.65
+            })).toBe(true)
+          }
+          const scroll = (top?: number) => page.evaluate(({ viewport, top }) => {
+            const content = document.querySelector(viewport)!
+            const area = content.hasAttribute('data-slate-editor') ? content.parentElement! : content
+            if (top !== undefined) area.scrollTop = top
+            return area.scrollTop
+          }, { viewport, top })
+          expect(await scroll()).toBe(0)
+          expect(await scroll(offset)).toBe(offset)
+          for (const linked of [true, false]) {
+            await page.evaluate(detail => { window.dispatchEvent(new CustomEvent('open-previous', { detail })) }, linked)
+            await page.waitForSelector('[data-slate-editor]:has-text("大雨封港")')
+            expect(await page.evaluate(() => {
+              const header = document.querySelector('[data-testid="manuscript-panel"] header')!
+              const back = header.querySelector('button')!
+              const title = header.querySelector('strong')!
+              return !!back.querySelector('svg') && back.getBoundingClientRect().right < title.getBoundingClientRect().left
+                && title.scrollWidth <= title.clientWidth && header.scrollWidth <= header.clientWidth
+            })).toBe(true)
+            await page.click('button:text-is("返回")')
+            await page.waitForSelector(row + '[aria-current="true"]')
+            await page.waitForSelector(`button[aria-pressed="true"]:text-is("${mode}")`)
+            await page.waitForSelector(viewport)
+            expect(await scroll()).toBe(offset)
+          }
+        }
+      } finally {
+        await browser.close()
+      }
+    } finally {
       await server.close()
-      throw new Error('Failed to resolve fixture server port')
     }
+  }, 60_000)
 
+  it.each(['light', 'dark'])('renders writing, materials, history and method libraries under the %s theme', async theme => {
+    const { server, pkgRoot, url } = await startFixture()
     try {
       const screenshotDir = process.env.PLAYBOOK_SCREENSHOT_DIR ?? resolve(pkgRoot, 'tests/__screenshots__')
       if (process.env.CAPTURE_SCREENSHOTS === '1') {
@@ -289,7 +366,7 @@ describe.skipIf(!chromium)('PlaybooksWorkspace real theme browser acceptance', (
         const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
         const pageErrors: string[] = []
         page.on?.('pageerror', error => { pageErrors.push(String(error)) })
-        await page.goto(`http://127.0.0.1:${address.port}/?theme=${theme}`, { waitUntil: 'networkidle' })
+        await page.goto(`${url}?theme=${theme}`, { waitUntil: 'networkidle' })
         expect(pageErrors).toEqual([])
         await page.waitForSelector('main', { timeout: 10_000 })
         await page.waitForSelector('text=雨夜归客', { timeout: 10_000 })
@@ -377,7 +454,13 @@ describe.skipIf(!chromium)('PlaybooksWorkspace real theme browser acceptance', (
           await page.click('[role="dialog"] button[aria-label="关闭"]')
           await page.click('button[aria-label="重置字号"]')
           await page.click('[role="tab"]:text-is("修订")')
-          await page.waitForSelector('text=运行编号')
+          await page.waitForSelector('[role="tabpanel"] [data-slate-editor]:has-text("大雨封港")')
+          expect(await page.evaluate(() => {
+            const selected = document.querySelector('nav[aria-label="修改记录"] button[aria-current="true"]')!
+            const style = getComputedStyle(selected)
+            return !document.body.textContent?.includes('运行编号') && style.boxShadow === 'none'
+              && style.backgroundColor !== 'rgba(0, 0, 0, 0)'
+          })).toBe(true)
           await captureWriting('history')
           await page.click('[role="tab"]:text-is("正文")')
           // 即使作品已有集数，回看梗概也不展示分集入口。
