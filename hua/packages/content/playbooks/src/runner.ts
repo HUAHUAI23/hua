@@ -564,7 +564,7 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
     }
     const accepted = typeof action === 'object' ? action.acceptChanges : undefined
     if (run.state === 'adopted' || run.state === 'rejected') {
-      if (run.state !== (action === 'reject' ? 'rejected' : 'adopted')
+      if (run.archivedCandidate || run.state !== (action === 'reject' ? 'rejected' : 'adopted')
         || !isDeepStrictEqual(run.notes?.review?.accepted, accepted)) {
         throw new PlaybookError('HUA_PLY_REQUEST_CONFLICT', { runId })
       }

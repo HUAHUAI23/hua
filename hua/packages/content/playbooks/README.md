@@ -130,6 +130,6 @@ SQLite 中 `inputs_json` 为直接材料数组。原文保存 `documentId`、`ve
 
 稿件修改记录沿用 DOC 的相邻版本。`draftChanges` 按行编号并缩小到实际修改范围，`reverseDraft` 在当前稿上预览撤销或重做。两版合计超过一百万个 UTF-16 码元、计算超过一秒或超过五千处修改时禁用局部操作。冲突处理完毕后，调用方仍须按预览所用版本保存。
 
-批量更新通过 `read` 返回的 `affectedDrafts` 选择检查点。按顺序传入 `Step.syncDrafts` 并定位首份，每次只生成一份待审稿。重启或中断后读取 `pendingSync`，当前候选未处理前不能派发下一份。
+批量更新通过 `read` 返回的 `affectedDrafts` 选择检查点。按顺序传入 `Step.syncDrafts` 并定位首份，每次只生成一份待审稿。重启或中断后读取 `pendingSync`，当前候选未处理前不能派发下一份。取回历史候选或自动恢复原候选时保留队首，采纳或明确放弃后才移到下一份。清单和模型指令按每份间接依据上次核对的版本计算差异，沿用相同依据的手改保留核对记录。
 
 按需传 `read(id, position, true)` 取得待审更新的 `suggestions`。调用 `decide` 传 `{ acceptChanges: [1, 3] }` 只应用第 1 和第 3 处，放弃其余修改。只写入合成后的一个版本，按合成稿摘要核对回执。

@@ -402,9 +402,15 @@ describe('持久单步写作运行与候选决策', () => {
       await vi.waitFor(() => { expect(resumed.reconcile(next.id).state).toBe('awaiting_checkpoint') })
       const review = makeRunner(undefined, true)
       expect(review.read(work.id).activeRun?.id).toBe(next.id)
-      expect(review.decide(step, next.id, 'adopt').pendingSync).toEqual(syncDrafts.slice(1))
+      const rewrite = { ...stepOf(review.read(work.id)), candidate: { runId: next.id }, authorRequest: '只改开头' }
+      const revised = review.run(rewrite, review.estimate(rewrite).id, reqId())
+      await vi.waitFor(() => { expect(review.reconcile(revised.id).state).toBe('awaiting_checkpoint') })
+      review.decide(step, revised.id, { restore: next.id })
+      const restored = makeRunner(undefined, true)
+      expect(restored.read(work.id)).toMatchObject({ activeRun: { id: next.id }, pendingSync: syncDrafts })
+      expect(restored.decide(step, next.id, 'adopt').pendingSync).toEqual(syncDrafts.slice(1))
       expect(makeRunner(undefined, true).read(work.id).pendingSync).toEqual(syncDrafts.slice(1))
-      expect(execute).toHaveBeenCalledTimes(2)
+      expect(execute).toHaveBeenCalledTimes(3)
     })
 
     it('从头重跑中断后重启再续写，复核工作稿并沿用原选择', async () => {

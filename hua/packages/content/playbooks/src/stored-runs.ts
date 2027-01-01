@@ -7,6 +7,7 @@ import type { HuaDb, SqliteRow, SqliteSession } from '@hua/db'
 import type { CostEstimate } from '@hua/generation'
 import { UUID_V7_PATTERN } from '@hua/ids'
 import { z } from 'zod'
+import { reviewedSchema } from './stored-checkpoints.ts'
 import type { AdoptedRevision, CandidateNotes } from './author-edits.ts'
 import { HUA_PLY_ERROR_CODES, PlaybookError, type PlaybookErrorCode } from './errors.ts'
 import type {
@@ -26,9 +27,13 @@ const positive = z.int().positive()
 const positionSchema = z.strictObject({ stageId: stageIdSchema, stepId: stepIdSchema, episode: positive.nullable() })
 const runPositionSchema = positionSchema.extend({ episodeKey: positive.nullable() })
 const basisSchema = z.strictObject({ documentId: DocumentIdSchema, version: positive })
-const materialsSchema = z.array(z.union([
+/** 派发时锁定的依据，采纳回执时仍从原运行读取。 */
+export const materialsSchema = z.array(z.union([
   basisSchema.extend({ position: z.null() }),
-  basisSchema.extend({ position: positionSchema, checkpointId: checkpointIdSchema, pendingVersion: positive.optional(), upstreamKey: z.string().regex(/^[a-f0-9]{64}$/).optional() }),
+  basisSchema.extend({
+    position: positionSchema, checkpointId: checkpointIdSchema, pendingVersion: positive.optional(),
+    upstreamKey: z.string().regex(/^[a-f0-9]{64}$/).optional(), reviewed: reviewedSchema.optional(),
+  }),
 ]))
 const targetSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('create'), title: z.string() }),
@@ -72,11 +77,13 @@ export function acknowledgeWritingNotice(database: HuaDb, id: RunId, session: Se
 /**
  * @param db - 读取作品的同一事务。
  * @param scriptId - 已授权作品。
- * @returns 最后一次选中的队列。按登记顺序取，重试和恢复旧运行不会改变顺序。
+ * @returns 最近批次的剩余检查点。跳过被替换的候选和已恢复原候选的改写尝试。
  */
 export function pendingSync(db: SqliteSession, scriptId: ScriptId) {
   const row = db.get(`SELECT state, candidate_json FROM script_runs WHERE script_id=?
-    AND json_type(candidate_json, '$.syncDrafts')='array' ORDER BY rowid DESC LIMIT 1`, [scriptId])
+    AND archived_candidate=0 AND json_type(candidate_json, '$.syncDrafts')='array'
+    AND (state NOT IN ('failed','cancelled','interrupted') OR json_extract(candidate_json, '$.runId') IS NULL)
+    ORDER BY rowid DESC LIMIT 1`, [scriptId])
   if (!row) return []
   const ids = parseCandidate(z.string().parse(row.candidate_json)).notes?.syncDrafts ?? []
   return row.state === 'adopted' || row.state === 'rejected' ? ids.slice(1) : ids

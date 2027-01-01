@@ -323,7 +323,15 @@ export interface PageOf<T> {
 /** 原文和作品资料无上游位置，其余材料指向使用时的确切检查点。 */
 export type Material = BasisRef & (
   | { readonly position: null }
-  | { readonly position: Position; readonly checkpointId: CheckpointId; readonly pendingVersion?: number | undefined; readonly upstreamKey?: string | undefined }
+  | {
+    readonly position: Position
+    readonly checkpointId: CheckpointId
+    readonly pendingVersion?: number | undefined
+    /** 估价到采纳期间用于检测上游变化。 */
+    readonly upstreamKey?: string | undefined
+    /** 同步时逐份核对过的间接依据。移除的资料和删除的集记为 null。 */
+    readonly reviewed?: readonly { readonly documentId: BasisRef['documentId']; readonly version: number | null }[] | undefined
+  }
 )
 
 /** 费用上限、版本和写入目标均受请求摘要约束。 */

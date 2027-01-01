@@ -805,6 +805,38 @@ export function playbooksContract(create: (options: FakePlaybooksOptions) => Pla
     expect(execute).toHaveBeenCalledTimes(5)
   })
 
+  it.each(['restore', 'failed', 'interrupted', 'cancelled'] as const)('批量改写 %s 后待办跟随恢复的候选，直至作者放弃', async state => {
+    const { service, work, step, documents, source, ready, start, execute } = setup()
+    const first = service.decide(step, (await ready()).id, 'adopt')
+    const second = { ...edit(first), episode: 2 }
+    const both = service.decide(second, (await ready(second)).id, 'adopt')
+    documents.save(source.documentId, '山上。', { ...person, expectedVersion: 1 })
+    const syncDrafts = service.read(work.id).affectedDrafts!.map(item => item.checkpointId)
+    const one = { ...edit(both), episode: 1 }
+    const a = await ready({ ...one, syncDrafts })
+    const rewrite = { ...one, candidate: { runId: a.id }, authorRequest: '只改开头' }
+    if (state === 'restore') {
+      const b = await ready(rewrite)
+      service.decide(one, b.id, { restore: a.id })
+      expect(() => service.decide(one, b.id, 'reject')).toThrow(error('HUA_PLY_REQUEST_CONFLICT'))
+    } else if (state === 'cancelled') {
+      expect(service.cancel(start(rewrite).id).state).toBe(state)
+    } else {
+      execute.mockResolvedValueOnce({
+        status: state, errorCode: state === 'failed' ? 'HUA_CHAIN_OUTPUT_INVALID' : 'HUA_CHAIN_INTERRUPTED',
+        usage: cost, diagnostics: [],
+      })
+      const b = start(rewrite)
+      await vi.waitFor(() => { expect(service.reconcile(b.id).state).toBe(state) })
+    }
+    expect(service.read(work.id)).toMatchObject({ activeRun: { id: a.id, state: 'awaiting_checkpoint' }, pendingSync: syncDrafts })
+    expect(() => service.estimate({ ...second, expectedRevision: both.revision, syncDrafts: syncDrafts.slice(1) })).toThrow(error('HUA_PLY_BUSY'))
+    service.decide(one, a.id, 'reject')
+    expect(service.decide(one, a.id, 'reject').pendingSync).toEqual(syncDrafts.slice(1))
+    expect(service.read(work.id).pendingSync).toEqual(syncDrafts.slice(1))
+    expect(execute).toHaveBeenCalledTimes(4)
+  })
+
   it('按序号接受更新建议，拒绝的段落不进入任何 DOC 版本，重放不能变更决定', async () => {
     const { service, work, step, documents, source, ready, execute, apply } = setup()
     const story = (version: number, content: string): ChainCompletion => ({
@@ -846,10 +878,49 @@ export function playbooksContract(create: (options: FakePlaybooksOptions) => Pla
     documents.save(source.documentId, '新原文', { ...person, expectedVersion: 1 })
     const two = { ...edit(both), syncDrafts: [both.checkpoints[0]!.id] }
     const pending = await ready(two)
-    service.decide(two, pending.id, 'adopt')
+    const updated = service.decide(two, pending.id, 'adopt')
+    expect(service.read(work.id).affectedDrafts?.map(item => item.position.episode)).toEqual([1])
+    const { documentId, version } = updated.checkpoints.at(-1)!
+    documents.save(documentId, '作者补一句。', { ...person, expectedVersion: version })
+    service.amend(edit(updated), { documentId, version: version + 1 })
     expect(service.read(work.id).affectedDrafts?.map(item => item.position.episode)).toEqual([1])
     documents.save(source.documentId, '再修订', { ...person, expectedVersion: 2 })
-    expect(service.read(work.id).affectedDrafts?.map(item => item.position.episode)).toEqual([1, 2])
+    const affected = service.read(work.id).affectedDrafts!
+    expect(affected.map(item => item.position.episode)).toEqual([1, 2])
+    expect(affected[1]?.changes).toEqual([{ ...source, version: 2, currentVersion: 3, position: null, title: '原文' }])
+  })
+
+  it('只改剧本不改提纲时，清单和改写指令从上次核对的原文开始比较，包含改回原文', async () => {
+    const { service, input, documents, source, ready, execute } = setup()
+    const outline = brandString<StepId>('outline')
+    const method = service.publish(scope, {
+      ...definition, stages: [{
+        id: stageId, title: '正文', episodic: { batchSize: 1, resumeStep: outline, continuity: 0 },
+        steps: [
+          { id: outline, title: '提纲', instruction: '写提纲', scope: 'episode', context: [{ kind: 'source' }] },
+          { id: stepId, title: '剧本', instruction: '写剧本', scope: 'episode', context: [{ kind: 'step', stageId, stepId: outline }] },
+        ],
+      }],
+    })
+    const work = service.create(scope, { ...input, methodId: method.id })
+    const initial = service.update(edit(work), { kind: 'setEpisodeCount', count: 1, confirmed: false })
+    const one = { ...edit(initial), stepId: outline, episode: 1 }
+    const two = { ...edit(service.decide(one, (await ready(one)).id, 'adopt')), stepId }
+    let script = service.decide(two, (await ready(two)).id, 'adopt')
+    for (const [version, beforeText, afterText] of [[1, '海', '山'], [2, '山', '海'], [3, '海', '湖']] as const) {
+      documents.save(source.documentId, afterText + '上。', { ...person, expectedVersion: version })
+      const affected = service.read(work.id).affectedDrafts!
+      expect(affected.map(item => item.changes.map(change => change.version))).toEqual([[1], [version]])
+      const sync = { ...edit(script), syncDrafts: [affected[1]!.checkpointId] }
+      const run = await ready(sync)
+      const request = execute.mock.lastCall![0]
+      if (request.chain !== 'screenplay') return unused()
+      expect(JSON.parse(request.intent.instruction.split('\n').at(-1)!)).toMatchObject([
+        { version, currentVersion: version + 1, edits: [{ beforeText, afterText }] },
+      ])
+      script = service.decide(sync, run.id, 'adopt')
+      expect(service.read(work.id).affectedDrafts?.map(item => item.position.stepId)).toEqual([outline])
+    }
   })
 
   it('上游修改后只连写未完成的分集，首步和后续派发都不覆盖原稿', async () => {

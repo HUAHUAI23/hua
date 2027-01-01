@@ -331,7 +331,7 @@ export function createRuns(
     if (script.id !== edit.scriptId) throw new PlaybookError('HUA_PLY_NOT_FOUND')
     const result = () => script.view(slot.position)
     const accepted = typeof action === 'object' && 'acceptChanges' in action ? action.acceptChanges : undefined
-    if (typeof action === 'string' || accepted) {
+    if (!entry.archived && (typeof action === 'string' || accepted)) {
       if (view.state === (action === 'reject' ? 'rejected' : 'adopted') && isDeepStrictEqual(entry.accepted, accepted)) return result()
     }
     if (view.state === 'adopted' || view.state === 'rejected') throw new PlaybookError('HUA_PLY_REQUEST_CONFLICT', { runId })

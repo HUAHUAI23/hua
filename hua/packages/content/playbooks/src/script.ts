@@ -615,9 +615,10 @@ export class ScriptState {
 
   /**
    * @param slot - 本次准备生成或手改的位置。
+   * @param sync - 是否记录本次批量更新核对的间接依据。
    * @returns 已复核的输入及其上游检查点。
    */
-  materials(slot: Slot, { completed, changes, versions } = this.inspect()): Material[] {
+  materials(slot: Slot, { completed, changes, versions } = this.inspect(), sync = false): Material[] {
     const waiting = slot.required.filter(s => !completed.has(s))
     if (waiting.length) {
       const diffs = waiting.flatMap(s => changes.get(s) ?? [])
@@ -659,8 +660,10 @@ export class ScriptState {
       const cp = latest(item)
       const head = versions.get(cp.documentId)
       const upstreamChanges = changes.get(item)
+      const reviewed = sync && upstreamChanges?.filter(diff => diff.documentId !== cp.documentId)
       upstream.push({ ...basis(cp), position: item.position, checkpointId: cp.id,
         ...(upstreamChanges?.length && { upstreamKey: canonicalDigest(upstreamChanges) }),
+        ...(reviewed && reviewed.length && { reviewed: reviewed.map(({ documentId, currentVersion }) => ({ documentId, version: currentVersion })) }),
         ...(head && head !== cp.version && { pendingVersion: head }) })
     }
     inputs.push(...stableReferenceOrder(upstream))
@@ -707,7 +710,7 @@ export class ScriptState {
   prepare(slot: Slot, authorRequest?: string, candidate?: Revision | null, opening?: WrittenOpening, referenceKey?: string, syncDrafts?: Step['syncDrafts']) {
     const status = this.inspect()
     if (status.blocked.has(slot)) throw new PlaybookError('HUA_PLY_MISSING_INPUT', { positions: [slot.position] })
-    const materials = this.materials(slot, status)
+    const materials = this.materials(slot, status, !!syncDrafts)
     const pending = materials.some(ref => ref.position && ref.pendingVersion)
     if ((pending || referenceKey !== undefined) && referenceKey !== this.referenceKey(slot, materials)) {
       throw new PlaybookError('HUA_PLY_STALE_INPUT', { positions: [slot.position] })
@@ -784,7 +787,7 @@ export class ScriptState {
       parentId: slot.history.at(-1)?.id ?? null, ...basis(ref),
       inputs: inputs.map(input => input.position
         ? { ...basis(input), position: input.position, checkpointId: input.checkpointId,
-          ...(this.active?.notes?.syncDrafts && input.upstreamKey && { upstreamKey: input.upstreamKey }) } : input),
+          ...(input.reviewed && { reviewed: input.reviewed }) } : input),
       ...(reopen ? { kind: 'reopen', mode: reopen.mode, sourceId: reopen.checkpointId } as const
         : runId ? { kind: 'adopt', runId } as const : { kind: 'amend' } as const),
     }
