@@ -1,0 +1,20 @@
+.topic { display: flex; flex-basis: 100%; min-width: 0; max-width: 100%; }
+.topic button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  min-height: 30px;
+  padding: 0 10px;
+  font-size: 13px;
+  color: var(--hua-reference-text);
+  background: var(--hua-reference-bg);
+  border: 1px solid transparent;
+  border-radius: var(--dsw-radius-md);
+  white-space: nowrap;
+  cursor: pointer;
+}
+@media (hover: hover) {
+  .topic button:hover { border-color: var(--hua-reference); background: var(--hua-reference-bg); }
+}
+.topic span:first-child { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
