@@ -326,8 +326,8 @@ function registerPlaybooks(ctx: Context): void {
       ctx.emit('hua/documents/client-updated', created.source)
       return created
     },
-    saveSource: async (id, content, expectedVersion) => {
-      const saved = unwrap(await ctx.remote.documents.save(id, content, { expectedVersion, author: 'person' }))
+    saveSource: async (id, content, expectedVersion, basisRefs) => {
+      const saved = unwrap(await ctx.remote.documents.save(id, content, { expectedVersion, author: 'person', ...(basisRefs && { basisRefs }) }))
       ctx.emit('hua/documents/client-updated', { documentId: id, version: saved.version })
       return { documentId: id, version: saved.version }
     },

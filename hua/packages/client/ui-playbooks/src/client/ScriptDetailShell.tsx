@@ -382,9 +382,6 @@ export function ScriptDetailShell({
     openManuscript(next.focus)
     reload()
   })
-  const openDocument = useHandler(() => {
-    if (manuscript.saved) editDocument(manuscript.saved.documentId)
-  })
   const selectEpisode = useHandler((episode: number) => {
     if (!stage) return
     const current = stage.steps.find(item => item.id === activeFocus?.stepId)
@@ -440,7 +437,7 @@ export function ScriptDetailShell({
       case 'check': writing.check(); break
       case 'confirm': writing.adopt(action.following); break
       case 'amend': void manuscript.amend(); break
-      case 'sync': openDocument(); break
+      case 'sync': openPanel(); setTab('basis'); break
       case 'locate': openManuscript(action.position); break
       case 'prerequisite': case 'next-step': case 'next-stage': navigate(action.position); break
       case 'handoff': handoff(); break
@@ -594,7 +591,6 @@ export function ScriptDetailShell({
               navigate={navigate}
               onClose={closePanel}
               openMaterial={editDocument}
-              onOpenDocument={openDocument}
               onTab={setTab}
               onToggleExpanded={toggleExpanded}
               source={live}

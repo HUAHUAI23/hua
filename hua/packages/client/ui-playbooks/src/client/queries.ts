@@ -106,7 +106,7 @@ export interface PlaybooksActions {
   listSourceDocuments(scope: DocumentScope): Promise<readonly DocumentView[]>
   createFromText(scope: DocumentScope, input: CreateFromTextInput): Promise<ScriptView>
   /** 保存作者对稿件的修改，返回新版本。 */
-  saveSource(id: DocumentId, content: string, expectedVersion: number): Promise<BasisRef>
+  saveSource(id: DocumentId, content: string, expectedVersion: number, basisRefs?: readonly BasisRef[]): Promise<BasisRef>
   updateScript(edit: Edit, change: ScriptChange): Promise<ScriptView>
   removeScript(edit: Edit): Promise<void>
   readChainOutcome(session: SessionId, id: ChainRunId): Promise<RemoteChainOutcome | null>

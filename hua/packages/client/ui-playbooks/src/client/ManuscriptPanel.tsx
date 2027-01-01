@@ -83,7 +83,7 @@ function CandidateHistory({ view, writing, onTab, t }: Pick<Parameters<typeof Ma
  * @returns 稿件面板。正在写时显示逐段出现的正文，停在半途时显示未完成的内容。手改候选随本轮修改意见提交。
  */
 export function ManuscriptPanel({
-  place, view, step, conversation, actions, manuscript, writing, source, status, tab, expanded, locked, documentCopy, navigate, onTab, openMaterial, onOpenDocument, onToggleExpanded, onClose, t,
+  place, view, step, conversation, actions, manuscript, writing, source, status, tab, expanded, locked, documentCopy, navigate, onTab, openMaterial, onToggleExpanded, onClose, t,
 }: {
   readonly source: LiveWritingSource
   /** 会话被遮住时，进度卡显示在稿件上方。 */
@@ -103,7 +103,6 @@ export function ManuscriptPanel({
   readonly navigate: (position: Position | null) => void
   readonly onTab: (tab: ManuscriptTab) => void
   readonly openMaterial: (id: ScriptView['source']['documentId'], version?: number) => void
-  readonly onOpenDocument: () => void
   readonly onToggleExpanded: () => void
   readonly onClose: () => void
   readonly t: TranslateFn
@@ -132,6 +131,8 @@ export function ManuscriptPanel({
   })
   const retryAdopted = useHandler(() => { void adopted.refetch() })
   const save = useHandler(() => { void manuscript.save() })
+  const syncBasis = useHandler(() => { void manuscript.syncBasis() })
+  const editDraft = useHandler(() => { onTab('text') })
   const toggleComparing = useCallback(() => { setComparing(value => !value) }, [])
   const title = step?.title ?? ''
   const passageTitle = [view.title, view.focus.episode && formatMessage(t('episodeNumberLabel'), { episode: view.focus.episode }), title].filter(Boolean).join(' · ')
@@ -245,7 +246,11 @@ export function ManuscriptPanel({
             {usage ? <p className={styles.muted}>{usage.metrics.unpriced
               ? writingTokens(usage.metrics, t)
               : `${t('writingUsage')} · ${usage.amount} ${usage.currency}`}</p> : null}
-            {saved ? <Button onClick={onOpenDocument}>{t(data?.basis?.stale ? 'syncDraft' : 'editDraft')}</Button> : null}
+            {data?.basis?.stale ? <>
+              <p className={styles.muted}>{t('syncDraftHint')}</p>
+              <Button disabled={locked || !!view.activeRun || manuscript.busy || manuscript.conflict || dirty
+                || data.basis.changes.some(change => change.currentVersion === null)} onClick={syncBasis}>{t('syncDraft')}</Button>
+            </> : saved ? <Button onClick={editDraft}>{t('editDraft')}</Button> : null}
           </div>
         ) : tab === 'versions' ? (
           <>

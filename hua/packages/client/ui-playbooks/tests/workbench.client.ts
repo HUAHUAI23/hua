@@ -6,7 +6,7 @@ import { brandString } from '@deepseek-ai/dsh-brand'
 import { LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { chainDefinitions, ChainRegistry, createFakeChains, type ChainCompletion, type ChainRequest } from '@hua/chains'
-import { createFakeDocuments, type DocumentId, type DocumentScope } from '@hua/documents'
+import { createFakeDocuments, type DocumentScope } from '@hua/documents'
 import { writingSessionId } from '@hua/playbooks/types'
 import {
   createFakePlaybooks,
@@ -226,8 +226,8 @@ export function createFakeWorkbench(canvases: readonly PlaybookCanvasSummary[]) 
     createFromText: async (scope, input) => playbooks.createFromText(scope, input, 'person'),
     updateScript: async (edit, change) => playbooks.update(edit, change),
     removeScript: async edit => { playbooks.remove(edit) },
-    saveSource: vi.fn(async (id: DocumentId, content: string, expectedVersion: number) => {
-      const { version } = documents.save(id, content, { expectedVersion, author: 'person' })
+    saveSource: vi.fn<PlaybooksActions['saveSource']>(async (id, content, expectedVersion, basisRefs) => {
+      const { version } = documents.save(id, content, { expectedVersion, author: 'person', ...(basisRefs && { basisRefs }) })
       return { documentId: id, version }
     }),
     readChainOutcome: async (_session, id) => chains.outcome(id) ?? null,

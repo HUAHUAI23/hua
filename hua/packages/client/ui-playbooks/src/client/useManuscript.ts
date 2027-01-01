@@ -2,6 +2,7 @@
 import { useEffect, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import type { BasisStaleness, DocumentContent, DocumentId, DocumentVersionMeta } from '@hua/documents/types'
+import { resolveBasisRefsForSync } from '@hua/ui-documents/client'
 import type { Checkpoint, ScriptView } from '@hua/playbooks/types'
 import { isDocumentVersionConflict, mapPlaybookErrorKey } from './domain.ts'
 import type { PlaybooksLocaleKey } from './locales.ts'
@@ -38,6 +39,8 @@ export interface ManuscriptState {
   readonly discard: () => void
   /** 仅按预览时的版本追加，不能覆盖本机未保存的稿件。 */
   readonly applyChange: (content: string, expected: number) => Promise<void>
+  /** 核对后只更新依据，另存为待采用的新版本。 */
+  readonly syncBasis: () => Promise<void>
   readonly restore: (version: number) => Promise<void>
   /** 采用未确认的当前稿，未保存的修改先保存。 */
   readonly amend: () => Promise<void>
@@ -171,6 +174,12 @@ export function useManuscript({ actions, place, view, reload, paused }: {
     applyChange: async (content, expected) => {
       if (!id || dirty || expected !== data?.current.version || content === data.current.content) return
       await submit(async () => { await actions.saveSource(id, content, expected) })
+    },
+    syncBasis: async () => {
+      if (!id || dirty || conflict === id || !data?.basis?.stale || data.basis.changes.some(change => change.currentVersion === null)) return
+      const { current, basis } = data
+      const refs = resolveBasisRefsForSync(current.basisRefs, basis.changes)
+      await submit(async () => { await actions.saveSource(id, current.content, current.version, refs) })
     },
     restore: async version => {
       if (!id || !data) return

@@ -1895,7 +1895,7 @@ describe('稿件', () => {
     await waitFor(() => { expect(editor().value).toBe('第一集改稿') })
     fireEvent.click(screen.getByRole('tab', { name: new RegExp(zh.tabBasis) }))
     fireEvent.click(await screen.findByRole('button', { name: zh.editDraft }))
-    expect(openDocuments).toHaveBeenCalledWith(work.id, id, undefined)
+    expect(editor().value).toBe('第一集改稿')
   })
 
   it('已删除分集的依据不能跳转，原稿可以重写', async () => {
@@ -1928,8 +1928,8 @@ describe('稿件', () => {
     await waitFor(() => { expect(screen.getByLabelText<HTMLTextAreaElement>('会话').value).toBe('更紧凑') })
   })
 
-  it('恢复的旧稿依据已过期时先去文档核对，不能直接采用', async () => {
-    const { open, adopt, work, playbooks, documents, source, openDocuments } = setup()
+  it('恢复的旧稿在面板中更新依据，保留正文并等作者采用', async () => {
+    const { open, adopt, work, playbooks, documents, source } = setup()
     await adopt(at.outline)
     documents.save(source.id, '新原文', { expectedVersion: 1, author: 'person' })
     await adopt(at.outline)
@@ -1938,8 +1938,13 @@ describe('稿件', () => {
     await open()
     fireEvent.click(steps()[0]!)
     fireEvent.click(await screen.findByRole('button', { name: zh.barSync }))
-    expect(openDocuments).toHaveBeenCalledWith(work.id, id, undefined)
+    const original = documents.read(id)
+    fireEvent.click(await screen.findByRole('button', { name: zh.syncDraft }))
+    await waitFor(() => { expect(documents.read(id)).toMatchObject({
+      version: 4, content: original.content, basisRefs: [{ documentId: source.id, version: 2 }],
+    }) })
     expect(playbooks.read(work.id, at.outline).checkpoints).toHaveLength(2)
+    await screen.findByRole('button', { name: zh.barAmend })
   })
 
   it('同名作品分别记住收起状态，打开其中一本不改变另一本', async () => {
