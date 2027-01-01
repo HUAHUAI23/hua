@@ -30,6 +30,7 @@ import { useHandler } from './useHandler.ts'
 import { useNarrow } from './useNarrow.ts'
 import { useManuscript } from './useManuscript.ts'
 import { useWriting } from './useWriting.ts'
+import { ScriptOutputsCard } from './ScriptOutputsCard.tsx'
 import { WorkspaceSplit } from './WorkspaceSplit.tsx'
 import { EpisodeActions, EpisodeGate } from './WorkActions.tsx'
 import { WritingResults, rememberWriting } from './WritingPresentation.tsx'
@@ -120,7 +121,10 @@ export function ScriptDetailShell({
   const [syncError, setSyncError] = useState<unknown>(undefined)
   const syncErrorRef = useRef<unknown>(undefined)
   const lastFocus = useRef(focus)
-  const [panel, setPanel] = useState(() => place.read().panel)
+  const [panel, setPanel] = useState(() => {
+    const { width, closed } = place.read().panel
+    return { width, closed: Object.hasOwn(closed, scriptId) }
+  })
   const [dismissed, setDismissed] = useState<string>()
   const [expanded, setExpanded] = useState(false)
   const [rerun, setRerun] = useState<RerunOptions>()
@@ -132,7 +136,9 @@ export function ScriptDetailShell({
   const narrow = useNarrow(workspace, NARROW_WIDTH)
   const savePanel = (next: typeof panel) => {
     setPanel(next)
-    place.write({ panel: next })
+    const { [scriptId]: _previous, ...others } = place.read().panel.closed
+    const closed = next.closed ? { ...others, [scriptId]: view?.activeRun?.id ?? '' } : others
+    place.write({ panel: { width: next.width, closed } })
   }
   const openPanel = useHandler(() => { savePanel({ ...panel, closed: false }) })
   const target = useConversationTarget(dock)
@@ -268,8 +274,7 @@ export function ScriptDetailShell({
     if (here) away.current = false
     if (away.current) return
     // 写作开始时展开稿件，写作途中收起后保持收起。
-    if (isWriting(activeRun) && place.read().openedRun !== activeRun.id) {
-      place.write({ openedRun: activeRun.id })
+    if (isWriting(activeRun) && previous?.run !== activeRun.id && place.read().panel.closed[scriptId] !== activeRun.id) {
       setTab('text')
       openPanel()
     }
@@ -569,8 +574,6 @@ export function ScriptDetailShell({
 
       <div className={steps.length ? styles.rail : undefined}>
         {steps.length > 0 && <StepRail onSelect={selectStep} steps={steps} t={t} unfinished={!!stoppedId} />}
-        {hasManuscript && panel.closed
-          ? <Button onClick={openPanel} variant="ghost">{t('openManuscript')}</Button> : null}
         {step && <span className={styles.stepCount}>{formatMessage(t('stepOf'), { current: step.no, total: steps.length })}</span>}
       </div>
 
@@ -604,6 +607,11 @@ export function ScriptDetailShell({
           </PassageDock.Provider>
         ) : <p className={styles.empty} role="status">{t('detailLoading')}</p>}
         expanded={expanded}
+        outputs={panel.closed && focused && step && (
+          <ScriptOutputsCard actions={actions} view={focused} step={step} t={t}
+            hasManuscript={hasManuscript} version={manuscript.data?.current.version ?? manuscript.saved?.version}
+            onOpen={openManuscript} />
+        )}
         onResize={resizePanel}
         resizeLabel={t('manuscriptResize')}
         width={panel.width}
