@@ -587,7 +587,11 @@
 }
 
 /* 放大时会话只隐藏不卸载。 */
-.split[data-layout='manuscript'] .splitMain,
+.split[data-layout='manuscript'] .splitMain {
+  flex: 0 0 min(336px, 38%);
+}
+
+
 .split[data-layout='manuscript'] .handle {
   display: none;
 }
@@ -1330,15 +1334,22 @@
   }
 }
 
-/* 放不下两栏时稿件覆盖会话，收起后回到会话。 */
+/* 窄窗把聊天框放在稿件下方，选中文字时两者都可用。 */
 @container writing (max-width: 640px) {
-  .split[data-layout='split'] .splitMain,
+  .split:not([data-layout='conversation']) {
+    flex-direction: column-reverse;
+  }
+
+  .split:not([data-layout='conversation']) .splitMain {
+    flex: 0 0 42%;
+  }
+
   .split[data-layout='split'] .handle {
     display: none;
   }
 
-  .splitAside {
-    flex: 1 1 auto;
+  .split:not([data-layout='conversation']) .splitAside {
+    flex: 1 1 0;
     padding-left: 12px;
   }
 }
@@ -1441,7 +1452,6 @@
   height: 100%;
 }
 
-.selection,
 .inlineTools {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -1455,35 +1465,23 @@
 }
 
 .selection {
-  position: fixed;
-  z-index: 20;
-  box-sizing: border-box;
-  width: min(420px, calc(100vw - 16px));
-  max-height: calc(100vh - 16px);
-  overflow: auto;
-  box-shadow: var(--dsw-elevation-prominent);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  margin-inline: auto;
+  padding-inline: var(--dsh-composer-side-clearance);
+  max-width: var(--dsh-composer-card-max-width);
+  box-sizing: content-box;
+  font-size: 13px;
+  color: var(--dsw-alias-label-secondary);
 }
 
-.selectionInput {
-  display: flex;
+.selection .toolbar {
   gap: 4px;
-  align-items: center;
 }
 
-.selectionInput > input {
-  flex: 1;
-  min-width: 0;
-  padding: 6px 8px;
-  background: var(--dsw-alias-bg-base);
-  color: inherit;
-  font: inherit;
-  border: 0;
-  border-radius: var(--dsw-radius-md);
-}
-
-.selectionInput [role='radiogroup'] input[type='radio']:checked + span {
-  background: var(--dsw-alias-button-primary-fill);
-  color: var(--dsw-alias-label-primary-foreground);
+.selection .toolbar button {
+  padding-inline: 8px;
 }
 
 .passageQuote {
@@ -1495,12 +1493,6 @@
   background: color-mix(in srgb, currentColor 8%, transparent);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-}
-
-.answer {
-  max-height: 10em;
-  overflow: auto;
-  white-space: pre-wrap;
 }
 
 .inlineReview {
@@ -1527,13 +1519,6 @@
 .inlineReview del + ins { margin-inline-start: 4px; }
 .inlineTools { margin-block: 10px; }
 .pair { display: inline-flex; gap: 4px; margin-inline: 6px; }
-
-.selectionText {
-  overflow: hidden;
-  font-size: 13px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 
 .checkpoints {
   display: grid;

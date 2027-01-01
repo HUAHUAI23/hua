@@ -168,7 +168,7 @@ test('对话等待模型时断线，重连后只收到一次回复且能继续�
 
 async function startWriting(page: Page, story: string) {
   await waitForInitialSession(page)
-  await useChinese(page)
+  if (await page.getByRole('button', { name: 'Settings', exact: true }).count()) await useChinese(page)
   await page.getByRole('navigation', { name: '全局面板' }).getByRole('button', { name: '文字创作', exact: true }).click()
   await page.getByTestId('playbooks-new-script-button').click()
   const form = page.getByTestId('create-script-modal')
@@ -197,7 +197,7 @@ test('候选稿选段建议断线后恢复，接受时不重复请求', async ({
         window.getSelection()?.setBaseAndExtent(node, 0, node, 4)
       })
       await page.keyboard.press('Control+j')
-      const tools = page.getByRole('group', { name: '选段助手' })
+      const tools = detail.getByTestId('playbooks-conversation-pane').getByRole('group', { name: '选段助手' })
       await tools.getByRole('button', { name: '润色' }).click()
       await expect.poll(() => count).toBe(1)
       await expect(tools).toContainText('继续编辑后，请到对话里查看回复')
@@ -207,7 +207,7 @@ test('候选稿选段建议断线后恢复，接受时不重复请求', async ({
       const pane = page.getByTestId('playbooks-conversation-pane')
       await expect(pane.locator('[data-message-bubble]').last()).toHaveText('雾港码头润色')
       await expect(pane.getByText('修改建议', { exact: true })).toHaveCount(1)
-      await tools.getByRole('button', { name: '接受', exact: true }).click()
+      await detail.getByTestId('manuscript-panel').getByRole('button', { name: '接受', exact: true }).click()
       await expect(editor).toContainText('雾港深处，渡船靠岸。')
       expect(count).toBe(1)
     } finally { release.resolve() }

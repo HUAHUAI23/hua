@@ -6,7 +6,7 @@ import { MarkdownText } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { createPlaceStore } from '../src/client/place.ts'
 import { SelectionEditor } from '../src/client/SelectionEditor.tsx'
 import { markdownRange, selectedPassage } from '../src/client/selection.ts'
-import { selectionMessage, selectionRule } from '../src/client/selectionMessage.tsx'
+import { selectionMessage, selectionRule, suggestedText } from '../src/client/selectionMessage.tsx'
 import { en, zh } from '../src/client/locales.ts'
 
 afterEach(cleanup)
@@ -80,7 +80,7 @@ it.each([zh, en])('选区跨过加粗文字，重启后仍预览可见文字并�
   expect(send).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('> 见**灯塔**了'))
 })
 
-it.each([zh, en])('稿件锁定且会话未就绪时仍提供选段工具条（$selectionTitle）', locale => {
+it.each([zh, en])('稿件锁定且会话未就绪时仍显示引用和限制（$selectionTitle）', locale => {
   render(<SelectionEditor identity="locked" title="稿件" source="雾港" free={false} disabled
     conversation={undefined} apply={vi.fn()} place={createPlaceStore()} t={key => locale[key]}>
     <textarea readOnly value="雾港" />
@@ -91,20 +91,22 @@ it.each([zh, en])('稿件锁定且会话未就绪时仍提供选段工具条（$
   fireEvent.select(editor)
   expect(screen.getByText(locale.selectionLocked)).toBeTruthy()
   expect(screen.getByText(locale.selectionLoading)).toBeTruthy()
-  expect(screen.getByRole('radio', { name: locale.rewriteSelection })).toHaveProperty('disabled', true)
-  expect(screen.getByRole('button', { name: locale.sendSelection })).toHaveProperty('disabled', true)
+  expect(screen.queryByRole('button', { name: locale.polish })).toBeNull()
+  expect(screen.getByRole('button', { name: locale.selectionRemove }).textContent).toContain('雾港')
 })
 
 it.each([zh, en])('按发送时的语言还原多行选段，区分原文、上版和要求（$selectionTitle）', locale => {
+  expect(suggestedText('### ' + locale.suggestionLabel + '\r\n雾港\n\n## 灯塔')).toBe('雾港\n\n## 灯塔')
+  expect(suggestedText('答案\n### ' + locale.suggestionLabel + '\n雾港')).toBeUndefined()
   const title = '雾港《灯塔》'
   const original = ['灯塔', '', locale.previousSuggestion, '> 夜色', locale.selectionRequest + '原句'].join('\n')
   const instruction = '保留“灯塔”与 {title}'
   const proposal = '另一版\n' + locale.selectionQuestion + '嵌在正文里'
-  for (const ask of [true, false]) {
-    const prompt = selectionMessage(key => locale[key], { title, original, proposal, instruction, ask })
+  for (const intent of ['auto', 'ask', 'rewrite'] as const) {
+    const prompt = selectionMessage(key => locale[key], { title, original, proposal, instruction, intent })
     expect(prompt).toContain(title)
     expect(prompt).toContain(locale.previousSuggestion + '\n> 另一版')
-    expect(selectionRule.match(prompt, 0)?.data).toEqual({ original, instruction, ask })
+    expect(selectionRule.match(prompt, 0)?.data).toEqual({ original, instruction, intent })
     expect(selectionRule.match(prompt, 1)).toBeUndefined()
     expect(selectionRule.match('转述：' + prompt, 0)).toBeUndefined()
     expect(selectionRule.match(prompt.replace(instruction, ''), 0)).toBeUndefined()
@@ -162,7 +164,7 @@ it('全部接受与快捷键放弃分别写入一次和零次', () => {
   expect(apply).toHaveBeenCalledExactlyOnceWith('正文：清晨，灯塔的光落在岸边。尾声')
   cleanup()
   const second = preview()
-  fireEvent.keyDown(screen.getByRole('textbox', { name: zh.editHint }), { ctrlKey: true, key: 'Backspace' })
+  fireEvent.keyDown(screen.getByRole('button', { name: zh.acceptAll }), { ctrlKey: true, key: 'Backspace' })
   expect(second.apply).not.toHaveBeenCalled()
   expect(second.place.read().reviews?.work).toBeUndefined()
 })
@@ -200,14 +202,13 @@ it('快照就绪后才可发送，跳过旧轮次，切稿再选段不覆盖等�
     fireEvent.select(editor)
   }
   const { rerender } = render(element('first'))
-  const input = screen.getByRole('textbox', { name: zh.editHint })
-  fireEvent.change(input, { target: { value: '换个时间' } })
-  fireEvent.keyDown(input, { key: 'Enter' })
+  const again = screen.getByRole('button', { name: zh.anotherSuggestion })
+  fireEvent.click(again)
   expect(screen.getByRole<HTMLButtonElement>('button', { name: zh.anotherSuggestion }).disabled).toBe(true)
   expect(send).not.toHaveBeenCalled()
   getSnapshot.mockReturnValue({ ...EMPTY_CHAT_SNAPSHOT, navigation: { items: () => [{ turn: 7, anchorKey: '7', prompt: '', response: '' }] } })
   act(() => { for (const listener of [...listeners]) listener() })
-  fireEvent.keyDown(input, { key: 'Enter' })
+  fireEvent.click(again)
   expect(send).toHaveBeenCalledOnce()
   const first = place.read().reviews!.first!
   expect(first.pending?.after).toBe(7)

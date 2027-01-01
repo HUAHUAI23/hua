@@ -102,22 +102,21 @@ function renderedPassage(root: HTMLElement, range: Range, source: string): Passa
 /** @param root - 仅包含此稿件的编辑器容器。
  * @param source - 当前 Markdown。
  * @param free - 是否为自由格式文档。
- * @returns 正反向选择均按原文顺序定位，另取浏览器选中的可见文字供工具条预览。
+ * @returns 正反向选择均按原文顺序定位，另取浏览器选中的可见文字供聊天框引用。
  */
 export function selectedPassage(root: HTMLElement, source: string, free: boolean) {
   const field = root.querySelector('textarea')
-  if (field && field.value === source) return { start: field.selectionStart, end: field.selectionEnd, rect: field.getBoundingClientRect() }
+  if (field && field.value === source) return { start: field.selectionStart, end: field.selectionEnd }
   const selection = window.getSelection()
   if (!selection?.rangeCount || selection.isCollapsed) return
   const range = selection.getRangeAt(0)
   if (!root.contains(range.commonAncestorContainer)) return
   const rendered = root.querySelector<HTMLElement>('[data-manuscript-markdown]')
   if (rendered && rendered.contains(range.commonAncestorContainer)) {
-    const rect = range.getBoundingClientRect()
     const passage = rendered.hasAttribute('data-writing') ? undefined : renderedPassage(rendered, range, source)
-    if (passage) return { ...passage, visibleText: selection.toString(), rect }
+    if (passage) return { ...passage, visibleText: selection.toString() }
     const quote = selection.toString()
-    return { start: 0, end: quote.length, quote, rect }
+    return { start: 0, end: quote.length, quote }
   }
   const spans = Array.from(root.querySelectorAll('[data-slate-string]'))
   function point(node: Node, offset: number) {
@@ -132,5 +131,7 @@ export function selectedPassage(root: HTMLElement, source: string, free: boolean
   const start = point(range.startContainer, range.startOffset)
   const end = point(range.endContainer, range.endOffset)
   const passage = start && end && markdownRange(source, free, start, end)
-  if (passage) return { ...passage, visibleText: selection.toString(), rect: range.getBoundingClientRect() }
+  const visibleText = selection.toString()
+  if (passage) return { ...passage, visibleText }
+  if (spans.length) return { start: 0, end: visibleText.length, quote: visibleText }
 }

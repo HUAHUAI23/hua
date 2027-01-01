@@ -1,6 +1,6 @@
 /** 把写作卡放进会话输入框上方，并向会话输入框写入文字。 */
 import type { QuoteSummary } from '@deepseek-ai/dsh-client-ui-primitives/client'
-import { useLayoutEffect, useRef, useSyncExternalStore } from 'react'
+import { createContext, useLayoutEffect, useRef, useSyncExternalStore } from 'react'
 import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 
@@ -13,10 +13,17 @@ export interface ConversationTarget {
   /** 空会话中用于显示阶段说明的容器。 */
   readonly introHost?: HTMLElement | null
   /** 仅在写作启动成功、输入未再变化时清空原稿。 */
-  readonly takeDraft?: () => { text: string; clear: () => void }
+  readonly takeDraft?: () => { text: string; clear: () => void; textOnly?: boolean }
   /** 追加到输入框，不覆盖已有内容。返回是否写入。 */
   readonly append: (text: string, summary: QuoteSummary) => boolean
 }
+
+/** 稿件选区只连接本作品的输入框。 */
+export const PassageDock = createContext<{
+  target: ConversationTarget | undefined
+  fallback: HTMLElement | null
+  setHint: (text: string | undefined) => void
+} | undefined>(undefined)
 
 /** 会话插槽与工作区之间的连接。 */
 export interface ConversationDock {
@@ -82,6 +89,7 @@ export function ConversationDockHost({ dock, inputActions, useInput, session }: 
         const { draft, draftRev } = latest.current.input
         return {
           text: draft.trim(),
+          textOnly: !latest.current.input.attachmentIds.length && !latest.current.input.occurrences.length,
           clear: () => {
             const current = latest.current
             if (draft.trim() && current.input.draftRev === draftRev && current.input.phase === 'plain') {

@@ -125,7 +125,7 @@ function setup({ method = STAGED_METHOD, episodes = 2 } = {}) {
   }
   const mount = (place: PlaceStore = createPlaceStore(), actions: PlaybooksActions = bench.actions) => render(
     <PlaybooksWorkspace actions={actions} destinations={destinations} dock={dock} documentCopy={documentCopy} place={place} queryClient={createPlaybooksQueryClient()}
-      renderSlot={() => <><div ref={attach} /><textarea aria-label="会话" /></>}
+      renderSlot={() => <div data-composer-seat=""><div ref={attach} /><textarea data-composer-input="" aria-label="会话" /></div>}
       SessionProvider={({ children }) => <>{children}</>} t={createTranslator('zh')} />,
   )
   const open = async (place?: PlaceStore, actions?: PlaybooksActions) => {
@@ -776,7 +776,7 @@ describe('写作过程', () => {
     expect((await screen.findByTestId('live-manuscript')).textContent).toBe('第一段。第二段')
   })
 
-  it.each(['放大稿件', '窗口变窄'])('%s遮住会话时进度移到底栏，仍只有一个停止按钮', async how => {
+  it.each(['放大稿件', '窗口变窄'])('%s时进度移到底栏，仍只有一个停止按钮', async how => {
     const resize = observeWorkspaceWidth()
     await writing()
     const pane = screen.getByTestId('playbooks-conversation-pane')
@@ -1471,41 +1471,43 @@ describe('稿件', () => {
     await waitFor(() => { expect(playbooks.read(work.id, at.outline).checkpoints.map(item => item.version)).toEqual([1, 3]) })
   })
 
-  it('选段提问与修改进入作品会话，保留输入框草稿，不直接写入稿件', async () => {
-    const { adopt, actions, work, documents, playbooks, open } = setup()
+  it('主输入框只提交选段要求，切窗不丢引用，失败保留草稿，快捷操作不消费草稿', async () => {
+    const { adopt, actions, work, documents, playbooks, open, composer } = setup()
     await adopt(at.outline)
     const id = playbooks.read(work.id, at.outline).checkpoints[0]!.documentId
-    const send = vi.fn(async (_prompt: string) => {})
+    const send = vi.fn(async (_prompt: string) => {}).mockRejectedValueOnce(new Error('offline'))
     actions.selectionConversation = () => ({ chat: { subscribe: () => () => {}, getSnapshot: () => EMPTY_CHAT_SNAPSHOT }, send })
     await open()
     fireEvent.click(steps()[0]!)
     await screen.findByTestId('editor')
-    for (const label of [zh.discussSelection, zh.rewriteSelection]) {
-      editor().focus()
-      editor().setSelectionRange(0, 2)
-      fireEvent.select(editor())
-      const tools = within(await screen.findByRole('group', { name: zh.selectionTitle }))
-      const edit = tools.getByRole<HTMLInputElement>('radio', { name: zh.rewriteSelection })
-      expect(edit.checked).toBe(true)
-      const input = tools.getByRole('textbox', { name: zh.editHint })
-      fireEvent.change(input, { target: { value: '更简短' } })
-      fireEvent.click(tools.getByRole('radio', { name: zh.discussSelection }))
-      expect(edit.checked).toBe(false)
-      expect(tools.getByRole('textbox', { name: zh.askHint })).toBe(input)
-      for (const name of [zh.polish, zh.expandPassage, zh.shorten, zh.rephrase]) {
-        expect(tools.queryByRole('button', { name })).toBeNull()
-      }
-      if (label === zh.rewriteSelection) {
-        fireEvent.click(edit)
-        expect(tools.getByRole('button', { name: zh.polish })).toBeTruthy()
-      }
-      fireEvent.keyDown(input, { key: 'Enter' })
-      await screen.findByText(zh.waitingSelection)
-      fireEvent.keyDown(input, { key: 'Escape' })
-      editor().blur()
+    editor().focus()
+    editor().setSelectionRange(0, 2)
+    fireEvent.select(editor())
+    const pane = within(screen.getByTestId('playbooks-conversation-pane'))
+    const tools = within(await pane.findByRole('group', { name: zh.selectionTitle }))
+    const input = composer()
+    input.focus()
+    fireEvent.blur(window)
+    fireEvent.focus(window)
+    fireEvent.change(input, { target: { value: '更简短' } })
+    fireEvent.keyDown(input, { key: 'Enter', shiftKey: true })
+    fireEvent.keyDown(input, { key: 'Enter', isComposing: true })
+    expect(send).not.toHaveBeenCalled()
+    for (const name of [zh.polish, zh.expandPassage, zh.shorten, zh.rephrase]) {
+      expect(tools.getByRole('button', { name })).toBeTruthy()
     }
-    expect(send).toHaveBeenNthCalledWith(1, expect.stringContaining('只讨论'))
-    expect(send).toHaveBeenNthCalledWith(2, expect.stringContaining('要求：更简短'))
+    fireEvent.keyDown(input, { key: 'Enter' })
+    await screen.findByText(zh.selectionFailed)
+    expect(input.value).toBe('更简短')
+    fireEvent.click(tools.getByRole('button', { name: zh.shorten }))
+    await screen.findByText(zh.waitingSelection)
+    fireEvent.keyDown(input, { key: 'Enter' })
+    expect(send).toHaveBeenCalledTimes(2)
+    expect(send).toHaveBeenNthCalledWith(1, expect.stringContaining('要求：更简短'))
+    expect(send).toHaveBeenNthCalledWith(2, expect.stringContaining('要求：精简'))
+    fireEvent.keyDown(input, { key: 'Escape' })
+    expect(pane.queryByRole('group', { name: zh.selectionTitle })).toBeNull()
+    expect(input.value).toBe('更简短')
     for (const [prompt] of send.mock.calls) {
       expect(prompt).toContain('稿件')
       expect(prompt).not.toMatch(/scriptId|documentId|playbook_|[{}]/u)
