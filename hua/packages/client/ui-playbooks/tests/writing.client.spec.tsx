@@ -18,7 +18,7 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import { createPlaybooksQueryClient, PlaybooksWorkspace, zh, type PlaybooksActions } from '../src/client/index.ts'
 import { createConversationDock } from '../src/client/conversationDock.tsx'
 import { createPlaceStore, type PlaceStore } from '../src/client/place.ts'
-import { at, choose, createFakeSessionRef, createFakeWorkbench, createTranslator, documentCopy, FOLLOWING_METHOD, SAMPLE_METHOD_DEF, STAGED_METHOD } from './workbench.client.ts'
+import { at, passageComposer, choose, createFakeSessionRef, createFakeWorkbench, createTranslator, documentCopy, FOLLOWING_METHOD, SAMPLE_METHOD_DEF, STAGED_METHOD } from './workbench.client.ts'
 
 // jsdom 不支持编辑器所需的选区接口，这里用文本框代替，编辑器由 ui-documents 自行测试。
 vi.mock('@hua/ui-documents/client', async importOriginal => ({
@@ -1471,7 +1471,7 @@ describe('稿件', () => {
     await waitFor(() => { expect(playbooks.read(work.id, at.outline).checkpoints.map(item => item.version)).toEqual([1, 3]) })
   })
 
-  it('输入法确认、命令和禁发期间不提交选段，恢复后仍可发送原稿', async () => {
+  it('命令和禁发期间不可用选段快捷操作，恢复后仍可发送原稿', async () => {
     const { adopt, actions, open, composer } = setup()
     await adopt(at.outline)
     const send = vi.fn(async () => {})
@@ -1484,7 +1484,8 @@ describe('稿件', () => {
       },
       getSnapshot: () => state,
     }
-    actions.selectionConversation = () => ({ submission, chat: { subscribe: () => () => {}, getSnapshot: () => EMPTY_CHAT_SNAPSHOT }, send })
+    const messages = passageComposer(send)
+    actions.selectionConversation = () => ({ submission, chat: { subscribe: () => () => {}, getSnapshot: () => EMPTY_CHAT_SNAPSHOT }, ...messages })
     await open()
     fireEvent.click(steps()[0]!)
     await screen.findByTestId('editor')
@@ -1492,50 +1493,23 @@ describe('稿件', () => {
     editor().setSelectionRange(0, 2)
     fireEvent.select(editor())
     const input = composer()
-    const card = input.parentElement!.appendChild(document.createElement('div'))
-    card.dataset.composerCard = ''
-    const primary = card.appendChild(document.createElement('button'))
-    primary.setAttribute('aria-busy', 'false')
     const quick = await screen.findByRole('button', { name: zh.polish })
-    const enter = () => fireEvent.keyDown(input, { key: 'Enter' })
     input.focus()
     fireEvent.change(input, { target: { value: '改写' } })
-    fireEvent.keyDown(input, { key: 'Enter', keyCode: 229 })
-    fireEvent.keyDown(input, { key: 'Enter', repeat: true })
-    fireEvent.keyDown(input, { key: 'Enter', ctrlKey: true, metaKey: true })
-    fireEvent.keyDown(input, { key: 'Enter', altKey: true })
-    vi.useFakeTimers({ toFake: ['Date'] })
-    fireEvent.compositionStart(input)
-    enter()
-    fireEvent.compositionEnd(input)
-    enter()
-    expect(send).not.toHaveBeenCalled()
-    vi.advanceTimersByTime(20)
-    primary.disabled = true
-    enter()
-    fireEvent.click(quick)
-    expect(send).not.toHaveBeenCalled()
-    primary.disabled = false
     const change = (next: 'ready' | 'locked' | 'command') => {
       state = next
       act(() => { for (const listener of [...listeners]) listener() })
     }
     change('locked')
     expect(quick).toHaveProperty('disabled', true)
-    enter()
-    fireEvent.click(primary)
     fireEvent.click(quick)
     expect(input.value).toBe('改写')
     change('command')
-    expect(fireEvent.click(primary)).toBe(true)
+    expect(quick).toHaveProperty('disabled', true)
+    fireEvent.click(quick)
     change('ready')
-    fireEvent.change(input, { target: { value: ' /help' } })
-    expect(enter()).toBe(true)
-    expect(fireEvent.click(primary)).toBe(true)
     expect(send).not.toHaveBeenCalled()
-    fireEvent.change(input, { target: { value: '改写' } })
-    enter()
-    vi.useRealTimers()
+    act(() => { messages.submit(input.value) })
     expect(send).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('要求：改写'))
   })
 
@@ -1545,7 +1519,8 @@ describe('稿件', () => {
     const id = playbooks.read(work.id, at.outline).checkpoints[0]!.documentId
     const send = vi.fn(async (_prompt: string) => {}).mockRejectedValueOnce(new Error('offline'))
     const submission = { subscribe: () => () => {}, getSnapshot: () => 'ready' as const }
-    actions.selectionConversation = () => ({ submission, chat: { subscribe: () => () => {}, getSnapshot: () => EMPTY_CHAT_SNAPSHOT }, send })
+    const messages = passageComposer(send)
+    actions.selectionConversation = () => ({ submission, chat: { subscribe: () => () => {}, getSnapshot: () => EMPTY_CHAT_SNAPSHOT }, ...messages })
     await open()
     fireEvent.click(steps()[0]!)
     await screen.findByTestId('editor')
@@ -1565,12 +1540,12 @@ describe('稿件', () => {
     for (const name of [zh.polish, zh.expandPassage, zh.shorten, zh.rephrase]) {
       expect(tools.getByRole('button', { name })).toBeTruthy()
     }
-    fireEvent.keyDown(input, { key: 'Enter' })
+    act(() => { messages.submit(input.value) })
     await screen.findByText(zh.selectionFailed)
     expect(input.value).toBe('更简短')
     fireEvent.click(tools.getByRole('button', { name: zh.shorten }))
     await screen.findByText(zh.waitingSelection)
-    fireEvent.keyDown(input, { key: 'Enter' })
+    act(() => { messages.submit(input.value) })
     expect(send).toHaveBeenCalledTimes(2)
     expect(send).toHaveBeenNthCalledWith(1, expect.stringContaining('要求：更简短'))
     expect(send).toHaveBeenNthCalledWith(2, expect.stringContaining('要求：精简'))

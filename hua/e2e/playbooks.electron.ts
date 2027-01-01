@@ -846,6 +846,8 @@ test('候选稿和正式稿只改第二处加粗文字，可逐版比较、撤�
     await expect(bubbles.last()).toHaveText('灯塔写出距离')
     await expect(labels).toHaveCount(3)
     await input.press('Control+Enter')
+    await expect(candidate().locator('ins')).toContainText('远处的')
+    await candidate().getByRole('button', { name: '接受', exact: true }).press('Control+Enter')
     await expect(editor).toContainText('远处的灯塔又亮了')
     await expect(candidate()).toContainText('v2')
     await editor.focus()

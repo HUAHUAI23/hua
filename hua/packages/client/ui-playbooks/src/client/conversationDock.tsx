@@ -13,9 +13,7 @@ export interface ConversationTarget {
   /** 空会话中用于显示阶段说明的容器。 */
   readonly introHost?: HTMLElement | null
   /** 仅在写作启动成功、输入未再变化时清空原稿。 */
-  readonly takeDraft?: () => { text: string; clear: () => void; textOnly?: boolean }
-  /** 斜杠行先由会话判定，未被命令接手时再交还选段。 */
-  readonly submit?: PropsRuntime<'conversation.input.dock'>['inputActions']['submit']
+  readonly takeDraft?: () => { text: string; clear: () => void }
   /** 追加到输入框，不覆盖已有内容。返回是否写入。 */
   readonly append: (text: string, summary: QuoteSummary) => boolean
 }
@@ -86,13 +84,11 @@ export function ConversationDockHost({ dock, inputActions, useInput, session }: 
     if (!element || !conversation) return
     const target: ConversationTarget = {
       element,
-      submit: onUnclaimed => { inputActions.submit(onUnclaimed) },
       introHost: blank ? element.closest<HTMLElement>('[data-conversation-scroll]') : null,
       takeDraft: () => {
         const { draft, draftRev } = latest.current.input
         return {
           text: draft.trim(),
-          textOnly: !latest.current.input.attachmentIds.length && !latest.current.input.occurrences.length,
           clear: () => {
             const current = latest.current
             if (draft.trim() && current.input.draftRev === draftRev && current.input.phase === 'plain') {

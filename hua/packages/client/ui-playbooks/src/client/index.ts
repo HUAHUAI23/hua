@@ -424,7 +424,7 @@ function registerPlaybooks(ctx: Context): void {
           },
         },
         chat: conversation.binding(binding).target('chat'),
-        send: async text => { unwrap(await binding.session.prompt([{ type: 'text', text }], 'queue')) },
+        registerMessageReference: input.registerMessageReference,
       }
     },
     showPlaceholder: (session, text) => ctx.slots.register({

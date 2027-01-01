@@ -181,8 +181,31 @@ export interface InputTarget {
   insertReference(ref: ReferenceInsert, span: TokenSpan): boolean
 }
 
+/** Prepare one ordinary message after command arbitration and draft serialization.
+ * @param message - Serialized text, original clipboard text, delivery mode and fixed-action flag.
+ * @returns The text to send and an optional receipt, or undefined to keep the draft without sending.
+ */
+export type MessageReference = (message: {
+  text: string
+  draft: string
+  mode: InputSubmitMode
+  fixed: boolean
+}) => {
+  text: string
+  /** Record this request before sending and return its rejection cleanup. */
+  onSubmit?: () => () => void
+} | undefined
+
 /** Per-session input facade owned by the conversation wiring layer. */
 export interface SessionInput extends InputTarget {
+  /**
+   * @param provide - The only active reference for this composer, replacing any earlier registration.
+   * @returns A scoped disposer and a fixed-text action that preserves the editor and its attachments.
+   */
+  readonly registerMessageReference: (provide: MessageReference) => {
+    readonly dispose: () => void
+    readonly submit: (text: string) => void
+  }
   /**
    * Insert text as an atomic quote.
    * @param text - nonblank selection; the sent message carries it as a Markdown blockquote.
@@ -301,14 +324,8 @@ export interface InputActions {
   removeAttachment(id: DraftAttachmentId): void
   /** Drop ids whose browser-owned objects no longer exist. */
   pruneAttachments(ids: readonly DraftAttachmentId[]): void
-  /**
-   * Submit through the normal command pipeline.
-   * @param onUnclaimed - For a slash line declined by every source, return the
-   * unlocked draft to this caller instead of sending it to the default sink.
-   * A new composer block prevents takeover. A callback failure reports a notice
-   * without retrying or sending the original draft.
-   */
-  submit(onUnclaimed?: () => void): void
+  /** Enter submission (adjudication / claim transaction / default sink inside). */
+  submit(): void
 }
 
 /** One surfaced notice (command results, adjudication failures). seq keys re-render of repeats. */
@@ -355,6 +372,8 @@ export interface InputState {
 export interface SubmitAttempt {
   readonly seq: number
   readonly signal: AbortSignal
+  readonly reference?: MessageReference
+  readonly fixed?: true
   /** Clipboard-projection draft captured when the user sent. */
   readonly draftSnapshot: string
   /** Reference chips of the sent draft, captured with it. */
@@ -382,7 +401,8 @@ export type InputEvent =
   /** Enter submission with the current clipboard projection, its reference chips, its quotes, and its attachments. */
   | {
     readonly type: 'enter'
-    readonly onUnclaimed?: () => void
+    readonly reference?: MessageReference
+    readonly fixed?: true
     /** Explicit retry may submit an empty draft through the default sink. */
     readonly allowEmpty?: boolean
     readonly mode: InputSubmitMode
@@ -412,7 +432,7 @@ export type InputEvent =
  * machine stays pure).
  */
 export type InputEffect =
-  | { readonly type: 'adjudicate'; readonly attempt: SubmitAttempt; readonly draft: string; readonly onUnclaimed?: () => void }
+  | { readonly type: 'adjudicate'; readonly attempt: SubmitAttempt; readonly draft: string }
   | { readonly type: 'begin-submit'; readonly attempt: SubmitAttempt; readonly claim: CommandClaim; readonly args: string }
   /** Send the attempt's frozen draft, references, and attachments as one ordinary message. */
   | {

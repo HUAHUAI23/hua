@@ -1,4 +1,5 @@
 /** 文字创作界面测试共用的内存服务与渲染入口。 */
+import type { SessionInput } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import { Context } from '@deepseek-ai/cordis'
 import type { SessionBinding, SessionReference } from '@deepseek-ai/dsh-api-session-controller/client'
 import { brandString } from '@deepseek-ai/dsh-brand'
@@ -384,3 +385,25 @@ export const at = {
   cast: { stageId: planning, stepId: cast, episode: null },
   episode: (episode: number): Position => ({ stageId, stepId, episode }),
 } as const
+
+/** @param send - 接收选段处理后的普通消息。
+ * @returns 供工作台用例模拟主输入框的注册、固定操作与普通消息提交。
+ */
+export function passageComposer(send: (text: string) => Promise<void>) {
+  type Register = SessionInput['registerMessageReference']
+  let reference: Parameters<Register>[0] | undefined
+  function submit(text: string, fixed = false) {
+    const message = reference?.({ text, draft: text, fixed, mode: 'queue' })
+    if (!message) return
+    const reject = message.onSubmit?.()
+    void send(message.text).catch(() => { reject?.() })
+  }
+  const registerMessageReference: Register = provide => {
+    reference = provide
+    return {
+      submit: text => { submit(text, true) },
+      dispose: () => { if (reference === provide) reference = undefined },
+    }
+  }
+  return { registerMessageReference, submit }
+}

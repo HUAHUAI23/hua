@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { EMPTY_CHAT_SNAPSHOT, type ChatSnapshot } from '@deepseek-ai/dsh-client-ui-chat/client'
 import { MarkdownText } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { passageComposer } from './workbench.client.ts'
 import * as selection from '../src/client/selection.ts'
 import { PassageDock } from '../src/client/conversationDock.tsx'
 import { createPlaceStore } from '../src/client/place.ts'
@@ -88,7 +89,7 @@ it.each(['Esc', '移除', '稿内收起', '编辑器无法定位'])('重选只�
 it.each([zh, en])('选区跨过加粗文字，重启后仍预览可见文字并用原文发送（$selectionTitle）', locale => {
   const text = '看见**灯塔**了'
   const send = vi.fn(async (_prompt: string) => {})
-  const conversation = { submission, chat: { subscribe: () => () => {}, getSnapshot: () => EMPTY_CHAT_SNAPSHOT }, send }
+  const conversation = { submission, chat: { subscribe: () => () => {}, getSnapshot: () => EMPTY_CHAT_SNAPSHOT }, ...passageComposer(send) }
   let saved: string | null = null
   const storage = { getItem: () => saved, setItem: (_key: string, value: string) => { saved = value } }
   const open = () => render(
@@ -214,21 +215,18 @@ it.each(['普通回答', '原文', '相同建议', '失败', '新建议'])('逐�
   const send = vi.fn(async () => { if (outcome === '失败') throw new Error('offline') })
   const chat = { subscribe: () => () => {}, getSnapshot: () => EMPTY_CHAT_SNAPSHOT }
   const reply = vi.spyOn(selection, 'selectionReply').mockReturnValue(undefined)
-  const seat = document.createElement('div')
-  seat.dataset.composerSeat = ''
-  const element = seat.appendChild(document.createElement('div'))
-  const input = seat.appendChild(document.createElement('textarea'))
-  input.dataset.composerInput = ''
-  const target = { element, append: () => false, takeDraft: () => ({ text: '为什么？', clear: vi.fn() }) }
+  const element = document.createElement('div')
+  const target = { element, append: () => false }
+  const composer = passageComposer(send)
   const open = () => render(<PassageDock.Provider value={{ target, setHint: vi.fn(), fallback: null }}>
     <SelectionEditor identity="work" title="稿件" source={source} free={false} disabled={false}
-      conversation={{ submission, chat, send }} place={createPlaceStore(storage)} t={key => zh[key]} apply={apply}>
+      conversation={{ submission, chat, ...composer }} place={createPlaceStore(storage)} t={key => zh[key]} apply={apply}>
       <textarea defaultValue={source} />
     </SelectionEditor>
   </PassageDock.Provider>)
   const view = open()
   fireEvent.click(screen.getAllByRole('button', { name: zh.dropPassage })[0]!)
-  fireEvent.keyDown(input, { key: 'Enter' })
+  act(() => { composer.submit('为什么？') })
   expect(send).toHaveBeenCalledOnce()
   const remaining = () => screen.getAllByRole('button', { name: zh.acceptPassage })
   expect(remaining()).toHaveLength(1)
@@ -281,6 +279,29 @@ it('同名稿件和收到别人修改的稿件都不显示过期建议', () => {
   expect(apply).not.toHaveBeenCalled()
 })
 
+it('插话只匹配当前轮新增的选段消息，也能匹配转为排队的下一轮', () => {
+  const prompt = '选段问题'
+  const question = { content: [{ type: 'text', text: prompt }] }
+  const steering = [question]
+  const turns = [{ turn: 7, anchorKey: '7', prompt: '', response: '' }]
+  const turnDataSource = (turn: number, kind: string) => {
+    const messages = turn === 7 ? steering : [question]
+    const tail = { closing: { status: 'settled', blocks: [{ kind: 'text', text: '回复' + String(turn) }] } }
+    const rows = { 'turn-tail': [tail], [turn === 7 ? 'steering' : 'user']: messages }
+    return { getSnapshot: () => rows[kind] ?? [], subscribe: () => () => {} }
+  }
+  const snapshot = {
+    ...EMPTY_CHAT_SNAPSHOT, navigation: { items: () => turns },
+    nodes: { ...EMPTY_CHAT_SNAPSHOT.nodes, turnDataSource: turnDataSource as ChatSnapshot['nodes']['turnDataSource'] },
+  }
+  expect(selection.selectionReply(snapshot, prompt, 7, 1)).toBeUndefined()
+  steering.push(question)
+  expect(selection.selectionReply(snapshot, prompt, 7, 1)).toBe('回复7')
+  turns.push({ turn: 8, anchorKey: '8', prompt: '', response: '' })
+  expect(selection.selectionReply(snapshot, prompt, 7, 2)).toBe('回复8')
+  expect(selection.selectionReply(snapshot, prompt, 7)).toBe('回复8')
+})
+
 it('快照就绪后才可发送，跳过旧轮次，切稿再选段不覆盖等待中的请求和已有版本', () => {
   HTMLElement.prototype.scrollIntoView = vi.fn()
   const place = createPlaceStore()
@@ -297,8 +318,9 @@ it('快照就绪后才可发送，跳过旧轮次，切稿再选段不覆盖等�
   }
   const getSubmission = vi.fn<() => 'ready' | 'locked'>(() => 'locked')
   const submission = { subscribe: (listener: () => void) => chat.subscribe(listener), getSnapshot: getSubmission }
+  const composer = passageComposer(send)
   const element = (identity: string, content = source) =>
-    <SelectionEditor key={identity} identity={identity} title="雾港" source={content} conversation={{ chat, submission, send }} apply={vi.fn()}
+    <SelectionEditor key={identity} identity={identity} title="雾港" source={content} conversation={{ chat, submission, ...composer }} apply={vi.fn()}
       free={false} disabled={false} t={key => zh[key]} place={place}><textarea defaultValue={content} /></SelectionEditor>
   const select = () => {
     const editor = screen.getByRole<HTMLTextAreaElement>('textbox', { name: '' })

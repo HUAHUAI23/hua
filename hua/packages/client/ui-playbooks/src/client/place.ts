@@ -96,6 +96,7 @@ function isReview(item: unknown): item is Review {
       && Object.entries(item.decisions).every(([key, value]) => /^(0|[1-9]\d*)$/u.test(key) && typeof value === 'boolean')))
     && (unchanged === undefined || typeof unchanged === 'boolean')
     && (pending === undefined || (isRecord(pending) && typeof pending.prompt === 'string'
+      && (pending.steeringOffset === undefined || (typeof pending.steeringOffset === 'number' && Number.isSafeInteger(pending.steeringOffset) && pending.steeringOffset >= 0))
       && (pending.intent === 'ask' || pending.intent === 'auto' || pending.intent === 'rewrite') && typeof pending.after === 'number' && Number.isInteger(pending.after)))
 }
 

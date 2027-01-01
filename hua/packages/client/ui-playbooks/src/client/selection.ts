@@ -1,10 +1,11 @@
 /** 选区坐标沿用 mina DocumentPanel 的 UTF-16 半开区间。 */
 import { freeMarkdownToPlate, plateToScriptMarkdown, scriptMarkdownToPlate } from '@hua/ui-documents/client'
+import type { SessionInput } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type { ChatSnapshot } from '@deepseek-ai/dsh-client-ui-chat/client'
 
 /** 同一作品会话，回复从已落盘的轮次恢复。 */
 export interface SelectionConversation {
-  send(prompt: string): Promise<void>
+  readonly registerMessageReference: SessionInput['registerMessageReference']
   /** 会话的提交限制独立于当前草稿是否为空。 */
   readonly submission: {
     subscribe(listener: () => void): () => void
@@ -16,12 +17,14 @@ export interface SelectionConversation {
   }
 }
 
-/** 只消费此请求之后，与请求原文相符的已结束轮次。 */
-export function selectionReply(chat: ChatSnapshot | undefined, prompt: string, after: number) {
+/** 插话可能留在当前轮或延至下一轮。只匹配发送后新增的消息与已结束的回复。 */
+export function selectionReply(chat: ChatSnapshot | undefined, prompt: string, after: number, steeringOffset?: number) {
   if (!chat) return
   for (const { turn } of chat.navigation.items()) {
-    if (turn <= after) continue
-    const users = chat.nodes.turnDataSource(turn, 'user').getSnapshot()
+    if (turn < after || (turn === after && steeringOffset === undefined)) continue
+    const users = turn === after
+      ? chat.nodes.turnDataSource(turn, 'steering').getSnapshot().slice(steeringOffset)
+      : [...chat.nodes.turnDataSource(turn, 'user').getSnapshot(), ...chat.nodes.turnDataSource(turn, 'steering').getSnapshot()]
     if (!users.some(user => user.content.some(block => block.type === 'text' && block.text === prompt))) continue
     const tail = chat.nodes.turnDataSource(turn, 'turn-tail').getSnapshot()[0]
     if (!tail) return

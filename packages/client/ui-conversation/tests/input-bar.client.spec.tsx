@@ -1313,6 +1313,18 @@ describe('running and lock semantics', () => {
     expect(sink).toHaveBeenCalledWith('按钮插话', [], 'steer', expect.any(AbortSignal), expect.any(Function))
   })
 
+  it.each([true, false])('fixed reference actions follow the primary button and preserve the draft (blocked=%s)', async (blocked) => {
+    const { shell, sink } = bench({
+      running: true, busyEnter: 'steer', draft: 'unsent', ...blocked && { blocked: { reason: 'Paused' } },
+    })
+    const handle = shell.registerMessageReference(({ text }) => ({ text: 'excerpt ' + text }))
+    await act(async () => { handle.submit('polish') })
+    expect(shell.snapshot.draft).toBe('unsent')
+    if (blocked) expect(sink).not.toHaveBeenCalled()
+    else expect(sink).toHaveBeenCalledExactlyOnceWith('excerpt polish', [], 'steer', expect.any(AbortSignal), expect.any(Function))
+    handle.dispose()
+  })
+
   it('running Send relabels when the busy-state preference changes live', () => {
     const { button, busyEnter, sink } = bench({ running: true, draft: '跟随设置' })
     expect(button.getAttribute('aria-label')).toBe('排队发送')

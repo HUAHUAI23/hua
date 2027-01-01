@@ -4,7 +4,7 @@ import { createPortal } from 'react-dom'
 import type { KeyboardEvent, ReactNode } from 'react'
 import type { PropsLocale, PropsRenderSlots, PropsRenderFactories, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { SessionReference } from '@deepseek-ai/dsh-api-session-controller/client'
-import type { ReferenceInsert } from '@deepseek-ai/dsh-client-ui-conversation/client'
+import type { ReferenceInsert, SessionInput } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import { SessionId } from '@deepseek-ai/dsh-session/types'
 import { IconChevronLeftOutlineRegular, IconFullscreenOutlineRegular, IconPanelLeftOutlineRegular, IconSettingsOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { CloseButton, Select, ToolbarButton, TopicButton } from '@hua/ui-kit/client'
@@ -33,7 +33,9 @@ const TopicContext = createContext<{ topic: Topic | undefined; embedded: boolean
  * @param props - Input state and commands for the mounted conversation.
  * @returns A removable subject above the message field.
  */
-export function CanvasTopicDock({ session, input, inputActions, t }: PropsRuntime<'conversation.input.dock'> & PropsLocale<'huaCanvas'>) {
+export function CanvasTopicDock({ session, input, inputActions, t, registerTopic }: PropsRuntime<'conversation.input.dock'> & PropsLocale<'huaCanvas'> & {
+  registerTopic: (id: SessionId, provide: Parameters<SessionInput['registerMessageReference']>[0]) => () => void
+}) {
   const { topic, embedded } = useContext(TopicContext)
   const blank = embedded && session.blank && !session.promptAttempted && !session.running
   const [scroll, setScroll] = useState<HTMLElement | null>(null)
@@ -43,21 +45,13 @@ export function CanvasTopicDock({ session, input, inputActions, t }: PropsRuntim
   }, [blank])
   const token = topic?.reference.clipboardText
   const implicit = topic && input.phase === 'plain' && !topic.mentionedIn(input.draft)
-  const attach = useCallback((event: Event) => {
-    if (!token || (!input.draft.trim() && !input.attachmentIds.length)) return
-    const insert = () => inputActions.insertText(token + ' ', { start: 0, end: 0, draftRev: input.draftRev })
-    if (input.draft.trimStart().startsWith('/')) {
-      event.preventDefault()
-      event.stopPropagation()
-      inputActions.submit(() => {
-        if (host.current && insert()) inputActions.submit()
-      })
-    } else if (!insert()) {
-      event.preventDefault()
-      event.stopPropagation()
-    }
-  }, [input, inputActions, token])
-  // 判定斜杠行时输入框暂时锁定，保留挂载点以区分判定中和已离开画布。
+  const mentionedIn = topic?.mentionedIn
+  useLayoutEffect(() => {
+    if (!token || !mentionedIn) return
+    return registerTopic(session.sessionId, ({ text, draft }) => ({
+      text: mentionedIn(draft) ? text : token + ' ' + text,
+    }))
+  }, [registerTopic, session.sessionId, token, mentionedIn])
   if (!blank && !topic) return null
   const append = (text: string) => {
     const end = input.draft.length
@@ -69,7 +63,7 @@ export function CanvasTopicDock({ session, input, inputActions, t }: PropsRuntim
   return <>
     <div ref={host} className={css.topicSeat} hidden={!implicit}>
       {implicit && <TopicButton label={t('topic') + topic.reference.label} removeLabel={t('removeTopic')}
-        dismiss={topic.dismiss} onSend={attach} />}
+        dismiss={topic.dismiss} />}
     </div>
     {blank && scroll && createPortal(<div className={css.guide}>
       <section>

@@ -78,6 +78,11 @@ export interface ComposerKeyboard {
   readonly snapshot: InputState
   /** The shell-owned Lexical editor the composer binds its contenteditable to. */
   readonly editor: LexicalEditor
+  /**
+   * @param read - Current primary delivery mode, absent when the bar blocks submission.
+   * @returns Disposer for this mounted bar.
+   */
+  bindPrimaryMode(read: () => InputSubmitMode | undefined): () => void
   /** Submit with an explicit delivery mode resolved by the submission policy (Enter gestures and the primary Send button). */
   submit(mode: InputSubmitMode, source?: 'click' | 'enter'): void
   /**

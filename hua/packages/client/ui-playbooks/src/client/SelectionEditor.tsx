@@ -15,6 +15,7 @@ import styles from './workspace.module.css'
 interface Request {
   prompt: string
   after: number
+  steeringOffset?: number
   intent: SelectionIntent
 }
 
@@ -55,7 +56,7 @@ function Waiting({ conversation, request, finish }: {
   const { chat } = conversation
   const reply = useSyncExternalStore(
     listener => chat.subscribe(listener),
-    () => selectionReply(chat.getSnapshot(), request.prompt, request.after),
+    () => selectionReply(chat.getSnapshot(), request.prompt, request.after, request.steeringOffset),
   )
   useEffect(() => {
     if (reply !== undefined) finish(request, reply)
@@ -74,7 +75,6 @@ export function SelectionEditor({ children, identity, title, source, free, disab
   const dock = useContext(PassageDock)
   const target = dock?.target
   const setHint = dock?.setHint
-  const [unsupportedDraft, warn] = useState(false)
   const [reviews, setReviews] = useState(() => place.read().reviews)
   const state = reviews?.[identity]
   // 流式正文仍会增长。提问只保留选中的文字，不把整份实时稿写入本机记录。
@@ -104,7 +104,6 @@ export function SelectionEditor({ children, identity, title, source, free, disab
   function update(review?: Review, transient = !!quoteReview) {
     setQuoteReview(transient ? review : undefined)
     fail(false)
-    warn(false)
     if (transient && !state) return
     const { [identity]: _, ...others } = place.read().reviews ?? {}
     const next = review && !transient ? { ...others, [identity]: review } : others
@@ -157,28 +156,39 @@ export function SelectionEditor({ children, identity, title, source, free, disab
       update({ ...next, instruction, decisions: undefined, versions: [...review.versions, replacement], index: review.versions.length, unchanged: false })
     }
   })
-  const sending = useRef(false)
-  async function send(instruction: string, intent: SelectionIntent, clear?: () => void) {
-    if (!current || busy || sending.current || (intent !== 'ask' && readOnly) || !instruction.trim()) return
-    if (conversation?.submission.getSnapshot() !== 'ready') return
-    const draft = target?.takeDraft?.()
-    if (!clear && (draft?.text || draft?.textOnly === false) && target?.element.closest('[data-composer-seat]')
-      ?.querySelector('[data-composer-card] button[aria-busy]:disabled')) return
-    const snapshot = conversation.chat.getSnapshot()
+  type Register = SelectionConversation['registerMessageReference']
+  const registration = useRef<ReturnType<Register> | undefined>(undefined)
+  const register = conversation?.registerMessageReference
+  const prepare: Parameters<Register>[0] = useHandler(({ text, fixed, mode }) => {
+    if (!current || busy || (fixed && readOnly)) return
+    if (!quoteReview && place.read().reviews?.[identity] !== current) return
+    const snapshot = conversation?.chat.getSnapshot()
     if (!snapshot) return
-    const prompt = selectionMessage(t, { title, original, proposal, instruction, intent })
-    const request = { prompt, intent, after: snapshot.navigation.items().at(-1)?.turn ?? -1 }
-    update({ ...current, pending: request, unchanged: false })
-    sending.current = true
-    try {
-      await conversation.send(prompt)
-      clear?.()
-    } catch {
-      finish(request, '')
-    } finally {
-      sending.current = false
+    let intent: SelectionIntent = readOnly ? 'ask' : 'auto'
+    if (fixed) intent = 'rewrite'
+    const prompt = selectionMessage(t, { title, original, proposal, instruction: text, intent })
+    const after = snapshot.navigation.items().at(-1)?.turn ?? -1
+    const request = {
+      prompt, intent, after,
+      ...mode === 'steer' && after >= 0 && { steeringOffset: snapshot.nodes.turnDataSource(after, 'steering').getSnapshot().length },
     }
-  }
+    return {
+      text: prompt,
+      onSubmit: () => {
+        update({ ...current, pending: request, unchanged: false })
+        return () => { finish(request, '') }
+      },
+    }
+  })
+  useLayoutEffect(() => {
+    if (!current || !register) return
+    const handle = register(prepare)
+    registration.current = handle
+    return () => {
+      registration.current = undefined
+      handle.dispose()
+    }
+  }, [current, register, prepare])
 
   function resolve(choices: Record<number, boolean>) {
     if (!current || busy || readOnly || !apply) return
@@ -218,7 +228,7 @@ export function SelectionEditor({ children, identity, title, source, free, disab
     if (event.isComposing || event.keyCode === 229 || event.defaultPrevented || saving) return
     if (event.target instanceof Element && event.target.closest('[data-composer-seat]')) {
       if (target?.element.closest('[data-composer-seat]')?.querySelector('[data-composer-overlay] [role=listbox]')) return
-      if (event.key !== 'Escape' && target?.takeDraft?.().text) return
+      if (event.key !== 'Escape') return
     }
     const modifier = event.ctrlKey !== event.metaKey && !event.altKey && !event.shiftKey && !event.getModifierState('AltGraph')
     if (event.key === 'Escape' || (preview && modifier && event.key === 'Backspace')) {
@@ -242,25 +252,8 @@ export function SelectionEditor({ children, identity, title, source, free, disab
   const previousVersion = useHandler(() => { if (current) update({ ...current, decisions: undefined, index: current.index - 1 }) })
   const nextVersion = useHandler(() => { if (current) update({ ...current, decisions: undefined, index: current.index + 1 }) })
   const accept = useHandler(() => { resolve(decisions) })
-  const regenerate = useHandler(() => { if (current) void send(current.instruction, 'rewrite') })
-  const quick = useHandler((event: React.MouseEvent<HTMLButtonElement>) => { void send(event.currentTarget.value, 'rewrite') })
-  const submit = useHandler((event: Event) => {
-    const draft = target?.takeDraft?.()
-    if (submission !== 'ready') return
-    if (!draft || (!draft.text && draft.textOnly !== false)) return
-    const slash = draft.text.trimStart().startsWith('/')
-    if (slash && !target?.submit) return
-    event.preventDefault()
-    event.stopPropagation()
-    const sendPassage = () => {
-      if (sendDisabled || (slash && !target?.element.isConnected)) return
-      if (!quoteReview && place.read().reviews?.[identity] !== current) return
-      if (draft.textOnly === false) { warn(true); return }
-      void send(draft.text, readOnly ? 'ask' : 'auto', draft.clear)
-    }
-    if (slash) target?.submit?.(sendPassage)
-    else sendPassage()
-  })
+  const regenerate = useHandler(() => { if (current) registration.current?.submit(current.instruction) })
+  const quick = useHandler((event: React.MouseEvent<HTMLButtonElement>) => { registration.current?.submit(event.currentTarget.value) })
   const acceptOne = useHandler((event: React.MouseEvent<HTMLButtonElement>) => { choose(Number(event.currentTarget.value), true) })
   const discardOne = useHandler((event: React.MouseEvent<HTMLButtonElement>) => { choose(Number(event.currentTarget.value), false) })
   const tools = current && preview && (
@@ -282,10 +275,9 @@ export function SelectionEditor({ children, identity, title, source, free, disab
   const bar = current && (
     <div className={styles.selection} aria-label={t('selectionTitle')} role="group">
       <TopicButton label={text} count={formatMessage(t('previewChars'), { count: Array.from(text).length })}
-        removeLabel={t('selectionRemove')} dismiss={remove} onSend={submit} />
+        removeLabel={t('selectionRemove')} dismiss={remove} />
       {!readOnly && <div className={styles.toolbar}>{actions.map(action =>
         <Button key={action} disabled={sendDisabled} value={t(action)} onClick={quick}>{t(action)}</Button>)}</div>}
-      {unsupportedDraft && <span role="alert">{t('selectionTextOnly')}</span>}
       {current.unchanged && <span role="status">{t('noPassageChanges')}</span>}
       {saving ? <span role="status">{t('selectionSaving')}</span>
         : readOnly && <span role="status">{t(live ? 'selectionLive' : quoteReview ? 'selectionUnmapped' : 'selectionLocked')}</span>}
