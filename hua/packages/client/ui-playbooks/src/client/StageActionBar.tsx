@@ -18,7 +18,9 @@ function actionCopy(action: PrimaryAction, view: ScriptView, t: TranslateFn): { 
   const stageAt = (id: Position['stageId']) => view.method.stages.find(stage => stage.id === id)?.title ?? id
   switch (action.kind) {
     case 'gate': return { label: t('gateSubmit'), hint: t('gateHint') }
-    case 'write': return action.again
+    case 'write': return action.again && !view.activeRun && view.referenceKey
+      ? { label: formatMessage(t('rerunStep'), { step: stepAt(view.focus) }), hint: t('rerunHint') }
+      : action.again
       ? { label: formatMessage(t('barRewrite'), { step: stepAt(view.focus) }), hint: t('barRewriteHint') }
       : { label: formatMessage(t('barWrite'), { step: stepAt(view.focus) }), hint: t('barWriteHint') }
     case 'writing': return { label: '', hint: '' }
@@ -44,7 +46,7 @@ function actionCopy(action: PrimaryAction, view: ScriptView, t: TranslateFn): { 
  * @param props - 当前主操作、是否可执行，以及不与主操作竞争的次要操作。
  * @returns 固定在底部的工具条。
  */
-export function StageActionBar({ action, view, gate, progress, resume, exportButton, notice, busy, disabled, canRewrite, canHandoff, onPrimary, onRewrite, onHandoff, onHistory, t }: {
+export function StageActionBar({ action, view, gate, progress, resume, exportButton, notice, busy, disabled, canRewrite, canHandoff, onPrimary, onRewrite, onKeep, onHandoff, onHistory, t }: {
   readonly progress: ReactNode
   readonly resume: (() => void) | undefined
   readonly gate: ReactNode
@@ -61,6 +63,7 @@ export function StageActionBar({ action, view, gate, progress, resume, exportBut
   readonly onHistory: () => void
   readonly onPrimary: () => void
   readonly onRewrite: () => void
+  readonly onKeep: () => void
   readonly onHandoff: () => void
   readonly t: TranslateFn
 }) {
@@ -72,7 +75,9 @@ export function StageActionBar({ action, view, gate, progress, resume, exportBut
       </Button>
       {progress ?? <p className={styles.actionHint}>{notice ?? (resume ? '' : hint)}</p>}
       {exportButton}
-      {canRewrite && !resume ? <Button disabled={disabled || busy} onClick={onRewrite} variant="ghost">{t('rewrite')}</Button> : null}
+      {view.keepChanges && action.kind === 'write' && !resume
+        ? <Button disabled={disabled || busy} onClick={onKeep} variant="ghost">{t('keepDraft')}</Button> : null}
+      {canRewrite && !resume ? <Button disabled={disabled || busy} onClick={onRewrite} variant="ghost">{t('rerun')}</Button> : null}
       {canHandoff && action.kind !== 'handoff'
         ? <Button disabled={disabled || busy} onClick={onHandoff} variant="ghost">{t('barHandoff')}</Button> : null}
       {resume ? (

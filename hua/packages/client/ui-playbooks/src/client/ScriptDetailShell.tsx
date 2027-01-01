@@ -16,6 +16,7 @@ import { extractPlaybookErrorCode, isSamePlaybookScope, mapPlaybookErrorKey } fr
 import { EpisodeScopePicker } from './EpisodeScopePicker.tsx'
 import { formatMessage, type TranslateFn } from './locales.ts'
 import { ManuscriptPanel, type ManuscriptTab } from './ManuscriptPanel.tsx'
+import { RerunDialog, type RerunOptions } from './RerunDialog.tsx'
 import { CheckpointDialog } from './CheckpointDialog.tsx'
 import { MaterialEntries } from './MaterialsDialog.tsx'
 import type { PlaceStore } from './place.ts'
@@ -122,6 +123,7 @@ export function ScriptDetailShell({
   const [panel, setPanel] = useState(() => place.read().panel)
   const [dismissed, setDismissed] = useState<string>()
   const [expanded, setExpanded] = useState(false)
+  const [rerun, setRerun] = useState<RerunOptions>()
   const [historyOpen, setHistoryOpen] = useState(false)
   const [tab, setTab] = useState<ManuscriptTab>('text')
   const [contextError, setContextError] = useState(false)
@@ -348,9 +350,11 @@ export function ScriptDetailShell({
   const locked = updating || activeRun !== undefined
   const followAutoWrite = useHandler(() => { away.current = false })
   const action = focused && primaryAction(
-    manuscript.dirty && !activeRun && step?.status === 'done'
+    manuscript.dirty && !activeRun && (step?.status === 'done' || step?.status === 'redo')
       ? { ...focused, actions: [...focused.actions, 'amend'] } : focused,
-    { candidate: writing.candidate !== undefined, draftStale: manuscript.data?.basis?.stale === true },
+    { candidate: writing.candidate !== undefined, draftStale: manuscript.data?.basis?.stale === true
+      && !focused.checkpoints.at(-1)?.inputs.every(input => manuscript.data?.current.basisRefs.some(ref =>
+        ref.documentId === input.documentId && ref.version === input.version)) },
   )
 
   const openManuscript = useHandler((position: Position, reveal = true) => {
@@ -395,14 +399,28 @@ export function ScriptDetailShell({
     const draft = passageHint ? undefined : target?.takeDraft?.()
     if (await writing.write(draft?.text || undefined)) draft?.clear()
   }
-  const send = useHandler(() => { void write() })
+  const pendingReferences = focused?.references?.some(ref => ref.position && ref.pendingVersion)
+  const needsChoice = focused?.referencesConfirmed === false || (!focused?.referencesConfirmed && pendingReferences)
+  const openRerun = useHandler((options: RerunOptions = {}) => { writing.dismiss(); setRerun(options) })
+  const closeRerun = useHandler(() => { setRerun(undefined) })
+  const send = useHandler(() => {
+    if (pendingReferences || needsChoice) openRerun({ draft: passageHint ? undefined : target?.takeDraft?.() })
+    else void write()
+  })
   const resume = useHandler(async () => {
     const runId = view?.unfinished?.runId
     const draft = passageHint ? undefined : target?.takeDraft?.()
+    if (runId && needsChoice) {
+      openRerun({ source: { continueFrom: runId }, draft })
+      return
+    }
     if (runId && await writing.continueFrom(runId, draft?.text || undefined)) draft?.clear()
   })
   const continueWritten = useHandler(() => { void resume() })
-  const rewrite = useHandler(() => { void writing.write() })
+  const rewrite = useHandler(() => {
+    if (needsChoice || (!activeRun && focused?.referenceKey && (focused.checkpoints.length || pendingReferences))) openRerun()
+    else void writing.write()
+  })
   const handoff = useHandler(() => { setHandoffOpen(true) })
   const closeHandoff = useHandler(() => { setHandoffOpen(false) })
   const ready = useHandler(() => {
@@ -426,7 +444,11 @@ export function ScriptDetailShell({
   const working = isWriting(activeRun)
   const stopped = working ? undefined : focused?.stoppedRun ?? focused?.unfinished ?? writing.stopped
   const stoppedId = stopped?.runId
-  const retry = useHandler(() => { if (stoppedId) void writing.retry(stoppedId) })
+  const retry = useHandler(() => {
+    if (!stoppedId) return
+    if (needsChoice) openRerun({ source: { retryFrom: stoppedId } })
+    else void writing.retry(stoppedId)
+  })
   const dismissStatus = useHandler(() => { setDismissed(stoppedId) })
   const selectStep = useHandler((position: Position) => {
     if (stoppedId && samePosition(position, activeFocus)) {
@@ -630,12 +652,13 @@ export function ScriptDetailShell({
           resume={resumePrimary}
           gate={action.kind === 'gate' && <EpisodeGate actions={actions} count={action.count} disabled={locked}
             key={focused.id + ':' + String(action.count)} onUpdated={enterEpisodes} script={focused} t={t} />}
-          busy={writing.busy || (manuscript.busy && action.kind === 'amend')}
+          busy={writing.busy || (manuscript.busy && !!focused.checkpoints.length)}
           canHandoff={focused.actions.includes('handoff') && !activeRun}
           canRewrite={connected && step?.status === 'done' && focused.actions.includes('estimate') && !manuscript.dirty}
           disabled={failed || (writing.candidateEdited && action.kind === 'confirm') || (!connected && (resumePrimary !== undefined || action.kind === 'write' || action.kind === 'confirm'))}
           exportButton={<WorkExportButton actions={actions} key={focused.id} script={focused} t={t} />}
           notice={connected ? writing.candidateEdited ? t('candidateEdited') : undefined : sessionNotice}
+          onKeep={writing.keep}
           onHistory={showHistory}
           onHandoff={handoff}
           onPrimary={runPrimary}
@@ -649,6 +672,9 @@ export function ScriptDetailShell({
 
       {handoffOpen && focused && <HandoffDialog actions={actions} key={focused.id + ':' + String(focused.revision)}
         onClose={closeHandoff} onReady={ready} t={t} destinations={destinations} place={place} view={focused} />}
+      {rerun && focused && step && <RerunDialog options={rerun} key={positionKey} view={focused}
+        step={step.title} writing={writing} t={t} hasDraft={hasDraft} onClose={closeRerun}
+        disabled={!connected || failed || manuscript.dirty || manuscript.busy || autoRunning} />}
       {historyOpen && focused ? (
         <CheckpointDialog actions={actions} key={focused.id} dirty={manuscript.dirty}
           hasDraft={hasDraft}

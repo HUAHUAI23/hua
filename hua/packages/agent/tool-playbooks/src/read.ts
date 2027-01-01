@@ -33,7 +33,7 @@ export const builtinLanguage = {
 
 export const read = {
   language: builtinLanguage,
-  view: { ...text, enum: ['models', 'methods', 'scripts', 'method', 'prompt', 'script', 'history', 'candidates', 'unfinished', 'episodes', 'changes', 'materials', 'characters'] },
+  view: { ...text, enum: ['models', 'methods', 'scripts', 'method', 'prompt', 'script', 'history', 'candidates', 'unfinished', 'episodes', 'changes', 'materials', 'characters', 'references'] },
   id: { type: 'string', description: '列表以外必填，method 和 prompt 传方法 ID，其余传作品 ID。' },
   position,
   limit: { type: 'integer', description: '每页 1–20 条，默认 2。' },
@@ -149,6 +149,8 @@ function summary(work: ScriptView) {
     ...(work.suggestedEpisodeCount && { suggestedEpisodeCount: work.suggestedEpisodeCount }),
     ...(work.creativeNotes && { creativeNotes: work.creativeNotes }),
     ...(latest && receipt(latest)),
+    ...(work.keepChanges && { keepChanges: work.keepChanges }),
+    ...(work.references?.some(ref => ref.position && ref.pendingVersion) && { pendingReferences: true }),
     ...(here ? running(active) : active && { activeRunId: active.id }),
     ...(work.autoWrite && { autoWrite: autoWriting(work.autoWrite) }),
     ...(work.stoppedRun?.reason && { stopped: { runId: work.stoppedRun.runId, reason: writingReasons[work.stoppedRun.reason] } }),
@@ -247,6 +249,14 @@ export function lookup(service: Playbooks, scope: DocumentScope, args: InferArgs
     ...page((work.characters ?? []).map(item => ({
       ...item, edited: [...item.edited], differences: item.differences.map(d => ({ ...d })),
       sources: Object.fromEntries(Object.entries(item.sources).map(([key, source]) => [key, { ...source }])),
+    })), offset, limit),
+  }
+  if (view === 'references') return {
+    ...key, ...(work.referenceKey && { referenceKey: work.referenceKey }),
+    ...(work.referencesConfirmed !== undefined && { referencesConfirmed: work.referencesConfirmed }),
+    ...page((work.references ?? []).map(ref => ({
+      title: ref.title, documentId: ref.documentId, version: ref.version, position: ref.position && { ...ref.position },
+      ...(ref.position && ref.pendingVersion && { pendingVersion: ref.pendingVersion }),
     })), offset, limit),
   }
   if (view === 'materials') return { ...key, ...page((work.supplements ?? []).map(item => ({ ...item })), offset, limit) }

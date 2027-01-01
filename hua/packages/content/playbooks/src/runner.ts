@@ -223,6 +223,7 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
   }
 
   function authorRequestHash(step: Step) {
+    if (step.referenceKey !== undefined || step.fromScratch !== undefined) return canonicalDigest(step)
     if (step.retryFrom !== undefined) return canonicalDigest({ retryFrom: step.retryFrom })
     if (step.continueFrom !== undefined) return canonicalDigest([step.candidate ?? null, step.authorRequest ?? null, step.continueFrom])
     if (step.candidate) return canonicalDigest([step.candidate, step.authorRequest ?? null])
@@ -254,7 +255,7 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
   }
 
   function prepareStep(step: Step, allowRunningAutoWrite = false) {
-    const { work, opening, retry } = storage(() => database.read(db => {
+    const { work, opening, stopped } = storage(() => database.read(db => {
       const loaded = script(db, step.scriptId)
       if (allowRunningAutoWrite) loaded.autoWrite = null
       loaded.adopted = adoptedRevisions(db, loaded.id)
@@ -265,13 +266,13 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
       if (!stopped || stopped.scriptId !== loaded.id || stopped.episodeKey !== location.episodeKey
         || stopped.position.stageId !== location.stageId || stopped.position.stepId !== location.stepId
         || unfinishedRun(db, loaded.id, location)?.runId !== stopped.id) throw new PlaybookError('HUA_PLY_NOT_FOUND')
-      if (step.retryFrom !== undefined) return { work: loaded, retry: stopped }
-      return { work: loaded, opening: readOpening(stopped, step) }
+      if (step.retryFrom !== undefined) return { work: loaded, stopped }
+      return { work: loaded, stopped, opening: readOpening(stopped, step) }
     }))
     includeKnowledge(work)
     const route = options.resolveRoute?.(work.id, locate(work.slots, step).definition.model)
     const model = route?.mode === 'step' ? { provider: route.provider, model: route.model } : undefined
-    return quoteStep(work, step, { estimate: request => options.chains.estimate(request, writingSessionId(work.id), model), outcome: id => options.chains.outcome(id) }, route, opening, retry)
+    return quoteStep(work, step, { estimate: request => options.chains.estimate(request, writingSessionId(work.id), model), outcome: id => options.chains.outcome(id) }, route, opening, stopped)
   }
 
   function markState(
@@ -877,12 +878,12 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
               return { kind: 'settled' as const, updated, keys: work.episodeKeys }
             }
             if (last?.state === 'adopted') {
-              const { valid } = work.inspectState()
+              const { completed } = work.inspectState()
               const ep = last.position.episode
               const epKey = ep === null ? undefined : work.episodeKeys[ep - 1]
               const epDone = ep !== null && work.slots
                 .filter(s => s.position.stageId === current.stageId && s.position.episode === ep)
-                .every(s => valid.has(s))
+                .every(s => completed.has(s))
               const nextWritten = epDone && epKey !== undefined && !current.writtenEpisodeKeys.includes(epKey)
                 ? [...current.writtenEpisodeKeys, epKey]
                 : current.writtenEpisodeKeys
@@ -896,11 +897,11 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
             }
           }
 
-          const { valid, blocked, versions } = work.inspectState()
+          const { completed, blocked, versions } = work.inspectState()
           const next = work.slots.find(slot =>
             slot.position.stageId === current.stageId
             && (slot.position.episode === null || slot.position.episode <= current.toEpisode)
-            && !valid.has(slot))
+            && !completed.has(slot))
           if (!next) {
             const updated = updateAutoWrite(db, current.id, {
               fromStates: ['running'],
@@ -924,7 +925,7 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
             return { kind: 'settled' as const, updated, keys: work.episodeKeys }
           }
 
-          const waiting = next.required.filter(req => !valid.has(req))
+          const waiting = next.required.filter(req => !completed.has(req))
           if (waiting.length > 0 || blocked.has(next)) {
             const updated = updateAutoWrite(db, current.id, {
               fromStates: ['running'],
@@ -993,7 +994,7 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
             notes: prepared.notes,
             episodeKey: runLocation(work.episodeKeys, step).episodeKey,
             opening: null,
-            autoOrigin: currentAuto.origin,
+            autoOrigin: prepared.quote.target.kind === 'create' ? currentAuto.origin : null,
             authorRequest: null, authorRequestHash: null,
             id: runId,
             scriptId: work.id,
@@ -1050,21 +1051,21 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
             let writtenKeys = auto.writtenEpisodeKeys
             if (last?.state === 'adopted') {
               completedSteps += 1
-              const { valid } = work.inspectState()
+              const { completed } = work.inspectState()
               const ep = last.position.episode
               const epKey = ep === null ? undefined : work.episodeKeys[ep - 1]
               const epDone = ep !== null && work.slots
                 .filter(s => s.position.stageId === auto.stageId && s.position.episode === ep)
-                .every(s => valid.has(s))
+                .every(s => completed.has(s))
               if (epDone && epKey !== undefined && !writtenKeys.includes(epKey)) {
                 writtenKeys = [...writtenKeys, epKey]
               }
             }
-            const { valid } = work.inspectState()
+            const { completed } = work.inspectState()
             const next = work.slots.find(slot =>
               slot.position.stageId === auto.stageId
               && (slot.position.episode === null || slot.position.episode <= auto.toEpisode)
-              && !valid.has(slot))
+              && !completed.has(slot))
             if (!next && !active) {
               updateAutoWrite(db, auto.id, {
                 fromStates: ['running'],
@@ -1181,6 +1182,7 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
       return {
         ...view,
         ...(versions.length && { candidateVersions: versions }),
+        ...(unfinished?.referenceKey && view.referenceKey && { referencesConfirmed: unfinished.referenceKey === view.referenceKey }),
         ...(unfinished && { stoppedRun: { runId: unfinished.runId, state: unfinished.state, ...(reason && { reason }) } }),
         ...(unfinished?.text && { unfinished: {
           runId: unfinished.runId, state: unfinished.state, text: unfinished.text,
@@ -1304,7 +1306,7 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
           notes: planned.firstPrepared.notes,
           episodeKey: runLocation(work.episodeKeys, firstStep).episodeKey,
           opening: null,
-          autoOrigin: initiator,
+          autoOrigin: planned.firstPrepared.quote.target.kind === 'create' ? initiator : null,
           authorRequest: null, authorRequestHash: null,
           id: runId,
           scriptId: work.id,

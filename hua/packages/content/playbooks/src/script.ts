@@ -12,7 +12,7 @@ import { PlaybookError } from './errors.ts'
 import { expand, followingStep, locate, nextSlot, progression, type Slot } from './positions.ts'
 import { stepGuidance } from './guidance.ts'
 import { currentRevision, type AdoptedRevision, type CandidateNotes, type Revision } from './author-edits.ts'
-import { samePosition, stableReferenceOrder } from './step-request.ts'
+import { canonicalDigest, samePosition, stableReferenceOrder } from './step-request.ts'
 import { detectEpisodeCount } from './episode-count.ts'
 import { MAX_CREATIVE_NOTES_LENGTH, MAX_EPISODES } from './types.ts'
 import type {
@@ -162,7 +162,7 @@ export class ScriptState {
     if (step.candidate.text !== undefined && (!step.authorRequest?.trim() || !step.candidate.text.trim())) {
       throw new PlaybookError('HUA_PLY_MISSING_INPUT')
     }
-    if (step.authorRequest?.trim()) this.checkQuote(locate(this.slots, step), active.quote)
+    if (step.authorRequest?.trim() && step.referenceKey === undefined) this.checkQuote(locate(this.slots, step), active.quote)
   }
 
   /** 替换正文沿用 DOC 的独立版本，原有检查点保持不变。
@@ -428,7 +428,7 @@ export class ScriptState {
 
   /** @returns 不含方法指令和稿件正文的列表项。 */
   listItem(): ScriptSummary {
-    return this.summary(this.inspect().valid)
+    return this.summary(this.inspect().completed)
   }
 
   /**
@@ -440,12 +440,13 @@ export class ScriptState {
       ...characterProfile(item), edited: item.edited, sources: item.sources, differences: item.differences,
       selected: position ? this.selected(item, position) : false,
     }))
-    const { valid, changes, versions, blocked } = this.inspect()
+    const status = this.inspect()
+    const { valid, completed, changes, versions, blocked, titles } = status
     const gate = this.pendingStage()
     const shared = {
       ...(this.cast.jobs.length && { characterSync: this.cast.jobs.map(({ checkpointId, documentId, version, state, reason }) =>
         ({ checkpointId, documentId, version, state, ...(reason && { reason }) })) }),
-      ...this.summary(valid), method: this.method, source: this.input.source, episodes: this.input.episodes, episodeKeys: this.episodeKeys,
+      ...this.summary(completed), method: this.method, source: this.input.source, episodes: this.input.episodes, episodeKeys: this.episodeKeys,
       ...(this.creativeNotes && { creativeNotes: this.creativeNotes }),
       activeRun: this.active?.view ?? null,
       ...(this.autoWrite && { autoWrite: this.autoWrite }),
@@ -475,7 +476,7 @@ export class ScriptState {
       const last = history.at(-1)
       return last !== undefined && versions.get(last.documentId) !== last.version
     }
-    const waiting = slot.required.filter(s => !valid.has(s)).map(s => s.position)
+    const waiting = slot.required.filter(s => !completed.has(s)).map(s => s.position)
     const actions: PlaybookAction[] = []
     const autoWriting = this.autoWrite?.state === 'running'
     if (!autoWriting && valid.has(slot) && slot.position.stepId === this.method.delivery.stepId) actions.push('handoff')
@@ -487,7 +488,7 @@ export class ScriptState {
       if (!autoWriting && state === 'awaiting_checkpoint') {
         // 重写时，待审候选和上次采纳稿可能使用不同版本的原文。
         if (!blocked.has(slot)) {
-          differences = this.quoteChanges(slot, quote, versions)
+          differences = this.quoteChanges(slot, quote, status)
           if (!waiting.length && !differences.length) actions.push('adopt')
         }
         actions.push('reject')
@@ -495,7 +496,16 @@ export class ScriptState {
     } else if (!this.active && !autoWriting && !waiting.length && !blocked.has(slot)) {
       actions.push(edited(slot) ? 'amend' : 'estimate')
     }
-    const stages = progression(this.slots, valid, changes, slot.position.episode)
+    const stages = progression(this.slots, valid, changes, slot.position.episode, completed)
+    const savedDraft = slot.history.at(-1)
+    const canKeep = savedDraft && actions.includes('estimate') && differences.length
+      && !(savedDraft.kind === 'reopen' && savedDraft.mode === 'redo')
+    const reviewing = actions.includes('reject') && !blocked.has(slot) && !waiting.length
+    const preview = actions.includes('estimate') || reviewing ? this.materials(slot, status).map(ref => ({
+      ...ref, title: this.supplements.find(item => item.documentId === ref.documentId)?.title
+        ?? titles.get(ref.documentId) ?? ref.documentId,
+    })) : undefined
+    const referenceKey = preview && this.referenceKey(slot, preview)
     const shown = new Set(stages.flatMap(stage => stage.steps.map(step => step.position)))
     const deliveries = new Set(this.method.stages.map(stage => stage.steps.at(-1)?.id))
     const previousDrafts = []
@@ -516,7 +526,11 @@ export class ScriptState {
         selected: this.selected(item, slot.position),
       })),
       stages, previousDrafts, focus: slot.position,
-      following: followingStep(this.slots, slot, valid, next => !blocked.has(next) && !edited(next)),
+      ...(canKeep && { keepChanges: canonicalDigest(differences) }),
+      ...(preview && referenceKey && { references: preview, referenceKey,
+        ...(reviewing && this.active?.notes?.referenceKey && { referencesConfirmed: this.active.notes.referenceKey === referenceKey }),
+      }),
+      following: followingStep(this.slots, slot, completed, next => !blocked.has(next) && !edited(next)),
       finalDrafts: this.slots.filter(item => valid.has(item) && item.position.stageId === this.method.delivery.stageId
         && item.position.stepId === this.method.delivery.stepId).map(item => ({ ...basis(latest(item)), episode: item.position.episode })),
       checkpoints: slot.history, waiting,
@@ -524,16 +538,23 @@ export class ScriptState {
     })
   }
 
-  private quoteChanges(slot: Slot, quote: Pick<Quote, 'materials' | 'target'>, versions: ReadonlyMap<BasisRef['documentId'], number>): BasisChange[] {
+  private quoteChanges(slot: Slot, quote: Pick<Quote, 'materials' | 'target'>, { versions, changes }: ReturnType<ScriptState['inspect']>): BasisChange[] {
     const { materials, target } = quote
-    const refs: (BasisRef & { position: Position | null })[] = [...materials]
+    const refs: (BasisRef & { position: Position | null })[] = materials.map(ref =>
+      ref.position && ref.pendingVersion ? { ...ref, version: ref.pendingVersion } : ref)
     if (target.kind === 'save') {
       refs.push({ documentId: target.documentId, version: target.expectedVersion, position: slot.position })
     }
-    return refs.flatMap(ref => {
+    const indirect = materials.flatMap(ref => {
+      if (!ref.position) return []
+      const current = changes.get(locate(this.slots, ref.position)) ?? []
+      if (ref.upstreamKey === (current.length ? canonicalDigest(current) : undefined)) return []
+      return current.length ? current : [{ ...basis(ref), position: ref.position, currentVersion: ref.version }]
+    })
+    return indirect.concat(refs.flatMap(ref => {
       const currentVersion = versions.get(ref.documentId) ?? null
       return currentVersion === ref.version ? [] : [{ ...basis(ref), position: ref.position, currentVersion }]
-    })
+    }))
   }
 
   /**
@@ -541,9 +562,10 @@ export class ScriptState {
    * @param quote - 本次派发或采纳使用的报价。
    */
   checkQuote(slot: Slot, quote: Pick<Quote, 'materials' | 'target'>): void {
-    const { versions, valid, blocked } = this.inspect()
-    const changes = this.quoteChanges(slot, quote, versions)
-    if (blocked.has(slot) || changes.length || slot.required.some(input => !valid.has(input))) {
+    const status = this.inspect()
+    const { completed, blocked } = status
+    const changes = this.quoteChanges(slot, quote, status)
+    if (blocked.has(slot) || changes.length || slot.required.some(input => !completed.has(input))) {
       throw new PlaybookError('HUA_PLY_STALE_INPUT', { positions: [slot.position], changes })
     }
   }
@@ -552,8 +574,8 @@ export class ScriptState {
    * @param slot - 本次准备生成或手改的位置。
    * @returns 已复核的输入及其上游检查点。
    */
-  materials(slot: Slot, { valid, changes, versions } = this.inspect()): Material[] {
-    const waiting = slot.required.filter(s => !valid.has(s))
+  materials(slot: Slot, { completed, changes, versions } = this.inspect()): Material[] {
+    const waiting = slot.required.filter(s => !completed.has(s))
     if (waiting.length) {
       const diffs = waiting.flatMap(s => changes.get(s) ?? [])
       throw new PlaybookError(diffs.length ? 'HUA_PLY_STALE_INPUT' : 'HUA_PLY_MISSING_INPUT',
@@ -583,7 +605,7 @@ export class ScriptState {
         const final = this.method.stages.find(stage => stage.id === ref.stageId)?.steps.at(-1)
         const nearby = this.slots.filter(item => {
           const number = item.position.episode
-          if (item.definition !== final || number === null || !valid.has(item)) return false
+          if (item.definition !== final || number === null || !completed.has(item)) return false
           if (ref.kind === 'follows_delivery') return number > episode && number <= episode + (ref.after ?? 0)
           return number < episode && (ref.stageId !== slot.position.stageId || number >= episode - ref.count)
         })
@@ -592,10 +614,19 @@ export class ScriptState {
     }
     for (const item of selected) {
       const cp = latest(item)
-      upstream.push({ ...basis(cp), position: item.position, checkpointId: cp.id })
+      const head = versions.get(cp.documentId)
+      const upstreamChanges = changes.get(item)
+      upstream.push({ ...basis(cp), position: item.position, checkpointId: cp.id,
+        ...(upstreamChanges?.length && { upstreamKey: canonicalDigest(upstreamChanges) }),
+        ...(head && head !== cp.version && { pendingVersion: head }) })
     }
     inputs.push(...stableReferenceOrder(upstream))
     return inputs
+  }
+
+  private referenceKey(slot: Slot, materials: readonly Material[]) {
+    return canonicalDigest([this.id, this.revision, slot.position, materials.map(({ documentId, version, ...ref }) =>
+      [documentId, version, ref.position && ref.pendingVersion, ref.position && ref.upstreamKey])])
   }
 
   private reference({ documentId, position }: Material) {
@@ -624,12 +655,18 @@ export class ScriptState {
    * @param slot - 待写作的位置。
    * @param authorRequest - 仅随本次请求发送的要求。
    * @param candidate - 修改时使用待审稿，重写时传 null 跳过已采纳稿。
+   * @param opening - 继续写作的断点正文。
+   * @param referenceKey - 明确沿用预览中的采用稿，另有工作稿时必传。
    * @returns 单步链意图与工作台独立保留的追溯信息。
    */
-  prepare(slot: Slot, authorRequest?: string, candidate?: Revision | null, opening?: WrittenOpening) {
+  prepare(slot: Slot, authorRequest?: string, candidate?: Revision | null, opening?: WrittenOpening, referenceKey?: string) {
     const status = this.inspect()
     if (status.blocked.has(slot)) throw new PlaybookError('HUA_PLY_MISSING_INPUT', { positions: [slot.position] })
     const materials = this.materials(slot, status)
+    const pending = materials.some(ref => ref.position && ref.pendingVersion)
+    if ((pending || referenceKey !== undefined) && referenceKey !== this.referenceKey(slot, materials)) {
+      throw new PlaybookError('HUA_PLY_STALE_INPUT', { positions: [slot.position] })
+    }
     const saved = slot.history.at(-1)
     if (saved && status.versions.get(saved.documentId) !== saved.version) {
       const currentVersion = status.versions.get(saved.documentId) ?? null
@@ -645,7 +682,7 @@ export class ScriptState {
     if (!stage) throw new PlaybookError('HUA_PLY_INVALID_METHOD')
     const { definition, position } = slot
     const guidance = stepGuidance(this.method, stage, definition)
-    const current = candidate !== undefined ? candidate : this.method.formatVersion === 2
+    const current = candidate !== undefined ? candidate : saved
       ? currentRevision(slot.history, ref => this.docs.read(ref.documentId, { version: ref.version }).content, this.adopted, authorRequest)
       : undefined
     const creativeNotes = this.writingNotes(position)
@@ -653,7 +690,7 @@ export class ScriptState {
       instruction: definition.instruction,
       ...(creativeNotes && { creativeNotes }),
       ...(authorRequest !== undefined && { authorRequest }),
-      ...((this.method.formatVersion === 2 || current || opening) && {
+      ...((this.method.formatVersion === 2 || current || opening || pending) && {
         step: {
           ...guidance, episode: position.episode,
           work: {
@@ -661,6 +698,7 @@ export class ScriptState {
             ...(this.input.episodes.length > 0 && { episodeCount: this.input.episodes.length }),
           },
           references: references.map(ref => this.reference(ref)),
+          ...(pending && { referenceHeads: references.map(ref => ref.position ? ref.pendingVersion ?? ref.version : ref.version) }),
           ...(current && { current }),
           ...(opening && { written: {
             ...opening, requests: opening.requests.filter(item => !current?.previousRequests.includes(item)),
@@ -687,11 +725,17 @@ export class ScriptState {
   append(slot: Slot, ref: BasisRef, inputs: Checkpoint['inputs'], runId?: RunId, reopen?: ReopenTarget): Checkpoint {
     const cp: Checkpoint = {
       id: brandString<CheckpointId>(uuidv7()), position: slot.position, seq: (slot.history.at(-1)?.seq ?? 0) + 1,
-      parentId: slot.history.at(-1)?.id ?? null, ...basis(ref), inputs,
+      parentId: slot.history.at(-1)?.id ?? null, ...basis(ref),
+      inputs: inputs.map(input => input.position
+        ? { ...basis(input), position: input.position, checkpointId: input.checkpointId } : input),
       ...(reopen ? { kind: 'reopen', mode: reopen.mode, sourceId: reopen.checkpointId } as const
         : runId ? { kind: 'adopt', runId } as const : { kind: 'amend' } as const),
     }
     collectCharacters(this.cast, cp, this.docs, this.characterOrigin(), this.autoWrite?.state === 'running')
+    return this.record(slot, cp)
+  }
+
+  private record(slot: Slot, cp: Checkpoint): Checkpoint {
     slot.history.push(cp)
     this.revision++
     this.updatedAt = Date.now()
@@ -720,7 +764,21 @@ export class ScriptState {
     }
     const status = this.inspect()
     if (status.blocked.has(slot)) throw new PlaybookError('HUA_PLY_MISSING_INPUT', { positions: [slot.position] })
-    const inputs = this.materials(slot, status)
+    if (step.keepChanges !== undefined) {
+      this.check(step.expectedRevision)
+      const changes = status.changes.get(slot)
+      if (prior.version !== draft.version || doc.version !== draft.version || !changes?.length
+        || (prior.kind === 'reopen' && prior.mode === 'redo') || canonicalDigest(changes) !== step.keepChanges) {
+        throw new PlaybookError('HUA_PLY_STALE_INPUT', { positions: [slot.position] })
+      }
+      // 只记录依据确认，不触发新稿的后续处理。
+      return this.record(slot, {
+        id: brandString<CheckpointId>(uuidv7()), position: slot.position, seq: prior.seq + 1, parentId: prior.id,
+        ...basis(prior), inputs: prior.inputs, kind: 'amend', keptChanges: step.keepChanges,
+      })
+    }
+    // 手改沿用原稿实际读过的依据。作者另行同步时才改用新依据。
+    const inputs = sameBasis(doc.basisRefs, prior.inputs) ? prior.inputs : this.materials(slot, status)
     if (!status.versions.has(draft.documentId)) throw new PlaybookError('HUA_PLY_NOT_FOUND')
     if (doc.version !== draft.version || !sameBasis(doc.basisRefs, inputs)) {
       throw new PlaybookError('HUA_PLY_STALE_INPUT', { positions: [slot.position] })

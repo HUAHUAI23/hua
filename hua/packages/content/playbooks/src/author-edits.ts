@@ -6,7 +6,10 @@ import type { Checkpoint, CheckpointId } from './types.ts'
 export type Revision = NonNullable<NonNullable<ChainRequest<'screenplay'>['intent']['step']>['current']>
 
 /** 当前稿之外需要跨轮次保留的修改信息。 */
-export type CandidateNotes = Pick<Revision, 'authorEdits' | 'previousRequests'>
+export type CandidateNotes = Pick<Revision, 'authorEdits' | 'previousRequests'> & {
+  readonly referenceKey?: string | undefined
+  readonly fromScratch?: boolean | undefined
+}
 
 /** 采纳运行自身的要求与写作时继承的修改记录。旧运行可能只保存了本轮要求。 */
 export interface AdoptedRevision {

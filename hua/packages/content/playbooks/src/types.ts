@@ -66,6 +66,12 @@ export interface Edit {
 
 /** 一次操作只指向一个位置。 */
 export type Step = Edit & Position & {
+  /** 使用已预览的采用稿，即使上游另有未采用的工作稿。 */
+  readonly referenceKey?: string
+  /** 重跑时不带本步原稿。 */
+  readonly fromScratch?: boolean
+  /** 仅用于 amend，确认所见的上游变化，保留原稿。 */
+  readonly keepChanges?: string
   /** 仅本轮发送，报价之后变更须重新估价。 */
   readonly authorRequest?: string
   /** 替换指定待审稿。带要求时按原稿修改，不带要求时从头写。 */
@@ -314,7 +320,7 @@ export interface PageOf<T> {
 /** 原文和作品资料无上游位置，其余材料指向使用时的确切检查点。 */
 export type Material = BasisRef & (
   | { readonly position: null }
-  | { readonly position: Position; readonly checkpointId: CheckpointId }
+  | { readonly position: Position; readonly checkpointId: CheckpointId; readonly pendingVersion?: number | undefined; readonly upstreamKey?: string | undefined }
 )
 
 /** 费用上限、版本和写入目标均受请求摘要约束。 */
@@ -413,7 +419,7 @@ export type Checkpoint = BasisRef & {
   }))[]
 } & (
   | { readonly kind: 'adopt'; readonly runId?: RunId }
-  | { readonly kind: 'amend' }
+  | { readonly kind: 'amend'; readonly keptChanges?: string }
   | { readonly kind: 'reopen'; readonly mode: 'continue' | 'redo'; readonly sourceId: CheckpointId }
 )
 
@@ -617,6 +623,13 @@ export interface ScriptView extends ScriptSummary {
   /** 当前位置最近一次写作没有完成时保留的正文。 */
   readonly unfinished?: UnfinishedWriting
   readonly waiting: readonly Position[]
+  /** 估价前可核对的原文、故事资料和实际引用的采用稿。 */
+  readonly references?: readonly (Material & { readonly title: string })[]
+  readonly referenceKey?: string
+  /** 当前候选或断点已经确认过这组参考，可直接沿用。 */
+  readonly referencesConfirmed?: boolean
+  /** 可保持原稿时提供，绑定本次看到的全部变化。 */
+  readonly keepChanges?: string
   readonly changes: readonly BasisChange[]
   readonly actions: readonly PlaybookAction[]
 }

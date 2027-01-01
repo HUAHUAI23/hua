@@ -197,20 +197,20 @@ export function nextSlot(slots: readonly Slot[], valid: ReadonlySet<Slot>): Slot
  * 假定所选位置已采纳，判断同一阶段的下一个位置能否接着写。
  * @param slots - 按方法顺序展开的位置。
  * @param slot - 所选位置。
- * @param valid - 仍然有效的检查点所在位置。
+ * @param completed - 已完成的位置，包括上游更新后等待作者核对的稿件。
  * @param startable - 前置稿齐全时，该位置能否发起写作。
  * @returns 下一个位置及其最早缺少的前置稿，阶段末为 `null`。
  */
 export function followingStep(
-  slots: readonly Slot[], slot: Slot, valid: ReadonlySet<Slot>, startable: (slot: Slot) => boolean,
+  slots: readonly Slot[], slot: Slot, completed: ReadonlySet<Slot>, startable: (slot: Slot) => boolean,
 ): FollowingStep | null {
   const next = slots[slots.indexOf(slot) + 1]
   if (next?.position.stageId !== slot.position.stageId) return null
-  const gapOf = (at: Slot) => at.required.find(input => input !== slot && !valid.has(input))
+  const gapOf = (at: Slot) => at.required.find(input => input !== slot && !completed.has(input))
   let missing = gapOf(next)
   // 前置稿总在更早的位置，沿缺口向前必然终止。
   for (let earlier = missing; earlier; earlier = gapOf(earlier)) missing = earlier
-  return { position: next.position, missing: missing?.position ?? null, writable: !missing && !valid.has(next) && startable(next) }
+  return { position: next.position, missing: missing?.position ?? null, writable: !missing && !completed.has(next) && startable(next) }
 }
 
 /**
@@ -218,15 +218,17 @@ export function followingStep(
  * @param valid - 仍然有效的检查点所在位置，不含待审候选。
  * @param changes - 已采纳稿件的依据变化。
  * @param episode - 所选分集，决定各阶段列出哪一集的步骤。
+ * @param finished - 计算进度时保留尚待核对上游的已完成步骤。
  * @returns 各阶段进度与第一处缺口。
  */
 export function progression(
   slots: readonly Slot[], valid: ReadonlySet<Slot>, changes: ReadonlyMap<Slot, readonly BasisChange[]>, episode: number | null,
+  finished = valid,
 ): StageProgress[] {
   const stages: StageProgress[] = []
   for (const [stageId, group] of Map.groupBy(slots, slot => slot.position.stageId)) {
     const first = group.find(slot => !valid.has(slot))
-    const completed = group.reduce((count, slot) => count + Number(valid.has(slot)), 0)
+    const completed = group.reduce((count, slot) => count + Number(finished.has(slot)), 0)
     const resume = first ?? group.at(-1) ?? invalid()
     const shown = episode ?? resume.position.episode ?? 1
     const states = group.map(slot => ({ position: slot.position, state: stepState(slot, valid, changes) }))

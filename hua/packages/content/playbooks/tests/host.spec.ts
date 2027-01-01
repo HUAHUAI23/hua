@@ -397,6 +397,79 @@ it('报价带入作品知识库目录与常用全文，关闭后不能拿旧报�
   expect(ctx.playbooks.read(work.id).creativeNotes).toBeFalsy()
 })
 
+it('跨集重跑在实际模型消息中使用最新原文、所选资料和指定采用稿，重启后保持不变仍可交接', async () => {
+  const { state, first, agent, ownerA, work } = await openWritingStep(1, undefined, 2, {
+    ...METHOD_DEF, formatVersion: 2, stages: METHOD_DEF.stages.map(stage => ({
+      ...stage, episodic: { batchSize: 1, resumeStep: stepId, continuity: 1 },
+      steps: stage.steps.map(step => ({ ...step, context: [{ kind: 'source' }, { kind: 'continuity', count: 1 }] })),
+    })),
+  })
+  state.llmReply.current = '# 第一场 雨夜渡口\n\n阿海提灯走上栈桥。\n阿海：目标：渡河'
+  const { playbooks: service, documents } = first.ctx
+  const edit = (episode: number) => ({
+    scriptId: work.id, expectedRevision: service.read(work.id).revision, ...work.focus, episode,
+  })
+  async function write(step: Step) {
+    const quote = await first.invoke<Quote>(ownerA, 'estimate', { step })
+    const run = await first.invoke<RunView>(ownerA, 'run', { step, quoteId: quote.id, requestId: uuidv7() })
+    await first.waitForWriting(run, agent.id)
+    return run.id
+  }
+  async function adopt(step: Step) {
+    const runId = await write(step)
+    return first.invoke<ScriptView>(ownerA, 'decide', { edit: { scriptId: work.id, expectedRevision: step.expectedRevision }, runId, action: 'adopt' })
+  }
+  const upstream = (await adopt(edit(1))).checkpoints[0]!
+  const character = service.update(edit(2), { kind: 'addCharacter', profile: { name: '小雪', goal: '赶上末班船' } }).characters!.find(card => card.name === '小雪')!
+  service.update(edit(2), { kind: 'selectCharacters', position: { ...work.focus, episode: 2 }, ids: [character.id] })
+  const original = (await adopt(edit(2))).checkpoints[0]!
+  expect(JSON.stringify(first.adapter.requests.at(-1)?.messages)).toContain('赶上末班船')
+  service.update(edit(2), { kind: 'editCharacter', id: character.id, patch: { goal: '寻找失踪的船长' } })
+  const revise = (version: number, text: string) => {
+    documents.save(upstream.documentId, text + '\n阿海：目标：渡河', { author: 'person', expectedVersion: version - 1 })
+    service.amend(edit(1), { documentId: upstream.documentId, version })
+  }
+  revise(2, '采用稿里点了三盏红灯')
+  const material = service.update(edit(2), { kind: 'addMaterial', title: '港口初稿', text: '旧港口资料' }).supplements![0]!
+  service.update(edit(2), { kind: 'renameMaterial', documentId: material.documentId, title: '港口' })
+  service.update(edit(2), { kind: 'selectMaterials', position: { ...work.focus, episode: 2 }, documentIds: [material.documentId] })
+  documents.save(material.documentId, '新港口只有白帆', { author: 'person', expectedVersion: 1 })
+  documents.save(work.source.documentId, '原文改为冬天', { author: 'person', expectedVersion: 1 })
+  documents.save(upstream.documentId, '未采用的黄灯\n阿海：目标：渡河', { author: 'person', expectedVersion: 2 })
+  const preview = service.read(work.id, edit(2))
+  expect(preview.progress.completed).toBe(2)
+  expect(preview.references).toMatchObject([{ version: 2 }, { title: '港口', version: 2 }, { version: 2, pendingVersion: 3 }])
+  expect(() => service.estimate(edit(2))).toThrow('HUA_PLY_STALE_INPUT')
+  const step = { ...edit(2), referenceKey: preview.referenceKey!, authorRequest: '删掉旁白' }
+  const runId = await write(step)
+  const sent = JSON.stringify(first.adapter.requests.at(-1)?.messages)
+  for (const text of ['采用稿里点了三盏红灯', '新港口只有白帆', '原文改为冬天', '删掉旁白', '寻找失踪的船长']) expect(sent).toContain(text)
+  expect(sent).not.toMatch(/未采用的黄灯|旧港口资料|赶上末班船/)
+  expect(documents.read(original.documentId).version).toBe(1)
+  const result = await first.invoke<ScriptView>(ownerA, 'decide', {
+    edit: { scriptId: work.id, expectedRevision: step.expectedRevision }, runId, action: 'adopt',
+  })
+  expect(result.checkpoints.at(-1)?.version).toBe(2)
+  service.amend(edit(1), { documentId: upstream.documentId, version: 3 })
+  const changed = service.read(work.id, edit(2))
+  const kept = service.amend({ ...edit(2), keepChanges: changed.keepChanges! }, { documentId: original.documentId, version: 2 })
+  expect(kept.changes).toEqual([])
+  expect(kept.actions).toContain('handoff')
+  documents.save(original.documentId, '只修改末稿\n阿海：目标：渡河', { author: 'person', expectedVersion: 2 })
+  const revised = service.amend(edit(2), { documentId: original.documentId, version: 3 })
+  expect(revised.actions).toContain('handoff')
+  expect(first.adapter.requests).toHaveLength(3)
+  await first.close()
+  const restarted = await openHostInstance(state)
+  expect(restarted.ctx.playbooks.handoff(work.id, 2)).toMatchObject({ documentId: original.documentId, version: 3 })
+  restarted.ctx.documents.save(upstream.documentId, '上游又改了\n阿海：目标：渡河', { author: 'person', expectedVersion: 3 })
+  restarted.ctx.playbooks.amend({ scriptId: work.id, ...work.focus, episode: 1, expectedRevision: revised.revision }, { documentId: upstream.documentId, version: 4 })
+  const again = restarted.ctx.playbooks.read(work.id, kept.focus)
+  expect(again.keepChanges).toBeTruthy()
+  expect(again.keepChanges).not.toBe(changed.keepChanges)
+  expect(again.actions).not.toContain('handoff')
+})
+
 it('工作台逐集写作与采纳只产生三次写稿请求，不向会话投递完成消息', async () => {
   const { state, first, ownerA, agent, work } = await openWritingStep(1, undefined, 3)
   state.llmReply.current = tableDraft

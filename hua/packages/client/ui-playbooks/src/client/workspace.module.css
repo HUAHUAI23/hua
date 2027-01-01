@@ -1719,3 +1719,41 @@
   white-space: nowrap;
   text-overflow: ellipsis;
 }
+
+.rerunReferences {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.rerunReferences summary {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.rerunReferences[open] summary span {
+  display: none;
+}
+
+.rerunReferences ul {
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.rerunReferences li {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.rerunReferences li span + span {
+  flex-shrink: 0;
+  max-width: 65%;
+  text-align: end;
+}
+
+.rerunReferences li[data-changed="true"] {
+  color: var(--dsw-alias-state-warn-label);
+}

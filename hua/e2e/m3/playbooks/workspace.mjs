@@ -7,7 +7,11 @@ import { zh as docs } from '../../../packages/client/ui-documents/src/client/loc
 import { zh } from '../../../packages/client/ui-playbooks/src/client/locales.ts'
 
 const actions = {
-  retainSession: sessionId => ({ sessionId, ready: Promise.resolve({ sessionId }), release() {} }),
+  ensureWritingSession: async id => ({ sessionId: 'writing-' + id }),
+  retainSession: sessionId => ({
+    sessionId, ready: Promise.resolve({ sessionId }), release() {},
+    binding: { session: { projections: { faceOf: () => ({ subscribe: () => () => {}, getSnapshot: () => null }) } } },
+  }),
   async *watchChain(_, id) { yield await window.snapshot(id) },
   onNavigate(listener) { listener(window.target) },
 }

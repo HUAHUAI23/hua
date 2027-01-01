@@ -1,6 +1,7 @@
 /** 每次读取独立核对采纳时的 DOC 版本和检查点，顺序门槛不参与追溯。 */
 import { DocumentError, type BasisRef, type Documents, type DocumentScope } from '@hua/documents'
 import { PlaybookError } from './errors.ts'
+import { canonicalDigest } from './step-request.ts'
 import type { Slot } from './positions.ts'
 import type { BasisChange, Checkpoint, Material, Position } from './types.ts'
 
@@ -40,13 +41,17 @@ export function inspectHistory(
   slots: readonly Slot[], docs: Pick<Documents, 'list' | 'read'>, scope: DocumentScope, source: BasisRef, cache?: BasisCache,
   supplements: ReadonlySet<BasisRef['documentId']> = new Set(),
 ) {
-  const versions = new Map(docs.list(scope).map(d => [d.id, d.currentVersion]))
+  const documents = docs.list(scope)
+  const titles = new Map(documents.map(d => [d.id, d.title]))
+  const versions = new Map(documents.map(d => [d.id, d.currentVersion]))
   const index = new Map(slots.flatMap(slot => slot.history.map(cp => [cp.id, { slot, cp }] as const)))
   const metadata = new Map<string, readonly BasisRef[] | null>()
   const visiting = new Set<string>()
   const memo = new Map<Checkpoint, BasisChange[]>()
   const blocked = new Set<Slot>()
   const valid = new Set<Slot>()
+  const completed = new Set<Slot>()
+  const rolledBack = new Set<Checkpoint>()
   const changes = new Map<Slot, BasisChange[]>()
 
   function read(ref: BasisRef) {
@@ -82,6 +87,7 @@ export function inspectHistory(
     if (visiting.has(id)) return [change(cp, null)]
     visiting.add(id)
     const diffs = new Map<string, BasisChange>()
+    if (cp.kind === 'reopen' && cp.mode === 'redo') rolledBack.add(cp)
     const refs = read(cp)
     const current = versions.get(cp.documentId)
     if (!refs || !sameBasis(refs, cp.inputs)) diffs.set(id, change(cp, null))
@@ -106,11 +112,25 @@ export function inspectHistory(
         continue
       }
       const latest = saved.slot.history.at(-1)
-      if (latest !== saved.cp) diffs.set(key(input), change(input, latest?.version ?? null))
-      for (const diff of trace(saved.cp)) diffs.set(key(diff), diff)
+      if (latest?.version !== input.version) diffs.set(key(input), change(input, latest?.version ?? null))
+      // 工作稿不改变下游读取的采用稿。同一版确认保持不变后，后续稿沿用该决定。
+      const upstream = latest?.version === input.version ? latest : saved.cp
+      for (const diff of trace(upstream)) {
+        if (diff.documentId === input.documentId && diff.currentVersion !== null) continue
+        diffs.set(key(diff), diff)
+      }
+      if (latest?.kind === 'reopen' || rolledBack.has(upstream)) rolledBack.add(cp)
     }
     visiting.delete(id)
-    const result = [...diffs.values()]
+    const changes = [...diffs.values()]
+    // 手改沿用同一组依据时，沿修订历史查找最近一次「保持不变」。
+    let decision = cp
+    while (decision.kind === 'amend' && !decision.keptChanges && decision.parentId) {
+      const prior = index.get(decision.parentId)?.cp
+      if (!prior || !sameBasis(prior.inputs, cp.inputs)) break
+      decision = prior
+    }
+    const result = decision.kind === 'amend' && decision.keptChanges === canonicalDigest(changes) ? [] : changes
     memo.set(cp, result)
     return result
   }
@@ -125,7 +145,8 @@ export function inspectHistory(
     const diffs = trace(saved)
     if (!diffs.length && !(saved.kind === 'reopen' && saved.mode === 'redo')) valid.add(slot)
     if (diffs.some(diff => diff.currentVersion === null && !diff.deletedEpisode && !diff.removedMaterial)) blocked.add(slot)
+    if (!blocked.has(slot) && (!rolledBack.has(saved) || valid.has(slot))) completed.add(slot)
     changes.set(slot, diffs)
   }
-  return { versions, valid, changes, blocked, trace }
+  return { versions, titles, valid, completed, changes, blocked, trace }
 }

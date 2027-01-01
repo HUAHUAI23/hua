@@ -16,6 +16,8 @@ Host 提供 `ctx.playbooks` 后，插件在 Agent 会话中注册工作台工具
 
 在文字创作会话中，助手按用户意图决定是否写作。修改意见默认针对当前作品的阶段、步骤和集号，沿用工作区提供的修订和待审运行 ID，普通问题不触发写作。
 
+重跑前和待审时都可用 `playbook_read` 的 `references` 逐页读取参考名和版本。`referencesConfirmed` 为真时沿用原选择，否则遇到 `pendingVersion` 时请作者选择，先通过 `playbook_amend` 逐份采用再重新读取，或向 `playbook_run` 传入当前 `referenceKey` 使用采用稿。`fromScratch` 仅用于从头重写。作者选择保持不变时，向 `playbook_amend` 传入采用稿和 `script` 返回的 `keepChanges`。
+
 `playbook_run` 的 `candidateRunId` 指向待审稿。传 `authorRequest` 时在候选上修改，作者手改过时可随附完整 `candidateText`。省略要求时从头重写。`playbook_read` 的 `candidates` 列出历史候选，`playbook_decide` 的 `restore` 用 `restoreRunId` 换回同修订的历史候选。
 
 写作途中 `check_task` 返回当前阶段 `phase`、已写字数 `characters` 和能否续写 `continuable`。要求改变后续内容时先核对一次，仍在写且可续写才用 `cancel_task` 停下。还没有正文或正文不符合要求时保留当前任务，告诉用户写完再改。`playbook_run` 的 `continueRunId` 指向停下的运行，保留已写出的全部正文，按 `authorRequest` 从断点接着写，本轮不结束，助手随后说明怎么处理。改写停下时须同时传回 `check_task` 返回的 `candidateRunId`。两个运行 ID 均不可传空串。`playbook_read` 的 `script` 在 `unfinished` 中说明有没有可接着写的正文，`unfinished` 视图分页返回正文。

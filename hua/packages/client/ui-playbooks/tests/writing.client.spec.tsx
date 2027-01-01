@@ -494,7 +494,10 @@ describe('写作', () => {
     fireEvent.change(await screen.findByLabelText('会话'), { target: { value: '暂不发送' } })
     const bar = within(screen.getByRole('toolbar', { name: zh.barLabel }))
     expect(bar.getByRole('button', { name: zh.stepHistory }).querySelector('svg')).toBeTruthy()
-    fireEvent.click(bar.getByRole('button', { name: zh.rewrite }))
+    await waitFor(() => { expect(button(zh.rerun).disabled).toBe(false) })
+    fireEvent.click(bar.getByRole('button', { name: zh.rerun }))
+    const preview = within(await screen.findByTestId('rerun-step'))
+    fireEvent.click(preview.getByRole('button', { name: zh.rerun }))
     await waitFor(() => { expect(run).toHaveBeenCalledTimes(1) })
     expect(run.mock.calls[0]![0].authorRequest).toBeUndefined()
     await settle(work.id)
@@ -980,6 +983,41 @@ describe('写作过程', () => {
     expect(composer().value).toBe('')
   })
 
+  it.each(['续写', '重试'])('参考变化后%s重新核对工作稿，保留原运行', async mode => {
+    const { mount, adopt, actions, playbooks, documents, work, composer } = setup()
+    await adopt(at.outline)
+    const first = playbooks.read(work.id, at.outline).checkpoints[0]!
+    documents.save(first.documentId, '未采用的梗概', { author: 'person', expectedVersion: 1 })
+    const runId = brandString<RunId>(uuidv7())
+    actions.readScript = async (id, focus) => {
+      const view = playbooks.read(id, focus)
+      return view.activeRun ? view : {
+        ...view, referencesConfirmed: false,
+        ...(mode === '续写' ? { unfinished: { runId, state: 'cancelled' as const, text: '林岚下船。', continuable: true } }
+          : { stoppedRun: { runId, state: 'failed' as const } }),
+      }
+    }
+    const estimate = vi.spyOn(actions, 'estimate').mockImplementation(async ({ continueFrom: _continue, retryFrom: _retry, ...step }) => playbooks.estimate(step))
+    const place = createPlaceStore()
+    place.write({ open: { scriptId: work.id, title: work.title, position: at.cast } })
+    mount(place)
+    if (mode === '续写') await waitFor(() => { expect(primary().textContent).toBe(zh.continueWritten) })
+    else await screen.findByRole('button', { name: zh.retry })
+    if (mode === '续写') fireEvent.change(composer(), { target: { value: '快一点' } })
+    fireEvent.click(mode === '续写' ? primary() : button(zh.retry))
+    const dialog = within(await screen.findByTestId('rerun-step'))
+    expect(dialog.queryByLabelText(zh.fromScratch)).toBeNull()
+    const referenceKey = playbooks.read(work.id, at.cast).referenceKey
+    expect(referenceKey).toBeTruthy()
+    expect(estimate).not.toHaveBeenCalled()
+    fireEvent.click(dialog.getByRole('button', { name: zh.useAdopted }))
+    await waitFor(() => { expect(estimate).toHaveBeenCalledOnce() })
+    expect(estimate.mock.calls[0]![0]).toMatchObject({
+      referenceKey,
+      ...(mode === '续写' ? { continueFrom: runId, authorRequest: '快一点' } : { retryFrom: runId }),
+    })
+  })
+
   it('从头写不带续写位置，保留输入框中未发送的要求', async () => {
     const { open, actions, playbooks, composer } = setup()
     const runId = brandString<RunId>(uuidv7())
@@ -1311,6 +1349,68 @@ describe('步骤历史', () => {
     const status = await screen.findByText(zh.downstream)
     expect(status.textContent).toContain('人物设定')
     expect(execute).toHaveBeenCalledTimes(2)
+  })
+
+  it.each([true, false])('上游有工作稿时核对版本和附加要求，采用修改为 %s', async adoptChanges => {
+    const { mount, work, adopt, playbooks, documents, execute, actions } = setup()
+    await adopt(at.outline)
+    await adopt(at.cast)
+    const prior = playbooks.read(work.id, at.outline).checkpoints[0]!
+    documents.save(prior.documentId, '新梗概', { author: 'person', expectedVersion: 1 })
+    const place = createPlaceStore()
+    place.write({ open: { scriptId: work.id, title: work.title, position: at.cast } })
+    const run = vi.spyOn(actions, 'run')
+    mount(place)
+    await waitFor(() => { expect(editor().value).toBe('稿件 2') })
+    fireEvent.click(button(zh.rerun))
+    const preview = within(await screen.findByTestId('rerun-step'))
+    expect(preview.getByText('故事梗概').nextElementSibling?.textContent).toBe('v1，另有未采用的 v2')
+    fireEvent.change(preview.getByLabelText(zh.rerunRequest), { target: { value: '保留伏笔' } })
+    fireEvent.click(preview.getByLabelText(zh.fromScratch))
+    fireEvent.click(preview.getByRole('button', { name: adoptChanges ? zh.adoptAndRerun : zh.useAdopted }))
+    await waitFor(() => { expect(run).toHaveBeenCalledTimes(1) })
+    expect(run.mock.calls[0]![0]).toMatchObject({ authorRequest: '保留伏笔', fromScratch: true })
+    await waitFor(() => { expect(execute).toHaveBeenCalledTimes(3) })
+    const intent = execute.mock.calls[2]![0].intent
+    expect(intent).toMatchObject({ continuity: [{ documentId: prior.documentId, version: adoptChanges ? 2 : 1 }] })
+    expect(intent).not.toHaveProperty('step.current')
+  })
+
+  it('确认上游重跑稿后只定位到已完成的下一步，保留作者的选择', async () => {
+    const { mount, work, adopt, execute, settle } = setup()
+    await adopt(at.outline)
+    await adopt(at.cast)
+    const place = createPlaceStore()
+    place.write({ open: { scriptId: work.id, title: work.title, position: at.outline } })
+    mount(place)
+    await waitFor(() => { expect(editor().value).toBe('稿件 1') })
+    fireEvent.click(button(zh.rerun))
+    fireEvent.click(within(await screen.findByTestId('rerun-step')).getByRole('button', { name: zh.rerun }))
+    await waitFor(() => { expect(steps()[0]!.dataset.status).toBe('writing') })
+    await settle(work.id)
+    fireEvent.click(await screen.findByRole('button', { name: '确认并继续：人物设定' }))
+    await screen.findByRole('button', { name: zh.keepDraft })
+    await waitFor(() => { expect(editor().value).toBe('稿件 2') })
+    expect(execute).toHaveBeenCalledTimes(3)
+  })
+
+  it('上游已更新可保持不变，原稿、进度不变且不生成', async () => {
+    const { mount, work, adopt, playbooks, documents, execute } = setup()
+    await adopt(at.outline)
+    await adopt(at.cast)
+    const prior = playbooks.read(work.id, at.outline).checkpoints[0]!
+    documents.save(prior.documentId, '新梗概', { author: 'person', expectedVersion: 1 })
+    playbooks.amend({ ...at.outline, scriptId: work.id, expectedRevision: playbooks.read(work.id).revision },
+      { documentId: prior.documentId, version: 2 })
+    const place = createPlaceStore()
+    place.write({ open: { scriptId: work.id, title: work.title, position: at.cast } })
+    mount(place)
+    await waitFor(() => { expect(editor().value).toBe('稿件 2') })
+    fireEvent.click(button(zh.keepDraft))
+    await waitFor(() => { expect(playbooks.read(work.id, at.cast).changes).toEqual([]) })
+    expect(playbooks.read(work.id, at.cast).progress.completed).toBe(2)
+    expect(execute).toHaveBeenCalledTimes(2)
+    expect(editor().value).toBe('稿件 2')
   })
 
   it('只按实际引用列出影响，不包含仅按顺序解锁的后续步骤', async () => {
@@ -1723,6 +1823,7 @@ describe('稿件', () => {
     await adopt(second)
     const id = playbooks.read(work.id, first).checkpoints[0]!.documentId
     documents.save(id, '第一集改稿', { expectedVersion: 1, author: 'person' })
+    playbooks.amend({ ...first, scriptId: work.id, expectedRevision: playbooks.read(work.id).revision }, { documentId: id, version: 2 })
     await open()
     await choose('writing-episode', /^第 2 集/)
     fireEvent.click(await screen.findByRole('tab', { name: `${zh.tabBasis} · 1` }))
@@ -1743,7 +1844,7 @@ describe('稿件', () => {
       kind: 'deleteEpisode', episode: 1, confirmed: true,
     })
     await open()
-    expect(primary().textContent).toBe('重写：Script Draft')
+    expect(primary().textContent).toBe('重跑「Script Draft」')
     fireEvent.click(await screen.findByRole('tab', { name: new RegExp(zh.tabBasis) }))
     const deleted = await screen.findAllByRole<HTMLButtonElement>('button', { name: new RegExp(zh.basisDeletedEpisode) })
     expect(deleted.every(item => item.disabled)).toBe(true)
