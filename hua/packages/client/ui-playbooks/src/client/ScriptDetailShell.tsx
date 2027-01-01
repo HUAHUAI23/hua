@@ -254,11 +254,14 @@ export function ScriptDetailShell({
   })
   // 写作途中去看别处的稿件后，不再随后续分集切换，直到回到正在写的位置。
   const away = useRef(false)
-  const navigate = useCallback((position: Position | null) => {
-    if (!view) return
-    if (!position) { editDocument(view.source.documentId); return }
+  const navigate = useCallback((position: Position | null, keepTrail = false) => {
+    if (!position) {
+      if (view) editDocument(view.source.documentId)
+      return
+    }
+    if (!keepTrail) setTrail([])
     setUnavailable(false)
-    if (isWriting(view.activeRun)) away.current = !samePosition(view.activeRun.position, position)
+    if (view && isWriting(view.activeRun)) away.current = !samePosition(view.activeRun.position, position)
     setTab('text')
     setLinkedVersion(undefined)
     setHandoffOpen(false)
@@ -383,18 +386,18 @@ export function ScriptDetailShell({
       const episodeKey = focus.episode === null ? undefined : episodeKeys[focus.episode - 1]
       setTrail(previous => [...previous, { position: focus, episodeKey, tab, version: linkedVersion }])
     }
-    if (view) openManuscript(position)
-    else { setFocus(position); openPanel() }
+    navigate(position, true)
+    openPanel()
     setLinkedVersion(version)
     if (version !== undefined) setTab('versions')
   })
   const back = useHandler(() => {
     const previous = trail.at(-1)
     if (!previous || !focused) return
-    setTrail(trail.slice(0, -1))
     const episode = previous.episodeKey === undefined ? null : focused.episodeKeys.indexOf(previous.episodeKey) + 1
+    setTrail(trail.slice(0, -1))
     if (episode === 0) { setUnavailable(true); return }
-    openManuscript({ ...previous.position, episode })
+    navigate({ ...previous.position, episode }, true)
     setTab(previous.tab)
     setLinkedVersion(previous.version)
   })
@@ -555,7 +558,7 @@ export function ScriptDetailShell({
       key={positionKey}
       reviewDisabled={writingDisabled}
       manuscriptOpen={!panel.closed}
-      onOpen={openManuscript}
+      onOpen={jump}
       onOpenManuscript={openPanel}
       onRewrite={rewrite}
       source={live}
@@ -649,7 +652,7 @@ export function ScriptDetailShell({
         outputs={panel.closed && focused && step && (
           <ScriptOutputsCard actions={actions} view={focused} step={step} t={t}
             hasManuscript={hasManuscript} version={manuscript.data?.current.version ?? manuscript.saved?.version}
-            onOpen={openManuscript} />
+            onOpen={jump} />
         )}
         onResize={resizePanel}
         resizeLabel={t('manuscriptResize')}
@@ -684,7 +687,7 @@ export function ScriptDetailShell({
           locked={locked}
           manuscript={manuscript}
           onAutoWriteStarted={followAutoWrite}
-          onNavigate={openManuscript}
+          onNavigate={jump}
           onOpenPrice={actions.openModelPrice}
           onReload={reload}
           t={t}

@@ -269,7 +269,7 @@ test('删集后发送旧交接要求，原定稿失效时说明原因，不改�
     await useChinese(page)
     await openFirstSession(page)
     await authorThreeEpisodeWork(page, '独立短剧', '旧稿交接', '林岚在雾港灯塔收到一封信。')
-    await page.getByRole('button', { name: '交给助手制作' }).click()
+    await page.getByRole('button', { name: '交给画布' }).click()
     const dialog = page.getByTestId('handoff-dialog')
     await expect(dialog.getByText('已采用 v1', { exact: true })).toHaveCount(3)
     const boxes = dialog.getByRole('checkbox')
@@ -634,7 +634,7 @@ test('按新工作区模型走通助手协作创作主线，中途重启后任�
 
       // 交给助手按集拆成三张画布
       const detail = app.page.getByTestId('playbook-script-detail')
-      await detail.getByTestId('writing-primary').and(app.page.getByRole('button', { name: /交给助手制作/u })).click()
+      await detail.getByTestId('writing-primary').and(app.page.getByRole('button', { name: /交给画布/u })).click()
       const handoffDialog = app.page.getByTestId('handoff-dialog')
       const checkboxes = handoffDialog.getByRole('checkbox')
       await expect(checkboxes).toHaveCount(3)
@@ -642,7 +642,7 @@ test('按新工作区模型走通助手协作创作主线，中途重启后任�
         if (!await box.isChecked()) await box.check()
       }
       await handoffDialog.getByTestId('handoff-workspace').click()
-      await app.page.getByRole('menuitem', { name: /添加工作区/u }).click()
+      await app.page.getByRole('menuitem', { name: /添加文件夹/u }).click()
       const picker = app.page.getByRole('dialog').filter({ hasText: '雾港灯塔' }).last()
       await picker.getByText('雾港灯塔', { exact: true }).click()
       await picker.getByRole('button', { name: '打开 雾港灯塔' }).click()

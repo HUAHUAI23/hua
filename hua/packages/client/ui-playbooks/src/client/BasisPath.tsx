@@ -78,7 +78,7 @@ export function BasisPath({ view, pending, navigate, openMaterial, t }: {
     <button type="button" className={styles.detailStepButton} onClick={() => { openMaterial(view.source.documentId, view.source.version) }}>
       {formatMessage(t('detailSourceRef'), { version: view.source.version })}
     </button>
-    {pending?.basis && <>
+    {pending?.basis && pending.current.version !== saved?.version && <>
       <strong>{formatMessage(t('pendingBasis'), { version: pending.current.version })}</strong>
       {pending.current.basisRefs.map(basisButton)}
     </>}

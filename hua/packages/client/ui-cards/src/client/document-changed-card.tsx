@@ -1,3 +1,4 @@
+import { isWritingSession } from '@hua/documents/types'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { DocumentId, DocumentKind } from '@hua/documents'
@@ -85,7 +86,10 @@ export function DocumentChangedCard({
     }
   }
 
-  const displayTitle = snapshot?.title ?? meta.title ?? initialTitle ?? t('untitledDocument')
+  const writing = sessionId && isWritingSession(sessionId)
+  const created = writing ? 'writingCreated' : 'documentCreated'
+  const saved = writing ? 'writingSaved' : 'documentSaved'
+  const displayTitle = snapshot?.title ?? meta.title ?? initialTitle ?? t(writing ? 'writingUntitled' : 'untitledDocument')
   const displayKind = snapshot?.kind ?? meta.kind ?? initialKind
   const versionLabel = meta.action === 'saved'
     && previousVersion !== undefined
@@ -110,7 +114,7 @@ export function DocumentChangedCard({
       data-document-id={meta.documentId}
     >
       <header>
-        <strong>{t(meta.action === 'created' ? 'documentCreated' : 'documentSaved')}</strong>
+        <strong>{t(meta.action === 'created' ? created : saved)}</strong>
         <small title={callId}>{t('agent')}</small>
       </header>
       <div className={css.entityRow}>
@@ -137,7 +141,7 @@ export function DocumentChangedCard({
           </button>)}
         </div>
       </details>}
-      {unavailable && <p role="status">{t('documentUnavailable')}</p>}
+      {unavailable && <p role="status">{t(writing ? 'writingUnavailable' : 'documentUnavailable')}</p>}
     </section>
   )
 }

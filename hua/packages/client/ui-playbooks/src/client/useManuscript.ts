@@ -14,7 +14,7 @@ import type { PlaybooksActions } from './queries.ts'
 export interface ManuscriptContent {
   readonly current: DocumentContent
   readonly history: readonly DocumentVersionMeta[]
-  /** 仅在当前稿尚未确认时读取其依据状态。 */
+  /** 已采用稿按作品记录核对直接依据，待采用稿按所读正文核对。 */
   readonly basis: BasisStaleness | undefined
 }
 
@@ -76,8 +76,12 @@ export function useManuscript({ actions, place, view, reload, paused }: {
     queryFn: async (): Promise<ManuscriptContent> => {
       if (!saved) throw new Error('Missing checkpoint')
       const [current, history] = await Promise.all([actions.readDraft(saved.documentId), actions.draftHistory(saved.documentId)])
-      const basis = current.version === saved.version ? undefined : await actions.draftStaleness(saved.documentId)
-      return { current, history, basis }
+      if (current.version !== saved.version) {
+        return { current, history, basis: await actions.draftStaleness(saved.documentId) }
+      }
+      const changes = view?.changes.filter(change => !change.deletedEpisode && !change.removedMaterial
+        && current.basisRefs.some(ref => ref.documentId === change.documentId && ref.version === change.version))
+      return { current, history, basis: changes?.length ? { stale: true, changes } : undefined }
     },
   })
   const data = query.data

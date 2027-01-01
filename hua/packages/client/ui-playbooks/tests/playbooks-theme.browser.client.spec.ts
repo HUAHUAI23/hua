@@ -335,7 +335,7 @@ describe.skipIf(!chromium)('PlaybooksWorkspace real theme browser acceptance', (
           expect(new Set(listed.slice(0, 3).map(row => row.right)).size).toBe(1)
           await captureWriting('rerun')
           await page.click('[role="dialog"] button[aria-label="关闭"]')
-          await page.click('footer button:text-is("交给助手制作")')
+          await page.click('footer button:text-is("交给画布")')
           await page.waitForSelector('[data-testid="handoff-dialog"] button:text-is("打开画布")')
           expect(await page.evaluate(() => document.querySelector('[data-testid="handoff-dialog"] button[type="submit"]')?.hasAttribute('disabled'))).toBe(true)
           await captureWriting('linked-canvases')

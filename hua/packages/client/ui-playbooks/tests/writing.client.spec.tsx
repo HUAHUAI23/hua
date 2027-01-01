@@ -176,8 +176,9 @@ describe('写作', () => {
     expect(primary().disabled).toBe(false)
   })
 
-  it('导出前列出缺稿，调整范围后重新检查，只下载确认过的阶段成果', async () => {
+  it('没有画布也能写作和导出，缺稿时只下载确认过的阶段成果', async () => {
     const { open, adopt, actions, work } = setup()
+    const canvases = vi.spyOn(actions, 'listCanvases').mockResolvedValue([])
     await adopt(at.outline)
     await adopt(at.cast)
     await adopt(at.episode(1))
@@ -209,6 +210,7 @@ describe('写作', () => {
       const reader = new FileReader()
       reader.readAsText(file)
       await waitFor(() => { expect(reader.readyState).toBe(FileReader.DONE) })
+      expect(canvases).not.toHaveBeenCalled()
       expect(reader.result).toBe('# 雾港密信\n\n## 故事梳理\n\n稿件 2\n\n## 分集写作\n\n### 第 1 集 · 标题 1\n\n稿件 3\n')
     } finally {
       click.mockRestore()
@@ -1971,6 +1973,22 @@ describe('稿件', () => {
     await waitFor(() => { expect(screen.getByLabelText<HTMLTextAreaElement>('会话').value).toBe('更紧凑') })
   })
 
+  it('原文变更后可从已采用稿的依据页更新，保留正文与原来的采用记录', async () => {
+    const { open, adopt, work, playbooks, documents, source } = setup()
+    await adopt(at.outline)
+    const { documentId } = playbooks.read(work.id, at.outline).checkpoints[0]!
+    documents.save(source.id, '新版故事', { expectedVersion: 1, author: 'person' })
+    await open()
+    fireEvent.click(steps()[0]!)
+    fireEvent.click(await screen.findByRole('tab', { name: zh.tabBasis + ' · 1' }))
+    fireEvent.click(await screen.findByRole('button', { name: zh.syncDraft }))
+    await waitFor(() => { expect(documents.read(documentId)).toMatchObject({
+      version: 2, content: '稿件 1', basisRefs: [{ documentId: source.id, version: 2 }],
+    }) })
+    expect(playbooks.read(work.id, at.outline).checkpoints).toHaveLength(1)
+    await screen.findByRole('button', { name: zh.barAmend })
+  })
+
   it('恢复的旧稿在面板中更新依据，保留正文并等作者采用', async () => {
     const { open, adopt, work, playbooks, documents, source } = setup()
     await adopt(at.outline)
@@ -2719,7 +2737,7 @@ describe('位置与资料', () => {
   })
 })
 
-describe('交给助手制作', () => {
+describe('交给画布', () => {
   function renderHandoff(dialog: React.ReactElement) {
     const client = createPlaybooksQueryClient()
     return render(dialog, { wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider> })

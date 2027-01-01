@@ -52,6 +52,8 @@ export interface WorkspacePickFlowProps {
   onClose: () => void
   /** Report the picking interaction and adoption occupancy. */
   onBusyChange?: (busy: boolean) => void
+  /** Menu copy supplied by the caller of this picker. */
+  menuLabels?: WorkspacePickerFactoryProps['menuLabels']
   /** A direct request from a failed session or canvas action. */
   recovery?: WorkspacePickerFactoryProps['recovery']
   /** Only offer the add action, hide existing workspaces. */
@@ -78,6 +80,7 @@ export function WorkspacePickFlow({
   renderDirectoryFlow,
   onPick,
   onClose,
+  menuLabels,
   addOnly = false,
   recovery,
   onBusyChange,
@@ -141,14 +144,14 @@ export function WorkspacePickFlow({
     if (flowOpen && !flowAvailable) cancelFlow()
   }, [flowOpen, flowAvailable, cancelFlow])
   const addEntries: MenuEntry[] = flowAvailable
-    ? [{ id: ADD_WORKSPACE, label: t('menu.addWorkspace'), icon: <IconPlusOutlineRegular size={16} />, disabled: flowBusy }]
+    ? [{ id: ADD_WORKSPACE, label: menuLabels?.add ?? t('menu.addWorkspace'), icon: <IconPlusOutlineRegular size={16} />, disabled: flowBusy }]
     : []
   // With workspaces listed, the add action pins below the scroll region
   // (divider + always visible); otherwise it IS the menu.
   const pinAdd = !addOnly && workspaces.length > 0
   // The resolved name, not `t`, is the memo dependency: the bound seat keeps
   // its identity across a language switch.
-  const defaultWorkspaceName = t('workspace.defaultName')
+  const defaultWorkspaceName = menuLabels?.defaultName ?? t('workspace.defaultName')
   const listed = useMemo(() => {
     if (!pinAdd) return []
     const rows = workspaces.map(workspace => ({
@@ -330,10 +333,10 @@ export function WorkspacePickFlow({
         items={items}
         {...pinAdd ? { footer: addEntries } : {}}
         search={showSearch ? {
-          label: t('picker.search'),
+          label: menuLabels?.search ?? t('picker.search'),
           value: query,
           onChange: setQuery,
-          emptyMessage: t('picker.noResults'),
+          emptyMessage: menuLabels?.empty ?? t('picker.noResults'),
           skipAutoFocusOnTouch: true,
         } : undefined}
         maxVisibleRows={pinAdd ? VISIBLE_WORKSPACE_ROWS : undefined}
@@ -344,7 +347,7 @@ export function WorkspacePickFlow({
         portal
         anchorRef={anchorRef ?? absentAnchor}
       />
-      {open && !addIsTheOnlyEntry && !menuIsEmpty && workspaceSnapshot.phase === 'pending' && <div className={css.menuStatus} role="status">{t('picker.loading')}</div>}
+      {open && !addIsTheOnlyEntry && !menuIsEmpty && workspaceSnapshot.phase === 'pending' && <div className={css.menuStatus} role="status">{menuLabels?.loading ?? t('picker.loading')}</div>}
       {open && !addOnly && checkFailed && <div className={css.modalError} role="alert">{t('folder.checkFailed')}</div>}
       {renderDirectoryFlow(flowOwner)}
       <Modal
@@ -412,7 +415,7 @@ export function WorkspacePickFlow({
  */
 type PickerSurfaceProps = Pick<
   WorkspacePickFlowProps,
-  'recovery' | 't' | 'open' | 'anchorRef' | 'useWorkspaces' | 'createWorkspace' | 'missingDirectories' | 'useDirectoryFlow' | 'selectedId' | 'onPick' | 'onClose'
+  'menuLabels' | 'recovery' | 't' | 'open' | 'anchorRef' | 'useWorkspaces' | 'createWorkspace' | 'missingDirectories' | 'useDirectoryFlow' | 'selectedId' | 'onPick' | 'onClose'
 >
 
 function surfaceFlow(
@@ -424,6 +427,7 @@ function surfaceFlow(
     <WorkspacePickFlow
       {...{ t, open, anchorRef, useWorkspaces, createWorkspace, missingDirectories, useDirectoryFlow, selectedId, onPick, onClose }}
       key={props.recovery?.seq}
+      menuLabels={props.menuLabels}
       recovery={props.recovery}
       renderDirectoryFlow={renderDirectoryFlow}
     />
