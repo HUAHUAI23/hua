@@ -441,7 +441,7 @@ function registerPlaybooks(ctx: Context): void {
       else ctx.layout.selectPanel(CANVAS_PANEL_ID)
     },
     openDocuments: async (scriptId, documentId, version) =>
-      await ctx.bail('hua/documents/navigate', { scriptId, documentId, fromWork: true, ...(version !== undefined && { version }) }) ?? false,
+      await ctx.bail('hua/documents/navigate', { scriptId, documentId, ...(version !== undefined && { version }) }) ?? false,
     onNavigate: (listener) => {
       navigateListener = listener
       if (queuedNavigate) {
@@ -464,7 +464,7 @@ function registerPlaybooks(ctx: Context): void {
   ctx.on('hua/documents/locate-writing', async link => {
     const owner = await findDocumentOwner(actions, link)
     if (!owner) return false
-    if (!link.fromWork || owner.position) ctx.emit('hua/playbooks/navigate', owner)
+    ctx.emit('hua/playbooks/navigate', owner)
     return true
   })
 

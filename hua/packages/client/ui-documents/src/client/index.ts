@@ -275,7 +275,8 @@ function registerDocuments(ctx: Context): void {
       const opened = await actions.readDocument(documentId, version === undefined ? undefined : { version })
       const { scope } = opened.document
       if (scope.kind === 'project' && scope.id === WRITING_SCOPE.id) {
-        if (!await ctx.bail('hua/documents/locate-writing', target)) return false
+        const { version: requested, ...link } = target
+        return await ctx.bail('hua/documents/locate-writing', requested === opened.document.currentVersion ? link : target) ?? false
       } else {
         const { items } = unwrap(await ctx.remote.canvas.list(undefined))
         const owners = items.filter(item => scope.kind === 'canvas' ? item.id === scope.id : item.projectId === scope.id)

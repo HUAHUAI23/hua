@@ -61,7 +61,7 @@ export function BasisPath({ view, pending, navigate, openMaterial, t }: {
       </p>
       {changes.map((change, index) => (
         <button type="button" key={JSON.stringify([change.documentId, change.version, change.position])}
-          className={styles.detailStepButton} disabled={change.deletedEpisode} onClick={() => { open(change.documentId, change.position, change.currentVersion ?? undefined) }}>
+          className={styles.detailStepButton} disabled={change.deletedEpisode || change.currentVersion === null} onClick={() => { open(change.documentId, change.position, change.currentVersion ?? undefined) }}>
           {index === 0 && <strong>{t('firstChanged')} · </strong>}
           {change.deletedEpisode ? t('basisDeletedEpisode') : label(change.documentId, change.position)} · v{change.version} → {change.currentVersion === null ? t('unavailable') : `v${change.currentVersion}`}
         </button>

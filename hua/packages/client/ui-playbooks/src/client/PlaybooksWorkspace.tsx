@@ -26,6 +26,7 @@ import { ScriptCard } from './ScriptCard.tsx'
 import {
   playbooksKeys,
   useScriptsPagesQuery,
+  type PlaybookNavigateTarget,
   type PlaybooksActions,
 } from './queries.ts'
 import { ScriptDetailShell } from './ScriptDetailShell.tsx'
@@ -70,6 +71,7 @@ function PlaybooksWorkspaceInner({
   const [openedScript, setOpenedScript] = useState<{
     id: ScriptId
     title?: string
+    request?: PlaybookNavigateTarget
     snapshot?: ScriptView
     position?: Position
   } | undefined>(restored && {
@@ -176,7 +178,11 @@ function PlaybooksWorkspaceInner({
       setFocusedMethodId(target.methodId)
       if (target.scriptId) {
         // Reopening the same card restores its position after a manual episode change.
-        setOpenedScript({ id: target.scriptId, ...(target.position && { position: { ...target.position } }) })
+        const id = target.scriptId
+        setOpenedScript(previous => ({
+          ...(previous?.id === id ? previous : { id, ...(target.position && { position: target.position }) }),
+          request: { ...target },
+        }))
         setView('script')
         return
       }
@@ -316,6 +322,7 @@ function PlaybooksWorkspaceInner({
               documentCopy={documentCopy}
               onMissing={restored ? handleBackToList : undefined}
               onPlace={rememberPlace}
+              request={openedScript.request}
               initialFocus={openedScript.position}
               initialTitle={openedScript.title}
               initialView={openedScript.snapshot}

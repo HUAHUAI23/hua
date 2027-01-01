@@ -25,9 +25,10 @@ import { at, passageComposer, choose, createFakeSessionRef, createFakeWorkbench,
 // jsdom 不支持编辑器所需的选区接口，这里用文本框代替，编辑器由 ui-documents 自行测试。
 vi.mock('@hua/ui-documents/client', async importOriginal => ({
   ...await importOriginal<typeof import('@hua/ui-documents/client')>(),
-  DocumentPlateEditor: ({ ariaLabel, content, readOnly, onChange }: {
+  DocumentPlateEditor: ({ ariaLabel, content, readOnly, onChange, scrollRef }: {
+    scrollRef?: React.Ref<HTMLTextAreaElement>
     ariaLabel: string, content: string, readOnly?: boolean, onChange?: (text: string) => void
-  }) => <textarea aria-label={ariaLabel} data-testid="editor" onChange={event => { onChange?.(event.target.value) }} readOnly={readOnly} value={content} />,
+  }) => <textarea ref={scrollRef} aria-label={ariaLabel} data-testid="editor" onChange={event => { onChange?.(event.target.value) }} readOnly={readOnly} value={content} />,
   VersionDiffView: ({ baseVersion, targetVersion, beforeContent, afterContent }: {
     baseVersion: number, targetVersion: number, beforeContent?: string, afterContent: string
   }) => <div data-testid="diff">{`v${String(baseVersion)} ${beforeContent ?? ''} -> v${String(targetVersion)} ${afterContent}`}</div>,
@@ -117,6 +118,12 @@ function setup({ method = STAGED_METHOD, episodes = 2 } = {}) {
     if (!signal.aborted) await new Promise<void>(resolve => { signal.addEventListener('abort', () => { resolve() }, { once: true }) })
   })
   bench.actions.followWriting = follow
+  bench.openDocuments.mockImplementation(async (scriptId, documentId, version) => {
+    const current = documents.read(documentId).version
+    const owner = await findDocumentOwner(bench.actions, { scriptId, documentId, ...(version && version < current ? { version } : {}) })
+    if (owner) bench.emitNavigate(owner)
+    return !!owner
+  })
   const composer = () => screen.getByLabelText<HTMLTextAreaElement>('会话')
   const takeDraft = () => {
     const input = composer()
@@ -1877,7 +1884,39 @@ describe('稿件', () => {
     expect(await findDocumentOwner(actions, { documentId })).toBeUndefined()
   })
 
-  it('从依据定位到最早变化的一集，也可打开编辑器', async () => {
+  it('从对话打开稿件后返回原步骤和阅读位置，收起后再次点击同一链接也会展开', async () => {
+    const { open, adopt, work, emitNavigate } = setup({ method: SAMPLE_METHOD_DEF })
+    await adopt(at.episode(1))
+    await adopt(at.episode(2))
+    await open()
+    await choose('writing-episode', /^第 2 集/)
+    await waitFor(() => { expect(editor().value).toBe('稿件 2') })
+    editor().scrollTop = 163
+    const target = { scriptId: work.id, position: at.episode(1) }
+    act(() => { emitNavigate(target) })
+    await waitFor(() => { expect(editor().value).toBe('稿件 1') })
+    fireEvent.click(button(zh.manuscriptBack))
+    await waitFor(() => { expect(editor().value).toBe('稿件 2') })
+    expect(editor().scrollTop).toBe(163)
+    fireEvent.click(button(zh.manuscriptClose))
+    act(() => { emitNavigate(target) })
+    await waitFor(() => { expect(editor().value).toBe('稿件 1') })
+  })
+
+  it('从普通会话打开原文的历史版本，再查看最新原文', async () => {
+    const { mount, source, documents, actions, emitNavigate } = setup()
+    documents.save(source.id, '新原文', { expectedVersion: 1, author: 'person' })
+    mount()
+    const target = await findDocumentOwner(actions, { documentId: source.id, version: 1 })
+    if (!target) throw new Error('未找到原文')
+    act(() => { emitNavigate(target) })
+    const dialog = within(await screen.findByRole('dialog', { name: zh.materials }))
+    expect((await dialog.findByDisplayValue<HTMLTextAreaElement>('雾港')).readOnly).toBe(true)
+    fireEvent.click(dialog.getByRole('button', { name: 'showLatest' }))
+    expect((await dialog.findByDisplayValue<HTMLTextAreaElement>('新原文')).readOnly).toBe(false)
+  })
+
+  it('从依据定位到历史稿或最早变化的一集，返回后仍在原来的依据页', async () => {
     const { open, adopt, work, playbooks, documents, openDocuments } = setup({ method: SAMPLE_METHOD_DEF })
     const [first, second] = [at.episode(1), at.episode(2)]
     await adopt(first)
@@ -1890,6 +1929,10 @@ describe('稿件', () => {
     fireEvent.click(await screen.findByRole('tab', { name: `${zh.tabBasis} · 1` }))
     fireEvent.click(button(/第 1 集 .* · v1$/))
     expect(openDocuments).toHaveBeenCalledWith(work.id, id, 1)
+    await screen.findByRole('button', { name: zh.manuscriptBack })
+    await within(screen.getByRole('tabpanel')).findByText('稿件 1')
+    fireEvent.click(button(zh.manuscriptBack))
+    await screen.findByRole('button', { name: /第 1 集 .* · v1$/ })
     fireEvent.click(button(new RegExp(`^${zh.firstChanged}.*v1 → v2`)))
     await waitFor(() => { expect(screen.getByTestId('writing-episode').dataset.value).toBe('1') })
     await waitFor(() => { expect(editor().value).toBe('第一集改稿') })
@@ -2946,6 +2989,8 @@ it('添加并勾选作品资料，写作读取它，更新后标出依据变化�
   fireEvent.click(await screen.findByRole('tab', { name: `${zh.tabBasis} · 1` }))
   fireEvent.click(button(/渡口 · v1 → v2/))
   expect(openDocuments).toHaveBeenCalledWith(work.id, documentId, 2)
+  const linked = within(await screen.findByRole('dialog', { name: zh.materials }))
+  await linked.findByDisplayValue('两盏红灯')
   expect(documents.read(documentId).content).toBe('两盏红灯')
   expect(execute).toHaveBeenCalledTimes(1)
 })

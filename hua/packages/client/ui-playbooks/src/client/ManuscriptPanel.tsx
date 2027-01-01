@@ -83,7 +83,7 @@ function CandidateHistory({ view, writing, onTab, t }: Pick<Parameters<typeof Ma
  * @returns 稿件面板。正在写时显示逐段出现的正文，停在半途时显示未完成的内容。手改候选随本轮修改意见提交。
  */
 export function ManuscriptPanel({
-  place, view, step, conversation, actions, manuscript, writing, source, status, tab, expanded, locked, documentCopy, navigate, onTab, openMaterial, onToggleExpanded, onClose, t,
+  place, view, step, conversation, actions, manuscript, writing, source, status, tab, expanded, locked, documentCopy, navigate, onTab, openMaterial, onBack, linkedVersion, scrollOffsets, positionKey, onToggleExpanded, onClose, t,
 }: {
   readonly source: LiveWritingSource
   /** 会话被遮住时，进度卡显示在稿件上方。 */
@@ -102,6 +102,10 @@ export function ManuscriptPanel({
   readonly documentCopy: DocumentCopy
   readonly navigate: (position: Position | null) => void
   readonly onTab: (tab: ManuscriptTab) => void
+  readonly onBack: (() => void) | undefined
+  readonly linkedVersion: number | undefined
+  readonly scrollOffsets: Map<string, number>
+  readonly positionKey: string
   readonly openMaterial: (id: ScriptView['source']['documentId'], version?: number) => void
   readonly onToggleExpanded: () => void
   readonly onClose: () => void
@@ -111,6 +115,12 @@ export function ManuscriptPanel({
     const stored = place.read().fontSize
     return stored && FONT_SIZES.includes(stored) ? stored : 13
   })
+  const scrollRef = useCallback((element: HTMLDivElement | null) => {
+    if (!element) return
+    const key = positionKey + tab
+    element.scrollTop = scrollOffsets.get(key) ?? 0
+    return () => { scrollOffsets.set(key, element.scrollTop) }
+  }, [positionKey, scrollOffsets, tab])
   const fontIndex = FONT_SIZES.indexOf(fontSize)
   function resize(size: number | undefined) {
     if (!size) return
@@ -192,6 +202,7 @@ export function ManuscriptPanel({
       }}
     >
       <header className={styles.manuscriptHeader}>
+        {onBack && <Button variant="ghost" onClick={onBack}>{t('manuscriptBack')}</Button>}
         <strong className={styles.manuscriptTitle} title={title}>{title}</strong>
         {chip ? <span className={styles.chip}>{chip}</span> : null}
         <div aria-label={t('manuscriptViews')} className={styles.tabs} role="tablist">
@@ -239,7 +250,7 @@ export function ManuscriptPanel({
         <UnfinishedManuscript key={unfinished.runId} fontSize={fontSize} onLeave={settled ? leaveUnfinished : undefined}
           t={t} title={passageTitle} unfinished={unfinished} place={place} conversation={conversation}
           disabled={locked || unfinished.state === 'unknown'} apply={writing.applyUnfinished} />
-      ) : <div className={styles.manuscriptBody} style={{ fontSize }} role="tabpanel">
+      ) : <div className={styles.manuscriptBody} ref={tab === 'text' ? undefined : scrollRef} style={{ fontSize }} role="tabpanel">
         {tab === 'basis' ? (
           <div className={styles.basis}>
             <BasisPath openMaterial={openMaterial} navigate={navigate} pending={data} t={t} view={view} />
@@ -255,7 +266,7 @@ export function ManuscriptPanel({
         ) : tab === 'versions' ? (
           <>
             {candidate !== undefined || view.candidateVersions?.length ? <CandidateHistory view={view} writing={writing} onTab={onTab} t={t} /> : null}
-            {saved || (candidate === undefined && !view.candidateVersions?.length) ? <RevisionHistory checkpoints={view.checkpoints} actions={actions} documentCopy={documentCopy} key={saved?.documentId} locked={locked || !!view.activeRun} manuscript={manuscript} t={t} /> : null}
+            {saved || (candidate === undefined && !view.candidateVersions?.length) ? <RevisionHistory initialVersion={linkedVersion} checkpoints={view.checkpoints} actions={actions} documentCopy={documentCopy} key={JSON.stringify([saved?.documentId, linkedVersion])} locked={locked || !!view.activeRun} manuscript={manuscript} t={t} /> : null}
           </>
         ) : candidate !== undefined && comparing && saved ? (
           <VersionDiffView
@@ -276,7 +287,7 @@ export function ManuscriptPanel({
             free={!editingCandidate && data?.current.document.kind === 'text'}
             disabled={editingCandidate ? candidateLocked : manuscript.editorLocked || manuscript.busy || manuscript.conflict}
             apply={editingCandidate ? writing.applySuggestion : manuscript.applySuggestion}>
-            <DocumentPlateEditor ariaLabel={title} content={candidate ?? text}
+            <DocumentPlateEditor scrollRef={scrollRef} ariaLabel={title} content={candidate ?? text}
               format={!editingCandidate && data?.current.document.kind === 'text' ? 'free' : 'protocol'}
               key={editingCandidate ? run?.id : data?.current.documentId} labels={labels}
               onChange={editingCandidate ? writing.editCandidate : manuscript.edit}

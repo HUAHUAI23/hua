@@ -64,6 +64,8 @@ export interface PlaybookCanvasSummary {
 
 /** Target payload for cross-panel navigation into the Playbooks workbench. */
 export interface PlaybookNavigateTarget {
+  /** 指定步骤时定位稿件，否则在故事资料中定位原文或附件。 */
+  readonly document?: { readonly documentId: DocumentId; readonly version?: number }
   readonly canvasId?: CanvasId
   readonly position?: Position
   readonly view?: 'scripts' | 'methods' | 'script'

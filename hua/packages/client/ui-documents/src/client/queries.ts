@@ -40,8 +40,6 @@ export interface DocumentNavigateTarget {
   readonly canvasId?: CanvasId
   readonly sessionId?: CanvasListValue['items'][number]['sessionId']
   readonly scriptId?: string
-  /** Preserve the current work and its open dialogs for links inside it. */
-  readonly fromWork?: boolean
 }
 
 /** Client-side notification emitted after a document is saved or restored in the editor. */

@@ -20,7 +20,7 @@ import { CheckpointDialog } from './CheckpointDialog.tsx'
 import { MaterialEntries } from './MaterialsDialog.tsx'
 import type { PlaceStore } from './place.ts'
 import { primaryAction, samePosition, stepItems } from './progress.ts'
-import { useWritingModels, type PlaybooksActions } from './queries.ts'
+import { useWritingModels, type PlaybookNavigateTarget, type PlaybooksActions } from './queries.ts'
 import { StageActionBar } from './StageActionBar.tsx'
 import { StageRunNotices } from './StageRunNotices.tsx'
 import { StepRail } from './StepRail.tsx'
@@ -48,6 +48,7 @@ export interface ScriptDetailShellProps {
   readonly place: PlaceStore
   readonly scope: DocumentScope
   readonly scriptId: ScriptId
+  readonly request?: PlaybookNavigateTarget | undefined
   readonly initialFocus?: Position | undefined
   readonly initialTitle?: string | undefined
   readonly initialView?: ScriptView | undefined
@@ -111,7 +112,7 @@ function StageNav({ view, focus, onSelect, t }: {
  * @returns 作品工作区。
  */
 export function ScriptDetailShell({
-  actions, place, destinations, sessionId, sessionNotice, scope, scriptId, initialFocus, initialTitle, initialView, conversation, dock,
+  actions, place, destinations, sessionId, sessionNotice, scope, scriptId, request, initialFocus, initialTitle, initialView, conversation, dock,
   onBackToList, onPlace, onMissing, t, documentCopy,
 }: ScriptDetailShellProps) {
   const [focus, setFocus] = useState<Position | undefined>(initialFocus ?? initialView?.focus)
@@ -128,6 +129,14 @@ export function ScriptDetailShell({
   const [rerun, setRerun] = useState<RerunOptions>()
   const [historyOpen, setHistoryOpen] = useState(false)
   const [tab, setTab] = useState<ManuscriptTab>('text')
+  const scrollOffsets = useRef(new Map<string, number>())
+  const [trail, setTrail] = useState<readonly {
+    position: Position
+    episodeKey: number | undefined
+    tab: ManuscriptTab
+    version: number | undefined
+  }[]>([])
+  const [linkedVersion, setLinkedVersion] = useState<number>()
   const [contextError, setContextError] = useState(false)
   const [handoffOpen, setHandoffOpen] = useState(false)
   const [workspace, setWorkspace] = useState<HTMLDivElement | null>(null)
@@ -251,6 +260,7 @@ export function ScriptDetailShell({
     setUnavailable(false)
     if (isWriting(view.activeRun)) away.current = !samePosition(view.activeRun.position, position)
     setTab('text')
+    setLinkedVersion(undefined)
     setHandoffOpen(false)
     setFocus(position)
   }, [editDocument, view])
@@ -367,6 +377,34 @@ export function ScriptDetailShell({
     navigate(position)
     if (reveal) openPanel()
   })
+  const jump = useHandler((position: Position, version?: number) => {
+    if (focused && !samePosition(focused.focus, position)) {
+      const { focus, episodeKeys } = focused
+      const episodeKey = focus.episode === null ? undefined : episodeKeys[focus.episode - 1]
+      setTrail(previous => [...previous, { position: focus, episodeKey, tab, version: linkedVersion }])
+    }
+    if (view) openManuscript(position)
+    else { setFocus(position); openPanel() }
+    setLinkedVersion(version)
+    if (version !== undefined) setTab('versions')
+  })
+  const back = useHandler(() => {
+    const previous = trail.at(-1)
+    if (!previous || !focused) return
+    setTrail(trail.slice(0, -1))
+    const episode = previous.episodeKey === undefined ? null : focused.episodeKeys.indexOf(previous.episodeKey) + 1
+    if (episode === 0) { setUnavailable(true); return }
+    openManuscript({ ...previous.position, episode })
+    setTab(previous.tab)
+    setLinkedVersion(previous.version)
+  })
+  const followLink = useHandler((position: Position | null) => {
+    if (position) jump(position)
+    else navigate(null)
+  })
+  useEffect(() => {
+    if (request?.position) jump(request.position, request.document?.version)
+  }, [request, jump])
   const closePanel = useHandler(() => {
     setExpanded(false)
     savePanel({ ...panel, closed: true })
@@ -563,7 +601,7 @@ export function ScriptDetailShell({
                 />
               ) : null}
               {stage?.episodic && view.episodes.length > 0 ? <EpisodeActions actions={actions} onUpdated={updateEpisodes} script={view} t={t} /> : null}
-              <MaterialEntries actions={actions} navigate={openManuscript} locked={locked} reload={reload}
+              <MaterialEntries material={request?.position ? undefined : request?.document} actions={actions} navigate={openManuscript} locked={locked} reload={reload}
                 documentCopy={documentCopy} t={t} view={view} />
             </div>
           </>
@@ -588,7 +626,11 @@ export function ScriptDetailShell({
               locked={updating
                 || (!!activeRun && (activeRun.state !== 'awaiting_checkpoint' || !samePosition(activeRun.position, focused.focus)))}
               manuscript={manuscript}
-              navigate={navigate}
+              navigate={followLink}
+              onBack={trail.length ? back : undefined}
+              linkedVersion={linkedVersion}
+              scrollOffsets={scrollOffsets.current}
+              positionKey={positionKey}
               onClose={closePanel}
               openMaterial={editDocument}
               onTab={setTab}
@@ -616,7 +658,7 @@ export function ScriptDetailShell({
         <section aria-label={t('conversationHeading')} className={styles.conversation} data-testid="playbooks-conversation-pane"
           {...{ [WRITING_CONVERSATION]: '' }}>
           <div className={styles.conversationBody}>
-            <WritingResults value={view && { view, place, t, open: openManuscript, actions, documentCopy, sessionId }}>
+            <WritingResults value={view && { view, place, t, open: jump, actions, documentCopy, sessionId }}>
               {conversation ?? intro}
               {target?.introHost && createPortal(intro, target.introHost)}
             </WritingResults>

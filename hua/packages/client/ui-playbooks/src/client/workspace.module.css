@@ -1501,6 +1501,10 @@
   }
 }
 
+@container manuscript (min-width: 541px) {
+  .manuscriptHeader .chip { flex: none; }
+}
+
 /* 标题与状态放不下一行时，视图切换换到第二行。 */
 @container manuscript (max-width: 540px) {
   .manuscriptHeader {

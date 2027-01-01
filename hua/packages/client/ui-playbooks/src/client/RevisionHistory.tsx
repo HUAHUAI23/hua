@@ -122,11 +122,11 @@ function Changes({ before, after, version, manuscript, locked, t, documentCopy }
 /** @param props - 当前稿、只读版本查询和受版本保护的写入。
  * @returns 左侧全部保存记录及所选版本的正文和差异。
  */
-export function RevisionHistory(props: Props & { readonly checkpoints: readonly Checkpoint[] }) {
+export function RevisionHistory(props: Props & { readonly checkpoints: readonly Checkpoint[], readonly initialVersion: number | undefined }) {
   const records = new Map(props.checkpoints.map(checkpoint => [checkpoint.version, checkpoint]))
   const { actions, manuscript, locked, t, documentCopy } = props
-  const [selected, select] = useState<number>()
-  const [mode, setMode] = useState<'full' | 'diff' | 'current'>('diff')
+  const [selected, select] = useState(props.initialVersion)
+  const [mode, setMode] = useState<'full' | 'diff' | 'current'>(props.initialVersion ? 'full' : 'diff')
   const current = manuscript.data?.current
   const version = selected ?? current?.version
   const timestamp = useMemo(() => new Intl.DateTimeFormat(t('localeTag'), { dateStyle: 'short', timeStyle: 'short' }), [t])
