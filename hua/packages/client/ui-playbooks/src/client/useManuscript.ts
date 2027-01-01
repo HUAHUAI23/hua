@@ -1,8 +1,8 @@
 /** 当前步骤已采用的稿件：版本、未保存修改与写入。未保存的修改保存在本机。 */
 import { useEffect, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import type { BasisStaleness, DocumentContent, DocumentId, DocumentVersionMeta } from '@hua/documents/types'
-import type { Checkpoint, ScriptView } from '@hua/playbooks/types'
+import type { DocumentContent, DocumentId, DocumentVersionMeta } from '@hua/documents/types'
+import { sameBasis, type Checkpoint, type ScriptView } from '@hua/playbooks/types'
 import { isDocumentVersionConflict, mapPlaybookErrorKey } from './domain.ts'
 import type { PlaybooksLocaleKey } from './locales.ts'
 import { useHandler } from './useHandler.ts'
@@ -13,14 +13,16 @@ import type { PlaybooksActions } from './queries.ts'
 export interface ManuscriptContent {
   readonly current: DocumentContent
   readonly history: readonly DocumentVersionMeta[]
-  /** 仅在当前稿尚未确认时读取其依据状态。 */
-  readonly basis: BasisStaleness | undefined
 }
 
 /** 稿件状态与操作。 */
 export interface ManuscriptState {
   readonly saved: Checkpoint | undefined
   readonly data: ManuscriptContent | undefined
+  /** 当前依据既不匹配原采用稿，也不匹配本步可用输入。 */
+  readonly needsSync: boolean
+  /** 作品可提供一组与当前稿不同的完整依据。 */
+  readonly canSync: boolean
   readonly loading: boolean
   readonly busy: boolean
   readonly editorLocked: boolean
@@ -38,6 +40,8 @@ export interface ManuscriptState {
   readonly discard: () => void
   /** 仅按预览时的版本追加，不能覆盖本机未保存的稿件。 */
   readonly applyChange: (content: string, expected: number) => Promise<void>
+  /** 核对后只更新依据，另存为待采用的新版本。 */
+  readonly syncBasis: () => Promise<void>
   readonly restore: (version: number) => Promise<void>
   /** 采用未确认的当前稿，未保存的修改先保存。 */
   readonly amend: () => Promise<void>
@@ -73,11 +77,14 @@ export function useManuscript({ actions, place, view, reload, paused }: {
     queryFn: async (): Promise<ManuscriptContent> => {
       if (!saved) throw new Error('Missing checkpoint')
       const [current, history] = await Promise.all([actions.readDraft(saved.documentId), actions.draftHistory(saved.documentId)])
-      const basis = current.version === saved.version ? undefined : await actions.draftStaleness(saved.documentId)
-      return { current, history, basis }
+      return { current, history }
     },
   })
   const data = query.data
+  const refs = view?.references
+  const matches = !!data && !!refs && sameBasis(data.current.basisRefs, refs)
+  const needsSync = !!data && !!saved && !matches && !sameBasis(data.current.basisRefs, saved.inputs)
+  const canSync = !!data && !!refs && !matches && !view.activeRun
   const text = unsaved ? unsaved.content : data?.current.content ?? ''
   const dirty = unsaved !== undefined && unsaved.content !== data?.current.content
 
@@ -143,6 +150,8 @@ export function useManuscript({ actions, place, view, reload, paused }: {
   return {
     saved,
     data,
+    needsSync,
+    canSync,
     loading: query.isLoading,
     busy: busy || (query.isFetching && ((!data && !query.errorUpdatedAt) || query.isPlaceholderData)),
     editorLocked: paused || operation === 'exclusive',
@@ -172,12 +181,24 @@ export function useManuscript({ actions, place, view, reload, paused }: {
       if (!id || dirty || expected !== data?.current.version || content === data.current.content) return
       await submit(async () => { await actions.saveSource(id, content, expected) })
     },
+    syncBasis: async () => {
+      if (!id || !view || !data || !refs || !canSync || dirty || conflict === id) return
+      const { current } = data
+      await submit(async () => {
+        const latest = await actions.readScript(view.id, view.focus)
+        if (latest.activeRun || latest.revision !== view.revision || !latest.references || !sameBasis(refs, latest.references)) {
+          setFailure({ id, key: 'errorStaleInput' })
+          return
+        }
+        await actions.saveSource(id, current.content, current.version, refs.map(({ documentId, version }) => ({ documentId, version })))
+      })
+    },
     restore: async version => {
       if (!id || !data) return
       await submit(async () => { await actions.restoreDraft(id, version, data.current.version) })
     },
     amend: async () => {
-      if (!id || !data || !view) return
+      if (!id || !data || !view || needsSync) return
       await submit(async () => {
         const version = unsaved && dirty ? await store(unsaved.base) : data.current.version
         await actions.amend({ ...view.focus, scriptId: view.id, expectedRevision: view.revision }, { documentId: id, version })

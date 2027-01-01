@@ -148,6 +148,10 @@ export function HandoffDialog({ view, actions, destinations, place, t, onClose, 
       </Button>
       {destinations?.renderFactorySlot?.('workspace.picker', {
         open, anchorRef, selectedId: target?.workspaceId,
+        menuLabels: {
+          add: t('handoffAdd'), defaultName: t('defaultWorkspace'), search: t('handoffSearch'),
+          empty: t('handoffEmpty'), loading: t('handoffLoading'),
+        },
         onPick: id => { setOpen(false); setPicked(id) },
         onClose: () => { setOpen(false) },
       })}

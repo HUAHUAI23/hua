@@ -1,5 +1,5 @@
 /** Focused checkpoint inputs and transitive differences supplied by the Host. */
-import type { BasisRef, BasisStaleness, DocumentContent } from '@hua/documents/types'
+import type { BasisRef, DocumentContent } from '@hua/documents/types'
 import type { Position, ScriptView } from '@hua/playbooks/types'
 import { formatMessage, type TranslateFn } from './locales.ts'
 import styles from './playbooks.module.css'
@@ -26,10 +26,10 @@ export function locationLabel(view: ScriptView, position: Position | null, t: Tr
  * @returns Exact recorded versions and the first changed input in method order.
  */
 export function BasisPath({ view, pending, navigate, openMaterial, t }: {
-  pending: { current: DocumentContent, basis: BasisStaleness | undefined } | undefined
+  pending: { current: DocumentContent } | undefined
   view: ScriptView
   openMaterial: (id: BasisRef['documentId'], version?: number) => void
-  navigate: (position: Position | null) => void
+  navigate: (position: Position | null, version?: number) => void
   t: TranslateFn
 }) {
   const stages = view.method.stages
@@ -46,9 +46,13 @@ export function BasisPath({ view, pending, navigate, openMaterial, t }: {
       : locationLabel(view, position, t)
   function open(id: BasisRef['documentId'], position: Position | null, version?: number) {
     if (!position) openMaterial(id, version)
-    else navigate(position)
+    else navigate(position, version)
   }
-  const direct = pending?.basis?.changes.map(change => ({ ...change, ...location(change.documentId) })) ?? []
+  const direct = pending?.current.basisRefs.flatMap(input => {
+    const ref = view.references?.find(item => item.documentId === input.documentId)
+    if (!ref || ref.version === input.version) return []
+    return [{ ...input, position: ref.position, currentVersion: ref.version, deletedEpisode: false }]
+  }) ?? []
   const changes = [...direct, ...view.changes.filter(change => !direct.some(input =>
     input.documentId === change.documentId && input.version === change.version))].sort(({ position: a }, { position: b }) => {
     if (!a || !b) return Number(Boolean(a)) - Number(Boolean(b))
@@ -61,7 +65,7 @@ export function BasisPath({ view, pending, navigate, openMaterial, t }: {
       </p>
       {changes.map((change, index) => (
         <button type="button" key={JSON.stringify([change.documentId, change.version, change.position])}
-          className={styles.detailStepButton} disabled={change.deletedEpisode} onClick={() => { open(change.documentId, change.position, change.currentVersion ?? undefined) }}>
+          className={styles.detailStepButton} disabled={change.deletedEpisode || change.currentVersion === null} onClick={() => { open(change.documentId, change.position, change.currentVersion ?? undefined) }}>
           {index === 0 && <strong>{t('firstChanged')} · </strong>}
           {change.deletedEpisode ? t('basisDeletedEpisode') : label(change.documentId, change.position)} · v{change.version} → {change.currentVersion === null ? t('unavailable') : `v${change.currentVersion}`}
         </button>
@@ -78,7 +82,7 @@ export function BasisPath({ view, pending, navigate, openMaterial, t }: {
     <button type="button" className={styles.detailStepButton} onClick={() => { openMaterial(view.source.documentId, view.source.version) }}>
       {formatMessage(t('detailSourceRef'), { version: view.source.version })}
     </button>
-    {pending?.basis && <>
+    {pending && pending.current.version !== saved?.version && <>
       <strong>{formatMessage(t('pendingBasis'), { version: pending.current.version })}</strong>
       {pending.current.basisRefs.map(basisButton)}
     </>}

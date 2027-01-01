@@ -90,7 +90,7 @@ export function PlaybookCard({ meta, t, callId, actions, sessionId }: Props) {
         {document && <button type="button" disabled={opening} onClick={() => { void open() }}>{t(opening ? 'locating' : 'openInEditor')}</button>}
         {target && <button type="button" onClick={() => { actions.openPlaybook(target) }}>{t('plyOpen')}</button>}
       </footer>
-      {failed && <p role="status">{t('documentUnavailable')}</p>}
+      {failed && <p role="status">{t('writingUnavailable')}</p>}
     </section>
   )
 }

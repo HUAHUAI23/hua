@@ -1,6 +1,7 @@
 import { useAssetNames, type NameActions } from './asset-names.ts'
 /** Keep recorded summaries separate from explicitly requested, session-scoped snapshots. */
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
+import { isWritingSession } from '@hua/documents/types'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { ChainRunId, ChainSnapshot, Selection } from '@hua/chains/types'
 import { shotGuidance, shotLabel, shotReport } from '@hua/ui-kit/client'
@@ -150,7 +151,7 @@ function Review({ meta, session, actions, t }: Omit<Props, 'locale'> & { meta: E
   const style = candidate?.chain === 'style' ? candidate : undefined
   const receipts = outcome?.receipts ?? []
   return <article>
-    {unavailable && <p role="alert">{t('documentUnavailable')}</p>}
+    {unavailable && <p role="alert">{t(isWritingSession(session) ? 'writingUnavailable' : 'documentUnavailable')}</p>}
     <strong>{t(status[run.status])} · {run.progress.completed}/{run.progress.total}</strong>
     {run.status === 'running' && <>
       {run.stage === 'repair' && t('chainRepair')}

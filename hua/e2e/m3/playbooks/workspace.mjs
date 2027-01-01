@@ -16,7 +16,7 @@ const actions = {
   onNavigate(listener) { listener(window.target) },
 }
 for (const name of ['listCanvases', 'listScripts', 'readScript', 'readChainOutcome', 'readDraft', 'draftHistory',
-  'draftStaleness', 'estimate', 'run', 'reconcile', 'decide', 'handoff']) {
+  'estimate', 'run', 'reconcile', 'decide', 'handoff']) {
   actions[name] = window[name]
 }
 createRoot(document.querySelector('main')).render(createElement(PlaybooksWorkspace, {

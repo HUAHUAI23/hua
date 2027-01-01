@@ -590,6 +590,14 @@ export type WorkspacePickerProps =
  * raises the directory flow directly and calls `onClose`.
  */
 export type WorkspacePickerInput = EmptyWorkspaceOwnerProps & {
+  /** Localized menu copy when the caller presents destinations as folders. */
+  menuLabels?: {
+    readonly add: string
+    readonly defaultName: string
+    readonly search: string
+    readonly empty: string
+    readonly loading: string
+  }
   /** Start with a specific registration's recovery dialog instead of the menu. */
   recovery?: Extract<RowToastState, { kind: 'directoryUnavailable' }>
 }

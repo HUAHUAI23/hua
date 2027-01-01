@@ -326,8 +326,8 @@ function registerPlaybooks(ctx: Context): void {
       ctx.emit('hua/documents/client-updated', created.source)
       return created
     },
-    saveSource: async (id, content, expectedVersion) => {
-      const saved = unwrap(await ctx.remote.documents.save(id, content, { expectedVersion, author: 'person' }))
+    saveSource: async (id, content, expectedVersion, basisRefs) => {
+      const saved = unwrap(await ctx.remote.documents.save(id, content, { expectedVersion, author: 'person', ...(basisRefs && { basisRefs }) }))
       ctx.emit('hua/documents/client-updated', { documentId: id, version: saved.version })
       return { documentId: id, version: saved.version }
     },
@@ -335,7 +335,6 @@ function registerPlaybooks(ctx: Context): void {
     removeScript: edit => ctx.remote.playbooks.removeScript(edit).then(unwrap),
     readChainOutcome: (session, id) => ctx.remote.chains.outcome(session, id).then(unwrap),
     readDraft: (id, version) => ctx.remote.documents.read(id, version === undefined ? undefined : { version }).then(unwrap),
-    draftStaleness: id => ctx.remote.documents.staleness(id).then(unwrap),
     draftHistory: id => ctx.remote.documents.history(id).then(unwrap),
     restoreDraft: async (id, version, expectedVersion) => {
       const restored = unwrap(await ctx.remote.documents.restoreVersion(id, version, { expectedVersion, author: 'person' }))
@@ -441,7 +440,7 @@ function registerPlaybooks(ctx: Context): void {
       else ctx.layout.selectPanel(CANVAS_PANEL_ID)
     },
     openDocuments: async (scriptId, documentId, version) =>
-      await ctx.bail('hua/documents/navigate', { scriptId, documentId, fromWork: true, ...(version !== undefined && { version }) }) ?? false,
+      await ctx.bail('hua/documents/navigate', { scriptId, documentId, ...(version !== undefined && { version }) }) ?? false,
     onNavigate: (listener) => {
       navigateListener = listener
       if (queuedNavigate) {
@@ -464,7 +463,7 @@ function registerPlaybooks(ctx: Context): void {
   ctx.on('hua/documents/locate-writing', async link => {
     const owner = await findDocumentOwner(actions, link)
     if (!owner) return false
-    if (!link.fromWork || owner.position) ctx.emit('hua/playbooks/navigate', owner)
+    ctx.emit('hua/playbooks/navigate', owner)
     return true
   })
 

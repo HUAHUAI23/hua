@@ -6,7 +6,7 @@ import type { WorkspaceId } from '@deepseek-ai/dsh-api-workspace-controller/clie
 import type { QuoteSummary } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { SessionReference } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
-import type { BasisStaleness, BasisRef, DocumentContent, DocumentId, DocumentVersionMeta, DocumentScope, DocumentView } from '@hua/documents/types'
+import type { BasisRef, DocumentContent, DocumentId, DocumentVersionMeta, DocumentScope, DocumentView } from '@hua/documents/types'
 import type {
   ComposeProject,
   ComposeProgress,
@@ -64,6 +64,8 @@ export interface PlaybookCanvasSummary {
 
 /** Target payload for cross-panel navigation into the Playbooks workbench. */
 export interface PlaybookNavigateTarget {
+  /** 指定步骤时定位稿件，否则在故事资料中定位原文或附件。 */
+  readonly document?: { readonly documentId: DocumentId; readonly version?: number }
   readonly canvasId?: CanvasId
   readonly position?: Position
   readonly view?: 'scripts' | 'methods' | 'script'
@@ -106,12 +108,11 @@ export interface PlaybooksActions {
   listSourceDocuments(scope: DocumentScope): Promise<readonly DocumentView[]>
   createFromText(scope: DocumentScope, input: CreateFromTextInput): Promise<ScriptView>
   /** 保存作者对稿件的修改，返回新版本。 */
-  saveSource(id: DocumentId, content: string, expectedVersion: number): Promise<BasisRef>
+  saveSource(id: DocumentId, content: string, expectedVersion: number, basisRefs?: readonly BasisRef[]): Promise<BasisRef>
   updateScript(edit: Edit, change: ScriptChange): Promise<ScriptView>
   removeScript(edit: Edit): Promise<void>
   readChainOutcome(session: SessionId, id: ChainRunId): Promise<RemoteChainOutcome | null>
   readDraft(id: DocumentId, version?: number): Promise<DocumentContent>
-  draftStaleness(id: DocumentId): Promise<BasisStaleness>
   draftHistory(id: DocumentId): Promise<readonly DocumentVersionMeta[]>
   restoreDraft(id: DocumentId, version: number, expectedVersion: number): Promise<void>
   estimate(step: Step): Promise<Quote>

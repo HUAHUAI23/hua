@@ -14,13 +14,14 @@ import { PassageDock, useConversationTarget, WRITING_CONVERSATION, type Conversa
 import { extractPlaybookErrorCode, isSamePlaybookScope, mapPlaybookErrorKey } from './domain.ts'
 import { EpisodeScopePicker } from './EpisodeScopePicker.tsx'
 import { formatMessage, type TranslateFn } from './locales.ts'
+import type { RevisionSelection } from './RevisionHistory.tsx'
 import { ManuscriptPanel, type ManuscriptTab } from './ManuscriptPanel.tsx'
 import { RerunDialog, type RerunOptions } from './RerunDialog.tsx'
 import { CheckpointDialog } from './CheckpointDialog.tsx'
 import { MaterialEntries } from './MaterialsDialog.tsx'
 import type { PlaceStore } from './place.ts'
 import { primaryAction, samePosition, stepItems } from './progress.ts'
-import { useWritingModels, type PlaybooksActions } from './queries.ts'
+import { useWritingModels, type PlaybookNavigateTarget, type PlaybooksActions } from './queries.ts'
 import { StageActionBar } from './StageActionBar.tsx'
 import { StageRunNotices } from './StageRunNotices.tsx'
 import { StepRail } from './StepRail.tsx'
@@ -48,6 +49,7 @@ export interface ScriptDetailShellProps {
   readonly place: PlaceStore
   readonly scope: DocumentScope
   readonly scriptId: ScriptId
+  readonly request?: PlaybookNavigateTarget | undefined
   readonly initialFocus?: Position | undefined
   readonly initialTitle?: string | undefined
   readonly initialView?: ScriptView | undefined
@@ -111,7 +113,7 @@ function StageNav({ view, focus, onSelect, t }: {
  * @returns 作品工作区。
  */
 export function ScriptDetailShell({
-  actions, place, destinations, sessionId, sessionNotice, scope, scriptId, initialFocus, initialTitle, initialView, conversation, dock,
+  actions, place, destinations, sessionId, sessionNotice, scope, scriptId, request, initialFocus, initialTitle, initialView, conversation, dock,
   onBackToList, onPlace, onMissing, t, documentCopy,
 }: ScriptDetailShellProps) {
   const [focus, setFocus] = useState<Position | undefined>(initialFocus ?? initialView?.focus)
@@ -128,6 +130,15 @@ export function ScriptDetailShell({
   const [rerun, setRerun] = useState<RerunOptions>()
   const [historyOpen, setHistoryOpen] = useState(false)
   const [tab, setTab] = useState<ManuscriptTab>('text')
+  const [scrollOffsets, setScrollOffsets] = useState(() => new Map<string, number>())
+  const [trail, setTrail] = useState<readonly {
+    position: Position
+    episodeKey: number | undefined
+    tab: ManuscriptTab
+    revision: RevisionSelection | undefined
+    offsets: Map<string, number>
+  }[]>([])
+  const [revision, setRevision] = useState<RevisionSelection>()
   const [contextError, setContextError] = useState(false)
   const [handoffOpen, setHandoffOpen] = useState(false)
   const [workspace, setWorkspace] = useState<HTMLDivElement | null>(null)
@@ -245,12 +256,16 @@ export function ScriptDetailShell({
   })
   // 写作途中去看别处的稿件后，不再随后续分集切换，直到回到正在写的位置。
   const away = useRef(false)
-  const navigate = useCallback((position: Position | null) => {
-    if (!view) return
-    if (!position) { editDocument(view.source.documentId); return }
+  const navigate = useCallback((position: Position | null, keepTrail = false) => {
+    if (!position) {
+      if (view) editDocument(view.source.documentId)
+      return
+    }
+    if (!keepTrail) setTrail([])
     setUnavailable(false)
-    if (isWriting(view.activeRun)) away.current = !samePosition(view.activeRun.position, position)
+    if (view && isWriting(view.activeRun)) away.current = !samePosition(view.activeRun.position, position)
     setTab('text')
+    setRevision(undefined)
     setHandoffOpen(false)
     setFocus(position)
   }, [editDocument, view])
@@ -358,14 +373,50 @@ export function ScriptDetailShell({
   const action = focused && primaryAction(
     manuscript.dirty && !activeRun && (step?.status === 'done' || step?.status === 'redo')
       ? { ...focused, actions: [...focused.actions, 'amend'] } : focused,
-    { candidate: writing.candidate !== undefined, draftStale: manuscript.data?.basis?.stale === true
-      && !focused.checkpoints.at(-1)?.inputs.every(input => manuscript.data?.current.basisRefs.some(ref =>
-        ref.documentId === input.documentId && ref.version === input.version)) },
+    { candidate: writing.candidate !== undefined, draftStale: manuscript.needsSync },
   )
 
   const openManuscript = useHandler((position: Position, reveal = true) => {
     navigate(position)
     if (reveal) openPanel()
+  })
+  const jump = useHandler((position: Position, version?: number) => {
+    if (focused && !samePosition(focused.focus, position)) {
+      const { focus, episodeKeys } = focused
+      const episodeKey = focus.episode === null ? undefined : episodeKeys[focus.episode - 1]
+      const current = manuscript.data?.current.version
+      const selected = revision ?? (tab === 'versions' && current ? { version: current, mode: 'diff' as const } : undefined)
+      setTrail(previous => [...previous, { position: focus, episodeKey, tab, revision: selected, offsets: scrollOffsets }])
+    }
+    navigate(position, true)
+    openPanel()
+    setScrollOffsets(new Map())
+    if (version !== undefined) {
+      setRevision({ version, mode: 'full' })
+      setTab('versions')
+    }
+  })
+  const back = useHandler(() => {
+    const previous = trail.at(-1)
+    if (!previous || !focused) return
+    const episode = previous.episodeKey === undefined ? null : focused.episodeKeys.indexOf(previous.episodeKey) + 1
+    setTrail(trail.slice(0, -1))
+    if (episode === 0) { setUnavailable(true); return }
+    navigate({ ...previous.position, episode }, true)
+    setTab(previous.tab)
+    setRevision(previous.revision)
+    setScrollOffsets(previous.offsets)
+  })
+  const followLink = useHandler((position: Position | null, version?: number) => {
+    if (position) jump(position, version)
+    else navigate(null)
+  })
+  useEffect(() => {
+    if (request?.position) jump(request.position, request.document?.version)
+  }, [request, jump])
+  const selectTab = useHandler((next: ManuscriptTab) => {
+    setTab(next)
+    if (next !== 'versions') setRevision(undefined)
   })
   const closePanel = useHandler(() => {
     setExpanded(false)
@@ -381,9 +432,6 @@ export function ScriptDetailShell({
     setSyncedView(next)
     openManuscript(next.focus)
     reload()
-  })
-  const openDocument = useHandler(() => {
-    if (manuscript.saved) editDocument(manuscript.saved.documentId)
   })
   const selectEpisode = useHandler((episode: number) => {
     if (!stage) return
@@ -440,7 +488,7 @@ export function ScriptDetailShell({
       case 'check': writing.check(); break
       case 'confirm': writing.adopt(action.following); break
       case 'amend': void manuscript.amend(); break
-      case 'sync': openDocument(); break
+      case 'sync': openPanel(); setTab('basis'); break
       case 'locate': openManuscript(action.position); break
       case 'prerequisite': case 'next-step': case 'next-stage': navigate(action.position); break
       case 'handoff': handoff(); break
@@ -520,7 +568,7 @@ export function ScriptDetailShell({
       key={positionKey}
       reviewDisabled={writingDisabled}
       manuscriptOpen={!panel.closed}
-      onOpen={openManuscript}
+      onOpen={jump}
       onOpenManuscript={openPanel}
       onRewrite={rewrite}
       source={live}
@@ -566,7 +614,7 @@ export function ScriptDetailShell({
                 />
               ) : null}
               {stage?.episodic && view.episodes.length > 0 ? <EpisodeActions actions={actions} onUpdated={updateEpisodes} script={view} t={t} /> : null}
-              <MaterialEntries actions={actions} navigate={openManuscript} locked={locked} reload={reload}
+              <MaterialEntries material={request?.position ? undefined : request?.document} actions={actions} navigate={openManuscript} locked={locked} reload={reload}
                 documentCopy={documentCopy} t={t} view={view} />
             </div>
           </>
@@ -591,11 +639,15 @@ export function ScriptDetailShell({
               locked={updating
                 || (!!activeRun && (activeRun.state !== 'awaiting_checkpoint' || !samePosition(activeRun.position, focused.focus)))}
               manuscript={manuscript}
-              navigate={navigate}
+              navigate={followLink}
+              onBack={trail.length ? back : undefined}
+              revision={revision}
+              onRevision={setRevision}
+              scrollOffsets={scrollOffsets}
+              positionKey={positionKey}
               onClose={closePanel}
               openMaterial={editDocument}
-              onOpenDocument={openDocument}
-              onTab={setTab}
+              onTab={selectTab}
               onToggleExpanded={toggleExpanded}
               source={live}
               step={step}
@@ -611,7 +663,7 @@ export function ScriptDetailShell({
         outputs={panel.closed && focused && step && (
           <ScriptOutputsCard actions={actions} view={focused} step={step} t={t}
             hasManuscript={hasManuscript} version={manuscript.data?.current.version ?? manuscript.saved?.version}
-            onOpen={openManuscript} />
+            onOpen={jump} />
         )}
         onResize={resizePanel}
         resizeLabel={t('manuscriptResize')}
@@ -620,7 +672,7 @@ export function ScriptDetailShell({
         <section aria-label={t('conversationHeading')} className={styles.conversation} data-testid="playbooks-conversation-pane"
           {...{ [WRITING_CONVERSATION]: '' }}>
           <div className={styles.conversationBody}>
-            <WritingResults value={view && { view, place, t, open: openManuscript, actions, documentCopy, sessionId }}>
+            <WritingResults value={view && { view, place, t, open: jump, actions, documentCopy, sessionId }}>
               {conversation ?? intro}
               {target?.introHost && createPortal(intro, target.introHost)}
             </WritingResults>
@@ -646,7 +698,7 @@ export function ScriptDetailShell({
           locked={locked}
           manuscript={manuscript}
           onAutoWriteStarted={followAutoWrite}
-          onNavigate={openManuscript}
+          onNavigate={jump}
           onOpenPrice={actions.openModelPrice}
           onReload={reload}
           t={t}

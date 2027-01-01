@@ -16,7 +16,7 @@ import { MethodPreview } from './MethodPreview.tsx'
 import type { EpisodeSpec, Position, ScriptChange, ScriptView, StageDefinition, StageProgress, WorkMaterial } from '@hua/playbooks/types'
 import { isDocumentVersionConflict, mapPlaybookErrorKey, MAX_SCRIPT_TITLE_LENGTH } from './domain.ts'
 import { episodeLabel, formatMessage, type TranslateFn } from './locales.ts'
-import { playbooksKeys, type PlaybooksActions } from './queries.ts'
+import { playbooksKeys, type PlaybookNavigateTarget, type PlaybooksActions } from './queries.ts'
 import { useHandler } from './useHandler.ts'
 import styles from './workspace.module.css'
 
@@ -32,6 +32,7 @@ interface Draft {
 const empty: Draft = { original: '', text: '', title: '' }
 
 interface MaterialsProps {
+  readonly material?: PlaybookNavigateTarget['document']
   readonly navigate: (target: Position, revealManuscript: boolean) => void
   readonly view: ScriptView
   readonly actions: PlaybooksActions
@@ -65,7 +66,13 @@ function MaterialEntry({ id, open, label }: {
 export function MaterialEntries(props: Omit<MaterialsProps, 'onClose'>) {
   const { view, actions, navigate, t } = props
   const [panel, setPanel] = useState<keyof typeof entries>()
-  const onClose = useHandler(() => { setPanel(undefined) })
+  const [link, setLink] = useState<PlaybookNavigateTarget['document']>()
+  useEffect(() => {
+    if (!props.material) return
+    setLink(props.material)
+    setPanel('materials')
+  }, [props.material])
+  const onClose = useHandler(() => { setPanel(undefined); setLink(undefined) })
   const episodic = view.method.stages.flatMap(stage => {
     const step = stage.episodic && stage.steps.findLast(item => item.scope === 'episode')
     return step ? [{ stage, stepId: step.id }] : []
@@ -74,14 +81,15 @@ export function MaterialEntries(props: Omit<MaterialsProps, 'onClose'>) {
   const entry = (id: keyof typeof entries, label = t(id)) => <MaterialEntry id={id} open={open} label={label} />
   const count = view.characters?.length ?? 0
   const pending = view.characterSync?.some(job => job.state === 'pending')
-  const label = formatMessage(t('castCount'), { count }) + (pending ? ' · ' + t('castPending') : '')
+  const cast = count ? formatMessage(t('castCount'), { count }) : t('characterStage')
+  const label = count > 0 && pending ? cast + ' · ' + t('castPending') : cast
 
   return <>
     {episodic.some(item => item.stage.id === view.focus.stageId) && view.episodes.length > 0 && view.episodeCount !== null && entry('episodeStructure')}
     {entry('materials')}
     {entry('characterStage', label)}
     {panel === 'characterStage' && <CharacterDialog key={view.id} {...props} onClose={onClose} />}
-    {panel === 'materials' ? <MaterialsDialog key={view.id} {...props} onClose={onClose} /> : panel === 'episodeStructure' ? (
+    {panel === 'materials' ? <MaterialsDialog key={view.id} {...props} material={link} onClose={onClose} /> : panel === 'episodeStructure' ? (
       <Dialog size="lg" title={t(panel)} onClose={onClose} t={t}>
         <ol className={styles.episodeList}>
           {view.episodes.map(item => <EpisodeRow key={item.episode} item={item} stages={episodic}
@@ -179,30 +187,32 @@ function EpisodeRow({ item, stages, view, actions, navigate, t, onClose }: Pick<
 
 type Selection = 'source' | 'notes' | 'method' | 'supplement' | Pick<WorkMaterial, 'documentId'>
 
-function MaterialsDialog({ view, actions, locked, reload, documentCopy, onClose, t }: MaterialsProps) {
+function MaterialsDialog({ material: link, view, actions, locked, reload, documentCopy, onClose, t }: MaterialsProps) {
   const items = view.supplements ?? []
   const labels = useMemo(() => editorLabels(documentCopy), [documentCopy])
   const file = useRef<HTMLInputElement>(null)
   const [selection, select] = useState<Selection>('source')
+  const [historical, setHistorical] = useState(link?.version === undefined ? undefined : link)
   const [draft, setDraft] = useState<Draft>(empty)
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
   const [removing, setRemoving] = useState(false)
   const notes = useCreativeNotes({ view, actions, locked, reload, t })
-  const source = selection === 'source'
+  const source = !historical && selection === 'source'
   const adopted = typeof selection === 'object'
     ? view.previousDrafts.find(entry => entry.documentId === selection.documentId)
     : undefined
   const supplement = selection === 'supplement'
   const editingNotes = selection === 'notes'
   const body = useQuery({
-    queryKey: ['hua', 'playbooks', 'material-body', view.id, selection, adopted?.version],
-    enabled: source || typeof selection === 'object',
+    queryKey: ['hua', 'playbooks', 'material-body', view.id, selection, adopted?.version, historical],
+    enabled: !!historical || source || typeof selection === 'object',
     gcTime: 0,
     retry: false,
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
     queryFn: async () => {
+      if (historical) return actions.readDraft(historical.documentId, historical.version)
       if (typeof selection !== 'object') return actions.readDraft(view.source.documentId)
       if (!adopted) throw new Error('HUA_PLY_MISSING_INPUT')
       return actions.readDraft(adopted.documentId, adopted.version)
@@ -220,6 +230,7 @@ function MaterialsDialog({ view, actions, locked, reload, documentCopy, onClose,
   const saveDisabled = disabled || !dirty || (source ? !content.trim() : !title.trim() || !text.trim())
 
   function open(next: Selection, value = empty) {
+    setHistorical(undefined)
     setDraft(value)
     setRemoving(false)
     setError('')
@@ -299,6 +310,15 @@ function MaterialsDialog({ view, actions, locked, reload, documentCopy, onClose,
     else void update({ kind: 'replaceMaterial', target: { documentId: item.documentId, version: item.version }, text, ...attachment })
   })
 
+  const openLatest = useHandler(() => {
+    if (!link || link.documentId === view.source.documentId) { open('source'); return }
+    const material = items.find(candidate => candidate.documentId === link.documentId)
+    if (material) void preview(material)
+    else setError(t('contentUnavailable'))
+  })
+  useEffect(() => {
+    if (link && link.version === undefined && link.documentId !== view.source.documentId) openLatest()
+  }, [link, openLatest, view.source.documentId])
   const cancel = useHandler(() => {
     if (source) {
       setSourceEdit(undefined)
@@ -330,7 +350,7 @@ function MaterialsDialog({ view, actions, locked, reload, documentCopy, onClose,
   }
 
   function entry(next: Selection, Icon: typeof IconLayersOutlineRegular, label: string, detail?: string) {
-    const selected = typeof next === 'object' ? adopted?.documentId === next.documentId : next === selection
+    const selected = typeof next === 'object' ? adopted?.documentId === next.documentId : !historical && next === selection
     return <button type="button" className={styles.materialName} aria-pressed={selected}
       aria-label={detail ? label + ' ' + detail : undefined} disabled={blocked} onClick={() => { open(next) }}>
       <Icon aria-hidden="true" size={16} />
@@ -338,6 +358,8 @@ function MaterialsDialog({ view, actions, locked, reload, documentCopy, onClose,
     </button>
   }
 
+  const heading = adopted ? locationLabel(view, adopted.position, t)
+    : items.find(material => material.documentId === historical?.documentId)?.title ?? t('sourceText')
   const library = (
     <aside className={styles.materialLibrary} aria-label={t('supplementStep')}>
       <h3>{t('supplementStep')}</h3>
@@ -352,7 +374,7 @@ function MaterialsDialog({ view, actions, locked, reload, documentCopy, onClose,
           <li>{entry('source', IconFlatListOutlineRegular, t('sourceText'))}</li>
           {items.map(material => (
             <li key={material.documentId}>
-              <button type="button" className={styles.materialName} aria-pressed={material.documentId === item?.documentId}
+              <button type="button" className={styles.materialName} aria-pressed={material.documentId === (historical ?? item)?.documentId}
                 disabled={blocked} onClick={() => { void preview(material) }}>
                 <IconPaperclipOutlineRegular aria-hidden="true" size={16} />
                 <span>{material.title}</span>
@@ -433,14 +455,15 @@ function MaterialsDialog({ view, actions, locked, reload, documentCopy, onClose,
           <Button onClick={retry}>{t('retry')}</Button>
         </> : body.data ? <>
           <div className={styles.materialUpload}>
-            <strong>{adopted ? locationLabel(view, adopted.position, t) : t('sourceText')}</strong>
+            <strong>{heading}</strong>
+            {historical && <Button disabled={busy} onClick={openLatest}>{documentCopy('showLatest')}</Button>}
             <span className={styles.muted}>{adopted ? formatMessage(t('adoptedDraft'), { version: body.data.version }) : 'v' + String(body.data.version)}</span>
             <span className={styles.muted}>{formatMessage(t('supplementCount'), { count: content.trim().length })}</span>
           </div>
-          <DocumentPlateEditor ariaLabel={adopted ? locationLabel(view, adopted.position, t) : t('sourceText')}
+          <DocumentPlateEditor ariaLabel={heading}
             format={body.data.document.kind === 'text' ? 'free' : 'protocol'} content={content}
-            labels={labels} onChange={editSource} readOnly={!!adopted || disabled || body.isFetching}
-            readOnlyHint={t(adopted ? 'materialsAdopted' : 'materialsLocked')} />
+            labels={labels} onChange={editSource} readOnly={!!historical || !!adopted || disabled || body.isFetching}
+            readOnlyHint={historical ? labels.readOnly : t(adopted ? 'materialsAdopted' : 'materialsLocked')} />
         </> : <p role="status">{t('detailLoading')}</p>}
       </section>
     </Dialog>

@@ -32,7 +32,7 @@ async function review(env: ReturnType<typeof studio>, target: { canvasId: Canvas
       listScripts: runner.list, readScript: runner.read, decide: runner.decide, reconcile: runner.reconcile,
       estimate: runner.estimate, run: runner.run, handoff: runner.handoff,
       readDraft: (id: Parameters<typeof documents.read>[0], version: number) => documents.read(id, { version }),
-      draftStaleness: documents.staleness, draftHistory: documents.history,
+      draftHistory: documents.history,
       readChainOutcome: (_: string, id: Parameters<typeof chains.get>[0]) => chains.outcome(id),
       snapshot: (id: Parameters<typeof chains.get>[0]) => ({ run: chains.get(id), outcome: chains.outcome(id) }),
     }

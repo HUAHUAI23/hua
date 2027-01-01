@@ -4,6 +4,7 @@ export { WRITING_SCOPE } from '@hua/documents/types'
 import { defaultMethod } from './default-method.generated.ts'
 export * from './revisions.ts'
 import type { DraftChange } from './revisions.ts'
+export { sameBasis } from './basis.ts'
 import type { WritingReason } from '@hua/chains/types'
 export { writingReasons } from '@hua/chains/types'
 export { previewSections, previewStep, type PreviewSection } from './guidance.ts'
@@ -661,7 +662,7 @@ export interface ScriptView extends ScriptSummary {
   /** 当前位置最近一次写作没有完成时保留的正文。 */
   readonly unfinished?: UnfinishedWriting
   readonly waiting: readonly Position[]
-  /** 估价前可核对的原文、故事资料和实际引用的采用稿。 */
+  /** 估价、核对候选或另存手改稿时的原文、勾选资料和上游采用稿。输入不可用时省略。 */
   readonly references?: readonly (Material & { readonly title: string })[]
   readonly referenceKey?: string
   /** 当前候选或断点已经确认过这组参考，可直接沿用。 */

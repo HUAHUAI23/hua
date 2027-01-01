@@ -2,13 +2,13 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import {
-  IconCloseOutlineRegular, IconFullscreenOutlineRegular,
+  IconChevronLeftOutlineRegular, IconCloseOutlineRegular, IconFullscreenOutlineRegular,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { DocumentPlateEditor, VersionDiffView, type TranslateFn as DocumentCopy } from '@hua/ui-documents/client'
 import { Button, isSaveShortcut } from '@hua/ui-kit/client'
 import type { Position, RunId, ScriptView } from '@hua/playbooks/types'
 import { editorLabels } from './editorLabels.ts'
-import { RevisionHistory } from './RevisionHistory.tsx'
+import { RevisionHistory, type RevisionSelection } from './RevisionHistory.tsx'
 import { SelectionEditor } from './SelectionEditor.tsx'
 import type { SelectionConversation } from './selection.ts'
 import { LiveManuscript, UnfinishedManuscript } from './LiveManuscript.tsx'
@@ -18,6 +18,7 @@ import { formatMessage, type TranslateFn, writingTokens } from './locales.ts'
 import type { PlaceStore } from './place.ts'
 import { samePosition, type StepItem } from './progress.ts'
 import type { PlaybooksActions } from './queries.ts'
+import { useReadingOffset } from './useReadingOffset.ts'
 import { useHandler } from './useHandler.ts'
 import type { ManuscriptState } from './useManuscript.ts'
 import type { Writing } from './useWriting.ts'
@@ -83,7 +84,7 @@ function CandidateHistory({ view, writing, onTab, t }: Pick<Parameters<typeof Ma
  * @returns 稿件面板。正在写时显示逐段出现的正文，停在半途时显示未完成的内容。手改候选随本轮修改意见提交。
  */
 export function ManuscriptPanel({
-  place, view, step, conversation, actions, manuscript, writing, source, status, tab, expanded, locked, documentCopy, navigate, onTab, openMaterial, onOpenDocument, onToggleExpanded, onClose, t,
+  place, view, step, conversation, actions, manuscript, writing, source, status, tab, expanded, locked, documentCopy, navigate, onTab, openMaterial, onBack, revision, onRevision, scrollOffsets, positionKey, onToggleExpanded, onClose, t,
 }: {
   readonly source: LiveWritingSource
   /** 会话被遮住时，进度卡显示在稿件上方。 */
@@ -100,10 +101,14 @@ export function ManuscriptPanel({
   /** 写作或刷新期间不接受写入。 */
   readonly locked: boolean
   readonly documentCopy: DocumentCopy
-  readonly navigate: (position: Position | null) => void
+  readonly navigate: (position: Position | null, version?: number) => void
   readonly onTab: (tab: ManuscriptTab) => void
+  readonly onBack: (() => void) | undefined
+  readonly revision: RevisionSelection | undefined
+  readonly onRevision: (value: RevisionSelection) => void
+  readonly scrollOffsets: Map<string, number>
+  readonly positionKey: string
   readonly openMaterial: (id: ScriptView['source']['documentId'], version?: number) => void
-  readonly onOpenDocument: () => void
   readonly onToggleExpanded: () => void
   readonly onClose: () => void
   readonly t: TranslateFn
@@ -112,6 +117,7 @@ export function ManuscriptPanel({
     const stored = place.read().fontSize
     return stored && FONT_SIZES.includes(stored) ? stored : 13
   })
+  const scrollRef = useReadingOffset(scrollOffsets, positionKey + tab)
   const fontIndex = FONT_SIZES.indexOf(fontSize)
   function resize(size: number | undefined) {
     if (!size) return
@@ -132,6 +138,8 @@ export function ManuscriptPanel({
   })
   const retryAdopted = useHandler(() => { void adopted.refetch() })
   const save = useHandler(() => { void manuscript.save() })
+  const syncBasis = useHandler(() => { void manuscript.syncBasis() })
+  const editDraft = useHandler(() => { onTab('text') })
   const toggleComparing = useCallback(() => { setComparing(value => !value) }, [])
   const title = step?.title ?? ''
   const passageTitle = [view.title, view.focus.episode && formatMessage(t('episodeNumberLabel'), { episode: view.focus.episode }), title].filter(Boolean).join(' · ')
@@ -171,7 +179,7 @@ export function ManuscriptPanel({
     },
     retry: false,
   })
-  const chip = liveRun || showUnfinished ? undefined
+  const chip = tab === 'versions' || liveRun || showUnfinished ? undefined
     : candidate !== undefined ? t('writingCandidate')
     : dirty ? t('draftUnsaved')
     : version === undefined || !saved ? undefined
@@ -191,6 +199,9 @@ export function ManuscriptPanel({
       }}
     >
       <header className={styles.manuscriptHeader}>
+        {onBack && <Button className={styles.manuscriptBack} variant="ghost" onClick={onBack}>
+          <IconChevronLeftOutlineRegular aria-hidden="true" size={16} />{t('manuscriptBack')}
+        </Button>}
         <strong className={styles.manuscriptTitle} title={title}>{title}</strong>
         {chip ? <span className={styles.chip}>{chip}</span> : null}
         <div aria-label={t('manuscriptViews')} className={styles.tabs} role="tablist">
@@ -238,19 +249,33 @@ export function ManuscriptPanel({
         <UnfinishedManuscript key={unfinished.runId} fontSize={fontSize} onLeave={settled ? leaveUnfinished : undefined}
           t={t} title={passageTitle} unfinished={unfinished} place={place} conversation={conversation}
           disabled={locked || unfinished.state === 'unknown'} apply={writing.applyUnfinished} />
-      ) : <div className={styles.manuscriptBody} style={{ fontSize }} role="tabpanel">
+      ) : <div
+        // 按页签卸载整个阅读区。先移除正文页脚会扩大滚动区，截短靠近文末的阅读位置。
+        key={tab}
+        className={styles.manuscriptBody}
+        ref={tab === 'text' ? undefined : scrollRef}
+        style={{ fontSize }}
+        role="tabpanel"
+      >
         {tab === 'basis' ? (
           <div className={styles.basis}>
             <BasisPath openMaterial={openMaterial} navigate={navigate} pending={data} t={t} view={view} />
             {usage ? <p className={styles.muted}>{usage.metrics.unpriced
               ? writingTokens(usage.metrics, t)
               : `${t('writingUsage')} · ${usage.amount} ${usage.currency}`}</p> : null}
-            {saved ? <Button onClick={onOpenDocument}>{t(data?.basis?.stale ? 'syncDraft' : 'editDraft')}</Button> : null}
+            {saved && !view.activeRun && view.autoWrite?.state !== 'running' && !view.references && (
+              <p role="alert">{t('syncUnavailable')} {view.supplements?.filter(item => item.selected && !item.version).map(item => item.title).join(', ')}</p>
+            )}
+            {manuscript.canSync ? <>
+              <p className={styles.muted}>{t('syncDraftHint')}</p>
+              {view.references?.map(ref => <span key={ref.documentId}>{ref.title} · v{ref.version}</span>)}
+              <Button disabled={locked || manuscript.busy || manuscript.conflict || dirty} onClick={syncBasis}>{t('syncDraft')}</Button>
+            </> : saved ? <Button onClick={editDraft}>{t('editDraft')}</Button> : null}
           </div>
         ) : tab === 'versions' ? (
           <>
-            {candidate !== undefined || view.candidateVersions?.length ? <CandidateHistory view={view} writing={writing} onTab={onTab} t={t} /> : null}
-            {saved || (candidate === undefined && !view.candidateVersions?.length) ? <RevisionHistory checkpoints={view.checkpoints} actions={actions} documentCopy={documentCopy} key={saved?.documentId} locked={locked || !!view.activeRun} manuscript={manuscript} t={t} /> : null}
+            {!revision && (candidate !== undefined || view.candidateVersions?.length) ? <CandidateHistory view={view} writing={writing} onTab={onTab} t={t} /> : null}
+            {saved || (candidate === undefined && !view.candidateVersions?.length) ? <RevisionHistory selection={revision} onSelect={onRevision} offsets={scrollOffsets} checkpoints={view.checkpoints} actions={actions} documentCopy={documentCopy} locked={locked || !!view.activeRun} manuscript={manuscript} t={t} /> : null}
           </>
         ) : candidate !== undefined && comparing && saved ? (
           <VersionDiffView
@@ -271,7 +296,7 @@ export function ManuscriptPanel({
             free={!editingCandidate && data?.current.document.kind === 'text'}
             disabled={editingCandidate ? candidateLocked : manuscript.editorLocked || manuscript.busy || manuscript.conflict}
             apply={editingCandidate ? writing.applySuggestion : manuscript.applySuggestion}>
-            <DocumentPlateEditor ariaLabel={title} content={candidate ?? text}
+            <DocumentPlateEditor scrollRef={scrollRef} ariaLabel={title} content={candidate ?? text}
               format={!editingCandidate && data?.current.document.kind === 'text' ? 'free' : 'protocol'}
               key={editingCandidate ? run?.id : data?.current.documentId} labels={labels}
               onChange={editingCandidate ? writing.editCandidate : manuscript.edit}

@@ -1028,6 +1028,11 @@
   border-bottom: 0.5px solid var(--dsw-alias-border-l3);
 }
 
+.manuscriptBack {
+  flex: none;
+  margin-right: 4px;
+}
+
 .manuscriptTitle {
   min-width: 0;
   overflow: hidden;
@@ -1037,7 +1042,7 @@
 }
 
 .chip {
-  flex: 0 1 auto;
+  flex: 0 4 auto;
   min-width: 0;
   padding: 1px 8px;
   overflow: hidden;
@@ -1239,6 +1244,16 @@
   justify-items: start;
   gap: 8px;
   padding: 14px;
+}
+
+.versions[data-full='true'] {
+  display: flex;
+  flex-direction: column;
+}
+
+.revisionText {
+  flex: 1 0 8em;
+  min-height: 0;
 }
 
 .versions {
@@ -1502,7 +1517,7 @@
 }
 
 /* 标题与状态放不下一行时，视图切换换到第二行。 */
-@container manuscript (max-width: 540px) {
+@container manuscript (max-width: 640px) {
   .manuscriptHeader {
     flex-wrap: wrap;
     row-gap: 4px;
@@ -1510,7 +1525,8 @@
   }
 
   .manuscriptTitle {
-    flex: 1 1 0;
+    flex: 1 0 auto;
+    max-width: 45%;
   }
 
   .fontControls { margin-left: auto; }
@@ -1559,7 +1575,7 @@
   color: var(--dsw-alias-label-secondary);
 }
 
-.timeline button[aria-current='true'], .versions button[aria-pressed='true'] {
+.versions button[aria-pressed='true'] {
   background: var(--dsw-alias-bg-layer-1);
 }
 
@@ -1570,7 +1586,7 @@
 }
 
 .timeline button[aria-current='true'] {
-  box-shadow: inset 2px 0 var(--dsw-alias-border-selected);
+  background: var(--dsw-alias-interactive-bg-hover);
 }
 
 .versions button[aria-pressed='true'] {
@@ -1763,11 +1779,6 @@
 .checkpointBody .liveText {
   padding: 16px 0;
   user-select: text;
-}
-
-.checkpoints .timeline button[aria-current='true'] {
-  background: var(--dsw-alias-interactive-bg-hover);
-  box-shadow: none;
 }
 
 .checkpointBody .materials {

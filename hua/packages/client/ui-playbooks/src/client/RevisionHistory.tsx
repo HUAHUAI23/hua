@@ -3,13 +3,21 @@ import { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import type { DocumentVersionMeta } from '@hua/documents/types'
 import { type Checkpoint, draftChanges, reverseDraft } from '@hua/playbooks/types'
-import { VersionDiffView, type TranslateFn as DocumentCopy } from '@hua/ui-documents/client'
+import { DocumentPlateEditor, VersionDiffView, type TranslateFn as DocumentCopy } from '@hua/ui-documents/client'
 import { Button } from '@hua/ui-kit/client'
 import { formatMessage, type TranslateFn } from './locales.ts'
 import type { PlaybooksActions } from './queries.ts'
 import type { ManuscriptState } from './useManuscript.ts'
+import { editorLabels } from './editorLabels.ts'
+import { useReadingOffset } from './useReadingOffset.ts'
 import { useHandler } from './useHandler.ts'
 import styles from './workspace.module.css'
+
+/** 阅读位置随跳转记录保存，正文和差异模式分别恢复。 */
+export interface RevisionSelection {
+  readonly version: number
+  readonly mode: 'full' | 'diff' | 'current'
+}
 
 interface Props {
   readonly actions: PlaybooksActions
@@ -40,8 +48,8 @@ function groupHistory(history: readonly DocumentVersionMeta[], records: Readonly
   return groups
 }
 
-function Changes({ before, after, version, manuscript, locked, t, documentCopy }: Omit<Props, 'actions'> & {
-  before: string, after: string, version: number
+function Changes({ before, after, scrollRef, version, manuscript, locked, t, documentCopy }: Omit<Props, 'actions'> & {
+  before: string, after: string, version: number, scrollRef: React.Ref<HTMLDivElement>
 }) {
   const [direction, setDirection] = useState<Direction>()
   const [choices, decide] = useState<Decision[]>([])
@@ -95,7 +103,7 @@ function Changes({ before, after, version, manuscript, locked, t, documentCopy }
   )
   return (
     <>
-      <VersionDiffView afterContent={after} baseVersion={version - 1} beforeContent={before} t={documentCopy} targetVersion={version} />
+      <VersionDiffView scrollRef={scrollRef} afterContent={after} baseVersion={version - 1} beforeContent={before} t={documentCopy} targetVersion={version} />
       {!changes ? <p>{t('revisionLimit')}</p> : changes.length > 1 ? (
         <fieldset className={styles.choice}>
           <legend>{t('pickChanges')}</legend>
@@ -122,13 +130,21 @@ function Changes({ before, after, version, manuscript, locked, t, documentCopy }
 /** @param props - 当前稿、只读版本查询和受版本保护的写入。
  * @returns 左侧全部保存记录及所选版本的正文和差异。
  */
-export function RevisionHistory(props: Props & { readonly checkpoints: readonly Checkpoint[] }) {
+export function RevisionHistory(props: Props & {
+  readonly checkpoints: readonly Checkpoint[]
+  readonly selection: RevisionSelection | undefined
+  readonly onSelect: (value: RevisionSelection) => void
+  readonly offsets: Map<string, number>
+}) {
   const records = new Map(props.checkpoints.map(checkpoint => [checkpoint.version, checkpoint]))
   const { actions, manuscript, locked, t, documentCopy } = props
-  const [selected, select] = useState<number>()
-  const [mode, setMode] = useState<'full' | 'diff' | 'current'>('diff')
+  const { selection, onSelect, offsets } = props
   const current = manuscript.data?.current
-  const version = selected ?? current?.version
+  const version = selection?.version ?? current?.version
+  const mode = selection?.mode ?? 'diff'
+  function setMode(next: RevisionSelection['mode']) {
+    if (version) onSelect({ version, mode: next })
+  }
   const timestamp = useMemo(() => new Intl.DateTimeFormat(t('localeTag'), { dateStyle: 'short', timeStyle: 'short' }), [t])
   const query = useQuery({
     queryKey: ['hua', 'playbooks', 'revision', current?.documentId, version],
@@ -140,6 +156,14 @@ export function RevisionHistory(props: Props & { readonly checkpoints: readonly 
       return { after: after.content, before: before?.content }
     },
   })
+  const labels = useMemo(() => editorLabels(documentCopy), [documentCopy])
+  const comparing = mode === 'current' && version !== current?.version
+  const full = mode === 'full' || (version === 1 && !comparing)
+  const comparison = comparing ? 'current' : 'diff'
+  const reading = query.data && JSON.stringify([current?.documentId, version, full ? 'full' : comparison])
+  const scrollRef = useReadingOffset(offsets, reading)
+  const contentRef = useReadingOffset(offsets, reading && 'content' + reading)
+  const timelineRef = useReadingOffset(offsets, current?.documentId)
   const compare = useHandler(() => { setMode('current') })
   const showFull = useHandler(() => { setMode('full') })
   const showDiff = useHandler(() => { setMode('diff') })
@@ -148,30 +172,28 @@ export function RevisionHistory(props: Props & { readonly checkpoints: readonly 
   const restoreVersion = useHandler(() => { if (restore) void manuscript.restore(restore) })
   if (!current || !version) return <p className={styles.empty}>{t(manuscript.loading ? 'detailLoading' : 'versionsEmpty')}</p>
   const record = records.get(version)
-  const comparing = mode === 'current' && version !== current.version
-  const full = mode === 'full' || (version === 1 && !comparing)
   return (
     <div className={styles.history}>
-      <nav aria-label={t('revisionHistory')} className={styles.timeline}>
+      <nav aria-label={t('revisionHistory')} className={styles.timeline} ref={timelineRef}>
         {groupHistory(manuscript.data.history, records).map(group => {
           const first = group[0]
           const last = group.at(-1)
           if (!first || !last) return null
           const items = group.map(item => (
-            <button aria-current={item.version === version} key={item.id} type="button" onClick={() => { select(item.version) }}>
+            <button aria-current={item.version === version} key={item.id} type="button" onClick={() => { onSelect({ version: item.version, mode }) }}>
               <span>v{item.version} · {t(item.author === 'agent' ? 'revisionAgent' : item.author === 'person' ? 'revisionPerson' : 'revisionSystem')}</span>
               <small>{timestamp.format(item.createdAt)}</small>
               {records.has(item.version) && <small>{formatMessage(t('adoptedDraft'), { version: item.version })}</small>}
             </button>
           ))
           if (group.length === 1) return items
-          return <details key={first.id}>
+          return <details key={first.id} open={group.some(item => item.version === selection?.version)}>
             <summary>{formatMessage(t('revisionGroup'), { from: last.version, to: first.version })}</summary>
             {items}
           </details>
         })}
       </nav>
-      <div className={styles.versions}>
+      <div className={styles.versions} data-full={full} ref={scrollRef}>
         <div className={styles.toolbar}>
           <Button aria-pressed={full} onClick={showFull} variant="ghost">{t('revisionFull')}</Button>
           {version > 1 ? <Button aria-pressed={!full && !comparing} onClick={showDiff} variant="ghost">{t('revisionDiff')}</Button> : null}
@@ -182,18 +204,18 @@ export function RevisionHistory(props: Props & { readonly checkpoints: readonly 
         </div>
         {record && <div className={styles.muted}>
           {formatMessage(t(record.kind === 'adopt' ? 'writingRunRecord' : 'writingEditRecord'), { number: record.seq })}
-          {record.kind === 'adopt' && record.runId && <details>
-            <summary>{t('writingRunId')}</summary>
-            <code>{record.runId}</code>
-          </details>}
         </div>}
         {manuscript.dirty ? <p className={styles.muted}>{t('saveBeforeChange')}</p> : null}
         {query.isError ? <p role="alert">{t('draftError')} <Button onClick={retry}>{t('retry')}</Button></p>
           : !query.data ? <p role="status">{t('detailLoading')}</p>
-          : comparing ? <VersionDiffView afterContent={current.content} baseVersion={version}
+          : comparing ? <VersionDiffView scrollRef={contentRef} afterContent={current.content} baseVersion={version}
               beforeContent={query.data.after} t={documentCopy} targetVersion={current.version} />
-          : full || query.data.before === undefined ? <div className={styles.excerpt}>{query.data.after}</div>
-          : <Changes {...props} after={query.data.after} before={query.data.before} key={`${version}-${current.version}`} version={version} />}
+          : full || query.data.before === undefined ? (
+            <div className={styles.revisionText}>
+              <DocumentPlateEditor ariaLabel={t('revisionFull')} content={query.data.after} labels={labels}
+                format={current.document.kind === 'text' ? 'free' : 'protocol'} readOnly hideToolbar scrollRef={contentRef} />
+            </div>
+          ) : <Changes {...props} scrollRef={contentRef} after={query.data.after} before={query.data.before} key={`${version}-${current.version}`} version={version} />}
       </div>
     </div>
   )

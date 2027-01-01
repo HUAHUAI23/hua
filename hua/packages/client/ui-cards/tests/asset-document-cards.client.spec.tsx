@@ -367,6 +367,13 @@ describe('DocumentChangedCard', () => {
     fireEvent.click(savedView.getByText(upstreamId, { exact: false }))
     await act(async () => {})
     expect(actions.openDocument).toHaveBeenLastCalledWith(upstreamId, 1, undefined)
+    const sessionId = SessionId('writing-' + newDocumentId())
+    savedView.rerender(<Card {...savedProps as ComponentProps<typeof Card>} sessionId={sessionId} />)
+    expect(savedView.getByText(en.writingSaved)).toBeTruthy()
+    actions.openDocument.mockResolvedValue(false)
+    fireEvent.click(savedView.getByRole('button', { name: en.openInEditor }))
+    expect(await savedView.findByText(en.writingUnavailable)).toBeTruthy()
+    expect(savedView.container.textContent).not.toContain('Document')
   })
 
   it('shows unavailable notice for deleted documents and falls back on unknown version', async () => {
@@ -506,7 +513,7 @@ it('opens only the recorded playbook handoff version on click and retains it if 
   expect(actions.getDocument).not.toHaveBeenCalled()
   expect(actions.openDocument).not.toHaveBeenCalled()
   fireEvent.click(view.getByRole('button', { name: zh.openInEditor }))
-  expect(await view.findByText(zh.documentUnavailable)).toBeTruthy()
+  expect(await view.findByText(zh.writingUnavailable)).toBeTruthy()
   expect(actions.openDocument).toHaveBeenCalledWith(documentId, 3, { scriptId: props.block.meta.scriptId })
   expect(view.getByText('第 3 版 · ' + documentId)).toBeTruthy()
 })

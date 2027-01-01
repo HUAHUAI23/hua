@@ -24,6 +24,8 @@ Web 插件在 `tool.call.toolview` 注册 `canvas_add_nodes`、`canvas_update_no
 
 点击定位时先用 `hasNode` 验证目标，失败时留在当前对话并提示。成功后通过 Cordis 事件 `hua/canvas/navigate` 传递 `canvasId` 与 `nodeId`，由布局打开画布并让 React Flow 居中选中节点。`canvas_add_nodes` 结果和计划回执只列出各节点，忽略旧记录里的 `sectionNodeId`。
 
+作品会话中的文本变更卡使用「文本」和版本号，链接由作品页定位到故事资料或稿件面板。画布仍使用文档编辑窗口。
+
 故事资产变更卡（`hua.asset.changed.v1`，对应 `create_asset`、`update_asset`、旧版 `asset_upsert`、`asset_attach_image`）与文档变更卡（`hua.document.changed.v1`，对应 `doc_create`、`doc_save`）通过 `CardTasksRemote` 的 `getAsset` / `getDocument` 只读查询最新元信息与同源缩略图 URL。故事资产卡展示名称、类型、`@ref`、缩略图摘要及「打开资产板定位」动作，点击前先向 Host 校验资产是否存在，成功后发出 `hua/assets/navigate` 并切换至 `hua-assets` 面板；文档卡展示标题、类型、版本号变更摘要、上游依据数量及「在编辑器打开」动作，通过 `hua/documents/navigate` 请求在作品或画布里打开记录的版本。找不到归属或版本时，卡片在当前对话里提示内容不可用，未知版本或非法元数据回退通用工具结果。
 
 花钱操作审批卡接入 Harness `conversation.composer` 链（`priority: 0`，仅在能关联到当前未决 Hua 花费请求时接管，同名工具的其他审批交回默认审批面板），展示动作名称、报价时的画布和节点名、模型展示名、影响价格的规格、预估费用（自备密钥参考价或云端额度）、当前币种本会话已用金额与当前额度来源，提供「本次同意」（`allowed-once`）、「本会话内不再问」（通过同一条 `approval/request` 瀑布流与 Gateway `$events/result` 通道回传 `allowed-session`，确保已转交或断开的投递无法结算审批）与「拒绝」（`rejected`）操作。60 秒云端报价过期不在卡片上显示为需用户处理的异常状态，提交前由 Host 自动免费重新询价并复核条款。同时通过 `uiConversation.events.register` 投影持久化 `hua/approval` Session 事件并在 `conversation.chat.node`（`key: 'hua-approval'`）渲染只读结论态（待审批、已同意（本次）、已同意（本会话）、已自动放行、已拒绝、超出预算、已超时、审批不可用、已取消），冷恢复后只保留定位操作，不可再次批准。重名时显示序号，审批卡和历史的名称、缩略图与费用均来自同一次报价记录。记录尚未到达或目标无效时只允许拒绝，两种同意按钮和回车确认均不可用。没有可用媒体时显示节点类型图标。

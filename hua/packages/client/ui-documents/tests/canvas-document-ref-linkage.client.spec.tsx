@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import type {} from '@hua/documents/remote'
+import { WRITING_SCOPE } from '@hua/documents/types'
 import { SessionId } from '@deepseek-ai/dsh-session/types'
 import { LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client'
 import { SlotTestRuntime } from '@deepseek-ai/dsh-client-test-runtime'
@@ -254,6 +255,15 @@ describe('Canvas document_ref <-> @hua/ui-documents linkage', () => {
       expect(screen.getByTestId('doc-ref-stale-badge').textContent).toBe('Upstream updated (1)')
       expect(screen.getByTestId('doc-ref-summary').textContent).toBe('Shot 1 Wide shot over the harbor.')
     })
+
+    const source = store.create(WRITING_SCOPE, { kind: 'text', title: 'Source', content: 'Story', author: 'person' })
+    const link = { documentId: source.id, version: 1 }
+    expect(await ctx.bail('hua/documents/navigate', link)).toBe(false)
+    const locate = vi.fn(async () => true)
+    ctx.on('hua/documents/locate-writing', locate)
+    await act(async () => { expect(await ctx.bail('hua/documents/navigate', link)).toBe(true) })
+    expect(locate).toHaveBeenCalledWith(link)
+    expect(screen.queryByTestId('document-editor-dialog')).toBeNull()
 
     expect(await ctx.bail('hua/documents/navigate', { documentId: newDocumentId() })).toBe(false)
     expect(await ctx.bail('hua/documents/navigate', { documentId: storyboard.id })).toBe(false)
