@@ -88,10 +88,6 @@ const result = '大雨封港的那一晚，末班渡轮载来了一位故人。\
 let creativeNotes = ''
 let revision = 3
 const actions = {
-  listStoryAssets: async () => [
-    { type: 'character', name: '林澈', description: '守夜人，十年来每晚都去码头等最后一班船。', refKey: 'c1' },
-    { type: 'scene', name: '旧港灯塔', description: '入夜后，灯塔的光扫过停航的渡口。', refKey: 's1' },
-  ],
   retainSession: sessionId => ({
     sessionId, ready: Promise.resolve(), release() {},
     binding: { session: { projections: { faceOf: () => ({ subscribe: () => () => {}, getSnapshot: () => canvasId }) } } },
@@ -159,6 +155,11 @@ const actions = {
     })),
     episodes: ['夜渡', '旧信', '灯塔', '归途', '风暴', '清晨'].map((title, i) => ({ title, episode: i + 1 })),
     supplements, previousDrafts,
+    characters: ['林澈', '林舟', '老船长'].map((name, i) => ({
+      name, id: String(i), selected: !i, goal: '找回失踪的妹妹', personality: '谨慎，重承诺', relationships: '林舟的哥哥', address: '守夜人',
+      edited: ['goal'], sources: { personality: { version: 1, documentId, quote: '他总是最后一个离开码头。' } },
+      differences: i ? [] : [{ field: 'goal', version: 2, proposed: '查清旧信的来历', quote: '林澈决定追查这封旧信。', documentId }],
+    })),
     finalDrafts: [], episodeKeys: [1, 2, 3, 4, 5, 6], activeRun: null, waiting: [], changes: [], actions: ['estimate'],
     referenceKey: 'preview',
     characters: [{ id: 'keeper', name: '林澈', selected: true }, { id: 'other', name: '未勾选人物', selected: false }],
@@ -369,10 +370,18 @@ describe.skipIf(!chromium)('PlaybooksWorkspace real theme browser acceptance', (
           await page.click('[role="tab"]:text-is("正文")')
           // 即使作品已有集数，回看梗概也不展示分集入口。
           expect(await page.evaluate(() => document.querySelector('[aria-label="分集结构"]'))).toBeNull()
-          for (const [title, content] of [['人物', '林澈'], ['设定集', '旧港灯塔'], ['故事资料', '原文']] as const) {
+          for (const [title, content] of [['人物 3', '林澈'], ['故事资料', '原文']] as const) {
             await page.click(`button[aria-label="${title}"]`)
             await page.waitForSelector(`[role="dialog"] :text("${content}")`, { timeout: 5000 })
-            if (title === '设定集') await captureWriting('assets')
+            if (title === '人物 3') {
+              expect(await page.evaluate(() => {
+                const panel = document.querySelector('[data-testid="writing-characters"]')!
+                const left = panel.querySelector('aside')!
+                return left.getBoundingClientRect().right <= panel.querySelector('dl')!.getBoundingClientRect().left
+                  && panel.scrollWidth <= panel.clientWidth
+              })).toBe(true)
+              await captureWriting('characters')
+            }
             if (title === '故事资料') {
               await page.waitForSelector('[data-testid="writing-materials"] [data-slate-editor]')
               expect(await page.evaluate(() => {

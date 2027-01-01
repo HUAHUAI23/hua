@@ -1,11 +1,10 @@
 /** Main Playbooks panel combining work list, method library, creation wizard, and the opened work with its retained conversation. */
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { QueryClientProvider, type QueryClient } from '@tanstack/react-query'
 import type { SessionReference } from '@deepseek-ai/dsh-api-session-controller/client'
 import type {} from '@deepseek-ai/dsh-client-ui-session/client'
 import type { PropsRenderSlots, SessionProviderComponent } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { WRITING_SCOPE } from '@hua/documents/types'
-import type { CanvasId } from '@hua/ids'
 import type { MethodId, MethodSummary, Position, ScriptId, ScriptSummary, ScriptView } from '@hua/playbooks/types'
 import {
   IconArchiveOutlineRegular,
@@ -91,9 +90,6 @@ function PlaybooksWorkspaceInner({
 
   const owner = view === 'script' ? openedScript?.id : undefined
   const activeSession = boundSession?.owner === owner ? boundSession?.reference : undefined
-  const selection = activeSession?.binding.session.projections.faceOf('huaCanvas')
-  const subscribe = useCallback((listener: () => void) => selection?.subscribe(listener) ?? (() => {}), [selection])
-  const selectedCanvas = useSyncExternalStore(subscribe, () => selection?.getSnapshot() as CanvasId | null | undefined)
   useEffect(() => {
     if (!owner) place.write({ open: undefined })
   }, [owner, place])
@@ -312,7 +308,6 @@ function PlaybooksWorkspaceInner({
               key={openedScript.id}
               destinations={destinations}
               sessionId={activeSession?.sessionId}
-              selectedCanvas={selectedCanvas ?? undefined}
               sessionNotice={t(sessionError ? 'conversationError' : 'conversationRestoring')}
               actions={actions}
               place={place}

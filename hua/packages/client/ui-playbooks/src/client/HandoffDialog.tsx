@@ -1,10 +1,10 @@
 /** 交接在所选工作区的新会话中预填制作要求，正文由助手工具从定稿版本读取。 */
 import { useCallback, useMemo, useLayoutEffect, useRef, useState } from 'react'
 import type { ScriptView } from '@hua/playbooks/types'
-import { Button, Dialog, FormDialog, Notice, ToolbarButton } from '@hua/ui-kit/client'
+import { Button, FormDialog, Notice } from '@hua/ui-kit/client'
 import type { WorkspaceId, WorkspaceView } from '@deepseek-ai/dsh-api-workspace-controller/client'
 import type { PropsRenderFactories } from '@deepseek-ai/dsh-client-ui-slots/client'
-import { Switch, IconChevronDownOutlineRegular, IconLinkOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { Switch, IconChevronDownOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { PlaceStore } from './place.ts'
 import { useHandler } from './useHandler.ts'
 import { UnconfirmedReferences } from './handoffLibraries.ts'
@@ -49,6 +49,9 @@ export function HandoffDialog({ view, actions, destinations, place, t, onClose, 
   const [includeBooks, setIncludeBooks] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string>()
+  const query = useCanvasScopesQuery(actions)
+  const retry = useHandler(() => { void query.refetch() })
+  const canvases = query.data?.filter(item => item.draft?.scriptId === view.id)
   const anchorRef = useRef<HTMLButtonElement>(null)
   const [open, setOpen] = useState(false)
   const toggle = useHandler(() => { setOpen(!open) })
@@ -74,19 +77,24 @@ export function HandoffDialog({ view, actions, destinations, place, t, onClose, 
     setError(undefined)
     try {
       const workTitle = view.title.replace(/[\r\n]+/gu, ' ')
-      const lines = await Promise.all(chosen.map(async ({ episode }) => {
+      const copies = await Promise.all(chosen.map(async ({ episode }) => {
         const draft = drafts.get(episode)
-        const { version, documentId } = await actions.handoff(view.id, episode)
+        const { version, documentId, characters } = await actions.handoff(view.id, episode)
         if (draft?.documentId !== documentId || draft.version !== version) return
         const title = episode === null ? workTitle : formatMessage(t('episodeDefaultTitle'), { episode })
-        return formatMessage(t('handoffDraft'), { title, version, documentId })
+        const line = formatMessage(t('handoffDraft'), { title, version, documentId })
+        const profiles = characters?.map(({ name, goal, personality, relationships, address }) =>
+          ({ name, goal, personality, relationships, address }))
+        return { line, cast: profiles?.length ? JSON.stringify(profiles) : undefined }
       }))
       signal.throwIfAborted()
-      if (lines.includes(undefined)) {
+      const cast = copies[0]?.cast
+      if (copies.some(copy => !copy || copy.cast !== cast)) {
         setError(t('handoffFailed'))
         return
       }
-      const message = [formatMessage(t('handoffWork'), { title: workTitle }), ...lines,
+      const message = [formatMessage(t('handoffWork'), { title: workTitle }), ...copies.map(copy => copy?.line),
+        ...(cast ? [t('handoffCast') + cast] : []),
         formatMessage(t('handoffReference'), { id: view.id })].join('\n')
       const summary = handoffSummary(message)
       if (!summary) {
@@ -145,10 +153,18 @@ export function HandoffDialog({ view, actions, destinations, place, t, onClose, 
         </li>
       })}
     </ul>
+    {!!view.characters?.length && <p className={styles.actionHint}>{formatMessage(t('handoffCastHint'), { count: view.characters.length })}</p>}
     <div className={styles.episodeRow}><span>{t('handoffBooks')}</span>
       <Switch label={t('handoffBooks')} disabled={busy} checked={includeBooks} onChange={setIncludeBooks}/>
     </div>
     <p className={styles.actionHint}>{t('handoffSession')}</p>
+    {query.isError && <Button disabled={busy} onClick={retry}>{t('scopeError')} {t('retry')}</Button>}
+    {!!canvases?.length && <section>
+      <span>{t('productionCanvases')}</span>
+      <ul className={styles.episodeList}>
+        {canvases.map(canvas => <ProductionRow key={canvas.id} canvas={canvas} view={view} actions={actions} t={t} busy={busy} />)}
+      </ul>
+    </section>}
   </FormDialog>
 }
 
@@ -156,29 +172,7 @@ function workspaceName(title: string, t: TranslateFn) {
   return title === 'default-workspace' ? t('defaultWorkspace') : title
 }
 
-/** @param props - 作品的当前定稿及可打开的制作画布。 */
-export function ProductionCanvases({ view, actions, t }: Pick<Props, 'view' | 'actions' | 't'>) {
-  const [open, setOpen] = useState(false)
-  const query = useCanvasScopesQuery(actions)
-  const retry = useHandler(() => { void query.refetch() })
-  const show = useHandler(() => { setOpen(true) })
-  const close = useHandler(() => { setOpen(false) })
-  const canvases = query.data?.filter(item => item.draft?.scriptId === view.id)
-  if (query.isError) return <Button title={t('scopeError')} onClick={retry}>{t('retry')}</Button>
-  if (!canvases?.length) return null
-  return <>
-    <ToolbarButton label={t('productionCanvases')} onClick={show}>
-      <IconLinkOutlineRegular aria-hidden="true" size={16} />
-    </ToolbarButton>
-    {open && <Dialog title={t('productionCanvases')} size="md" onClose={close} t={t}>
-      <ul className={styles.episodeList}>
-        {canvases.map(canvas => <ProductionRow key={canvas.id} canvas={canvas} view={view} actions={actions} t={t} />)}
-      </ul>
-    </Dialog>}
-  </>
-}
-
-function ProductionRow({ canvas, view, actions, t }: Pick<Props, 'view' | 'actions' | 't'> & { canvas: PlaybookCanvasSummary }) {
+function ProductionRow({ canvas, view, actions, t, busy }: Pick<Props, 'view' | 'actions' | 't'> & { canvas: PlaybookCanvasSummary; busy: boolean }) {
   const { id, title, draft, workspaceTitle } = canvas
   const open = useHandler(() => { actions.openCanvas(id) })
   if (!draft) return null
@@ -189,6 +183,6 @@ function ProductionRow({ canvas, view, actions, t }: Pick<Props, 'view' | 'actio
       {title}
       <div className={styles.actionHint}>{[workspaceTitle && workspaceName(workspaceTitle, t), version].filter(Boolean).join(' · ')}</div>
     </div>
-    <Button onClick={open}>{t('backToCanvas')}</Button>
+    <Button disabled={busy} onClick={open}>{t('backToCanvas')}</Button>
   </li>
 }
