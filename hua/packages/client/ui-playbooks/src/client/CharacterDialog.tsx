@@ -3,6 +3,7 @@ import { useState, type ChangeEvent } from 'react'
 import { Button, Dialog, Field, Notice, Select, TextArea, TextInput } from '@hua/ui-kit/client'
 import type { CharacterField, CharacterId, CharacterSync, ScriptChange, ScriptView, WorkCharacter } from '@hua/playbooks/types'
 import { mapPlaybookErrorKey } from './domain.ts'
+import { useHistoryRows } from './history.ts'
 import { formatMessage, type TranslateFn } from './locales.ts'
 import type { PlaybooksActions } from './queries.ts'
 import { useHandler } from './useHandler.ts'
@@ -212,8 +213,8 @@ export function CharacterDialog({ view, locked, actions, reload, onClose, t }: P
         <strong className={styles.castName}>{title}</strong>
         {error && <Notice tone="error">{error}</Notice>}
         {locked && <Notice>{t('materialsLocked')}</Notice>}
-        {jobs.map(job => <Job key={job.checkpointId} job={job} submit={submit} t={t}
-          disabled={blocked || jobs.some(item => item.state === 'pending')} />)}
+        {!!jobs.length && <Jobs jobs={jobs} view={view} actions={actions} reload={reload} submit={submit} t={t}
+          disabled={blocked || jobs.some(item => item.state === 'pending')} />}
         {body}
       </div>
     </div>
@@ -226,11 +227,30 @@ interface CardActions {
   t: TranslateFn
 }
 
-function Job({ job, disabled, submit, t }: CardActions & { job: CharacterSync }) {
+function Jobs({ jobs, view, actions, reload, t, ...props }: CardActions & Pick<Props, 'view' | 'actions' | 'reload'> & {
+  jobs: readonly CharacterSync[]
+}) {
+  const { history, rows } = useHistoryRows(actions, view, t)
+  const refresh = useHandler(() => { reload(); void history.refetch() })
+  const drafts = new Map(rows.map(row => [row.id, row]))
+  if (history.isPending) return <p role="status">{t('detailLoading')}</p>
+  const statuses = []
+  for (const job of jobs) {
+    const row = drafts.get(job.checkpointId)
+    if (history.isError || !row || row.documentId !== job.documentId || row.version !== job.version) {
+      return <Notice tone="error">{t('castDraftUnavailable')} <Button onClick={refresh}>{t('detailReload')}</Button></Notice>
+    }
+    const draft = [row.heading, row.step, `v${job.version}`].join(' · ')
+    statuses.push(<Job key={job.checkpointId} job={job} draft={draft} t={t} {...props} />)
+  }
+  return statuses
+}
+
+function Job({ job, draft, disabled, submit, t }: CardActions & { job: CharacterSync; draft: string }) {
   const retry = useHandler(() => { void submit({ kind: 'retryCharacters', checkpointId: job.checkpointId }) })
   return <div className={styles.materialUpload} role="status">
-    <span>{statusText(job, t)} · v{job.version}</span>
-    {job.state === 'failed' && <Button disabled={disabled} onClick={retry}>{t('retry')}</Button>}
+    <span>{draft}<br />{statusText(job, t)}</span>
+    {job.state === 'failed' && <Button disabled={disabled} aria-label={t('retry') + ' · ' + draft} onClick={retry}>{t('retry')}</Button>}
   </div>
 }
 

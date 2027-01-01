@@ -84,6 +84,10 @@ const supplements = [{ title: '雾港航线与潮汐记录', documentId: uuidv7(
 const previousDrafts = [{ position: { ...focus, stepId: stage.steps[0].id }, documentId: uuidv7(), version: 1 }]
 const source = { documentId: uuidv7(), version: 1 }
 const checkpoint = { id: uuidv7(), kind: 'adopt', seq: 1, position: focus, documentId, version: 1, runId: uuidv7(), inputs: [] }
+const episodeJobs = [1, 2].map(episode => ({
+  position: { ...method.delivery, episode }, documentId: uuidv7(),
+  records: [{ id: uuidv7(), kind: 'adopt', version: 1 }],
+}))
 const result = '大雨封港的那一晚，末班渡轮载来了一位故人。\\n\\n灯塔守夜人林澈在码头认出了失踪多年的妹妹。她递过一封写给十年前的信，信封上的邮戳却是明天。'
 let creativeNotes = ''
 let revision = 3
@@ -92,7 +96,8 @@ const actions = {
     sessionId, ready: Promise.resolve(), release() {},
     binding: { session: { projections: { faceOf: () => ({ subscribe: () => () => {}, getSnapshot: () => canvasId }) } } },
   }),
-  listCanvases: async () => [{ id: canvasId, title: '主画布 · 第一集', sessionId: 'writing' }],
+  listCanvases: async () => [{ id: canvasId, title: '雨夜归客 · 第一集', sessionId: 'writing',
+    draft: { scriptId: scriptId1, documentId: episodeJobs[0].documentId, version: 1 } }],
   listScripts: async () => ({
     items: [
       {
@@ -139,7 +144,7 @@ const actions = {
     return actions.readScript()
   },
   readHistory: async id => ({ scope, revision: id === scriptId2 ? 1 : revision,
-    groups: id === scriptId2 ? [] : [{ documentId, position: focus, records: [checkpoint] }],
+    groups: id === scriptId2 ? [] : [{ documentId, position: focus, records: [checkpoint] }, ...episodeJobs],
   }),
   readScript: async id => id === scriptId2 ? {
     ...(await actions.listScripts()).items[1], method, focus, source, checkpoints: [], revision: 1,
@@ -155,6 +160,9 @@ const actions = {
     })),
     episodes: ['夜渡', '旧信', '灯塔', '归途', '风暴', '清晨'].map((title, i) => ({ title, episode: i + 1 })),
     supplements, previousDrafts,
+    characterSync: episodeJobs.map(({ documentId, records }) => ({
+      checkpointId: records[0].id, documentId, version: 1, state: 'failed', reason: 'model_unavailable',
+    })),
     characters: ['林澈', '林舟', '老船长'].map((name, i) => ({
       name, id: String(i), selected: !i, goal: '找回失踪的妹妹', personality: '谨慎，重承诺', relationships: '林舟的哥哥', address: '守夜人',
       edited: ['goal'], sources: { personality: { version: 1, documentId, quote: '他总是最后一个离开码头。' } },
@@ -328,6 +336,11 @@ describe.skipIf(!chromium)('PlaybooksWorkspace real theme browser acceptance', (
           expect(new Set(listed.slice(0, 3).map(row => row.right)).size).toBe(1)
           await captureWriting('rerun')
           await page.click('[role="dialog"] button[aria-label="关闭"]')
+          await page.click('footer button:text-is("交给助手制作")')
+          await page.waitForSelector('[data-testid="handoff-dialog"] button:text-is("打开画布")')
+          expect(await page.evaluate(() => document.querySelector('[data-testid="handoff-dialog"] button[type="submit"]')?.hasAttribute('disabled'))).toBe(true)
+          await captureWriting('linked-canvases')
+          await page.click('[data-testid="handoff-dialog"] button[aria-label="关闭"]')
           await page.click('footer button:text-is("创作历史")')
           await page.waitForSelector('[data-testid="writing-checkpoints"] button:text-is("下载")')
           const row = await page.evaluate(() => {
@@ -380,6 +393,9 @@ describe.skipIf(!chromium)('PlaybooksWorkspace real theme browser acceptance', (
                 return left.getBoundingClientRect().right <= panel.querySelector('dl')!.getBoundingClientRect().left
                   && panel.scrollWidth <= panel.clientWidth
               })).toBe(true)
+              await page.waitForSelector('[data-testid="writing-characters"] button[aria-label^="重试"][aria-label*="第 2 集"]')
+              expect(await page.evaluate(() => Array.from(document.querySelectorAll('[data-testid="writing-characters"] [role="status"]'),
+                row => row.textContent))).toEqual([expect.stringContaining('第 1 集 · 夜渡'), expect.stringContaining('第 2 集 · 旧信')])
               await captureWriting('characters')
             }
             if (title === '故事资料') {

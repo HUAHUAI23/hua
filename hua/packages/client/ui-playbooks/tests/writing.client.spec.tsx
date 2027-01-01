@@ -2278,22 +2278,58 @@ describe('位置与资料', () => {
   })
 
   it.each(['pending', 'failed', 'unknown'] as const)('人物整理 %s 只允许重试已失败的稿件', async state => {
-    const { open, actions, work, playbooks } = setup()
-    const checkpointId = brandString<CheckpointId>(uuidv7())
+    const { open, actions, work, playbooks, adopt } = setup()
+    await adopt(at.outline)
+    const { id: checkpointId, documentId, version } = playbooks.read(work.id, at.outline).checkpoints[0]!
     vi.spyOn(actions, 'readScript').mockImplementation(async (id, position) => ({
-      ...playbooks.read(id, position), characterSync: [{ ...work.source, checkpointId, state }],
+      ...playbooks.read(id, position), characterSync: [{ documentId, version, checkpointId, state }],
     }))
     const update = vi.spyOn(actions, 'updateScript').mockResolvedValue(work)
     await open()
     fireEvent.click(button(/^人物 0/))
     const dialog = within(await screen.findByTestId('writing-characters'))
+    await dialog.findByText(/故事梗概 · v1/)
     expect(dialog.getByRole('status').textContent).toContain(state === 'pending' ? zh.castPending : state === 'failed' ? zh.castFailed : zh.castUnknown)
     if (state === 'failed') {
-      fireEvent.click(dialog.getByRole('button', { name: zh.retry }))
-      expect(update).toHaveBeenCalledWith({ scriptId: work.id, expectedRevision: work.revision }, { kind: 'retryCharacters', checkpointId })
+      fireEvent.click(dialog.getByRole('button', { name: /重试.*故事梗概 · v1/ }))
+      expect(update).toHaveBeenCalledWith({ scriptId: work.id, expectedRevision: playbooks.read(work.id).revision }, { kind: 'retryCharacters', checkpointId })
     } else {
-      expect(dialog.queryByRole('button', { name: zh.retry })).toBeNull()
+      expect(dialog.queryByRole('button', { name: /^重试/ })).toBeNull()
     }
+  })
+
+  it('同版分集整理失败时按集号重试，目录修订过期时不派发，未知结果不提供重试', async () => {
+    const { open, actions, work, playbooks, adopt } = setup()
+    for (const position of [at.outline, at.cast, at.episode(1), at.episode(2)]) await adopt(position)
+    const jobs = [at.episode(2), at.episode(1), at.cast].map(position => {
+      const { id: checkpointId, documentId, version } = playbooks.read(work.id, position).checkpoints[0]!
+      return { checkpointId, documentId, version, ...(position.episode === null
+        ? { state: 'unknown', reason: 'outcome_unknown' } as const
+        : { state: 'failed', reason: 'model_unavailable' } as const) }
+    })
+    vi.spyOn(actions, 'readScript').mockImplementation(async (id, position) => ({
+      ...playbooks.read(id, position), characterSync: jobs,
+    }))
+    const history = playbooks.history(work.id)
+    vi.spyOn(actions, 'readHistory').mockResolvedValueOnce({ ...history, revision: history.revision - 1 })
+    const update = vi.spyOn(actions, 'updateScript').mockResolvedValue(playbooks.read(work.id))
+    await open()
+    fireEvent.click(button(/^人物 0/))
+    const dialog = within(await screen.findByTestId('writing-characters'))
+    await dialog.findByText(zh.castDraftUnavailable)
+    expect(dialog.queryByRole('button', { name: /^重试/ })).toBeNull()
+    fireEvent.click(dialog.getByRole('button', { name: zh.detailReload }))
+    await dialog.findByText(/第 2 集 · 标题 2.*分集正文 · v1/)
+    const rows = dialog.getAllByRole('status')
+    expect(rows.map(row => row.textContent)).toEqual([
+      expect.stringMatching(/第 2 集.*分集正文 · v1.*请先选择可用的对话模型/),
+      expect.stringMatching(/第 1 集.*分集正文 · v1.*请先选择可用的对话模型/),
+      expect.stringContaining('人物设定 · v1' + zh.castUnknown),
+    ])
+    expect(dialog.getAllByRole('button', { name: /^重试/ })).toHaveLength(2)
+    fireEvent.click(dialog.getByRole('button', { name: /重试.*第 1 集.*分集正文 · v1/ }))
+    expect(update.mock.calls).toEqual([[{ scriptId: work.id, expectedRevision: history.revision },
+      { kind: 'retryCharacters', checkpointId: jobs[1]!.checkpointId }]])
   })
 
   it('故事资料中的备注跟进助手更新，预览和下一次保存使用新修订', async () => {
@@ -2544,6 +2580,21 @@ describe('交给助手制作', () => {
     expect(composer().value).toBe('保留要求')
   })
 
+  it('从全剧步骤打开交接窗口，分集作品只允许选择有效定稿', async () => {
+    const { work, playbooks, actions, adopt } = setup()
+    for (const position of [at.outline, at.cast, at.episode(1)]) await adopt(position)
+    const view = playbooks.read(work.id, at.outline)
+    const handoff = vi.spyOn(actions, 'handoff')
+    renderHandoff(<HandoffDialog view={view} actions={actions} t={createTranslator('zh')} onClose={vi.fn()} onReady={vi.fn()}
+      destinations={destinations} place={createPlaceStore()} />)
+    const boxes = screen.getAllByRole<HTMLInputElement>('checkbox')
+    expect(boxes.map(box => [box.disabled, box.checked])).toEqual([[false, false], [true, false]])
+    expect(button(zh.handoffPrepare).disabled).toBe(true)
+    fireEvent.click(boxes[0]!)
+    fireEvent.click(button(zh.handoffPrepare))
+    await waitFor(() => { expect(handoff.mock.calls).toEqual([[work.id, 1]]) })
+  })
+
   it('交接时人物整理结算保留所选集，跨集只附一份最新人物副本', async () => {
     const { open, adopt, actions, playbooks, work, announceChange } = setup()
     for (const position of [at.outline, at.cast, at.episode(1), at.episode(2)]) await adopt(position)
@@ -2577,6 +2628,46 @@ describe('交给助手制作', () => {
     fireEvent.click(await screen.findByText(zh.handoffPrepare))
     expect(await screen.findByText(zh.handoffFailed)).toBeTruthy()
     expect(start).not.toHaveBeenCalled()
+  })
+
+  it.each(['单稿', '分集'])('%s全部定稿失效后仍可从交接窗口打开旧画布，不能发起新交接', async kind => {
+    const series = kind === '分集'
+    const { open, adopt, actions, playbooks, work, documents, source } = setup({ method: series ? STAGED_METHOD : {
+      ...STAGED_METHOD, stages: STAGED_METHOD.stages.slice(0, 1),
+      delivery: { stageId: at.cast.stageId, stepId: at.cast.stepId },
+    } })
+    await adopt(at.outline)
+    await adopt(at.cast)
+    if (series) {
+      await adopt(at.episode(1))
+      await adopt(at.episode(2))
+    }
+    const canvases = (series ? [1, 2] : [null]).map(episode => ({
+      id: newCanvasId(), title: '旧画布', draft: { ...playbooks.handoff(work.id, episode), scriptId: work.id },
+    }))
+    documents.save(source.id, '新版原文', { author: 'person', expectedVersion: 1 })
+    const view = playbooks.read(work.id)
+    expect(view.finalDrafts).toEqual([])
+    expect(view.actions).not.toContain('handoff')
+    const list = vi.spyOn(actions, 'listCanvases').mockResolvedValue(canvases)
+    const navigate = vi.spyOn(actions, 'openCanvas')
+    const handoff = vi.spyOn(actions, 'handoff')
+    const start = vi.spyOn(actions, 'startProduction')
+    await open()
+    expect(list).not.toHaveBeenCalled()
+    const show = button(zh.barHandoff)
+    expect(show).not.toBe(primary())
+    fireEvent.click(show)
+    const dialog = within(await screen.findByTestId('handoff-dialog'))
+    await dialog.findByText(zh.productionCanvases)
+    expect(list).toHaveBeenCalledOnce()
+    expect(dialog.getAllByText(/旧稿 · v1/)).toHaveLength(canvases.length)
+    expect(dialog.getByRole<HTMLButtonElement>('button', { name: zh.handoffPrepare }).disabled).toBe(true)
+    fireEvent.submit(screen.getByTestId('handoff-dialog'))
+    expect(handoff).not.toHaveBeenCalled()
+    expect(start).not.toHaveBeenCalled()
+    for (const link of dialog.getAllByRole('button', { name: zh.backToCanvas })) fireEvent.click(link)
+    expect(navigate.mock.calls).toEqual(canvases.map(canvas => [canvas.id]))
   })
 
   it('只在交接窗口按作品列出画布，旧稿与最新定稿可分别打开', async () => {

@@ -68,7 +68,8 @@ export function HandoffDialog({ view, actions, destinations, place, t, onClose, 
     return () => { controller.abort() }
   }, [])
   const drafts = useMemo(() => new Map(view.finalDrafts.map(draft => [draft.episode, draft])), [view.finalDrafts])
-  const items = useMemo(() => view.focus.episode === null ? [{ episode: null, title: view.title }] : view.episodes, [view])
+  const single = drafts.has(null)
+  const items = useMemo(() => single ? [{ episode: null, title: view.title }] : view.episodes, [single, view])
   const chosen = useMemo(() => items.filter(item => selected.includes(item.episode) && drafts.has(item.episode)), [items, selected, drafts])
   const submit = useCallback(async () => {
     const signal = active.current?.signal
@@ -120,6 +121,21 @@ export function HandoffDialog({ view, actions, destinations, place, t, onClose, 
   }, [includeBooks, actions, busy, chosen, drafts, onReady, place, t, target, view])
   const prepare = useCallback(() => { void submit() }, [submit])
 
+  const linked = <>
+    {query.isError && <Button disabled={busy} onClick={retry}>{t('scopeError')} {t('retry')}</Button>}
+    {!!canvases?.length && <section>
+      <span>{t('productionCanvases')}</span>
+      <ul className={styles.episodeList}>
+        {canvases.map(canvas => <ProductionRow key={canvas.id} canvas={canvas} view={view} actions={actions} t={t} busy={busy} />)}
+      </ul>
+    </section>}
+  </>
+  if (!drafts.size) return <FormDialog title={t('barHandoff')} t={t} testId="handoff-dialog" onClose={onClose}
+    submitLabel={t('handoffPrepare')} submitDisabled onSubmit={prepare}>
+    <Notice tone="info">{t('handoffNoFinal')}</Notice>
+    {linked}
+  </FormDialog>
+
   return <FormDialog title={t('barHandoff')} t={t} testId="handoff-dialog" onClose={onClose}
     busy={busy} submitLabel={t('handoffPrepare')} submitDisabled={!chosen.length || !target}
     error={error} onSubmit={prepare}>
@@ -136,7 +152,7 @@ export function HandoffDialog({ view, actions, destinations, place, t, onClose, 
         onClose: () => { setOpen(false) },
       })}
     </div>
-    <Notice tone="info">{t(view.focus.episode === null ? 'handoffSingle' : 'handoffChoose')}</Notice>
+    <Notice tone="info">{t(single ? 'handoffSingle' : 'handoffChoose')}</Notice>
     <ul className={styles.episodeList}>
       {items.map(item => {
         const { episode } = item
@@ -158,13 +174,7 @@ export function HandoffDialog({ view, actions, destinations, place, t, onClose, 
       <Switch label={t('handoffBooks')} disabled={busy} checked={includeBooks} onChange={setIncludeBooks}/>
     </div>
     <p className={styles.actionHint}>{t('handoffSession')}</p>
-    {query.isError && <Button disabled={busy} onClick={retry}>{t('scopeError')} {t('retry')}</Button>}
-    {!!canvases?.length && <section>
-      <span>{t('productionCanvases')}</span>
-      <ul className={styles.episodeList}>
-        {canvases.map(canvas => <ProductionRow key={canvas.id} canvas={canvas} view={view} actions={actions} t={t} busy={busy} />)}
-      </ul>
-    </section>}
+    {linked}
   </FormDialog>
 }
 

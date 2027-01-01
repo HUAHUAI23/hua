@@ -650,7 +650,7 @@ export function ScriptDetailShell({
           gate={action.kind === 'gate' && <EpisodeGate actions={actions} count={action.count} disabled={locked}
             key={focused.id + ':' + String(action.count)} onUpdated={enterEpisodes} script={focused} t={t} />}
           busy={writing.busy || (manuscript.busy && !!focused.checkpoints.length)}
-          canHandoff={focused.actions.includes('handoff') && !activeRun}
+          canOpenHandoff={!activeRun && !autoRunning && !failed}
           canRewrite={connected && step?.status === 'done' && focused.actions.includes('estimate') && !manuscript.dirty}
           disabled={failed || (writing.candidateEdited && action.kind === 'confirm') || (!connected && (resumePrimary !== undefined || action.kind === 'write' || action.kind === 'confirm'))}
           exportButton={<WorkExportButton actions={actions} key={focused.id} script={focused} t={t} />}
