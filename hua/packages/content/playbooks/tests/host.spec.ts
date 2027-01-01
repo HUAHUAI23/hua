@@ -404,6 +404,7 @@ it('跨集重跑在实际模型消息中使用最新原文、所选资料和指�
       steps: stage.steps.map(step => ({ ...step, context: [{ kind: 'source' }, { kind: 'continuity', count: 1 }] })),
     })),
   })
+  state.llmReply.current = '# 第一场 雨夜渡口\n\n阿海提灯走上栈桥。\n阿海：目标：渡河'
   const { playbooks: service, documents } = first.ctx
   const edit = (episode: number) => ({
     scriptId: work.id, expectedRevision: service.read(work.id).revision, ...work.focus, episode,
@@ -421,15 +422,16 @@ it('跨集重跑在实际模型消息中使用最新原文、所选资料和指�
   const upstream = (await adopt(edit(1))).checkpoints[0]!
   const original = (await adopt(edit(2))).checkpoints[0]!
   const revise = (version: number, text: string) => {
-    documents.save(upstream.documentId, text, { author: 'person', expectedVersion: version - 1 })
+    documents.save(upstream.documentId, text + '\n阿海：目标：渡河', { author: 'person', expectedVersion: version - 1 })
     service.amend(edit(1), { documentId: upstream.documentId, version })
   }
   revise(2, '采用稿里点了三盏红灯')
-  const material = service.update(edit(2), { kind: 'addMaterial', title: '港口', text: '旧港口资料' }).supplements![0]!
-  service.update(edit(2), { kind: 'selectMaterials', position: edit(2), documentIds: [material.documentId] })
+  const material = service.update(edit(2), { kind: 'addMaterial', title: '港口初稿', text: '旧港口资料' }).supplements![0]!
+  service.update(edit(2), { kind: 'renameMaterial', documentId: material.documentId, title: '港口' })
+  service.update(edit(2), { kind: 'selectMaterials', position: { ...work.focus, episode: 2 }, documentIds: [material.documentId] })
   documents.save(material.documentId, '新港口只有白帆', { author: 'person', expectedVersion: 1 })
   documents.save(work.source.documentId, '原文改为冬天', { author: 'person', expectedVersion: 1 })
-  documents.save(upstream.documentId, '未采用的黄灯', { author: 'person', expectedVersion: 2 })
+  documents.save(upstream.documentId, '未采用的黄灯\n阿海：目标：渡河', { author: 'person', expectedVersion: 2 })
   const preview = service.read(work.id, edit(2))
   expect(preview.progress.completed).toBe(2)
   expect(preview.references).toMatchObject([{ version: 2 }, { title: '港口', version: 2 }, { version: 2, pendingVersion: 3 }])
@@ -449,9 +451,10 @@ it('跨集重跑在实际模型消息中使用最新原文、所选资料和指�
   const kept = service.amend({ ...edit(2), keepChanges: changed.keepChanges! }, { documentId: original.documentId, version: 2 })
   expect(kept.changes).toEqual([])
   expect(kept.actions).toContain('handoff')
+  expect(first.adapter.requests).toHaveLength(3)
   await first.close()
   const restarted = await openHostInstance(state)
-  expect(restarted.ctx.playbooks.handoff(work.id, 2)).toEqual({ documentId: original.documentId, version: 2 })
+  expect(restarted.ctx.playbooks.handoff(work.id, 2)).toMatchObject({ documentId: original.documentId, version: 2 })
   restarted.ctx.documents.save(work.source.documentId, '原文又改为春天', { author: 'person', expectedVersion: 2 })
   const again = restarted.ctx.playbooks.read(work.id, kept.focus)
   expect(again.keepChanges).toBeTruthy()

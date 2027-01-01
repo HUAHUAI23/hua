@@ -161,6 +161,7 @@ const actions = {
     supplements, previousDrafts,
     finalDrafts: [], episodeKeys: [1, 2, 3, 4, 5, 6], activeRun: null, waiting: [], changes: [], actions: ['estimate'],
     referenceKey: 'preview',
+    characters: [{ id: 'keeper', name: '林澈', selected: true }, { id: 'other', name: '未勾选人物', selected: false }],
     references: [
       { ...source, position: null, title: '雾港来信' },
       { ...supplements[0], position: null },
@@ -316,6 +317,9 @@ describe.skipIf(!chromium)('PlaybooksWorkspace real theme browser acceptance', (
           await captureWriting('text')
           await page.click('footer button:text-is("重跑")')
           await page.waitForSelector('[data-testid="rerun-step"] button:text-is("采用修改并重跑")')
+          const listed = await page.evaluate(() => document.querySelector('[data-testid="rerun-step"] ol')?.textContent)
+          expect(listed).toContain('林澈 · 人物设定（作品修订')
+          expect(listed).not.toContain('未勾选人物')
           await captureWriting('rerun')
           await page.click('[role="dialog"] button[aria-label="关闭"]')
           await page.click('footer button:text-is("创作历史")')

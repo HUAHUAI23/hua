@@ -501,7 +501,8 @@ export class ScriptState {
     const canKeep = savedDraft && actions.includes('estimate') && differences.length
       && !(savedDraft.kind === 'reopen' && savedDraft.mode === 'redo')
     const preview = actions.includes('estimate') ? this.materials(slot, status).map(ref => ({
-      ...ref, title: titles.get(ref.documentId) ?? ref.documentId,
+      ...ref, title: this.supplements.find(item => item.documentId === ref.documentId)?.title
+        ?? titles.get(ref.documentId) ?? ref.documentId,
     })) : undefined
     const shown = new Set(stages.flatMap(stage => stage.steps.map(step => step.position)))
     const deliveries = new Set(this.method.stages.map(stage => stage.steps.at(-1)?.id))
@@ -715,19 +716,22 @@ export class ScriptState {
    * @param inputs - 写入该版时的实际依据。
    * @param runId - 由 CHN 应用时的工作台运行。
    * @param reopen - 从历史稿件继续或重做时记录来源。
-   * @param keptChanges - 已确认保持原稿的变化摘要。
    * @returns 已追加的检查点。
    */
-  append(slot: Slot, ref: BasisRef, inputs: Checkpoint['inputs'], runId?: RunId, reopen?: ReopenTarget, keptChanges?: string): Checkpoint {
+  append(slot: Slot, ref: BasisRef, inputs: Checkpoint['inputs'], runId?: RunId, reopen?: ReopenTarget): Checkpoint {
     const cp: Checkpoint = {
       id: brandString<CheckpointId>(uuidv7()), position: slot.position, seq: (slot.history.at(-1)?.seq ?? 0) + 1,
       parentId: slot.history.at(-1)?.id ?? null, ...basis(ref),
       inputs: inputs.map(input => input.position
         ? { ...basis(input), position: input.position, checkpointId: input.checkpointId } : input),
       ...(reopen ? { kind: 'reopen', mode: reopen.mode, sourceId: reopen.checkpointId } as const
-        : runId ? { kind: 'adopt', runId } as const : { kind: 'amend', ...(keptChanges && { keptChanges }) } as const),
+        : runId ? { kind: 'adopt', runId } as const : { kind: 'amend' } as const),
     }
     collectCharacters(this.cast, cp, this.docs, this.characterOrigin(), this.autoWrite?.state === 'running')
+    return this.record(slot, cp)
+  }
+
+  private record(slot: Slot, cp: Checkpoint): Checkpoint {
     slot.history.push(cp)
     this.revision++
     this.updatedAt = Date.now()
@@ -763,7 +767,11 @@ export class ScriptState {
         || (prior.kind === 'reopen' && prior.mode === 'redo') || canonicalDigest(changes) !== step.keepChanges) {
         throw new PlaybookError('HUA_PLY_STALE_INPUT', { positions: [slot.position] })
       }
-      return this.append(slot, draft, prior.inputs, undefined, undefined, step.keepChanges)
+      // 只记录依据确认，不触发新稿的后续处理。
+      return this.record(slot, {
+        id: brandString<CheckpointId>(uuidv7()), position: slot.position, seq: prior.seq + 1, parentId: prior.id,
+        ...basis(prior), inputs: prior.inputs, kind: 'amend', keptChanges: step.keepChanges,
+      })
     }
     // 手改沿用原稿实际读过的依据。作者另行同步时才改用新依据。
     const inputs = sameBasis(doc.basisRefs, prior.inputs) ? prior.inputs : this.materials(slot, status)

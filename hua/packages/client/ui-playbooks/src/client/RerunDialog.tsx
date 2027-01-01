@@ -13,7 +13,7 @@ import styles from './workspace.module.css'
  * @returns 参考版本、附加要求和重跑方式。
  */
 export function RerunDialog({ view, step, writing, hasDraft, onClose, disabled, t }: {
-  view: ScriptView
+  view: ScriptView & { readonly characters?: readonly { readonly id: string; readonly selected: boolean; readonly name: string }[] }
   step: string
   writing: Writing
   hasDraft: (id: DocumentId) => boolean
@@ -27,15 +27,21 @@ export function RerunDialog({ view, step, writing, hasDraft, onClose, disabled, 
   const pending = references.some(ref => ref.position && ref.pendingVersion)
   const local = references.some(ref => ref.position && hasDraft(ref.documentId))
   const locked = disabled || writing.busy || !view.referenceKey || local
-  const names = references.map(ref => {
+  const items = references.map(ref => {
     const episode = ref.position?.episode
     const number = episode ? formatMessage(t('episodeNumberLabel'), { episode }) + ' · ' : ''
     const title = ref.position ? view.method.stages.find(stage => stage.id === ref.position.stageId)
       ?.steps.find(item => item.id === ref.position.stepId)?.title : undefined
     const change = ref.position && ref.pendingVersion
       ? ' · ' + formatMessage(t('pendingReference'), { version: ref.pendingVersion }) : ''
-    return number + (title ?? ref.title) + ' v' + String(ref.version) + change
+    return { key: ref.documentId, name: number + (title ?? ref.title) + ' v' + String(ref.version) + change }
   })
+  const preview = [
+    ...items,
+    ...(view.characters ?? []).filter(card => card.selected).map(card => ({
+      key: card.id, name: formatMessage(t('rerunCharacter'), { name: card.name, revision: view.revision }),
+    })),
+  ]
   const start = async (adopt: boolean) => {
     if (!locked && await writing.rerun(request, fromScratch, adopt)) onClose()
   }
@@ -51,9 +57,9 @@ export function RerunDialog({ view, step, writing, hasDraft, onClose, disabled, 
           {t(pending ? 'adoptAndRerun' : 'rerun')}
         </Button>
       </>}>
-      {names.length > 0 && <details className={styles.rerunReferences} open={pending}>
-        <summary>{t('runReferences')}<span> · {names.join('、')}</span></summary>
-        <ol>{names.map((name, index) => <li key={references[index]?.documentId}>{name}</li>)}</ol>
+      {preview.length > 0 && <details className={styles.rerunReferences} open={pending}>
+        <summary>{t('runReferences')}<span> · {preview.map(item => item.name).join('、')}</span></summary>
+        <ol>{preview.map(item => <li key={item.key}>{item.name}</li>)}</ol>
       </details>}
       <Field label={t('rerunRequest')}>
         <TextArea rows={3} disabled={writing.busy} value={request} onChange={changeRequest} />
