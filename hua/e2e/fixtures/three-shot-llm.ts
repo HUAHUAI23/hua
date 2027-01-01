@@ -27,6 +27,23 @@ export interface ScriptedMessageBlock {
   readonly content?: string | readonly ScriptedMessageBlock[]
 }
 
+/**
+ * @param blocks - 模拟模型收到的消息。
+ * @param tools - 只有不带工具的写作请求可以整理人物。
+ * @param drafts - 灯塔故事的逐集稿件，每集第二行是林岚的原文证据。
+ * @returns 命中整理指令和对应稿件时返回原稿及人物回复。
+ */
+export function lighthouseCharacters(blocks: readonly ScriptedMessageBlock[], tools: readonly string[], drafts: readonly string[]) {
+  if (tools.length) return
+  const request = blocks.find(block => block.type === 'text' && block.text?.includes('"instruction":"Extract only named story characters'))
+  const source = drafts.find(text => request?.text?.includes('"source":' + JSON.stringify(text)))
+  if (!source) return
+  const reply = '- ' + JSON.stringify({
+    name: '林岚', goal: '', personality: '', relationships: '', address: '', quote: source.split('\n')[1],
+  })
+  return { source, reply }
+}
+
 /** Tool invocation emitted by a scripted LLM responder. */
 export interface ScriptedToolCall {
   readonly name: string

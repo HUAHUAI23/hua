@@ -268,4 +268,11 @@ export const PLAYBOOK_MIGRATIONS: readonly ModuleMigration[] = [{
         WHERE state IN ('running', 'paused');
     `)
   },
+}, {
+  version: 15,
+  up(db) {
+    if (db.all('PRAGMA table_info(scripts)').some(column => column.name === 'characters_json')) return
+    db.exec(`ALTER TABLE scripts ADD COLUMN characters_json TEXT NOT NULL DEFAULT '{"cards":[],"jobs":[]}'
+      CHECK (json_valid(characters_json) AND json_type(characters_json)='object')`)
+  },
 }]

@@ -16,7 +16,7 @@ import {
 } from './remote-context.ts'
 import type {
   AutoWriteId, AutoWriteQuote, AutoWriteRequest, AutoWriteView,
-  WritingModel, WorkExport, WorkExportOptions,
+  ScriptHandoff, WritingModel, WorkExport, WorkExportOptions,
   CreateFromTextInput, CreateScriptInput, ScriptChange, Edit, MethodDefinition, PublishMethodInput, MethodId, MethodSnapshot, MethodPage, Page, PageOf,
   PlaybookChanged, PlaybookChangedFrame, PlaybookCheckpointEvent, PlaybookCheckpointFrame, PlaybookResetFrame,
   PlaybookResetReason, PlaybookRevisionCursor, PlaybookRunEvent, PlaybookRunFrame, PlaybookWatchFrame,
@@ -564,10 +564,10 @@ export class PlaybooksController extends TypertRemoteService implements Omit<Pla
    * 获取指定分集或全剧的有效交付稿版本引用。
    * @param id - 作品标识。
    * @param episode - 分集编号或全剧的 null。
-   * @returns 确切的 DOC 版本引用。
+   * @returns 确切的 DOC 版本引用与作品人物设定副本。
    */
   @Remote
-  handoff(id: ScriptId, episode: number | null): BasisRef {
+  handoff(id: ScriptId, episode: number | null): ScriptHandoff {
     const remoteCtx = this.resolveRemoteContext()
     return this.execute(remoteCtx, 'HUA_PLY_STORAGE_FAILED', () => {
       this.assertScriptAccessible(remoteCtx, id)

@@ -51,6 +51,7 @@ declare module '@deepseek-ai/dsh-typert-protocol' {
   }
 }
 
+const tableDraft = '# 第一场 雨夜渡口\n\n阿海提灯走上栈桥。\n阿海：目标：渡河'
 const ROUTE = { provider: 'hua-mock', model: 'mock-model' } as const
 const stageId = brandString<StageId>('drafts')
 const stepId = brandString<StepId>('write')
@@ -126,7 +127,7 @@ async function openHostInstance(state: {
   readonly workspaces: CanvasWorkspace[]
   readonly quotaSource: { current: 'byok' | 'cloud' }
   readonly llmReply: { current: string }
-}) {
+}, restoreSession?: SessionId) {
   const database = HuaDatabase.open({
     ...Config({}),
     path: state.dbPath,
@@ -167,7 +168,7 @@ async function openHostInstance(state: {
   })
   await mountAgentLoopTestHarness(ctx)
   ctx.on('session/flush', () => {})
-  const adapter = new MockAdapter(Array.from({ length: 6 }, () => textResponse(state.llmReply.current)))
+  const adapter = new MockAdapter(Array.from({ length: 6 }, () => () => textResponse(state.llmReply.current)))
   ctx.llm.registerAdapter([ROUTE.provider], adapter)
   const stream = vi.spyOn(adapter, 'stream')
   await ctx.plugin(LocalJobRegistry)
@@ -187,6 +188,7 @@ async function openHostInstance(state: {
       messageOverheadTokens: 16,
     })),
   })
+  if (restoreSession) await ctx.agents.create({ sessionId: restoreSession, meta: { cwd: state.home }, agentOptions: ROUTE })
   await ctx.plugin(playbooks)
 
   const openSession = async (id: string, model = ROUTE.model) => {
@@ -225,7 +227,7 @@ async function createPlaybooksHostFixture() {
   return { state, first, reopen: () => openHostInstance(state) }
 }
 
-async function openWritingStep(sessionBudget: number, model?: string, episodes = 1) {
+async function openWritingStep(sessionBudget: number, model?: string, episodes = 1, method = METHOD_DEF) {
   const { state, first } = await createPlaybooksHostFixture()
   await first.ctx.plugin(Approval)
   await first.ctx.plugin(kit)
@@ -237,7 +239,7 @@ async function openWritingStep(sessionBudget: number, model?: string, episodes =
     stages: METHOD_DEF.stages.map(stage => ({ ...stage, steps: stage.steps.map(step => ({
       ...step, model: { provider: ROUTE.provider, model },
     })) })),
-  } : METHOD_DEF
+  } : method
   const published = await first.invoke<MethodSnapshot>(ownerA, 'publish', { scope, definition })
   const sourceDoc = first.ctx.documents.create(scope, {
     kind: 'text',
@@ -335,7 +337,8 @@ async function openKnowledgeStep() {
 }
 
 it.each(['单步', '连写'] as const)('%s派发前同路径常用资料改写、删除或不可读时拒绝旧报价', async mode => {
-  const { first, ownerA, step, file, work } = await openKnowledgeStep()
+  const { state, first, ownerA, step, file, work } = await openKnowledgeStep()
+  state.llmReply.current = tableDraft
   const request = { scriptId: work.id, expectedRevision: work.revision, stageId: step.stageId, toEpisode: 1 }
   const single = mode === '单步'
   const estimate = () => first.invoke<Quote | playbooks.AutoWriteQuote>(ownerA,
@@ -395,7 +398,8 @@ it('报价带入作品知识库目录与常用全文，关闭后不能拿旧报�
 })
 
 it('工作台逐集写作与采纳只产生三次写稿请求，不向会话投递完成消息', async () => {
-  const { first, ownerA, agent, work } = await openWritingStep(1, undefined, 3)
+  const { state, first, ownerA, agent, work } = await openWritingStep(1, undefined, 3)
+  state.llmReply.current = tableDraft
   let current = work
   for (let episode = 1; episode <= 3; episode++) {
     const step = { scriptId: current.id, expectedRevision: current.revision, ...current.focus }
@@ -433,6 +437,7 @@ it.each(['automatic', 'open', 'create', 'cwd'] as const)('普通会话经 %s 发
   const { state, first } = await createPlaybooksHostFixture()
   const { ctx } = first
   await ctx.plugin(kit)
+  state.llmReply.current = tableDraft
   const agent = await first.openSession('ordinary')
   const call = {}
   const projectId = newProjectId()
@@ -597,6 +602,7 @@ it('工作台无法读取会话用量时停止派发并说明无法核对预算'
 
 it('按认证 Peer、文字创作域和单次报价台账执行 Remote 估价、派发与采纳', async () => {
   const { state, first, agent, ownerA, scope, work, step } = await openWritingStep(1)
+  state.llmReply.current = tableDraft
   const approval = vi.spyOn(first.ctx.approval, 'request').mockResolvedValue('rejected')
   const ownerB = first.makePeer({ kind: 'owner' })
   const guest = first.makePeer({ kind: 'guest' })
@@ -812,7 +818,8 @@ it.each(['person', 'agent', 'open'])('冷启动核对 %s 发起的中断写作�
   })
 
   const afterB = await restarted.invoke<ScriptView>(nextPeer, 'read', { id: workB.id })
-  expect(afterB.revision).toBe(3)
+  expect(afterB.revision).toBe(4)
+  expect(afterB.characterSync).toMatchObject([{ state: 'failed', reason: 'model_unavailable' }])
   expect(afterB.activeRun).toBeNull()
   expect(afterB.checkpoints).toHaveLength(1)
   expect(afterB.checkpoints[0]).toMatchObject({ runId: runB.id, kind: 'adopt', seq: 1, version: 1 })
@@ -833,3 +840,281 @@ it.each(['person', 'agent', 'open'])('冷启动核对 %s 发起的中断写作�
   expect(restarted.adapter.requests).toHaveLength(author === 'person' ? 0 : 1)
   if (author !== 'person') expect(JSON.stringify(restarted.adapter.requests[0]?.messages)).toContain(runA.id)
 }, 15_000)
+
+it('人物参考进入会话记录，整理失败保留采用稿，显式重试复用写作用量且不覆盖作者', async () => {
+  const { first, ownerA, agent, step, work } = await openWritingStep(1)
+  const { ctx, invoke } = first
+  ctx.huaPolicy.setDirect(agent.session, true)
+  const change = (revision: number, change: playbooks.ScriptChange) => invoke<ScriptView>(ownerA, 'update', {
+    edit: { scriptId: work.id, expectedRevision: revision }, change,
+  })
+  const created = await change(step.expectedRevision, { kind: 'addCharacter', profile: { name: '阿海', goal: '寻找渡船' } })
+  const id = created.characters![0]!.id
+  const selected = await change(created.revision, { kind: 'selectCharacters', position: work.focus, ids: [id] })
+  const writing = { ...step, expectedRevision: selected.revision }
+  const quote = await invoke<Quote>(ownerA, 'estimate', { step: writing })
+  const run = await invoke<RunView>(ownerA, 'run', { step: writing, quoteId: quote.id, requestId: uuidv7() })
+  await first.waitForWriting(run, agent.id)
+  const log = (await agent.session.readEvents()).filter(event => event.type === 'hua/chain-request')
+  expect(JSON.stringify(log)).toContain('寻找渡船')
+  const decision = { edit: { scriptId: work.id, expectedRevision: selected.revision }, runId: run.id, action: 'adopt' }
+  const adopted = await invoke<ScriptView>(ownerA, 'decide', decision)
+  expect(adopted.checkpoints).toHaveLength(1)
+  const read = () => ctx.playbooks.read(work.id)
+  await vi.waitFor(() => { expect(read().characterSync?.[0]?.state).toBe('failed') })
+  const failed = read()
+  expect(failed.finalDrafts).toHaveLength(1)
+  await invoke(ownerA, 'decide', decision)
+  expect(first.stream).toHaveBeenCalledTimes(2)
+  const retry = { kind: 'retryCharacters', checkpointId: failed.characterSync![0]!.checkpointId } as const
+  const candidate = { name: '阿海', goal: '回家', personality: '勇敢', relationships: '', address: '', quote: '阿海提灯走上栈桥。' }
+  first.stream.mockImplementationOnce(async function* () { yield* textResponse('- ' + JSON.stringify(candidate)) })
+  await change(failed.revision, retry)
+  await expect(change(failed.revision, retry)).rejects.toMatchObject({ code: 'HUA_PLY_REVISION_CONFLICT' })
+  await vi.waitFor(() => { expect(read().characterSync).toBeUndefined() })
+  expect(read().characters).toMatchObject([{
+    id, goal: '寻找渡船', personality: '勇敢', differences: [{ field: 'goal', proposed: '回家', quote: candidate.quote }],
+  }])
+  expect(first.stream).toHaveBeenCalledTimes(3)
+  expect(ctx.huaDb.read(db => db.all("SELECT session_id FROM usage_records WHERE call_ref GLOB 'chain:*'")))
+    .toEqual(Array.from({ length: 3 }, () => ({ session_id: agent.id })))
+})
+
+it('已结算的整理在保存设定前中断，重启从原链恢复，未再发起模型调用', async () => {
+  const { state, first, agent, ownerA, step, work } = await openWritingStep(1)
+  first.ctx.huaPolicy.setDirect(agent.session, true)
+  const quote = await first.invoke<Quote>(ownerA, 'estimate', { step })
+  const run = await first.invoke<RunView>(ownerA, 'run', { step, quoteId: quote.id, requestId: uuidv7() })
+  await first.waitForWriting(run, agent.id)
+  first.database.transaction(db => {
+    db.exec(`CREATE TRIGGER stop_character_write BEFORE UPDATE ON scripts
+      WHEN json_extract(OLD.characters_json, '$.jobs[0].dispatched') = 1
+      BEGIN SELECT RAISE(ABORT, 'stop'); END`)
+  })
+  const profile = { name: '阿海', goal: '渡河', personality: '', relationships: '', address: '', quote: '阿海提灯走上栈桥。' }
+  first.stream.mockImplementationOnce(async function* () { yield* textResponse('- ' + JSON.stringify(profile)) })
+  await first.invoke(ownerA, 'decide', {
+    edit: { scriptId: work.id, expectedRevision: work.revision }, runId: run.id, action: 'adopt',
+  })
+  await vi.waitFor(() => {
+    expect(first.database.read(db => db.all("SELECT id FROM chain_runs WHERE state='succeeded'"))).toHaveLength(2)
+  })
+  expect(first.ctx.playbooks.read(work.id).characterSync?.[0]?.state).toBe('pending')
+  first.database.transaction(db => { db.exec('DROP TRIGGER stop_character_write') })
+  await first.close()
+  const next = await openHostInstance(state)
+  await vi.waitFor(() => {
+    expect(next.ctx.playbooks.read(work.id).characters).toMatchObject([{ name: '阿海', goal: '渡河' }])
+  })
+  expect(next.stream).not.toHaveBeenCalled()
+})
+
+const characterReply = (name = '阿海', quote = '阿海提灯走上栈桥。') =>
+  '- ' + JSON.stringify({ name, goal: '渡河', personality: '', relationships: '', address: '', quote })
+
+async function readyToAdopt(draft?: string) {
+  const fixture = await openWritingStep(1)
+  const { first, ownerA, agent, step, work } = fixture
+  if (draft) fixture.state.llmReply.current = draft
+  const quote = await first.invoke<Quote>(ownerA, 'estimate', { step })
+  const run = await first.invoke<RunView>(ownerA, 'run', { step, quoteId: quote.id, requestId: uuidv7() })
+  await first.waitForWriting(run, agent.id)
+  const adopt = () => first.invoke<ScriptView>(ownerA, 'decide', {
+    edit: { scriptId: work.id, expectedRevision: work.revision }, runId: run.id, action: 'adopt',
+  })
+  const read = () => first.ctx.playbooks.read(work.id)
+  const retry = () => first.ctx.playbooks.update({ scriptId: work.id, expectedRevision: read().revision }, {
+    kind: 'retryCharacters', checkpointId: read().characterSync![0]!.checkpointId,
+  })
+  return { ...fixture, read, adopt, retry }
+}
+
+it.each([false, true])('直接生成 %s 时先免费读取人物表，确认手改的普通正文按作品模型整理', async direct => {
+  const { first, ownerA, agent, adopt, read, step } = await readyToAdopt(tableDraft)
+  first.ctx.huaPolicy.setDirect(agent.session, direct)
+  const adopted = await adopt()
+  expect(adopted.characters).toMatchObject([{ name: '阿海', goal: '渡河' }])
+  expect(adopted.characterSync).toBeUndefined()
+  expect(first.stream).toHaveBeenCalledOnce()
+  const { documentId } = adopted.checkpoints[0]!
+  const quote = '小林打算渡河。'
+  first.ctx.documents.save(documentId, quote, { author: 'person', expectedVersion: 1 })
+  first.stream.mockImplementationOnce(async function* () { yield* textResponse(characterReply('小林', quote)) })
+  await first.invoke(ownerA, 'amend', {
+    step: { ...step, expectedRevision: adopted.revision }, draft: { documentId, version: 2 },
+  })
+  await vi.waitFor(() => { expect(read().characters).toMatchObject([{ name: '阿海' }, { name: '小林', goal: '渡河' }]) })
+  expect(first.stream).toHaveBeenCalledTimes(2)
+})
+
+it('默认询问下采用无表正文，作品对话模型整理人物且计入写作用量', async () => {
+  const { first, agent, read, adopt } = await readyToAdopt()
+  expect(first.ctx.huaPolicy.direct(agent.session)).toBe(false)
+  const approval = vi.spyOn(first.ctx.approval, 'request')
+  first.stream.mockImplementationOnce(async function* () { yield* textResponse(characterReply()) })
+  await adopt()
+  await vi.waitFor(() => { expect(read().characters).toMatchObject([{ name: '阿海', goal: '渡河' }]) })
+  expect(approval).not.toHaveBeenCalled()
+  expect(first.database.read(db => db.all("SELECT session_id FROM usage_records WHERE call_ref GLOB 'chain:*'")))
+    .toEqual([{ session_id: agent.id }, { session_id: agent.id }])
+})
+
+it.each(['budget_exceeded', 'model_unavailable', 'not_started'])('未整理时保留采用稿并报告 %s，只有本作品能重试', async reason => {
+  const { first, scope, agent, read, adopt, retry, work } = await readyToAdopt()
+  const { ctx } = first
+  const release = ctx.huaUsage.registerReservations((_db, id) => reason === 'budget_exceeded' && id === agent.id
+    ? [{ tool: 'chain_run', amount: 1, currency: 'CNY' }] : [])
+  if (reason === 'model_unavailable') agent.model.select({ provider: ROUTE.provider, model: 'missing' })
+  if (reason === 'not_started') vi.spyOn(ctx.jobs, 'start').mockImplementationOnce(() => { throw new Error('JOB_LIMIT_REACHED') })
+  await adopt()
+  await vi.waitFor(() => { expect(read().characterSync).toMatchObject([{ state: 'failed', reason }]) })
+  expect(read().finalDrafts).toHaveLength(1)
+  release()
+  agent.model.select(ROUTE)
+  const other = await first.openSession(playbooks.writingSessionId(brandString<playbooks.ScriptId>(uuidv7())))
+  const asAgent = (owner: typeof agent) => playbooks.runWithPlaybookToolInvocation({
+    author: { author: 'agent', sessionId: owner.id, callId: ToolCallId('retry') }, owner, scope, approved: () => false,
+  }, retry)
+  const revision = read().revision
+  expect(() => asAgent(other)).toThrow('HUA_PLY_NOT_FOUND')
+  expect(read().revision).toBe(revision)
+  expect(first.stream).toHaveBeenCalledOnce()
+  const usageRows = () => first.database.read(db => db.all("SELECT session_id FROM usage_records WHERE call_ref GLOB 'chain:*'"))
+  expect(usageRows()).toEqual([{ session_id: agent.id }])
+  first.stream.mockImplementationOnce(async function* () { yield* textResponse(characterReply()) })
+  asAgent(agent)
+  await vi.waitFor(() => { expect(read().characters).toMatchObject([{ name: '阿海' }]) })
+  expect(usageRows()).toEqual([{ session_id: agent.id }, { session_id: agent.id }])
+  expect(first.database.read(db => db.get(`SELECT json_extract(input_json,'$.initiator.callId') AS call_id
+    FROM chain_runs WHERE idempotency_key LIKE 'ply:characters:%' AND state='succeeded' AND session_id=?`,
+  [playbooks.writingSessionId(work.id)]))).toEqual({ call_id: 'retry' })
+})
+
+it('连写跨步骤和集时只派发最后一份采用稿的整理，早先的表格也不回写', async () => {
+  const stage = METHOD_DEF.stages[0]!
+  const outline = brandString<StepId>('outline')
+  const { state, first, ownerA, work, agent } = await openWritingStep(3, undefined, 2, {
+    ...METHOD_DEF, stages: [{
+      ...stage, episodic: { batchSize: 1, resumeStep: outline, continuity: 0 },
+      steps: [{ ...stage.steps[0]!, id: outline, title: '提纲' }, ...stage.steps],
+    }],
+  })
+  const latest = '小林要渡河。'
+  let beforeDispatch: string | undefined
+  const prepare = first.ctx.playbookChains.prepareModel.bind(first.ctx.playbookChains)
+  vi.spyOn(first.ctx.playbookChains, 'prepareModel').mockImplementation(async (...args) => {
+    if (first.stream.mock.calls.length === 4 && !beforeDispatch) beforeDispatch = first.database.backup()
+    await prepare(...args)
+  })
+  for (const text of [tableDraft, '小江看水。', '阿海等船。', latest, characterReply('小林', latest)]) {
+    first.stream.mockImplementationOnce(async function* () { yield* textResponse(text) })
+  }
+  const request = { scriptId: work.id, expectedRevision: work.revision, stageId, toEpisode: 2 }
+  const quote = await first.invoke<playbooks.AutoWriteQuote>(ownerA, 'estimateAutoWrite', { request })
+  await first.invoke(ownerA, 'startAutoWrite', { request, quoteId: quote.id, requestId: uuidv7() })
+  const read = () => first.ctx.playbooks.read(work.id)
+  await vi.waitFor(() => { expect(read().characters).toMatchObject([{ name: '小林', goal: '渡河' }]) }, { timeout: 5000 })
+  expect(first.database.read(db => db.all('SELECT id FROM script_checkpoints WHERE script_id=?', [work.id]))).toHaveLength(4)
+  const last = first.ctx.playbooks.read(work.id, { stageId, stepId, episode: 2 }).checkpoints[0]!
+  expect(read().characters![0]!.sources.goal).toMatchObject({ documentId: last.documentId, version: last.version })
+  expect(first.stream).toHaveBeenCalledTimes(5)
+  expect(first.database.read(db => db.all("SELECT id FROM chain_runs WHERE idempotency_key LIKE 'ply:characters:%'"))).toHaveLength(1)
+  if (!beforeDispatch) throw new Error('未取得派发前快照')
+  await first.close()
+  await copyFile(beforeDispatch, state.dbPath)
+  await rm(beforeDispatch)
+  state.llmReply.current = characterReply('小林', latest)
+  const next = await openHostInstance(state, agent.id)
+  await vi.waitFor(() => {
+    expect(next.ctx.playbooks.read(work.id).characters).toMatchObject([{ name: '小林', sources: { goal: { documentId: last.documentId } } }])
+  })
+  expect(next.stream).toHaveBeenCalledOnce()
+})
+
+function pauseExtraction(first: Awaited<ReturnType<typeof openHostInstance>>, reply: string) {
+  const started = Promise.withResolvers<undefined>()
+  const finish = Promise.withResolvers<undefined>()
+  first.stream.mockImplementationOnce(async function* () {
+    started.resolve(undefined)
+    await finish.promise
+    yield* textResponse(reply)
+  })
+  return { started: started.promise, finish: () => { finish.resolve(undefined) } }
+}
+
+it('整理中删除人物，失败后重试仍排除该名和曾用名', async () => {
+  const { first, read, adopt, retry, work } = await readyToAdopt('阿海提灯。海哥等船。')
+  const { started, finish } = pauseExtraction(first, '无效结果')
+  await adopt()
+  await started
+  const change = (action: playbooks.ScriptChange) =>
+    first.ctx.playbooks.update({ scriptId: work.id, expectedRevision: read().revision }, action)
+  try {
+    const id = change({ kind: 'addCharacter', profile: { name: '海哥' } }).characters![0]!.id
+    change({ kind: 'editCharacter', id, patch: { name: '阿海' } })
+    change({ kind: 'deleteCharacter', id })
+  } finally {
+    finish()
+  }
+  await vi.waitFor(() => { expect(read().characterSync).toMatchObject([{ state: 'failed' }]) })
+  first.stream.mockImplementationOnce(async function* () {
+    yield* textResponse([characterReply('阿海', '阿海提灯。'), characterReply('海哥', '海哥等船。')].join('\n'))
+  })
+  retry()
+  await vi.waitFor(() => { expect(read().characterSync).toBeUndefined() })
+  expect(read().characters).toEqual([])
+  expect(first.stream).toHaveBeenCalledTimes(3)
+})
+
+it('旧整理派发后又采用手改稿，迟到的原稿结果不能写入新稿', async () => {
+  const { first, ownerA, step, read, adopt } = await readyToAdopt()
+  const { started, finish } = pauseExtraction(first, characterReply())
+  const adopted = await adopt()
+  await started
+  try {
+    const { documentId } = adopted.checkpoints[0]!
+    first.ctx.documents.save(documentId, '姓名：小林\n目标：等船', { author: 'person', expectedVersion: 1 })
+    await first.invoke(ownerA, 'amend', {
+      step: { ...step, expectedRevision: read().revision }, draft: { documentId, version: 2 },
+    })
+  } finally {
+    finish()
+  }
+  await vi.waitFor(() => {
+    expect(first.database.read(db => db.all("SELECT id FROM chain_runs WHERE state='succeeded'"))).toHaveLength(2)
+  })
+  expect(read().characters).toMatchObject([{ name: '小林', goal: '等船' }])
+  expect(read().characterSync).toBeUndefined()
+})
+
+it.each([
+  ['阿海', '阿海提灯。小林决定去码头。', '小林决定去码头。'],
+  ['阿海', '阿海提灯。小林决定去码头。', '阿海提灯。小林决定去码头。'],
+  ['Ann', 'Ann waits. Anna heads for the pier.', 'Anna heads for the pier.'],
+])('引文只支持另一人物时不写入 %s 的设定或差异', async (name, draft, quote) => {
+  const { first, read, adopt } = await readyToAdopt(draft)
+  first.stream.mockImplementationOnce(async function* () { yield* textResponse(characterReply(name, quote)) })
+  await adopt()
+  await vi.waitFor(() => { expect(read().characterSync).toMatchObject([{ state: 'failed', reason: 'invalid_result' }]) })
+  expect(read().characters).toEqual([])
+})
+
+it('派发后的整理在响应前中断，恢复时标出结果未知且拒绝重试', async () => {
+  const { first, state, work, adopt } = await readyToAdopt()
+  const { started, finish } = pauseExtraction(first, characterReply())
+  await adopt()
+  await started
+  const snapshot = first.database.backup()
+  finish()
+  await vi.waitFor(() => { expect(first.ctx.playbooks.read(work.id).characterSync).toBeUndefined() })
+  await first.close()
+  await copyFile(snapshot, state.dbPath)
+  await rm(snapshot)
+  const next = await openHostInstance(state)
+  const view = next.ctx.playbooks.read(work.id)
+  expect(view.characterSync).toMatchObject([{ state: 'unknown', reason: 'outcome_unknown' }])
+  expect(() => next.ctx.playbooks.update({ scriptId: work.id, expectedRevision: view.revision }, {
+    kind: 'retryCharacters', checkpointId: view.characterSync![0]!.checkpointId,
+  })).toThrow('HUA_PLY_REQUEST_CONFLICT')
+  expect(next.stream).not.toHaveBeenCalled()
+})

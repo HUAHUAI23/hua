@@ -7,6 +7,7 @@ import type { Session, SessionId } from '@deepseek-ai/dsh-session'
 import type { PeerScope } from '@deepseek-ai/dsh-typert-protocol'
 import { isWritingSession } from '@hua/documents/types'
 import { WRITING_SCOPE, writingSessionId, type ScriptId } from './types.ts'
+import { mountCharacterJobs } from './character-jobs.ts'
 import { writingSessions } from './writing-sessions.ts'
 import type {} from '@hua/chains'
 import { writingReasons } from '@hua/chains/types'
@@ -356,7 +357,10 @@ export function mountPlaybooksHost(ctx: Context): void {
     function resolveOrigin(scriptId: ScriptId): TaskInitiator {
       const tool = getPlaybookToolInvocation()
       if (tool) {
-        if (!toolMatchesScope(tool.scope)) throw new PlaybookError('HUA_PLY_NOT_FOUND')
+        if (!toolMatchesScope(tool.scope)
+          || (isWritingSession(tool.author.sessionId) && tool.author.sessionId !== writingSessionId(scriptId))) {
+          throw new PlaybookError('HUA_PLY_NOT_FOUND')
+        }
         return { ...tool.author, sessionId: writingSessionId(scriptId) }
       }
       if (activeRemoteCall) return activeRemoteCall.author
@@ -380,6 +384,10 @@ export function mountPlaybooksHost(ctx: Context): void {
       documents: host.documents,
       logger: host.logger('hua-playbooks'),
       recoverOnStart: true,
+      characterOrigin(id) {
+        if (getPlaybookToolInvocation() || activeRemoteCall || activeBackgroundOrigin) return resolveOrigin(id)
+        return { author: 'person' }
+      },
       knowledge: id => knowledge.read(id),
       canAccess,
       approved(quote) {
@@ -523,6 +531,33 @@ export function mountPlaybooksHost(ctx: Context): void {
         throw mapRunError(cause)
       }
     }
+
+    mountCharacterJobs(host, async id => {
+      const sessionId = writingSessionId(id)
+      if (!lookupLiveSession(sessionId)) await sessions.ensure(id)
+      const { session, owner } = resolveSessionBinding(sessionId)
+      await host.playbookChains.prepareModel(session, owner)
+    }, (id, job, request) => {
+      const binding = resolveSessionBinding(writingSessionId(id), job.origin)
+      const { session, owner } = binding
+      const policy = host.get('huaPolicy')
+      if (policy?.hasSessionBudget()) {
+        const estimate = host.playbookChains.estimate(request, session, owner)
+        if (estimate.currency === 'UNPRICED' || estimate.metrics.unpriced) throw new PlaybookError('HUA_PLY_BUDGET_UNAVAILABLE')
+        let decision: SpendDecision
+        try {
+          decision = policy.evaluate(session, 'playbook_character_retry', estimate)
+        } catch (cause) {
+          throw new PlaybookError('HUA_PLY_BUDGET_UNAVAILABLE', {}, { cause })
+        }
+        if (decision.kind === 'deny_budget') throw new PlaybookError('HUA_PLY_BUDGET_EXCEEDED')
+      }
+      const run = exitPlaybookRemoteContext(() => host.playbookChains.run(job.runId, request, {
+        ...binding, initiator: job.origin,
+      }))
+      if (run.status === 'running' && run.jobId) void collectWritingJob(run.jobId, session.id)
+      return run
+    }, controller.signal)
 
     const service: Playbooks = {
       ...runner,

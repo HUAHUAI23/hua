@@ -3,7 +3,7 @@ import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { BasisRef, DocumentScope } from '@hua/documents'
 import type {
   AutoWriteId, AutoWriteQuote, AutoWriteRequest, AutoWriteView,
-  WritingModel, WorkExport, WorkExportOptions,
+  ScriptHandoff, WritingModel, WorkExport, WorkExportOptions,
   CreateFromTextInput, CreateScriptInput, ScriptChange, Edit, PublishMethodInput, MethodId, MethodSnapshot, MethodPage, Page, PageOf,
   PlaybookChanged, PlaybookCheckpointEvent, PlaybookRunEvent, Position, Quote, QuoteId, RequestId, RunId,
   ReopenPreview, ReopenTarget, RunView, ScriptHistory, ScriptId, ScriptSummary, ScriptView, Step, WritingFrame,
@@ -202,9 +202,9 @@ export interface Playbooks {
   /**
    * @param id - 作品标识。
    * @param episode - 分集编号或全剧的 null。
-   * @returns 有效交付稿的确切版本，缺失或过期时报告阻塞位置。
+   * @returns 有效交付稿的确切版本与作品人物设定副本，缺失或过期时报告阻塞位置。
    */
-  handoff(id: ScriptId, episode: number | null): BasisRef
+  handoff(id: ScriptId, episode: number | null): ScriptHandoff
 }
 
 declare module '@deepseek-ai/cordis' {

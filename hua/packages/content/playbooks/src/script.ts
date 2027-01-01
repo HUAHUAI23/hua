@@ -1,6 +1,9 @@
 /** 作品按 DOC 当前版本推导进度，保留每个位置的历次采纳依据。 */
+import { changeCharacter, character, characterProfile, type CharacterStore } from './characters.ts'
+import { collectCharacters } from './character-extraction.ts'
 import { excerpt } from './excerpt.ts'
 import { brandString } from '@deepseek-ai/dsh-brand'
+import type { TaskInitiator } from '@hua/contracts'
 import type { ChainRequest, WrittenOpening } from '@hua/chains'
 import { DocumentError, type BasisRef, type Documents, type DocumentScope } from '@hua/documents'
 import { uuidv7 } from '@hua/ids'
@@ -16,7 +19,7 @@ import type {
   AutoWriteView,
   WorkExport, WorkExportOptions,
   BasisChange, Checkpoint, CheckpointId, CreateScriptInput, Material, MethodSnapshot, PlaybookAction,
-  CreateFromTextInput, EpisodeSpec, ScriptChange, Position, Quote, ReopenTarget, RunId, RunView, ScriptHistory, ScriptId, ScriptSummary, ScriptView, Step,
+  CreateFromTextInput, EpisodeSpec, ScriptChange, Position, Quote, ReopenTarget, RunId, RunView, ScriptHandoff, ScriptHistory, ScriptId, ScriptSummary, ScriptView, Step,
 } from './types.ts'
 
 
@@ -83,6 +86,8 @@ interface Supplement {
 export class ScriptState {
   slots: Slot[]
   supplements: Supplement[] = []
+  cast: CharacterStore = { cards: [], jobs: [] }
+  characterOrigin: () => TaskInitiator = () => ({ author: 'person' })
   creativeNotes = ''
   archived = false
   excerpt = ''
@@ -185,7 +190,15 @@ export class ScriptState {
     return { stepId, episodeKey }
   }
 
-  private selected(item: Supplement, position: Position) {
+  private select<T extends Pick<Supplement, 'selections'>>(position: Position, items: T[], selected: Set<T>) {
+    const key = this.selectionKey(locate(this.slots, position).position)
+    for (const item of items) {
+      item.selections = item.selections.filter(s => s.stepId !== key.stepId || s.episodeKey !== key.episodeKey)
+      if (selected.has(item)) item.selections.push(key)
+    }
+  }
+
+  private selected(item: Pick<Supplement, 'selections'>, position: Position) {
     const key = this.selectionKey(position)
     return item.selections.some(s => s.stepId === key.stepId && s.episodeKey === key.episodeKey)
   }
@@ -208,6 +221,24 @@ export class ScriptState {
       case 'replaceUnfinished':
         // 未完成正文只由持有运行记录的 runner 提供。
         throw new PlaybookError('HUA_PLY_NOT_FOUND')
+      case 'addCharacter':
+      case 'editCharacter':
+      case 'mergeCharacters':
+      case 'deleteCharacter':
+        changeCharacter(this.cast, change)
+        break
+      case 'selectCharacters':
+        this.select(change.position, this.cast.cards, new Set(change.ids.map(id => character(this.cast.cards, id))))
+        break
+      case 'retryCharacters': {
+        const job = this.cast.jobs.find(j => j.checkpointId === change.checkpointId)
+        const cp = this.slots.map(slot => slot.history.at(-1)).find(c => c?.id === change.checkpointId)
+        if (!job || !cp) throw new PlaybookError('HUA_PLY_NOT_FOUND')
+        if (job.state !== 'failed') throw new PlaybookError('HUA_PLY_REQUEST_CONFLICT')
+        if (this.cast.jobs.some(item => item.state === 'pending')) throw new PlaybookError('HUA_PLY_BUSY')
+        collectCharacters(this.cast, cp, this.docs, this.characterOrigin(), false)
+        break
+      }
       case 'addMaterial':
         if (!change.text.trim()) throw new PlaybookError('HUA_PLY_MISSING_INPUT')
         this.supplements.push({ documentId: create(title, change.text), title, selections: [] })
@@ -218,15 +249,9 @@ export class ScriptState {
       case 'removeMaterial':
         this.supplements.splice(this.supplements.indexOf(this.supplement(change.documentId)), 1)
         break
-      case 'selectMaterials': {
-        const key = this.selectionKey(locate(this.slots, change.position).position)
-        const selected = new Set(change.documentIds.map(id => this.supplement(id)))
-        for (const item of this.supplements) {
-          item.selections = item.selections.filter(s => s.stepId !== key.stepId || s.episodeKey !== key.episodeKey)
-          if (selected.has(item)) item.selections.push(key)
-        }
+      case 'selectMaterials':
+        this.select(change.position, this.supplements, new Set(change.documentIds.map(id => this.supplement(id))))
         break
-      }
       case 'setCreativeNotes':
         if (typeof change.text !== 'string' || change.text.length > MAX_CREATIVE_NOTES_LENGTH) {
           throw new PlaybookError('HUA_PLY_MISSING_INPUT')
@@ -251,7 +276,7 @@ export class ScriptState {
           if (!confirmed) throw new PlaybookError('HUA_PLY_APPROVAL_REQUIRED', { scriptId: this.id })
           episodes.splice(count)
           const removed = new Set(this.episodeKeys.splice(count))
-          for (const item of this.supplements) item.selections = item.selections.filter(s => s.episodeKey === null || !removed.has(s.episodeKey))
+          for (const item of [...this.supplements, ...this.cast.cards]) item.selections = item.selections.filter(s => s.episodeKey === null || !removed.has(s.episodeKey))
         }
         while (episodes.length < count) {
           const episode = episodes.length + 1
@@ -282,12 +307,16 @@ export class ScriptState {
             }
             episodes.splice(index, 1)
             const [removed] = this.episodeKeys.splice(index, 1)
-            for (const item of this.supplements) item.selections = item.selections.filter(s => s.episodeKey !== removed)
+            for (const item of [...this.supplements, ...this.cast.cards]) item.selections = item.selections.filter(s => s.episodeKey !== removed)
           }
         }
         this.input = { ...this.input, episodes: episodes.map((e, i) => ({ title: e.title, episode: i + 1 })) }
         if (change.kind !== 'renameEpisode') this.rebuild(change.kind === 'deleteEpisode' ? change.episode : undefined)
       }
+    }
+    if (change.kind === 'deleteEpisode' || change.kind === 'setEpisodeCount') {
+      const live = new Set(this.slots.map(slot => slot.history.at(-1)?.id))
+      this.cast.jobs = this.cast.jobs.filter(job => live.has(job.checkpointId))
     }
     this.revision++
     this.updatedAt = Date.now()
@@ -407,9 +436,15 @@ export class ScriptState {
    * @returns 按当前 DOC 版本计算的独立视图。
    */
   view(focus?: Position): ScriptView {
+    const characters = (position?: Position) => this.cast.cards.map(item => ({
+      ...characterProfile(item), edited: item.edited, sources: item.sources, differences: item.differences,
+      selected: position ? this.selected(item, position) : false,
+    }))
     const { valid, changes, versions, blocked } = this.inspect()
     const gate = this.pendingStage()
     const shared = {
+      ...(this.cast.jobs.length && { characterSync: this.cast.jobs.map(({ checkpointId, documentId, version, state, reason }) =>
+        ({ checkpointId, documentId, version, state, ...(reason && { reason }) })) }),
       ...this.summary(valid), method: this.method, source: this.input.source, episodes: this.input.episodes, episodeKeys: this.episodeKeys,
       ...(this.creativeNotes && { creativeNotes: this.creativeNotes }),
       activeRun: this.active?.view ?? null,
@@ -421,7 +456,7 @@ export class ScriptState {
       const position = { stageId: gate.id, stepId: first.id, episode: null }
       if (focus && !samePosition(position, focus)) throw new PlaybookError('HUA_PLY_INVALID_POSITION')
       return structuredClone({
-        ...shared, focus: position, suggestedEpisodeCount: this.suggestion(versions, gate.episodic.batchSize),
+        ...shared, characters: characters(), focus: position, suggestedEpisodeCount: this.suggestion(versions, gate.episodic.batchSize),
         stages: [], checkpoints: [], previousDrafts: [], following: null, waiting: [], changes: [], actions: [], finalDrafts: [],
         supplements: this.supplements.map(item => ({
           documentId: item.documentId, title: item.title, version: versions.get(item.documentId) ?? 0, selected: false,
@@ -473,7 +508,7 @@ export class ScriptState {
       if (shown.has(position) || earlierDelivery) previousDrafts.push({ position, ...basis(saved) })
     }
     return structuredClone({
-      ...shared,
+      ...shared, characters: characters(slot.position),
       ...(gate?.episodic && !this.active && slot === this.slots.at(-1) && valid.size === this.slots.length
         && { suggestedEpisodeCount: this.suggestion(versions, gate.episodic.batchSize) }),
       supplements: this.supplements.map(item => ({
@@ -576,6 +611,15 @@ export class ScriptState {
     }
   }
 
+  /** @param position - 实际派发或连写估价的位置。
+   * @returns 作者备注和当前步骤选中的最新人物文字。
+   */
+  writingNotes(position: Position): string {
+    const characters = this.cast.cards.filter(item => this.selected(item, position)).map(characterProfile)
+    const label = this.method.language === 'en' ? 'Character references' : '人物参考'
+    return [this.creativeNotes, characters.length && label + '\n' + JSON.stringify(characters)].filter(Boolean).join('\n\n')
+  }
+
   /**
    * @param slot - 待写作的位置。
    * @param authorRequest - 仅随本次请求发送的要求。
@@ -604,9 +648,10 @@ export class ScriptState {
     const current = candidate !== undefined ? candidate : this.method.formatVersion === 2
       ? currentRevision(slot.history, ref => this.docs.read(ref.documentId, { version: ref.version }).content, this.adopted, authorRequest)
       : undefined
+    const creativeNotes = this.writingNotes(position)
     const intent: ChainRequest<'screenplay'>['intent'] = {
       instruction: definition.instruction,
-      ...(this.creativeNotes && { creativeNotes: this.creativeNotes }),
+      ...(creativeNotes && { creativeNotes }),
       ...(authorRequest !== undefined && { authorRequest }),
       ...((this.method.formatVersion === 2 || current || opening) && {
         step: {
@@ -646,6 +691,7 @@ export class ScriptState {
       ...(reopen ? { kind: 'reopen', mode: reopen.mode, sourceId: reopen.checkpointId } as const
         : runId ? { kind: 'adopt', runId } as const : { kind: 'amend' } as const),
     }
+    collectCharacters(this.cast, cp, this.docs, this.characterOrigin(), this.autoWrite?.state === 'running')
     slot.history.push(cp)
     this.revision++
     this.updatedAt = Date.now()
@@ -690,11 +736,11 @@ export class ScriptState {
    * @param episode - 交付稿集号，全剧稿传 null。
    * @returns 仍然有效的采纳版本。
    */
-  handoff(episode: number | null): BasisRef {
+  handoff(episode: number | null): ScriptHandoff {
     const slot = locate(this.slots, { ...this.method.delivery, episode })
     const cp = latest(slot)
     const { changes, valid } = this.inspect()
     if (!valid.has(slot)) throw new PlaybookError('HUA_PLY_STALE_INPUT', { positions: [slot.position], changes: changes.get(slot) ?? [] })
-    return basis(cp)
+    return { ...basis(cp), ...(this.cast.cards.length && { characters: this.cast.cards.map(characterProfile) }) }
   }
 }

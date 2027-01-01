@@ -97,8 +97,8 @@ export async function host(projectId?: ProjectId, sessionBudget: 'unlimited' | n
   ctx.provide('playbooks', service)
   const doc = documents.create(scope, { kind: 'text', title: '原文', content: 'PRIVATE-SOURCE', author: 'person' })
   let seq = 0
-  const invoke = (name: string, args: object) => executeModelToolFixture(ctx, {
-    agent, name: name.endsWith('_task') ? name : 'playbook_' + name, arguments: args,
+  const invoke = (name: string, args: object, caller = agent) => executeModelToolFixture(ctx, {
+    agent: caller, name: name.endsWith('_task') ? name : 'playbook_' + name, arguments: args,
     callId: ToolCallId(`call-${++seq}`), signal: new AbortController().signal,
   })
   const create = async () => {
