@@ -381,6 +381,32 @@ describe('持久单步写作运行与候选决策', () => {
       expect(execute).toHaveBeenCalledOnce()
     })
 
+    it('同名稿件按检查点排队，停止和重启保留队首，重复请求不重新扣费', async () => {
+      const { runner, work, makeRunner, documents, sourceDoc, seedCheckpoint, execute } = setup({ method: v2 })
+      const inputs = [{ documentId: sourceDoc.id, version: 1, position: null }]
+      const syncDrafts = [1, 2].map(episode =>
+        seedCheckpoint(work.id, { ...work.focus, episode }, inputs, '同名', '已采用').id)
+      documents.save(sourceDoc.id, '渡口日出', { ...person, expectedVersion: 1 })
+      const step = { ...stepOf(runner.read(work.id, work.focus)), syncDrafts }
+      const quote = runner.estimate(step)
+      const key = reqId()
+      execute.mockImplementationOnce(pending)
+      const run = runner.run(step, quote.id, key)
+      runner.cancel(run.id)
+      const resumed = makeRunner(undefined, true)
+      expect(resumed.read(work.id).pendingSync).toEqual(syncDrafts)
+      expect(resumed.run(step, quote.id, key).id).toBe(run.id)
+      expect(() => resumed.run({ ...step, syncDrafts: syncDrafts.slice(0, 1) }, quote.id, key)).toThrow(plyError('HUA_PLY_REQUEST_CONFLICT'))
+      expect(execute).toHaveBeenCalledTimes(1)
+      const next = resumed.run(step, resumed.estimate(step).id, reqId())
+      await vi.waitFor(() => { expect(resumed.reconcile(next.id).state).toBe('awaiting_checkpoint') })
+      const review = makeRunner(undefined, true)
+      expect(review.read(work.id).activeRun?.id).toBe(next.id)
+      expect(review.decide(step, next.id, 'adopt').pendingSync).toEqual(syncDrafts.slice(1))
+      expect(makeRunner(undefined, true).read(work.id).pendingSync).toEqual(syncDrafts.slice(1))
+      expect(execute).toHaveBeenCalledTimes(2)
+    })
+
     it('从头重跑中断后重启再续写，复核工作稿并沿用原选择', async () => {
       const { runner, work, makeRunner, documents, execute, previews } = setup({ method: v2 })
       for (const episode of [1, 2]) {

@@ -156,6 +156,8 @@ export function createRuns(
     const next = { ...prior, state, ...fields }
     const changed = !isDeepStrictEqual(entry.view, next) || entry.script.active === null
     entry.view = next
+    const ids = entry.notes?.syncDrafts
+    if (ids) entry.script.pendingSync = state === 'adopted' || state === 'rejected' ? ids.slice(1) : ids
     entry.script.active = isActiveRunState(state) ? {
       view: next, quote: entry.quote,
       ...(entry.notes && { notes: entry.notes }),

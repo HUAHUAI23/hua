@@ -19,7 +19,7 @@ const position = z.object({
 })
 const ref = z.object({ documentId: DocumentIdSchema, version: z.int().positive() })
 const materials = z.array(z.union([
-  ref.extend({ position: z.null() }), ref.extend({ position, checkpointId }),
+  ref.extend({ position: z.null() }), ref.extend({ position, checkpointId, upstreamKey: z.string().regex(/^[a-f0-9]{64}$/).optional() }),
 ]))
 const target = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('create'), title: z.string() }),

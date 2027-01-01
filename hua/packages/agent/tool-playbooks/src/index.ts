@@ -85,6 +85,7 @@ const step = { ...edit, position: { ...position, required: true } } as const
 const runInput = {
   ...step, authorRequest: { type: 'string', description: '本轮写作要求。' },
   referenceKey: { type: 'string', description: '先用 playbook_read 的 references 查看参考与版本。有 pendingVersion 时让作者选择，采用修改先逐份 playbook_amend 再重读，仍用已采用稿才传该次预览的 referenceKey。' },
+  syncDrafts: { type: 'array', items: { type: 'string' }, description: '批量更新时按 playbook_read 的 affected 顺序传勾选的 checkpointId，position 指向首份。每次只写一份，逐处确认后重读 pendingSync 再继续。' },
   fromScratch: { type: 'boolean', description: '仅作者明确要求从头重写时传 true，默认基于本步最新采用稿重跑。' },
   candidateRunId: { type: 'string', description: '替换待审稿时传当前运行 ID。带要求时在原稿上修改，不带要求时从头重写。' },
   candidateText: { type: 'string', description: '仅在作者手改后随修改意见传入完整候选正文。' },
@@ -153,6 +154,7 @@ function estimate(ctx: Context, args: InferArgs<typeof runInput>, exec: ToolExec
       } }),
       ...(args.continueRunId !== undefined && { continueFrom: brandString<RunId>(args.continueRunId) }),
       ...(args.referenceKey !== undefined && { referenceKey: args.referenceKey }),
+      ...(args.syncDrafts !== undefined && { syncDrafts: args.syncDrafts.map(id => brandString<CheckpointId>(id)) }),
       ...(args.fromScratch !== undefined && { fromScratch: args.fromScratch }),
       ...(args.authorRequest !== undefined && { authorRequest: args.authorRequest }),
     })

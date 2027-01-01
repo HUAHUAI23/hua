@@ -282,6 +282,9 @@ it('助手预览参考后可确认保留原稿，过期确认不能覆盖新变�
   await invoke('decide', { scriptId, expectedRevision: 2, runId, action: 'adopt' })
   const draft = service.handoff(scriptId, 1)
   documents.save(doc.id, '变化一', { author: 'person', expectedVersion: 1 })
+  expect(await invoke('read', { ...read, view: 'affected' })).toMatchObject({
+    meta: { items: [{ ...draft, blocked: false, position: read.position, changes: [{ documentId: doc.id, currentVersion: 2 }] }] },
+  })
   const confirm = { ...step, expectedRevision: 3, draft, keepChanges: service.read(scriptId, read.position).keepChanges! }
   expect(await invoke('read', { ...read, view: 'script' })).toMatchObject({ meta: { keepChanges: confirm.keepChanges } })
   documents.save(doc.id, '变化二', { author: 'person', expectedVersion: 2 })

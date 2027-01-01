@@ -69,7 +69,21 @@ export function acknowledgeWritingNotice(database: HuaDb, id: RunId, session: Se
   })
 }
 
+/**
+ * @param db - 读取作品的同一事务。
+ * @param scriptId - 已授权作品。
+ * @returns 最后一次选中的队列。按登记顺序取，重试和恢复旧运行不会改变顺序。
+ */
+export function pendingSync(db: SqliteSession, scriptId: ScriptId) {
+  const row = db.get(`SELECT state, candidate_json FROM script_runs WHERE script_id=?
+    AND json_type(candidate_json, '$.syncDrafts')='array' ORDER BY rowid DESC LIMIT 1`, [scriptId])
+  if (!row) return []
+  const ids = parseCandidate(z.string().parse(row.candidate_json)).notes?.syncDrafts ?? []
+  return row.state === 'adopted' || row.state === 'rejected' ? ids.slice(1) : ids
+}
+
 const candidateSchema = z.strictObject({
+  syncDrafts: z.array(checkpointIdSchema).nonempty().optional(),
   referenceKey: z.string().regex(/^[a-f0-9]{64}$/).optional(), fromScratch: z.boolean().optional(),
   runId: runIdSchema.nullable(), text: z.string().optional(), previousRequests: z.array(z.string()), authorEdits: z.array(z.string()),
 })

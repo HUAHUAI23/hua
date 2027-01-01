@@ -17,7 +17,7 @@ const position = z.strictObject({ stageId, stepId, episode: positive.nullable() 
 const ref = z.strictObject({ documentId: DocumentIdSchema, version: positive })
 const inputs = z.array(z.union([
   ref.extend({ position: z.null() }),
-  ref.extend({ position, checkpointId, sourceSeq: positive }),
+  ref.extend({ position, checkpointId, sourceSeq: positive, upstreamKey: z.string().regex(/^[a-f0-9]{64}$/).optional() }),
 ]))
 // 重新打开的稿件沿用同位置历史检查点的完整依据（包括已删除的集）。
 const reopened = z.tuple([z.discriminatedUnion('mode', [

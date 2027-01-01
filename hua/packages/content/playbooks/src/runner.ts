@@ -22,7 +22,7 @@ import {
   type StoredAutoWrite,
 } from './stored-auto-writes.ts'
 import {
-  adoptedRevisions, candidateVersions, findActiveRun, findRunById, findRunByRequest, insertQueuedRun, recoveryIds, runLocation, savePartialText, toRunView, unfinishedRun, updateRunState, writingHistory,
+  adoptedRevisions, candidateVersions, pendingSync, findActiveRun, findRunById, findRunByRequest, insertQueuedRun, recoveryIds, runLocation, savePartialText, toRunView, unfinishedRun, updateRunState, writingHistory,
   type RunRuntimeMeta, type StoredScriptRun,
 } from './stored-runs.ts'
 import type {
@@ -186,6 +186,7 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
   }
 
   const { catalog, storage, notify, script, scriptMeta, syncPaused } = createPlaybookCatalogCore(options, (db, work) => {
+    work.pendingSync = pendingSync(db, work.id)
     const active = findActiveRun(db, work.id)
     if (active) {
       const origin = active.autoOrigin
@@ -223,7 +224,7 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
   }
 
   function authorRequestHash(step: Step) {
-    if (step.referenceKey !== undefined || step.fromScratch !== undefined) return canonicalDigest(step)
+    if (step.syncDrafts !== undefined || step.referenceKey !== undefined || step.fromScratch !== undefined) return canonicalDigest(step)
     if (step.retryFrom !== undefined) return canonicalDigest({ retryFrom: step.retryFrom })
     if (step.continueFrom !== undefined) return canonicalDigest([step.candidate ?? null, step.authorRequest ?? null, step.continueFrom])
     if (step.candidate) return canonicalDigest([step.candidate, step.authorRequest ?? null])

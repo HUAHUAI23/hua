@@ -129,3 +129,5 @@ SQLite 中 `inputs_json` 为直接材料数组。原文保存 `documentId`、`ve
 在本包运行 `node scripts/default-method.mjs` 从只读的 `reference/mina` 重新生成。脚本用 mina 的 `source-manifest.ts` 逐项核对 `sources/zh-Hans/2026-09-05/manifest.json` 中的路径、字节数和 SHA-256，重编译并比对独立步骤正文，再提取双语模板与时间线参考。加 `--check` 仅验证。运行时不读取参考仓库。
 
 稿件修改记录沿用 DOC 的相邻版本。`draftChanges` 按行编号并缩小到实际修改范围，`reverseDraft` 在当前稿上预览撤销或重做。两版合计超过一百万个 UTF-16 码元、计算超过一秒或超过五千处修改时禁用局部操作。冲突处理完毕后，调用方仍须按预览所用版本保存。
+
+批量更新通过 `read` 返回的 `affectedDrafts` 选择检查点。按顺序传入 `Step.syncDrafts` 并定位首份，每次只生成一份待审稿。重启或中断后读取 `pendingSync`，当前候选未处理前不能派发下一份。

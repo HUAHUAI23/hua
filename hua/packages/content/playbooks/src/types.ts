@@ -68,6 +68,8 @@ export interface Edit {
 export type Step = Edit & Position & {
   /** 使用已预览的采用稿，即使上游另有未采用的工作稿。 */
   readonly referenceKey?: string
+  /** 按方法顺序选择受影响的检查点。本次仅估价、派发第一份，逐份决定后继续。 */
+  readonly syncDrafts?: readonly CheckpointId[]
   /** 重跑时不带本步原稿。 */
   readonly fromScratch?: boolean
   /** 仅用于 amend，确认所见的上游变化，保留原稿。 */
@@ -590,11 +592,25 @@ export interface FollowingStep {
   readonly writable: boolean
 }
 
+/** 已采用稿件与上游变化。按检查点选择，避免集号变化或同名稿件误选。 */
+export interface AffectedDraft extends BasisRef {
+  readonly checkpointId: CheckpointId
+  readonly position: Position
+  readonly title: string
+  readonly changes: readonly (BasisChange & { readonly title: string })[]
+  /** 稿件有未采用的手改、缺少依据或需先完成前置步骤。 */
+  readonly blocked: boolean
+}
+
 /** 作品及所选位置的独立快照，历史按检查点序号升序。 */
 export interface ScriptView extends ScriptSummary {
   /** 整部作品后续写作的长期要求，空值省略。 */
   readonly creativeNotes?: string
   readonly characters?: readonly WorkCharacter[]
+  /** 所有分集的受影响稿件，按方法顺序排列。 */
+  readonly affectedDrafts?: readonly AffectedDraft[]
+  /** 最近一批仍待处理的检查点。失败、取消和等待确认时包含当前份。 */
+  readonly pendingSync?: readonly CheckpointId[]
   readonly characterSync?: readonly CharacterSync[]
   readonly supplements?: readonly WorkMaterial[]
   readonly method: MethodSnapshot

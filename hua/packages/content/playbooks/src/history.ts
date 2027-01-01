@@ -115,7 +115,10 @@ export function inspectHistory(
       if (latest?.version !== input.version) diffs.set(key(input), change(input, latest?.version ?? null))
       // 工作稿不改变下游读取的采用稿。同一版确认保持不变后，后续稿沿用该决定。
       const upstream = latest?.version === input.version ? latest : saved.cp
-      for (const diff of trace(upstream)) {
+      const inherited = trace(upstream)
+      // 单独更新下游稿时，已核对的间接变化不再重复提示。新版采用稿仍按版本比较。
+      const reviewed = input.upstreamKey && input.upstreamKey === canonicalDigest(inherited)
+      for (const diff of reviewed ? [] : inherited) {
         if (diff.documentId === input.documentId && diff.currentVersion !== null) continue
         diffs.set(key(diff), diff)
       }

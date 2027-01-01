@@ -768,6 +768,57 @@ export function playbooksContract(create: (options: FakePlaybooksOptions) => Pla
     expect(() => service.handoff(work.id, 1)).toThrow(error('HUA_PLY_STALE_INPUT'))
   })
 
+  it('批量更新按方法顺序逐份确认，拒绝、失败和重试都不覆盖原稿', async () => {
+    const { service, work, step, documents, source, ready, execute, start } = setup()
+    const first = service.decide(step, (await ready()).id, 'adopt')
+    const second = { ...edit(first), episode: 2 }
+    const last = service.decide(second, (await ready(second)).id, 'adopt')
+    documents.save(source.documentId, '山上。', { ...person, expectedVersion: 1 })
+    const affected = service.read(work.id).affectedDrafts!
+    expect(affected.map(item => item.position.episode)).toEqual([1, 2])
+    expect(affected[1]?.changes).toEqual([{ ...source, currentVersion: 2, position: null, title: '原文' }])
+    const syncDrafts = affected.map(item => item.checkpointId)
+    const one = { ...edit(last), episode: 1, syncDrafts }
+    expect(() => service.estimate({ ...one, syncDrafts: [] })).toThrow(error('HUA_PLY_MISSING_INPUT'))
+    expect(() => service.estimate({ ...one, fromScratch: true })).toThrow(error('HUA_PLY_MISSING_INPUT'))
+    for (const invalid of [syncDrafts.toReversed(), [...syncDrafts, ...syncDrafts], syncDrafts.slice(1)]) {
+      expect(() => service.estimate({ ...one, syncDrafts: invalid })).toThrow(error('HUA_PLY_STALE_INPUT'))
+    }
+    const run = await ready(one)
+    expect(service.read(work.id).pendingSync).toEqual(syncDrafts)
+    expect(execute.mock.lastCall?.[0].intent).toMatchObject({
+      step: { current: { text: '海上日出。' } },
+    })
+    expect(JSON.stringify(execute.mock.lastCall?.[0].intent)).toContain('山')
+    expect(() => service.estimate(one)).toThrow(error('HUA_PLY_BUSY'))
+    const rest = service.decide(one, run.id, 'reject').pendingSync
+    expect(rest).toEqual(syncDrafts.slice(1))
+    const two = { ...edit(last), syncDrafts: rest! }
+    execute.mockResolvedValueOnce({ status: 'failed', errorCode: 'HUA_CHAIN_OUTPUT_INVALID', usage: cost, diagnostics: [] })
+    const failed = start(two)
+    await vi.waitFor(() => { expect(service.reconcile(failed.id).state).toBe('failed') })
+    expect(service.read(work.id).pendingSync).toEqual(rest)
+    const retried = await ready({ ...edit(last), retryFrom: failed.id })
+    expect(JSON.stringify(execute.mock.lastCall?.[0].intent)).toContain('只修改当前稿')
+    expect(service.decide(two, retried.id, 'reject').pendingSync).toBeUndefined()
+    for (const item of affected) expect(documents.read(item.documentId).version).toBe(1)
+    expect(execute).toHaveBeenCalledTimes(5)
+  })
+
+  it('只更新后集时记住已核对的间接变化，前集仍提示，下一次变化重新提示', async () => {
+    const { service, work, step, documents, source, ready } = setup()
+    const first = service.decide(step, (await ready()).id, 'adopt')
+    const second = { ...edit(first), episode: 2 }
+    const both = service.decide(second, (await ready(second)).id, 'adopt')
+    documents.save(source.documentId, '新原文', { ...person, expectedVersion: 1 })
+    const two = { ...edit(both), syncDrafts: [both.checkpoints[0]!.id] }
+    const pending = await ready(two)
+    service.decide(two, pending.id, 'adopt')
+    expect(service.read(work.id).affectedDrafts?.map(item => item.position.episode)).toEqual([1])
+    documents.save(source.documentId, '再修订', { ...person, expectedVersion: 2 })
+    expect(service.read(work.id).affectedDrafts?.map(item => item.position.episode)).toEqual([1, 2])
+  })
+
   it('上游修改后只连写未完成的分集，首步和后续派发都不覆盖原稿', async () => {
     const { service, work, step, documents, source, ready, chains, execute } = setup()
     const one = service.decide(step, (await ready()).id, 'adopt')

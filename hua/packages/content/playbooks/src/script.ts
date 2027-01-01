@@ -1,6 +1,7 @@
 /** 作品按 DOC 当前版本推导进度，保留每个位置的历次采纳依据。 */
 import { changeCharacter, character, characterProfile, type CharacterStore } from './characters.ts'
 import { collectCharacters } from './character-extraction.ts'
+import { syncInstruction } from './sync-drafts.ts'
 import { excerpt } from './excerpt.ts'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { TaskInitiator } from '@hua/contracts'
@@ -16,7 +17,7 @@ import { canonicalDigest, samePosition, stableReferenceOrder } from './step-requ
 import { detectEpisodeCount } from './episode-count.ts'
 import { MAX_CREATIVE_NOTES_LENGTH, MAX_EPISODES } from './types.ts'
 import type {
-  AutoWriteView,
+  AffectedDraft, AutoWriteView,
   WorkExport, WorkExportOptions,
   BasisChange, Checkpoint, CheckpointId, CreateScriptInput, Material, MethodSnapshot, PlaybookAction,
   CreateFromTextInput, EpisodeSpec, ScriptChange, Position, Quote, ReopenTarget, RunId, RunView, ScriptHandoff, ScriptHistory, ScriptId, ScriptSummary, ScriptView, Step,
@@ -96,6 +97,7 @@ export class ScriptState {
   /** 已采纳运行的作者要求与手改，仅在准备写作时加载。 */
   adopted = new Map<CheckpointId, AdoptedRevision>()
   active: { view: RunView; quote: Pick<Quote, 'materials' | 'target'>; notes?: CandidateNotes; request?: string } | null = null
+  pendingSync: readonly CheckpointId[] = []
   autoWrite: AutoWriteView | null = null
 
   constructor(
@@ -358,6 +360,22 @@ export class ScriptState {
     this.slots = slots
   }
 
+  private affectedDrafts({ changes, titles, blocked, versions, completed }: ReturnType<ScriptState['inspect']>): AffectedDraft[] {
+    const drafts: AffectedDraft[] = []
+    for (const slot of this.slots) {
+      const cp = slot.history.at(-1)
+      if (!cp || (cp.kind === 'reopen' && cp.mode === 'redo')) continue
+      const upstream = changes.get(slot)?.filter(change => change.documentId !== cp.documentId)
+      if (!upstream?.length) continue
+      drafts.push({
+        ...basis(cp), checkpointId: cp.id, position: slot.position, title: titles.get(cp.documentId) ?? slot.definition.title,
+        blocked: blocked.has(slot) || versions.get(cp.documentId) !== cp.version || slot.required.some(s => !completed.has(s)),
+        changes: upstream.map(change => ({ ...change, title: titles.get(change.documentId) ?? change.documentId })),
+      })
+    }
+    return drafts
+  }
+
   private inspect() {
     return inspectHistory(this.slots, this.docs, this.method.scope, this.input.source, this.basisCache,
       new Set(this.supplements.map(s => s.documentId)))
@@ -463,7 +481,12 @@ export class ScriptState {
     const status = this.inspect()
     const { valid, completed, changes, versions, blocked, titles } = status
     const gate = this.pendingStage()
+    const affectedDrafts = this.affectedDrafts(status)
+    const pending = new Set(this.pendingSync)
+    const pendingSync = affectedDrafts.filter(item => pending.has(item.checkpointId)).map(item => item.checkpointId)
     const shared = {
+      ...(affectedDrafts.length && { affectedDrafts }),
+      ...(pendingSync.length && { pendingSync }),
       ...(this.cast.jobs.length && { characterSync: this.cast.jobs.map(({ checkpointId, documentId, version, state, reason }) =>
         ({ checkpointId, documentId, version, state, ...(reason && { reason }) })) }),
       ...this.summary(completed), method: this.method, source: this.input.source, episodes: this.input.episodes, episodeKeys: this.episodeKeys,
@@ -678,9 +701,10 @@ export class ScriptState {
    * @param candidate - 修改时使用待审稿，重写时传 null 跳过已采纳稿。
    * @param opening - 继续写作的断点正文。
    * @param referenceKey - 明确沿用预览中的采用稿，另有工作稿时必传。
+   * @param syncDrafts - 按方法顺序勾选的检查点，每次只更新首份。
    * @returns 单步链意图与工作台独立保留的追溯信息。
    */
-  prepare(slot: Slot, authorRequest?: string, candidate?: Revision | null, opening?: WrittenOpening, referenceKey?: string) {
+  prepare(slot: Slot, authorRequest?: string, candidate?: Revision | null, opening?: WrittenOpening, referenceKey?: string, syncDrafts?: Step['syncDrafts']) {
     const status = this.inspect()
     if (status.blocked.has(slot)) throw new PlaybookError('HUA_PLY_MISSING_INPUT', { positions: [slot.position] })
     const materials = this.materials(slot, status)
@@ -706,9 +730,20 @@ export class ScriptState {
     const current = candidate !== undefined ? candidate : saved
       ? currentRevision(slot.history, ref => this.docs.read(ref.documentId, { version: ref.version }).content, this.adopted, authorRequest)
       : undefined
+    let instruction = definition.instruction
+    if (syncDrafts) {
+      const ids = new Set(syncDrafts)
+      const selected = this.affectedDrafts(status).filter(item => ids.has(item.checkpointId))
+      const first = selected[0]
+      if (!first || first.blocked || saved?.id !== first.checkpointId || selected.length !== syncDrafts.length
+        || selected.some((item, i) => item.checkpointId !== syncDrafts[i])) {
+        throw new PlaybookError('HUA_PLY_STALE_INPUT', { positions: [position] })
+      }
+      instruction = syncInstruction(instruction, first, this.method.language, this.docs)
+    }
     const creativeNotes = this.writingNotes(position)
     const intent: ChainRequest<'screenplay'>['intent'] = {
-      instruction: definition.instruction,
+      instruction,
       ...(creativeNotes && { creativeNotes }),
       ...(authorRequest !== undefined && { authorRequest }),
       ...((this.method.formatVersion === 2 || current || opening || pending) && {
@@ -748,7 +783,8 @@ export class ScriptState {
       id: brandString<CheckpointId>(uuidv7()), position: slot.position, seq: (slot.history.at(-1)?.seq ?? 0) + 1,
       parentId: slot.history.at(-1)?.id ?? null, ...basis(ref),
       inputs: inputs.map(input => input.position
-        ? { ...basis(input), position: input.position, checkpointId: input.checkpointId } : input),
+        ? { ...basis(input), position: input.position, checkpointId: input.checkpointId,
+          ...(this.active?.notes?.syncDrafts && input.upstreamKey && { upstreamKey: input.upstreamKey }) } : input),
       ...(reopen ? { kind: 'reopen', mode: reopen.mode, sourceId: reopen.checkpointId } as const
         : runId ? { kind: 'adopt', runId } as const : { kind: 'amend' } as const),
     }
