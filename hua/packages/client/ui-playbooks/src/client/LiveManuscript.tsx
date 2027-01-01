@@ -19,7 +19,11 @@ interface PassageProps {
   readonly t: TranslateFn
 }
 
-function useMarkdownLabels(t: TranslateFn): MarkdownLabels {
+/**
+ * @param t - 写作工作台词典。
+ * @returns 稿件正文中的代码复制和脚注文案。
+ */
+export function useMarkdownLabels(t: TranslateFn): MarkdownLabels {
   return useMemo(() => ({
     code: { copyLabel: t('copyText'), copiedLabel: t('copiedText') }, footnotes: t('footnotes'),
   }), [t])

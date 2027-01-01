@@ -4,7 +4,7 @@ import { createPortal } from 'react-dom'
 import { IconChevronLeftOutlineRegular, IconCloseOutlineRegular, IconWarningOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { CanvasId } from '@hua/ids'
-import type { DocumentScope } from '@hua/documents/types'
+import type { DocumentId, DocumentScope } from '@hua/documents/types'
 import type { TranslateFn as DocumentCopy } from '@hua/ui-documents/client'
 import { HandoffDialog, ProductionCanvases, type Destinations } from './HandoffDialog.tsx'
 import { WorkExportButton } from './WorkExportButton.tsx'
@@ -360,6 +360,7 @@ export function ScriptDetailShell({
   })
   const resizePanel = useHandler((width: number) => { savePanel({ ...panel, width }) })
   const toggleExpanded = useCallback(() => { setExpanded(value => !value) }, [])
+  const hasDraft = useCallback((id: DocumentId) => place.read().drafts[id] !== undefined, [place])
   const showHistory = useHandler(() => { setHistoryOpen(true) })
   const closeHistory = useHandler(() => { setHistoryOpen(false) })
   const reopened = useHandler((next: ScriptView) => {
@@ -629,7 +630,7 @@ export function ScriptDetailShell({
           disabled={failed || (writing.candidateEdited && action.kind === 'confirm') || (!connected && (resumePrimary !== undefined || action.kind === 'write' || action.kind === 'confirm'))}
           exportButton={<WorkExportButton actions={actions} key={focused.id} script={focused} t={t} />}
           notice={connected ? writing.candidateEdited ? t('candidateEdited') : undefined : sessionNotice}
-          onHistory={manuscript.saved ? showHistory : undefined}
+          onHistory={showHistory}
           onHandoff={handoff}
           onPrimary={runPrimary}
           onRewrite={rewrite}
@@ -642,10 +643,11 @@ export function ScriptDetailShell({
 
       {handoffOpen && focused && <HandoffDialog actions={actions} key={focused.id + ':' + String(focused.revision)}
         onClose={closeHandoff} onReady={ready} t={t} destinations={destinations} place={place} view={focused} />}
-      {historyOpen && focused && manuscript.saved && step ? (
-        <CheckpointDialog actions={actions} key={positionKey} latest={manuscript.saved} manuscript={manuscript}
+      {historyOpen && focused ? (
+        <CheckpointDialog actions={actions} key={focused.id} dirty={manuscript.dirty}
+          hasDraft={hasDraft}
           locked={locked} onClose={closeHistory} onReopened={reopened} reload={reload}
-          t={t} title={[stage?.title, step.title].filter(Boolean).join(' · ')} view={focused} />
+          t={t} view={focused} />
       ) : null}
     </div>
   )

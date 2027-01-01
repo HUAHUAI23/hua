@@ -16,7 +16,7 @@ import type {
   AutoWriteView,
   WorkExport, WorkExportOptions,
   BasisChange, Checkpoint, CheckpointId, CreateScriptInput, Material, MethodSnapshot, PlaybookAction,
-  CreateFromTextInput, EpisodeSpec, ScriptChange, Position, Quote, ReopenTarget, RunId, RunView, ScriptId, ScriptSummary, ScriptView, Step,
+  CreateFromTextInput, EpisodeSpec, ScriptChange, Position, Quote, ReopenTarget, RunId, RunView, ScriptHistory, ScriptId, ScriptSummary, ScriptView, Step,
 } from './types.ts'
 
 
@@ -105,6 +105,23 @@ export class ScriptState {
     this.slots = expand(method, input.episodes)
     this.episodeKeys = input.episodes.map(item => item.episode)
     this.lastEpisodeKey = input.episodes.length
+  }
+
+  /** @returns 不读取正文或依据的创作历史目录。 */
+  history(): ScriptHistory {
+    return {
+      scope: { ...this.method.scope }, revision: this.revision,
+      groups: this.slots.flatMap(({ position, history }) => {
+        const first = history[0]
+        if (!first) return []
+        return [{
+          position: { ...position }, documentId: first.documentId,
+          records: history.toReversed().map(cp => ({
+            id: cp.id, version: cp.version, kind: cp.kind === 'reopen' ? cp.mode : cp.kind,
+          })),
+        }]
+      }),
+    }
   }
 
   /** @param expected - 本次编辑读取的作品修订。 */
