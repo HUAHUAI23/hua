@@ -670,7 +670,7 @@ describe('写作', () => {
 
 describe('写作过程', () => {
   /** 停在写作中，由测试逐帧给出正文。 */
-  async function writing({ place, adoptFirst = false }: { place?: PlaceStore, adoptFirst?: boolean } = {}) {
+  async function writing({ place, adoptFirst = false, closed = false }: { place?: PlaceStore, adoptFirst?: boolean, closed?: boolean } = {}) {
     const bench = setup()
     const { execute, open, adopt, work } = bench
     if (adoptFirst) await adopt(at.outline)
@@ -683,6 +683,7 @@ describe('写作过程', () => {
       return pending.promise
     })
     const store = place ?? createPlaceStore()
+    if (closed) store.write({ panel: { width: 46, closed: { [work.id]: '' } } })
     await open(store)
     fireEvent.click(primary())
     await screen.findByTestId('live-manuscript')
@@ -694,11 +695,6 @@ describe('写作过程', () => {
       await bench.settle(work.id)
     }
     return { ...bench, deliver, place: store, write: (live: Parameters<typeof bench.announceWriting>[1]) => bench.announceWriting(work.id, live) }
-  }
-  const closedPlace = () => {
-    const place = createPlaceStore()
-    place.write({ panel: { width: 46, closed: true } })
-    return place
   }
   const live = () => screen.getByTestId('live-manuscript')
   const card = () => within(screen.getByTestId('writing-card'))
@@ -804,9 +800,10 @@ describe('写作过程', () => {
   })
 
   it('写作途中收起后保持收起，重新打开作品仍可接着看', async () => {
-    const { write, place, mount } = await writing({ place: closedPlace() })
+    const { write, place, mount } = await writing({ closed: true })
     await write({ text: '第一段' })
     fireEvent.click(button(zh.manuscriptClose))
+    expect(within(screen.getByLabelText(zh.stageOutputs)).getByText(zh.episodeStateWriting)).toBeTruthy()
     expect(screen.queryByTestId('live-manuscript')).toBeNull()
     await waitFor(() => { expect(card().getByText('3 字符')).toBeTruthy() })
 
@@ -960,7 +957,7 @@ describe('写作过程', () => {
     expect(panel.getByText(zh.incomplete)).toBeTruthy()
     expect(panel.getByText(zh.selectionHint)).toBeTruthy()
     fireEvent.click(button(zh.manuscriptClose))
-    fireEvent.click(button(zh.openManuscript))
+    fireEvent.click(within(screen.getByLabelText(zh.stageOutputs)).getByRole('button', { name: /故事梗概.*没写完/ }))
     await screen.findByTestId('unfinished-manuscript')
     expect(screen.queryByText(zh.selectionHint)).toBeNull()
     panel = within(screen.getByTestId('manuscript-panel'))
@@ -1881,6 +1878,35 @@ describe('稿件', () => {
     expect(playbooks.read(work.id, at.outline).checkpoints).toHaveLength(2)
   })
 
+  it('同名作品分别记住收起状态，打开其中一本不改变另一本', async () => {
+    const place = createPlaceStore()
+    const first = setup()
+    const second = setup()
+    for (const book of [first, second]) {
+      await book.adopt(at.outline)
+      await book.open(place)
+      fireEvent.click(steps()[0]!)
+      fireEvent.click(await screen.findByRole('button', { name: zh.manuscriptClose }))
+      fireEvent.click(button(zh.detailBackToList))
+      cleanup()
+    }
+    await first.open(place)
+    fireEvent.click(steps()[0]!)
+    fireEvent.click(within(await screen.findByLabelText(zh.stageOutputs)).getByRole('button'))
+    expect(place.read().panel.closed).toEqual({ [second.work.id]: '' })
+  })
+
+  it.each([zh.tabVersions, zh.tabBasis])('从%s收起再点击本阶段产出时直接显示当前稿件正文', async tab => {
+    const { open, adopt } = setup()
+    await adopt(at.outline)
+    await open()
+    fireEvent.click(steps()[0]!)
+    fireEvent.click(await screen.findByRole('tab', { name: new RegExp(tab) }))
+    fireEvent.click(button(zh.manuscriptClose))
+    fireEvent.click(within(screen.getByLabelText(zh.stageOutputs)).getByRole('button', { name: /故事梗概.*v1/ }))
+    await waitFor(() => { expect(editor().value).toBe('稿件 1') })
+  })
+
   it('收起、放大和调整宽度时会话保持挂载，Esc 退出放大', async () => {
     const { open, adopt } = setup()
     await adopt(at.outline)
@@ -1893,14 +1919,14 @@ describe('稿件', () => {
     const separator = screen.getByRole('separator', { name: zh.manuscriptResize })
     fireEvent.keyDown(separator, { key: 'ArrowLeft' })
     expect(separator.getAttribute('aria-valuenow')).toBe('48')
-    expect(place.read().panel).toEqual({ width: 48, closed: false })
+    expect(place.read().panel).toEqual({ width: 48, closed: {} })
     fireEvent.click(button(zh.manuscriptExpand))
     expect(button(zh.manuscriptRestore)).toBeTruthy()
     fireEvent.keyDown(panel, { key: 'Escape' })
     expect(button(zh.manuscriptExpand)).toBeTruthy()
     fireEvent.click(button(zh.manuscriptClose))
     expect(screen.queryByTestId('manuscript-panel')).toBeNull()
-    fireEvent.click(button(zh.openManuscript))
+    fireEvent.click(within(screen.getByLabelText(zh.stageOutputs)).getByRole('button', { name: /故事梗概.*v1/ }))
     expect(screen.getByTestId('manuscript-panel')).toBeTruthy()
     expect(screen.getByLabelText<HTMLTextAreaElement>('会话')).toBe(conversation)
     expect(conversation.value).toBe('写到一半')
@@ -1955,7 +1981,7 @@ describe('位置与资料', () => {
     for (const item of work.stages) await adopt(item.resume)
     const run = vi.spyOn(actions, 'run')
     const place = createPlaceStore()
-    place.write({ panel: { ...place.read().panel, closed: true } })
+    place.write({ panel: { ...place.read().panel, closed: { [work.id]: '' } } })
     await open(place)
     await selectEpisode(/标题 2 · 细纲 · 未开始/)
     await waitFor(() => { expect(screen.getByTestId('writing-episode').dataset.value).toBe('2') })
@@ -1963,8 +1989,98 @@ describe('位置与资料', () => {
     const rows = within(await screen.findByRole('dialog')).getAllByRole('listitem')
     expect(rows[1]?.getAttribute('aria-current')).toBe('true')
     expect(rows[0]?.hasAttribute('aria-current')).toBe(false)
-    expect(place.read().panel.closed).toBe(true)
+    expect(place.read().panel.closed[work.id]).toBe('')
     expect(run).not.toHaveBeenCalled()
+  })
+
+  it('本阶段产出从第一集打开第二集待确认的候选稿', async () => {
+    const { open, adopt, settle, work, execute } = setup({ method: SAMPLE_METHOD_DEF })
+    await adopt(at.episode(1))
+    await open()
+    fireEvent.click(primary())
+    await waitFor(() => { expect(execute).toHaveBeenCalledTimes(2) })
+    await settle(work.id)
+    await waitFor(() => { expect(editor().value).toBe('稿件 2') })
+    await selectEpisode(/标题 1 · Episode Drafting · 已完成/)
+    await waitFor(() => { expect(editor().value).toBe('稿件 1') })
+    fireEvent.click(button(zh.manuscriptClose))
+    const outputs = within(await screen.findByLabelText(zh.stageOutputs))
+    fireEvent.click(outputs.getByRole('button', { name: /标题 2.*候选稿/ }))
+    await waitFor(() => { expect(editor().value).toBe('稿件 2') })
+  })
+
+  it.each(['unknown', 'applying'] as const)('第二集重写处于 %s 时可从第一集的本阶段产出打开已有正文', async state => {
+    const { mount, adopt, actions, work, playbooks, execute, settle } = setup({ method: SAMPLE_METHOD_DEF })
+    await adopt(at.episode(1))
+    await adopt(at.episode(2))
+    execute.mockResolvedValueOnce({
+      status: 'unknown', errorCode: 'HUA_CHAIN_OUTCOME_UNKNOWN',
+      diagnostics: [{ code: 'TIMEOUT', message: '超时' }], usage: { currency: 'CNY', amount: 0, metrics: { calls: 1 } },
+    })
+    const step = { ...at.episode(2), scriptId: work.id, expectedRevision: playbooks.read(work.id).revision }
+    playbooks.run(step, playbooks.estimate(step).id, brandString<RequestId>(uuidv7()))
+    await settle(work.id, 'unknown')
+    if (state === 'applying') {
+      actions.readScript = async (id, focus) => {
+        const view = playbooks.read(id, focus)
+        return { ...view, activeRun: { ...view.activeRun!, state } }
+      }
+    }
+    mount()
+    fireEvent.click(await screen.findByTestId(`playbook-script-card-${work.id}`))
+    await waitFor(() => { expect(editor().value).toBe('稿件 2') })
+    await selectEpisode(/标题 1 · Episode Drafting · 已完成/)
+    await waitFor(() => { expect(editor().value).toBe('稿件 1') })
+    fireEvent.click(button(zh.manuscriptClose))
+    const outputs = within(await screen.findByLabelText(zh.stageOutputs))
+    fireEvent.click(await outputs.findByRole('button', { name: /标题 2.*v1/ }))
+    await waitFor(() => { expect(editor().value).toBe('稿件 2') })
+    expect(execute).toHaveBeenCalledTimes(3)
+  })
+
+  it.each(['手改', '中断'])('本阶段产出可从第一集打开第二集的%s稿', async kind => {
+    const { open, adopt, actions, work, playbooks } = setup({ method: SAMPLE_METHOD_DEF })
+    await adopt(at.episode(1))
+    if (kind === '手改') {
+      await adopt(at.episode(2))
+      const saved = playbooks.read(work.id, at.episode(2)).checkpoints.at(-1)!
+      await actions.saveSource(saved.documentId, '第二集修改', saved.version)
+    } else {
+      const runId = brandString<RunId>(uuidv7())
+      actions.readScript = async (id, focus) => {
+        const view = playbooks.read(id, focus)
+        return view.focus.episode === 2
+          ? { ...view, unfinished: { runId, state: 'interrupted', text: '第二集开头', continuable: true } }
+          : view
+      }
+    }
+    await open()
+    await selectEpisode(/标题 1 · Episode Drafting · 已完成/)
+    await waitFor(() => { expect(editor().value).toBe('稿件 1') })
+    fireEvent.click(button(zh.manuscriptClose))
+    const outputs = within(await screen.findByLabelText(zh.stageOutputs))
+    const name = kind === '手改' ? /标题 2.*有修改 v2 · 未采用/ : /标题 2.*没写完/
+    fireEvent.click(await outputs.findByRole('button', { name }))
+    if (kind === '手改') await waitFor(() => { expect(editor().value).toBe('第二集修改') })
+    else expect((await screen.findByTestId('unfinished-manuscript')).textContent).toBe('第二集开头')
+  })
+
+  it('本阶段产出只列当前步骤同一批的稿件，点击另一集直接打开正文', async () => {
+    const { open, adopt } = setup({ method: SAMPLE_METHOD_DEF, episodes: 3 })
+    await adopt(at.episode(1))
+    await adopt(at.episode(2))
+    await adopt(at.episode(3))
+    await open()
+    await selectEpisode(/标题 1 · Episode Drafting · 已完成/)
+    await waitFor(() => { expect(editor().value).toBe('稿件 1') })
+    fireEvent.click(button(zh.manuscriptClose))
+    const outputs = within(await screen.findByLabelText(zh.stageOutputs))
+    const second = await outputs.findByRole('button', { name: /标题 2.*v1/ })
+    expect(outputs.getAllByRole('button')).toHaveLength(2)
+    expect(outputs.getByRole('button', { current: true }).textContent).toContain('标题 1')
+    fireEvent.click(second)
+    await waitFor(() => { expect(editor().value).toBe('稿件 2') })
+    expect(screen.queryByLabelText(zh.stageOutputs)).toBeNull()
   })
 
   it('收起稿件后从分集结构跨集打开已完成的稿件', async () => {

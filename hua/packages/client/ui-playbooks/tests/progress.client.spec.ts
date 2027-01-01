@@ -77,7 +77,7 @@ it('本机记录可往返，损坏或不可用时从空记录开始', () => {
   const storage = { getItem: (key: string) => values.get(key) ?? null, setItem: (key: string, value: string) => { values.set(key, value) } }
   const change = {
     open: { scriptId: brandString<ScriptView['id']>(uuidv7()), title: '雾港', position: at.episode(2) },
-    panel: { width: 60, closed: true },
+    panel: { width: 60, closed: { first: 'run', second: '' } },
     drafts: { [brandString<DocumentId>(uuidv7())]: { base: 3, content: '未保存' } },
   }
   createPlaceStore(storage).write(change)
@@ -89,13 +89,13 @@ it('本机记录可往返，损坏或不可用时从空记录开始', () => {
   }
 
   const [key] = values.keys()
-  values.set(key!, JSON.stringify({ open: { title: 1 }, selectionHintSeen: 'true', panel: { width: 999, closed: false }, drafts: { a: 1 } }))
-  expect(createPlaceStore(storage).read()).toEqual({ open: undefined, panel: { width: PANEL_WIDTH.max, closed: false }, drafts: {} })
+  values.set(key!, JSON.stringify({ open: { title: 1 }, selectionHintSeen: 'true', panel: { width: 999, closed: { bad: false } }, drafts: { a: 1 } }))
+  expect(createPlaceStore(storage).read()).toEqual({ open: undefined, panel: { width: PANEL_WIDTH.max, closed: {} }, drafts: {} })
 
   const report = vi.spyOn(console, 'error').mockImplementation(() => {})
   values.set(key!, '{')
   const broken = createPlaceStore({ getItem: storage.getItem, setItem: () => { throw new Error('quota') } })
-  expect(broken.read()).toEqual({ panel: { width: PANEL_WIDTH.initial, closed: false }, drafts: {} })
+  expect(broken.read()).toEqual({ panel: { width: PANEL_WIDTH.initial, closed: {} }, drafts: {} })
   broken.write({ panel: change.panel })
   expect(broken.read().panel).toEqual(change.panel)
   expect(report).toHaveBeenCalledTimes(2)

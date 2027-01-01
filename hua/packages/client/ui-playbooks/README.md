@@ -60,6 +60,7 @@
 - `reference/mina/apps/web/src/features/screenwriting/components/SessionPanel.tsx`：单输入框交互、按步骤提示写作要求或修改意见，保留写作进度。
 - `reference/mina/apps/web/src/features/screenwriting/components/EpisodeScopePicker.tsx` 与 `domain/episode-scope.ts`：顶栏分集范围选择器（进度条、8 列分集状态网格、上游跟随提示）与底部自动连写控制栏（集数步进、范围与预计费用展示、直接启动与连写进度）。
 - `reference/mina/apps/web/src/features/screenwriting/components/StageRunNotices.tsx`：把运行提示与分集自动连写的停顿原因及继续/重试/结束操作放在会话与稿件分栏之外。
+- `reference/mina/apps/web/src/features/screenwriting/components/ScriptOutputsCard.tsx`：稿件收起时的产出列表、当前项与点击打开操作。分集目录复用创作历史，按所读集和方法批次大小筛选。
 - `reference/mina/apps/web/src/features/screenwriting/components/DocumentPanel.tsx`：稿件标题栏、放大与收起，写作时跟随末尾和字数。
 - `reference/mina/apps/web/src/features/screenwriting/components/ScriptWorkProcess.tsx`：写作阶段、用时和可展开的过程。
 - `reference/mina/apps/web/src/features/screenwriting/store/live-text.ts`：逐段正文的外部订阅。
@@ -71,7 +72,7 @@
 - 「人物」从作品订阅显示人数、设定、差异和整理进度。可按姓名或设定搜索。每集每步默认参考全部人物，改过勾选后只参考所选人物，可全部取消。新增和修改只写入改动项，采用建议或保留当前内容按字段确认。合并、删除前要求确认。失败时保留编辑内容，整理任务按阶段、集号、步骤和版本展示，确认稿件且整理失败时可逐稿重试。详见 [PLY §3.3](../../../docs/modules/PLY.md#33-作品人物)。
 - 确认集数并进入分集阶段后，「分集结构」标出当前集，按集列出各阶段的写作状态。补读进度时，仅禁用尚未确定目标的阶段按钮。读取失败时点击该按钮重试，弹窗保持打开。点击「进行中」优先打开该集该阶段正在写作或待确认的稿件。部分步骤已采纳且没有对应运行时，直接选中第一个可继续的步骤，不自动启动写作。其余步骤都未解锁时，打开最后一个已有稿件的步骤。点击已完成的阶段会展开该集的末步稿件。未开始的阶段只切换位置，未解锁时仍须先完成前置稿才能写作。稿件在没有本机修改、写入或暂停时每 10 秒检查新版本，后台读取期间可继续填写故事资料。
 - 第二行是当前阶段的步骤条，右侧显示当前步和总步数。点击步骤查看其产出，未解锁的步骤不可点击。
-- 主区左侧是作品会话，空会话显示阶段说明和步骤清单，输入框沿用底座会话。要求和普通消息共用会话草稿。右侧是稿件面板。没有稿件时会话占满。面板可拖动或用方向键调整宽度，可放大、收起，Esc 退出放大。会话始终挂载，切换布局不丢失输入。
+- 主区左侧是作品会话，空会话显示阶段说明和步骤清单，输入框沿用底座会话。要求和普通消息共用会话草稿。右侧是稿件面板。收起后会话居中，右上角显示「本阶段产出」。同批其他集重写结果待核对或正在采用时，仍可从列表打开已有稿件。收起状态按作品记录，同一次写作恢复时保持收起。面板可拖动或用方向键调整宽度，可放大、收起，Esc 退出放大。会话始终挂载，切换布局不丢失输入。
 - 底部任何时候只有一个主操作，由 `progress.ts` 的 `primaryAction` 按作品视图推导。
 - 提交操作、采用和保存失败的原因与处理按钮由 `StageRunNotices.tsx` 显示在主操作上方，不放在会话或稿件面板中。放大、收起稿件或窄窗时都能看到并处理。
 

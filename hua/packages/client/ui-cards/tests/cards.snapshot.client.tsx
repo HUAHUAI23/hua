@@ -1029,11 +1029,12 @@ it('cold-replays writing notices once while keeping other jobs and mixed replies
   const { scope, scriptId, position } = writingTarget
   const sessionId = SessionId('writing-' + scriptId)
   const chainId = (id: number) => `018f2f4e-7a50-7cc0-8a12-0d8d4ef0b20${String(id)}`
+  const runId = 'run'
   const saved = localStorage.getItem('hua.playbooks.place')
   localStorage.setItem('hua.playbooks.place', JSON.stringify({
     open: { scriptId, title: 'Return', position },
     writingSteps: Object.fromEntries([2, 3, 4].map(id => [chainId(id), { ...position, scriptId }])),
-    panel: { width: 46, closed: true },
+    panel: { width: 46, closed: { [scriptId]: runId } },
   }))
   onTestFinished(() => {
     if (saved === null) localStorage.removeItem('hua.playbooks.place')
@@ -1046,7 +1047,7 @@ it('cold-replays writing notices once while keeping other jobs and mixed replies
       method: episodicMethod,
       stages: [{ stageId: 'drafts', completed: 0, total: 1, batch: { index: 1, from: 1, to: 1 },
         locked: false, redo: false, resume: position, steps: [{ position, state: 'ready' }] }],
-      activeRun: { id: 'run', position, scriptId, chainRunId: chainId(1), state: 'awaiting_checkpoint' },
+      activeRun: { id: runId, position, scriptId, chainRunId: chainId(1), state: 'awaiting_checkpoint' },
       following: null, checkpoints: [], changes: [], waiting: [], actions: [],
     },
   })
@@ -1063,6 +1064,9 @@ it('cold-replays writing notices once while keeping other jobs and mixed replies
   const chatView = within(pane)
   await chatView.findByText('Reply 6')
   const card = within(await chatView.findByTestId('writing-card'))
+  expect(view.queryByTestId('manuscript-panel')).toBeNull()
+  const outputs = within(view.getByRole('complementary', { name: 'Stage outputs' }))
+  expect(outputs.getByRole('button', { name: /Ep 1 · Arrival · Write/ })).toBeTruthy()
   const toggle = card.getByRole('button', { name: 'Drafts in this stage' })
   expect(toggle.getAttribute('aria-expanded')).toBe('false')
   expect(card.queryByTestId('candidate-excerpt')).toBeNull()
