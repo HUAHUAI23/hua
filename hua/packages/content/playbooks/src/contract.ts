@@ -6,7 +6,7 @@ import type {
   WritingModel, WorkExport, WorkExportOptions,
   CreateFromTextInput, CreateScriptInput, ScriptChange, Edit, PublishMethodInput, MethodId, MethodSnapshot, MethodPage, Page, PageOf,
   PlaybookChanged, PlaybookCheckpointEvent, PlaybookRunEvent, Position, Quote, QuoteId, RequestId, RunId,
-  ReopenPreview, ReopenTarget, RunView, ScriptId, ScriptSummary, ScriptView, Step, WritingFrame,
+  ReopenPreview, ReopenTarget, RunView, ScriptHistory, ScriptId, ScriptSummary, ScriptView, Step, WritingFrame,
 } from './types.ts'
 
 export type { PlaybookChanged, PlaybookCheckpointEvent, PlaybookRunEvent }
@@ -107,6 +107,11 @@ export interface Playbooks {
    * @returns 含所选位置的历史、依据变化及操作的视图。
    */
   read(id: ScriptId, focus?: Position): ScriptView
+  /**
+   * @param id - 作品标识。
+   * @returns 全部位置的检查点摘要，不含正文和依据。
+   */
+  history(id: ScriptId): ScriptHistory
   /**
    * @param step - 已就绪的单个位置及作品修订。
    * @returns 锁定输入、目标和费用上限的报价。不会启动 job。

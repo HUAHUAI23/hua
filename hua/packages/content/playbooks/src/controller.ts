@@ -20,7 +20,7 @@ import type {
   CreateFromTextInput, CreateScriptInput, ScriptChange, Edit, MethodDefinition, PublishMethodInput, MethodId, MethodSnapshot, MethodPage, Page, PageOf,
   PlaybookChanged, PlaybookChangedFrame, PlaybookCheckpointEvent, PlaybookCheckpointFrame, PlaybookResetFrame,
   PlaybookResetReason, PlaybookRevisionCursor, PlaybookRunEvent, PlaybookRunFrame, PlaybookWatchFrame,
-  PlaybookWatchRequest, ReopenPreview, ReopenTarget, Position, Quote, QuoteId, RequestId, RunId, RunView, ScriptId, ScriptSummary, ScriptView, Step, WritingFrame,
+  PlaybookWatchRequest, ReopenPreview, ReopenTarget, Position, Quote, QuoteId, RequestId, RunId, RunView, ScriptHistory, ScriptId, ScriptSummary, ScriptView, Step, WritingFrame,
 } from './types.ts'
 
 declare module '@deepseek-ai/cordis' {
@@ -355,6 +355,20 @@ export class PlaybooksController extends TypertRemoteService implements Omit<Pla
       if (!remoteCtx.canAccess(view.scope)) throw new PlaybookError('HUA_PLY_NOT_FOUND')
       this.scriptScopes.set(view.id, view.scope)
       return view
+    })
+  }
+
+  /**
+   * @param id - 作品标识。
+   * @returns 已授权作品的全部检查点摘要。
+   */
+  @Remote
+  history(id: ScriptId): ScriptHistory {
+    const remoteCtx = this.resolveRemoteContext()
+    return this.execute(remoteCtx, 'HUA_PLY_STORAGE_FAILED', () => {
+      const history = this.service.history(id)
+      if (!remoteCtx.canAccess(history.scope)) throw new PlaybookError('HUA_PLY_NOT_FOUND')
+      return history
     })
   }
 

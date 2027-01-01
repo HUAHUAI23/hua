@@ -46,6 +46,7 @@ import type {
   ScriptSummary,
   ReopenPreview,
   ReopenTarget,
+  ScriptHistory,
   ScriptView,
   Step,
   WritingFrame,
@@ -92,6 +93,7 @@ export interface PlaybooksActions {
   listCanvases(): Promise<readonly PlaybookCanvasSummary[]>
   listScripts(scope: DocumentScope, page?: Page): Promise<PageOf<ScriptSummary>>
   readScript(id: ScriptId, focus?: Position): Promise<ScriptView>
+  readHistory(id: ScriptId): Promise<ScriptHistory>
   createScript(scope: DocumentScope, input: CreateScriptInput): Promise<ScriptView>
   listModels?(scope: DocumentScope): Promise<readonly WritingModel[]>
   listMethods(scope: DocumentScope, page?: Page): Promise<MethodPage>

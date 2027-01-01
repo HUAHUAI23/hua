@@ -340,6 +340,20 @@ it('从旧检查点重做后重新加载，跨集传递失效，仍能切回手�
   expect(next.progress.completed).toBe(2)
   expect(docs.read(draft.documentId).content).toBe('手改')
   expect(service.handoff(id, 2).version).toBe(4)
+  const read = vi.spyOn(docs, 'read')
+  const history = service.history(id)
+  expect(read).not.toHaveBeenCalled()
+  expect(history.revision).toBe(next.revision)
+  expect(history.groups.map(group => group.position.episode)).toEqual([1, 2, 3])
+  expect(history.groups[1]).toEqual({
+    position: amended.focus, documentId: draft.documentId,
+    records: [
+      { id: service.read(id, step).checkpoints.at(-1)!.id, version: 4, kind: 'continue' },
+      { id: reopened.checkpoints.at(-1)!.id, version: 3, kind: 'redo' },
+      { id: manual!.id, version: 2, kind: 'amend' },
+      { id: original!.id, version: 1, kind: 'adopt' },
+    ],
+  })
 })
 
 it('预览沿实际引用传递到第三集，确认期间下游稿变化则不写入', () => {

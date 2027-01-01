@@ -212,6 +212,7 @@ export function createFakeWorkbench(canvases: readonly PlaybookCanvasSummary[]) 
     listCanvases: vi.fn(async () => canvases),
     listScripts: vi.fn(async (scope: DocumentScope, page?: Page) => playbooks.list(scope, page)),
     readScript: vi.fn(async (id: ScriptId, focus?: Position) => playbooks.read(id, focus)),
+    readHistory: async id => playbooks.history(id),
     createScript: vi.fn(async (scope: DocumentScope, input: CreateScriptInput) => playbooks.create(scope, input)),
     listMethods: vi.fn(async (scope: DocumentScope, page?: Page) => playbooks.listMethods(scope, page)),
     readMethod: vi.fn(async (id: MethodId) => playbooks.method(id)),

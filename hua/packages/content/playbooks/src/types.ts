@@ -373,6 +373,21 @@ export type Checkpoint = BasisRef & {
   | { readonly kind: 'reopen'; readonly mode: 'continue' | 'redo'; readonly sourceId: CheckpointId }
 )
 
+/** 整部作品的已确认稿件目录，按方法展开顺序分组，每组新版本在前。 */
+export interface ScriptHistory {
+  readonly scope: DocumentScope
+  readonly revision: number
+  readonly groups: readonly {
+    readonly position: Position
+    readonly documentId: BasisRef['documentId']
+    readonly records: readonly {
+      readonly id: CheckpointId
+      readonly version: number
+      readonly kind: 'adopt' | 'amend' | 'continue' | 'redo'
+    }[]
+  }[]
+}
+
 /** 选择同一作品、同一位置上的历史结果。 */
 export interface ReopenTarget extends Edit {
   readonly position: Position
