@@ -441,7 +441,7 @@ test('粘贴一段故事新建作品，完成首阶段各步骤并确认，进�
     await page.keyboard.type('林岚决定出海。')
     await page.keyboard.press('ControlOrMeta+s')
     await expect(panel().getByText(/v2 · (not adopted|未采用)$/)).toBeVisible()
-    await panel().getByRole('tab', { name: /^(Versions|版本)$/ }).click()
+    await panel().getByRole('tab', { name: /^(Revisions|修订)$/ }).click()
     await expect(panel()).toContainText('林岚决定出海')
     await shotBoth('workspace-versions')
 
@@ -942,7 +942,7 @@ test('文字创作只用会话输入框，开始写作带入草稿，发送修�
     await onlyComposer()
     await expectMaterialEntries('icons')
     await shot('single-composer-revised-1100')
-    await candidate().getByRole('tab', { name: /版本|Versions/ }).click()
+    await candidate().getByRole('tab', { name: /修订|Revisions/ }).click()
     await expect(candidate()).toContainText('从船夫手里接过密信')
   }, {
     llm: options => createScriptedLlmServer({ apiKey: options.apiKey }, blocks => {
@@ -1288,7 +1288,7 @@ test('写作时稿件逐段显示，途中插话接着写，停下后内容仍�
     await expect(live).toContainText('第 1 段')
 
     // 直接在对话中提要求，助手停下后从已写出的位置接着写。
-    await detail.getByRole('tab', { name: '版本' }).click()
+    await detail.getByRole('tab', { name: '修订' }).click()
     await send(request)
     await expect.poll(() => requests.length).toBe(2)
     expect(requests[1]).toContain('第 25 段')

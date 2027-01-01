@@ -336,6 +336,10 @@ describe('写作', () => {
     await settle(work.id)
     await waitFor(() => { expect(editor().value).toBe('稿件 1') })
     const first = playbooks.read(work.id).activeRun!.id
+    fireEvent.click(screen.getByRole('tab', { name: zh.tabVersions }))
+    expect(button(zh.writingCandidate).getAttribute('aria-pressed')).toBe('true')
+    expect(screen.getByText('稿件 1')).toBeTruthy()
+    fireEvent.click(screen.getByRole('tab', { name: zh.tabText }))
     fireEvent.change(editor(), { target: { value: '作者写的开场' } })
     expect(primary().disabled).toBe(true)
     panel.unmount()
