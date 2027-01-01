@@ -39,9 +39,9 @@ function unused(): never {
 }
 
 /**
- * @param create - 用指定的 DOC、CHN 入口、权限和事件监听器创建空工作台。
+ * @param create - 用指定的 DOC、CHN 入口、权限和事件监听器创建空工作台，持久服务提供重启入口。
  */
-export function playbooksContract(create: (options: FakePlaybooksOptions) => Playbooks): void {
+export function playbooksContract(create: (options: FakePlaybooksOptions) => { service: Playbooks; restart?: () => Promise<Playbooks> }): void {
   function setup(options: Pick<FakePlaybooksOptions, 'checkAutoWriteBudget'> = {}) {
     const policy = { allowed: true, approved: true, priced: true, chainApproved: true }
     const canAccess = (s: DocumentScope) => policy.allowed || s.kind !== scope.kind
@@ -70,7 +70,7 @@ export function playbooksContract(create: (options: FakePlaybooksOptions) => Pla
     const find = vi.spyOn(chains, 'findByKey')
     const run = vi.fn(privileged.run.bind(privileged))
     const apply = vi.fn(privileged.apply.bind(privileged))
-    const service = create({
+    const { service, restart } = create({
       ...options,
       documents, chains, playbookChains: { run, apply }, canAccess, approved: () => policy.approved, origin: () => person,
       onChanged, onRun, onCheckpoint,
@@ -98,7 +98,7 @@ export function playbooksContract(create: (options: FakePlaybooksOptions) => Pla
       return started
     }
     return {
-      service, method, input, work, step, documents, source, chains, policy, start, ready, execute, run, apply, find,
+      service, restart, method, input, work, step, documents, source, chains, policy, start, ready, execute, run, apply, find,
       onChanged, onRun, onCheckpoint, onCommit, loseDispatchResponse,
     }
   }
@@ -805,8 +805,9 @@ export function playbooksContract(create: (options: FakePlaybooksOptions) => Pla
     expect(execute).toHaveBeenCalledTimes(5)
   })
 
-  it.each(['restore', 'failed', 'interrupted', 'cancelled'] as const)('批量改写 %s 后待办跟随恢复的候选，直至作者放弃', async state => {
-    const { service, work, step, documents, source, ready, start, execute } = setup()
+  async function batchCandidate() {
+    const fixture = setup()
+    const { service, work, step, documents, source, ready } = fixture
     const first = service.decide(step, (await ready()).id, 'adopt')
     const second = { ...edit(first), episode: 2 }
     const both = service.decide(second, (await ready(second)).id, 'adopt')
@@ -815,6 +816,35 @@ export function playbooksContract(create: (options: FakePlaybooksOptions) => Pla
     const one = { ...edit(both), episode: 1 }
     const a = await ready({ ...one, syncDrafts })
     const rewrite = { ...one, candidate: { runId: a.id }, authorRequest: '只改开头' }
+    return { ...fixture, a, rewrite, syncDrafts, one, second, both }
+  }
+
+  it.each([
+    ['adopt', false], ['reject', false], ['adopt', true], ['reject', true],
+  ] as const)('同修订跨批次取回后 %s，保留第二集待办（中途放弃单集 %s）', async (decision, single) => {
+    const { service, restart, one, a, rewrite, syncDrafts, ready, execute, work } = await batchCandidate()
+    const b = await ready(rewrite)
+    service.decide(one, b.id, 'reject')
+    if (single) {
+      const interim = await ready({ ...one, syncDrafts: syncDrafts.slice(0, 1) })
+      expect(service.decide(one, interim.id, 'reject').pendingSync).toBeUndefined()
+    }
+    const latest = await ready({ ...one, syncDrafts })
+    const restored = service.decide(one, latest.id, { restore: a.id })
+    expect(restored).toMatchObject({ activeRun: { id: a.id }, revision: one.expectedRevision, pendingSync: syncDrafts })
+    const resumed = restart ? await restart() : service
+    expect(resumed.read(work.id)).toMatchObject({ activeRun: { id: a.id }, pendingSync: syncDrafts })
+    const remaining = syncDrafts.slice(1)
+    expect(resumed.decide(one, a.id, decision).pendingSync).toEqual(remaining)
+    const settled = restart ? await restart() : resumed
+    expect(settled.read(work.id).pendingSync).toEqual(remaining)
+    expect(settled.decide(one, b.id, 'reject').pendingSync).toEqual(remaining)
+    expect(settled.decide(one, a.id, decision).pendingSync).toEqual(remaining)
+    expect(execute).toHaveBeenCalledTimes(single ? 6 : 5)
+  })
+
+  it.each(['restore', 'failed', 'interrupted', 'cancelled'] as const)('批量改写 %s 后待办跟随恢复的候选，直至作者放弃', async state => {
+    const { service, work, ready, start, execute, a, rewrite, syncDrafts, one, second, both } = await batchCandidate()
     if (state === 'restore') {
       const b = await ready(rewrite)
       service.decide(one, b.id, { restore: a.id })

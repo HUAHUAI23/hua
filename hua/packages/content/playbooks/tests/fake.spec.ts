@@ -9,6 +9,6 @@ describe('ctx.playbooks 内存服务', () => {
     const ctx = new Context()
     onTestFinished(async () => { await ctx.fiber.dispose() })
     ctx.provide('playbooks', createFakePlaybooks(options))
-    return ctx.playbooks
+    return { service: ctx.playbooks }
   })
 })
