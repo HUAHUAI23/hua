@@ -2,6 +2,7 @@
 import { useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { brandString } from '@deepseek-ai/dsh-brand'
+import { IconRefreshOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { uuidv7 } from '@hua/ids'
 import type { AffectedDraft, CheckpointId, DraftChange, DraftDecision, RequestId, ScriptView } from '@hua/playbooks/types'
 import { buildVersionDiff, type TranslateFn as DocumentCopy } from '@hua/ui-documents/client'
@@ -35,11 +36,19 @@ export function DraftUpdates(props: Props) {
   const drafts = props.view.affectedDrafts
   if (!drafts?.length) return null
   return <>
-    <Button variant="ghost" aria-haspopup="dialog" onClick={show}>
+    <Button aria-haspopup="dialog" onClick={show}>
+      <IconRefreshOutlineRegular aria-hidden="true" size={16} />
       {formatMessage(props.t('updateCount'), { count: drafts.length })}
     </Button>
     {open && <UpdateDialog {...props} drafts={drafts} close={close} />}
   </>
+}
+
+function draftLabel({ position, title }: AffectedDraft, view: ScriptView, t: TranslateFn) {
+  if (position.episode === null) return title
+  const stage = view.method.stages.find(item => item.id === position.stageId)
+  const step = stage?.steps.find(item => item.id === position.stepId)
+  return step ? formatMessage(t('episodeOption'), { episode: position.episode, title: step.title }) : title
 }
 
 function causeLabel(change: AffectedDraft['changes'][number], t: TranslateFn) {
@@ -166,7 +175,7 @@ function UpdateDialog({ actions, view, place, reload, disabled, t, documentCopy,
     </>}>
     <div className={styles.updateList}>
       {drafts.map(draft => {
-        const { checkpointId: key, position, title } = draft
+        const key = draft.checkpointId
         const checked = selected.has(key)
         const blocked = draft.blocked || !!unsaved[draft.documentId]
         const toggle = () => {
@@ -179,7 +188,7 @@ function UpdateDialog({ actions, view, place, reload, disabled, t, documentCopy,
           <label>
             <input type="checkbox" checked={checked} onChange={toggle} disabled={locked || !!run} />
             <span>
-              {position.episode && formatMessage(t('episodeNumberLabel'), { episode: position.episode }) + ' · '}{title}
+              {draftLabel(draft, view, t)}
               <span className={styles.updateReason}>{draft.changes.map(change => causeLabel(change, t)).join(' · ')}</span>
             </span>
           </label>
