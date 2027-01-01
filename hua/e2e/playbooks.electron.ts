@@ -788,6 +788,7 @@ test('助手替换资料后，打开的已采纳稿件显示依据版本变化�
     await expect(card).toBeVisible()
     await shot('updates-applied')
     await card.click()
+    await expect(app.page.getByTestId('writing-comparison')).toContainText('v1 → v2')
     await expect(app.page.getByTestId('writing-comparison')).toContainText('两盏红灯')
     expect(model.writes).toHaveLength(2)
   }, {
@@ -928,7 +929,7 @@ test('候选稿和正式稿只改第二处加粗文字，可逐版比较、撤�
     await captureThemes(page, 'selection-review')
     await labels.last().click()
     const compare = page.getByTestId('writing-comparison')
-    await expect(compare).toContainText('v1 → v3')
+    await expect(compare).toContainText('原文 → 修改建议 2')
     await expect(compare).toContainText('白色航标')
     await expect(compare).toContainText('灯塔')
     await captureThemes(page, 'selection-comparison')
@@ -1065,7 +1066,7 @@ test('文字创作只用会话输入框，开始写作带入草稿，发送修�
     const compare = app.page.getByTestId('writing-comparison')
     await expect(compare).toContainText('枪声划破浓雾')
     await expect(compare).toContainText('从船夫手里接过密信')
-    await expect(compare).toContainText('v1 → v2')
+    await expect(compare).toContainText(/上一版候选稿 → 候选稿|Previous draft → Draft to review/)
     const row = compare.locator('[data-diff-kind="changed"]')
     const columns = () => row.evaluate(item => getComputedStyle(item).display)
     await expect.poll(columns).toBe('grid')
@@ -1824,6 +1825,7 @@ test('作品对话和模型上下文相互隔离，排队的改稿意见在切�
     const cards = page.getByTestId('writing-change')
     await expect(cards).toHaveCount(2)
     await cards.last().click()
+    await expect(page.getByTestId('writing-comparison')).toContainText(/手改候选稿 → 候选稿|Edited draft → Draft to review/)
     await expect(page.getByTestId('writing-comparison')).toContainText(edited)
     await page.keyboard.press('Escape')
   }, {

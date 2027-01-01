@@ -106,7 +106,7 @@ function UpdateDialog({ actions, view, place, reload, disabled, t, documentCopy,
   const stop = useHandler(() => { if (current) void execute(async () => { await actions.cancel(current.id) }) })
   const check = useHandler(() => { if (current) void execute(async () => { await actions.reconcile(current.id) }) })
   const retry = useHandler(() => {
-    if (pending && stopped) void execute(() => start(view, pending))
+    if (head && stopped) void execute(() => start(view, [head.checkpointId]))
   })
   const keep = useHandler((event: React.MouseEvent<HTMLButtonElement>) => {
     const draft = drafts.find(item => item.checkpointId === event.currentTarget.value)
@@ -128,7 +128,8 @@ function UpdateDialog({ actions, view, place, reload, disabled, t, documentCopy,
       const result = await actions.decide({ scriptId: id, expectedRevision: view.revision }, current.id, decision)
       const remaining = result.pendingSync
       if (!remaining?.length) { close(); return }
-      if (remaining.every(key => pending?.includes(key))) await start(result, remaining)
+      const queued = new Set(pending?.slice(1))
+      if (remaining.every(key => queued.has(key))) await start(result, remaining)
     })
   })
   const saved = useSyncExternalStore(place.subscribe, () => place.read().updateReviews?.[id])
