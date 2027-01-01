@@ -210,7 +210,7 @@ export function createFakePlaybooks(options: FakePlaybooksOptions): Playbooks {
       return pageOf([...scripts.values()].filter(s => sameScope(s.method.scope, scope)).map(s => s.listItem()), page)
     },
     history: id => script(id).history(),
-    read: (id, focus) => runs.read(script(id), focus),
+    read: (id, focus, suggestions) => runs.read(script(id), focus, suggestions),
     estimate: step => runs.estimate(script(step.scriptId), step),
     estimateAutoWrite: request => runs.estimateAuto(script(request.scriptId), request),
     run: (step, quoteId, requestId) => runs.start(script(step.scriptId), step, quoteId, requestId),

@@ -828,6 +828,9 @@ describe('ui-playbooks Cordis client plugin registration', () => {
       ] : [],
     }))
     const plan = vi.fn().mockResolvedValue({ ok: true, value: { kind: 'invalid', issues: [] } })
+    const readScript = vi.fn(async (id: ScriptId, focus?: Position, suggestions?: boolean) => ({
+      ok: true as const, value: bench.playbooks.read(id, focus, suggestions),
+    }))
     runtime.remote.provideNamespaces({
       knowledge: {},
       writingContext: { follow: vi.fn(async function* () { yield true }) },
@@ -837,7 +840,7 @@ describe('ui-playbooks Cordis client plugin registration', () => {
       compose: { plan, validate: vi.fn(), create: vi.fn(), watch: async function* () { yield [] } },
       playbooks: {
         list: vi.fn(async (s?: DocumentScope, page?: Page) => ({ ok: true as const, value: bench.playbooks.list(s ?? scope, page) })),
-        read: vi.fn(async (id: ScriptId, focus?: Position) => ({ ok: true as const, value: bench.playbooks.read(id, focus) })),
+        read: readScript,
         createFromText: vi.fn(async (s: DocumentScope | null, input: CreateFromTextInput) =>
           ({ ok: true as const, value: bench.playbooks.createFromText(s ?? scope, input, 'person') })),
         create: vi.fn(async (s: DocumentScope | null, input: CreateScriptInput) => ({ ok: true as const, value: bench.playbooks.create(s ?? scope, input) })),
@@ -882,17 +885,18 @@ describe('ui-playbooks Cordis client plugin registration', () => {
     }, MainHost)
 
     await runtime.mount(uiPlaybooks)
-    return { runtime, ctx, canvasId, plan, mountRemote, selectedPanels, scope, sessionId, waitForSession, listed, workspaces, listAssets, projectId }
+    return { runtime, ctx, canvasId, plan, mountRemote, selectedPanels, scope, sessionId, waitForSession, listed, workspaces, listAssets, projectId, readScript }
   }
 
   it('作品人物不读取制作工作区，切换画布不改变人物', async () => {
-    const { runtime, canvasId, listAssets, sessionId, listed } = await mountPlugin()
+    const { runtime, canvasId, listAssets, sessionId, listed, readScript } = await mountPlugin()
     await runtime.sessions.add({ id: sessionId })
     listed.resolve(undefined)
     const view = runtime.renderRoot()
     fireEvent.click(await view.findByText('Plugin Seeded Script'))
     await waitFor(() => { expect(runtime.sessions.retainInfo(sessionId).getSnapshot().referenceCount).toBeGreaterThan(0) })
     await view.findByRole('button', { name: 'Characters 0' })
+    expect(readScript.mock.calls[0]?.[2]).toBe(false)
     await act(() => runtime.sessions.setProjection(sessionId, 'huaCanvas', canvasId))
     expect(view.getByRole('button', { name: 'Characters 0' })).toBeTruthy()
     expect(listAssets).not.toHaveBeenCalled()

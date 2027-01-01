@@ -33,7 +33,7 @@ export const builtinLanguage = {
 
 export const read = {
   language: builtinLanguage,
-  view: { ...text, enum: ['models', 'methods', 'scripts', 'method', 'prompt', 'script', 'history', 'candidates', 'unfinished', 'episodes', 'changes', 'materials', 'characters', 'references'] },
+  view: { ...text, enum: ['models', 'methods', 'scripts', 'method', 'prompt', 'script', 'history', 'candidates', 'unfinished', 'episodes', 'changes', 'materials', 'characters', 'references', 'affected', 'suggestions'] },
   id: { type: 'string', description: '列表以外必填，method 和 prompt 传方法 ID，其余传作品 ID。' },
   position,
   limit: { type: 'integer', description: '每页 1–20 条，默认 2。' },
@@ -149,6 +149,8 @@ function summary(work: ScriptView) {
     ...(work.suggestedEpisodeCount && { suggestedEpisodeCount: work.suggestedEpisodeCount }),
     ...(work.creativeNotes && { creativeNotes: work.creativeNotes }),
     ...(latest && receipt(latest)),
+    ...(work.affectedDrafts && { affectedCount: work.affectedDrafts.length }),
+    ...(work.pendingSync && { pendingSync: [...work.pendingSync] }),
     ...(work.keepChanges && { keepChanges: work.keepChanges }),
     ...(work.references?.some(ref => ref.position && ref.pendingVersion) && { pendingReferences: true }),
     ...(here ? running(active) : active && { activeRunId: active.id }),
@@ -226,7 +228,7 @@ export function lookup(service: Playbooks, scope: DocumentScope, args: InferArgs
     }
     return result
   }
-  const work = scoped(scope, service.read(brandString<ScriptId>(id), args.position && focus(args.position)))
+  const work = scoped(scope, service.read(brandString<ScriptId>(id), args.position && focus(args.position), view === 'suggestions'))
   if (view === 'script') {
     if (args.offset !== undefined || args.limit !== undefined) invalid()
     return summary(work)
@@ -249,6 +251,18 @@ export function lookup(service: Playbooks, scope: DocumentScope, args: InferArgs
     ...page((work.characters ?? []).map(item => ({
       ...item, edited: [...item.edited], differences: item.differences.map(d => ({ ...d })),
       sources: Object.fromEntries(Object.entries(item.sources).map(([key, source]) => [key, { ...source }])),
+    })), offset, limit),
+  }
+  if (view === 'suggestions') {
+    const changes = work.suggestions ?? invalid()
+    return { ...key, runId: work.activeRun?.id ?? invalid(), ...page(changes.map((change, i) => ({
+      index: i + 1, ...change,
+    })), offset, limit) }
+  }
+  if (view === 'affected') return {
+    ...key, ...page((work.affectedDrafts ?? []).map(item => ({
+      ...item, position: { ...item.position },
+      changes: item.changes.map(c => ({ ...c, position: c.position && { ...c.position } })),
     })), offset, limit),
   }
   if (view === 'references') return {

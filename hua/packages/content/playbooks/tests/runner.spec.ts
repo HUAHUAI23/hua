@@ -381,6 +381,38 @@ describe('持久单步写作运行与候选决策', () => {
       expect(execute).toHaveBeenCalledOnce()
     })
 
+    it('同名稿件按检查点排队，停止和重启保留队首，重复请求不重新扣费', async () => {
+      const { runner, work, makeRunner, documents, sourceDoc, seedCheckpoint, execute } = setup({ method: v2 })
+      const inputs = [{ documentId: sourceDoc.id, version: 1, position: null }]
+      const syncDrafts = [1, 2].map(episode =>
+        seedCheckpoint(work.id, { ...work.focus, episode }, inputs, '同名', '已采用').id)
+      documents.save(sourceDoc.id, '渡口日出', { ...person, expectedVersion: 1 })
+      const step = { ...stepOf(runner.read(work.id, work.focus)), syncDrafts }
+      const quote = runner.estimate(step)
+      const key = reqId()
+      execute.mockImplementationOnce(pending)
+      const run = runner.run(step, quote.id, key)
+      runner.cancel(run.id)
+      const resumed = makeRunner(undefined, true)
+      expect(resumed.read(work.id).pendingSync).toEqual(syncDrafts)
+      expect(resumed.run(step, quote.id, key).id).toBe(run.id)
+      expect(() => resumed.run({ ...step, syncDrafts: syncDrafts.slice(0, 1) }, quote.id, key)).toThrow(plyError('HUA_PLY_REQUEST_CONFLICT'))
+      expect(execute).toHaveBeenCalledTimes(1)
+      const next = resumed.run(step, resumed.estimate(step).id, reqId())
+      await vi.waitFor(() => { expect(resumed.reconcile(next.id).state).toBe('awaiting_checkpoint') })
+      const review = makeRunner(undefined, true)
+      expect(review.read(work.id).activeRun?.id).toBe(next.id)
+      const rewrite = { ...stepOf(review.read(work.id)), candidate: { runId: next.id }, authorRequest: '只改开头' }
+      const revised = review.run(rewrite, review.estimate(rewrite).id, reqId())
+      await vi.waitFor(() => { expect(review.reconcile(revised.id).state).toBe('awaiting_checkpoint') })
+      review.decide(step, revised.id, { restore: next.id })
+      const restored = makeRunner(undefined, true)
+      expect(restored.read(work.id)).toMatchObject({ activeRun: { id: next.id }, pendingSync: syncDrafts })
+      expect(restored.decide(step, next.id, 'adopt').pendingSync).toEqual(syncDrafts.slice(1))
+      expect(makeRunner(undefined, true).read(work.id).pendingSync).toEqual(syncDrafts.slice(1))
+      expect(execute).toHaveBeenCalledTimes(3)
+    })
+
     it('从头重跑中断后重启再续写，复核工作稿并沿用原选择', async () => {
       const { runner, work, makeRunner, documents, execute, previews } = setup({ method: v2 })
       for (const episode of [1, 2]) {
@@ -1227,6 +1259,34 @@ describe('持久单步写作运行与候选决策', () => {
     expect(chains.outcome(started.chainRunId)).toMatchObject({ receipts: [{ kind: 'document' }] })
     expect(adopted).toMatchObject({ activeRun: null, checkpoints: [{ runId: started.id }] })
     expect(runner.reconcile(started.id).state).toBe('adopted')
+  })
+
+  it('逐处采纳后丢失回执，重启核对合成稿而非整份候选，只登记一次', async () => {
+    const { runner, work, makeRunner, documents, sourceDoc, seedCheckpoint, execute, applySpy } = setup()
+    const source = { documentId: sourceDoc.id, version: 1, position: null }
+    const cp = seedCheckpoint(work.id, work.focus, [source], '第一集', '雨夜\n渡口\n离别')
+    documents.save(sourceDoc.id, '晴天相逢', { ...person, expectedVersion: 1 })
+    const step = { ...stepOf(runner.read(work.id, work.focus)), syncDrafts: [cp.id] }
+    execute.mockResolvedValueOnce({
+      status: 'succeeded', diagnostics: [], usage: defaultCost, candidate: {
+        chain: 'screenplay', content: '晴天\n渡口\n重逢', basisRefs: [{ documentId: sourceDoc.id, version: 2 }],
+      },
+    })
+    const run = runner.run(step, runner.estimate(step).id, reqId())
+    await vi.waitFor(() => { expect(runner.reconcile(run.id).state).toBe('awaiting_checkpoint') })
+    const write = applySpy.getMockImplementation()!
+    applySpy.mockImplementationOnce((...args) => {
+      write(...args)
+      throw new ChainError('HUA_CHAIN_OUTCOME_UNKNOWN')
+    })
+    const decision = { acceptChanges: [1] }
+    expect(() => runner.decide(step, run.id, decision)).toThrow(plyError('HUA_PLY_OUTCOME_UNKNOWN'))
+    const resumed = makeRunner(undefined, true)
+    expect(resumed.reconcile(run.id).state).toBe('adopted')
+    expect(resumed.decide(step, run.id, decision).checkpoints).toHaveLength(2)
+    expect(documents.read(cp.documentId)).toMatchObject({ version: 2, content: '晴天\n渡口\n离别' })
+    expect(applySpy).toHaveBeenCalledTimes(1)
+    expect(execute).toHaveBeenCalledTimes(1)
   })
 
   it('DOC 写入后丢失响应时显示核对入口，重启后只补记一次检查点', async () => {

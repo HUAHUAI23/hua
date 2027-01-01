@@ -1,12 +1,14 @@
 /** 再次写作时提供的当前稿、作者改动和以往要求。改动分段移植自 mina 的 `engine/author-edits.ts`，要求筛选移植自 `stepNoteHistory`。 */
 import type { ChainRequest } from '@hua/chains'
 import type { BasisRef } from '@hua/documents'
-import type { Checkpoint, CheckpointId } from './types.ts'
+import type { Checkpoint, CheckpointId, Step } from './types.ts'
 
 export type Revision = NonNullable<NonNullable<ChainRequest<'screenplay'>['intent']['step']>['current']>
 
 /** 当前稿之外需要跨轮次保留的修改信息。 */
 export type CandidateNotes = Pick<Revision, 'authorEdits' | 'previousRequests'> & {
+  readonly review?: { readonly accepted: readonly number[]; readonly digest: string } | undefined
+  readonly syncDrafts?: Step['syncDrafts']
   readonly referenceKey?: string | undefined
   readonly fromScratch?: boolean | undefined
 }

@@ -13,6 +13,8 @@ import { createPlaybookCatalogCore, type PlaybookCatalogOptions } from './catalo
 import { checkAutoDispatch, planAutoWrite, progressKeys, type AutoWriteStamp, type PlannedAutoWrite } from './auto-write-plan.ts'
 import type { PlaybookRunEvent, Playbooks } from './contract.ts'
 import { PlaybookError, type PlaybookErrorCode } from './errors.ts'
+import type { CandidateNotes } from './author-edits.ts'
+import { acceptDraft, reviewDraft } from './review-draft.ts'
 import { sameBasis } from './history.ts'
 import { LiveWritings } from './live-writing.ts'
 import { locate } from './positions.ts'
@@ -22,11 +24,11 @@ import {
   type StoredAutoWrite,
 } from './stored-auto-writes.ts'
 import {
-  adoptedRevisions, candidateVersions, findActiveRun, findRunById, findRunByRequest, insertQueuedRun, recoveryIds, runLocation, savePartialText, toRunView, unfinishedRun, updateRunState, writingHistory,
+  adoptedRevisions, candidateVersions, pendingSync, findActiveRun, findRunById, findRunByRequest, insertQueuedRun, recoveryIds, runLocation, savePartialText, toRunView, unfinishedRun, updateRunState, writingHistory,
   type RunRuntimeMeta, type StoredScriptRun,
 } from './stored-runs.ts'
 import type {
-  AutoWriteId, AutoWritePauseReason, AutoWriteQuote, AutoWriteView,
+  DraftDecision, AutoWriteId, AutoWritePauseReason, AutoWriteQuote, AutoWriteView,
   Position, Quote, QuoteId, RequestId, RunId, RunState, RunView, ScriptId, Step, StepDefinition,
 } from './types.ts'
 
@@ -186,6 +188,7 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
   }
 
   const { catalog, storage, notify, script, scriptMeta, syncPaused } = createPlaybookCatalogCore(options, (db, work) => {
+    work.pendingSync = pendingSync(db, work.id)
     const active = findActiveRun(db, work.id)
     if (active) {
       const origin = active.autoOrigin
@@ -223,7 +226,7 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
   }
 
   function authorRequestHash(step: Step) {
-    if (step.referenceKey !== undefined || step.fromScratch !== undefined) return canonicalDigest(step)
+    if (step.syncDrafts !== undefined || step.referenceKey !== undefined || step.fromScratch !== undefined) return canonicalDigest(step)
     if (step.retryFrom !== undefined) return canonicalDigest({ retryFrom: step.retryFrom })
     if (step.continueFrom !== undefined) return canonicalDigest([step.candidate ?? null, step.authorRequest ?? null, step.continueFrom])
     if (step.candidate) return canonicalDigest([step.candidate, step.authorRequest ?? null])
@@ -305,7 +308,7 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
   function updateRun(
     run: StoredScriptRun,
     state: RunState,
-    fields: { readonly chainRunId?: StoredScriptRun['chainRunId']; readonly errorCode?: PlaybookErrorCode | null } = {},
+    fields: { readonly review?: CandidateNotes['review']; readonly chainRunId?: StoredScriptRun['chainRunId']; readonly errorCode?: PlaybookErrorCode | null } = {},
   ): StoredScriptRun {
     if (run.state === state
       && (fields.chainRunId === undefined || fields.chainRunId === run.chainRunId)
@@ -323,12 +326,12 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
     return updateRun(run, 'unknown', { chainRunId, errorCode: 'HUA_PLY_OUTCOME_UNKNOWN' })
   }
 
-  function commitReceipt(run: StoredScriptRun, obtain: (pending: StoredScriptRun) => DocumentReceipt): void {
+  function commitReceipt(run: StoredScriptRun, obtain: (pending: StoredScriptRun) => DocumentReceipt, review?: CandidateNotes['review']): void {
     applying.add(run.id)
     let unresolved = false
     try {
       const pending = run.state === 'applying' ? run
-        : updateRun(run, 'applying', { chainRunId: run.chainRunId, errorCode: null })
+        : updateRun(run, 'applying', { review, chainRunId: run.chainRunId, errorCode: null })
       const receipt = obtain(pending)
       try {
         catalog.commitAdoption({ scriptId: run.scriptId, expectedRevision: run.expectedRevision }, run.id, receipt)
@@ -355,7 +358,8 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
       const drafts = options.documents.list(chain.scope, { kind: 'script' })
       if (!drafts.some(doc => doc.id === receipt.documentId)) return false
       const draft = options.documents.read(receipt.documentId, { version: receipt.version })
-      return draft.content === content && sameBasis(draft.basisRefs, run.materials)
+      const matches = run.notes?.review ? canonicalDigest(draft.content) === run.notes.review.digest : draft.content === content
+      return matches && sameBasis(draft.basisRefs, run.materials)
     } catch (cause) {
       options.logger?.warn('Playbook receipt lookup failed', { runId: run.id, code: mapRunError(cause).code })
       return false
@@ -539,10 +543,10 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
     if (adopt) work.checkQuote(locate(work.slots, run.position), run)
   }
 
-  function decide(edit: Parameters<Playbooks['decide']>[0], runId: RunId, action: 'adopt' | 'reject' | { readonly restore: RunId }) {
+  function decide(edit: Parameters<Playbooks['decide']>[0], runId: RunId, action: DraftDecision) {
     const { run } = authorizedRun(runId)
     if (run.scriptId !== edit.scriptId) throw new PlaybookError('HUA_PLY_NOT_FOUND')
-    if (typeof action === 'object') {
+    if (typeof action === 'object' && 'restore' in action) {
       const restored = storage(() => database.transaction(db => {
         const work = script(db, edit.scriptId)
         const prior = findRunById(db, action.restore)
@@ -558,8 +562,10 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
       emitRun(restored)
       return catalog.read(run.scriptId, run.position)
     }
+    const accepted = typeof action === 'object' ? action.acceptChanges : undefined
     if (run.state === 'adopted' || run.state === 'rejected') {
-      if (run.state !== (action === 'adopt' ? 'adopted' : 'rejected')) {
+      if (run.archivedCandidate || run.state !== (action === 'reject' ? 'rejected' : 'adopted')
+        || !isDeepStrictEqual(run.notes?.review?.accepted, accepted)) {
         throw new PlaybookError('HUA_PLY_REQUEST_CONFLICT', { runId })
       }
       return catalog.read(run.scriptId, run.position)
@@ -567,24 +573,28 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
     if (run.state !== 'awaiting_checkpoint' || !run.chainRunId) {
       throw new PlaybookError('HUA_PLY_BUSY', { runId })
     }
-    checkCandidate(run, edit.expectedRevision, action === 'adopt')
+    checkCandidate(run, edit.expectedRevision, action !== 'reject')
     if (action === 'reject') {
       updateRun(run, 'rejected')
       return catalog.read(run.scriptId, run.position)
     }
-    adopt(run, run.chainRunId, options.origin(run.scriptId))
+    if (typeof action === 'object' && (!run.notes?.syncDrafts || !accepted)) throw new PlaybookError('HUA_PLY_MISSING_INPUT')
+    adopt(run, run.chainRunId, options.origin(run.scriptId), accepted)
     return catalog.read(run.scriptId, run.position)
   }
 
-  function adopt(run: StoredScriptRun, chainRunId: ChainRun['id'], origin: TaskInitiator) {
+  function adopt(run: StoredScriptRun, chainRunId: ChainRun['id'], origin: TaskInitiator, accepted?: readonly number[]) {
     const { id: runId } = run
+    const content = accepted && acceptDraft(reviewDraft(run.target, chainRunId, options.documents, options.chains), accepted)
+    const review = content ? { accepted, digest: canonicalDigest(content) } : undefined
     commitReceipt({ ...run, chainRunId }, pending => {
       let applyStarted = false
       try {
         // 同步通知可能改变访问权限或 CHN 看不到的间接依据。
         checkCandidate(pending, run.expectedRevision, true)
         applyStarted = true
-        return options.playbookChains.apply(run.id, chainRunId, origin)
+        return content === undefined ? options.playbookChains.apply(run.id, chainRunId, origin)
+          : options.playbookChains.apply(run.id, chainRunId, origin, content)
       } catch (cause) {
         const error = mapRunError(cause)
         if (applyStarted && (error.code === 'HUA_PLY_STORAGE_FAILED' || error.code === 'HUA_PLY_OUTCOME_UNKNOWN')) {
@@ -597,7 +607,7 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
         }
         throw error
       }
-    })
+    }, review)
   }
 
   function emitAutoWriteChanged(scriptId: ScriptId): void {
@@ -1171,8 +1181,12 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
       notify({ scope: work.method.scope, methodId: work.method.id, scriptId: work.id })
       return this.read(work.id, position)
     },
-    read(id, focus) {
+    read(id, focus, suggestions) {
       const view = catalog.read(id, focus)
+      const active = view.activeRun
+      const pending = suggestions && active?.state === 'awaiting_checkpoint' && samePosition(view.focus, active.position)
+        ? authorizedRun(active.id).run : undefined
+      const review = pending?.notes?.syncDrafts && reviewDraft(pending.target, pending.chainRunId ?? undefined, options.documents, options.chains)
       const location = runLocation(view.episodeKeys, view.focus)
       const { versions, unfinished, history } = storage(() => database.read(db => ({
         history: writingHistory(db, id),
@@ -1182,6 +1196,7 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
       const reason = stopped?.reason ?? (stopped?.chainErrorCode && writingReason(stopped.chainErrorCode))
       return {
         ...view,
+        ...(review && { suggestions: review.changes }),
         ...(versions.length && { candidateVersions: versions }),
         ...(unfinished?.referenceKey && view.referenceKey && { referencesConfirmed: unfinished.referenceKey === view.referenceKey }),
         ...(history.length && { writingHistory: history }),

@@ -7,6 +7,7 @@ import type { HuaDb, SqliteRow, SqliteSession } from '@hua/db'
 import type { CostEstimate } from '@hua/generation'
 import { UUID_V7_PATTERN } from '@hua/ids'
 import { z } from 'zod'
+import { reviewedSchema } from './stored-checkpoints.ts'
 import type { AdoptedRevision, CandidateNotes } from './author-edits.ts'
 import { HUA_PLY_ERROR_CODES, PlaybookError, type PlaybookErrorCode } from './errors.ts'
 import type {
@@ -26,9 +27,13 @@ const positive = z.int().positive()
 const positionSchema = z.strictObject({ stageId: stageIdSchema, stepId: stepIdSchema, episode: positive.nullable() })
 const runPositionSchema = positionSchema.extend({ episodeKey: positive.nullable() })
 const basisSchema = z.strictObject({ documentId: DocumentIdSchema, version: positive })
-const materialsSchema = z.array(z.union([
+/** 派发时锁定的依据，采纳回执时仍从原运行读取。 */
+export const materialsSchema = z.array(z.union([
   basisSchema.extend({ position: z.null() }),
-  basisSchema.extend({ position: positionSchema, checkpointId: checkpointIdSchema, pendingVersion: positive.optional(), upstreamKey: z.string().regex(/^[a-f0-9]{64}$/).optional() }),
+  basisSchema.extend({
+    position: positionSchema, checkpointId: checkpointIdSchema, pendingVersion: positive.optional(),
+    upstreamKey: z.string().regex(/^[a-f0-9]{64}$/).optional(), reviewed: reviewedSchema.optional(),
+  }),
 ]))
 const targetSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('create'), title: z.string() }),
@@ -69,7 +74,28 @@ export function acknowledgeWritingNotice(database: HuaDb, id: RunId, session: Se
   })
 }
 
+/**
+ * @param db - 读取作品的同一事务。
+ * @param scriptId - 已授权作品。
+ * @returns 当前批次的剩余检查点。只有对该批次生效候选的最终决定才移除队首。
+ */
+export function pendingSync(db: SqliteSession, scriptId: ScriptId) {
+  const row = db.get('SELECT state, archived_candidate, candidate_json FROM script_runs WHERE script_id=? AND sync_current=1', [scriptId])
+  if (!row) return []
+  const ids = parseCandidate(z.string().parse(row.candidate_json)).notes?.syncDrafts ?? []
+  return row.state === 'adopted' || (row.state === 'rejected' && !row.archived_candidate) ? ids.slice(1) : ids
+}
+
+// 取回旧候选不会改变插入顺序。随入队或恢复在同一事务内切换批次，最终决定仍读取这条运行。
+function selectSyncRun(db: SqliteSession, run: StoredScriptRun): void {
+  if (!run.notes?.syncDrafts) return
+  db.run('UPDATE script_runs SET sync_current=0 WHERE script_id=? AND sync_current=1', [run.scriptId])
+  db.run('UPDATE script_runs SET sync_current=1 WHERE id=?', [run.id])
+}
+
 const candidateSchema = z.strictObject({
+  review: z.strictObject({ accepted: z.array(positive).nonempty(), digest: z.string().regex(/^[a-f0-9]{64}$/) }).optional(),
+  syncDrafts: z.array(checkpointIdSchema).nonempty().optional(),
   referenceKey: z.string().regex(/^[a-f0-9]{64}$/).optional(), fromScratch: z.boolean().optional(),
   runId: runIdSchema.nullable(), text: z.string().optional(), previousRequests: z.array(z.string()), authorEdits: z.array(z.string()),
 })
@@ -91,6 +117,7 @@ const rowSchema = z.strictObject({
   author_request: z.string().nullable(),
   candidate_json: z.string().nullable(),
   archived_candidate: z.literal([0, 1]),
+  sync_current: z.literal([0, 1]),
   partial_text: z.string().nullable(),
   pending_agent_session: z.string().min(1).nullable(),
   auto_origin_json: z.string().nullable(),
@@ -313,11 +340,13 @@ export function insertQueuedRun(
   ])
   const inserted = findRunById(db, id)
   if (!inserted) throw new PlaybookError('HUA_PLY_STORAGE_FAILED')
+  selectSyncRun(db, inserted)
   return inserted
 }
 
 /** 更新 `script_runs` 状态及可选回执字段时的参数。 */
 export interface RunStatePatch {
+  readonly review?: CandidateNotes['review']
   readonly pendingAgentSession?: SessionId
   readonly archivedCandidate?: boolean
   readonly partialText?: string | null
@@ -339,6 +368,12 @@ export interface RunStatePatch {
 export function updateRunState(db: SqliteSession, id: RunId, patch: RunStatePatch): StoredScriptRun {
   const sets = ['state=?', 'updated_at=?']
   const params: (string | number | null)[] = [patch.state, patch.now]
+  if (patch.review) {
+    sets.push("candidate_json=json_set(candidate_json, '$.review', json(?))")
+    params.push(JSON.stringify(patch.review))
+  } else if (patch.state === 'awaiting_checkpoint') {
+    sets.push("candidate_json=json_remove(candidate_json, '$.review')")
+  }
   if (patch.pendingAgentSession !== undefined) {
     sets.push('pending_agent_session=?')
     params.push(patch.pendingAgentSession)
@@ -374,6 +409,7 @@ export function updateRunState(db: SqliteSession, id: RunId, patch: RunStatePatc
   if (Number(result.changes) !== 1) throw new PlaybookError('HUA_PLY_STORAGE_FAILED')
   const updated = findRunById(db, id)
   if (!updated) throw new PlaybookError('HUA_PLY_STORAGE_FAILED')
+  if (patch.archivedCandidate === false) selectSyncRun(db, updated)
   return updated
 }
 

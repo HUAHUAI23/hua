@@ -48,3 +48,7 @@ Host 构造工作台时，在同步的 `canAccess` 中对照 `getPlaybookToolInv
 作品资料用 `playbook_material_add` 添加、`playbook_material_rename` 改名、`playbook_material_replace` 按版本替换、`playbook_material_remove` 移除。文字附件传原文件名与完整正文。用 `playbook_read` 的 `materials` 读取指定位置的选择、文档 ID 和当前版本，正文用 `doc_read`。用 `playbook_material_select` 提交该步全部参考 ID，空列表清除选择。
 
 导出作品写入文件期间阻止更新重启。
+
+批量更新用 `playbook_read` 的 `affected` 视图核对位置、检查点和原因，给 `playbook_run` 传按返回顺序勾选的 `syncDrafts` 和首份位置。每份决定后重读 `script` 的 `pendingSync`，再更新下一份。失败或取消后等待作者确认重试。
+
+用 `playbook_read` 的 `suggestions` 视图按位置分页查看更新候选的对照。作者明确选择后，`playbook_decide` 传 `action: adopt` 和升序的 `acceptChanges` 序号。省略序号表示接受整份，全部放弃传 `reject`。

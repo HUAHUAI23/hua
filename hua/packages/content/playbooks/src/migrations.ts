@@ -275,4 +275,13 @@ export const PLAYBOOK_MIGRATIONS: readonly ModuleMigration[] = [{
     db.exec(`ALTER TABLE scripts ADD COLUMN characters_json TEXT NOT NULL DEFAULT '{"cards":[],"jobs":[]}'
       CHECK (json_valid(characters_json) AND json_type(characters_json)='object')`)
   },
+}, {
+  version: 16,
+  up(db) {
+    if (!db.all('PRAGMA table_info(script_runs)').some(column => column.name === 'sync_current')) {
+      db.exec(`ALTER TABLE script_runs ADD COLUMN sync_current INTEGER NOT NULL DEFAULT 0
+        CHECK (sync_current=0 OR (sync_current=1 AND json_type(candidate_json, '$.syncDrafts') IS 'array'))`)
+    }
+    db.exec('CREATE UNIQUE INDEX IF NOT EXISTS script_runs_sync_current ON script_runs(script_id) WHERE sync_current=1')
+  },
 }]

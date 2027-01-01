@@ -14,11 +14,12 @@ import type { CandidateNotes } from './author-edits.ts'
 import { checkAutoDispatch, pausedProgress, planAutoWrite, progressKeys, type PlannedAutoWrite } from './auto-write-plan.ts'
 import { runLocation } from './stored-runs.ts'
 import type { Slot } from './positions.ts'
+import { acceptDraft, reviewDraft } from './review-draft.ts'
 import { sameBasis } from './history.ts'
 import type { ScriptState } from './script.ts'
 import { checkRunIds, isActiveRunState, mapRunError, quoteStep, runIdempotencyKey, samePosition } from './step-request.ts'
 import type {
-  AutoWriteId, AutoWritePauseReason, AutoWriteQuote, AutoWriteRequest, AutoWriteView,
+  DraftDecision, AutoWriteId, AutoWritePauseReason, AutoWriteQuote, AutoWriteRequest, AutoWriteView,
   Checkpoint, Edit, Position, Quote, QuoteId, RequestId, RunId, RunState, RunView, ScriptChange, ScriptId, Step,
 } from './types.ts'
 
@@ -45,6 +46,7 @@ interface Entry {
   view: RunView
   readonly notes?: CandidateNotes | undefined
   archived: boolean
+  accepted?: readonly number[] | undefined
   applying: boolean
 }
 
@@ -156,6 +158,8 @@ export function createRuns(
     const next = { ...prior, state, ...fields }
     const changed = !isDeepStrictEqual(entry.view, next) || entry.script.active === null
     entry.view = next
+    const ids = entry.notes?.syncDrafts
+    if (ids) entry.script.pendingSync = state === 'adopted' || state === 'rejected' ? ids.slice(1) : ids
     entry.script.active = isActiveRunState(state) ? {
       view: next, quote: entry.quote,
       ...(entry.notes && { notes: entry.notes }),
@@ -321,12 +325,15 @@ export function createRuns(
     return awaiting
   }
 
-  function decide(edit: Edit, runId: RunId, action: 'adopt' | 'reject' | { readonly restore: RunId }) {
+  function decide(edit: Edit, runId: RunId, action: DraftDecision) {
     const entry = lookup(runId)
     const { script, slot, quote, view } = entry
     if (script.id !== edit.scriptId) throw new PlaybookError('HUA_PLY_NOT_FOUND')
     const result = () => script.view(slot.position)
-    if (view.state === (action === 'adopt' ? 'adopted' : 'rejected')) return result()
+    const accepted = typeof action === 'object' && 'acceptChanges' in action ? action.acceptChanges : undefined
+    if (!entry.archived && (typeof action === 'string' || accepted)) {
+      if (view.state === (action === 'reject' ? 'rejected' : 'adopted') && isDeepStrictEqual(entry.accepted, accepted)) return result()
+    }
     if (view.state === 'adopted' || view.state === 'rejected') throw new PlaybookError('HUA_PLY_REQUEST_CONFLICT', { runId })
     if (script.active?.view.id !== runId || view.state !== 'awaiting_checkpoint' || !view.chainRunId) {
       throw new PlaybookError('HUA_PLY_BUSY', { runId })
@@ -334,7 +341,7 @@ export function createRuns(
     if (script.revision !== edit.expectedRevision) {
       throw new PlaybookError('HUA_PLY_REVISION_CONFLICT', { scriptId: script.id, revision: script.revision })
     }
-    if (typeof action === 'object') {
+    if (typeof action === 'object' && 'restore' in action) {
       const prior = lookup(action.restore)
       if (prior.script !== script || !prior.archived || prior.quote.step.expectedRevision !== edit.expectedRevision
         || !samePosition(view.position, prior.view.position)) throw new PlaybookError('HUA_PLY_REQUEST_CONFLICT', { runId })
@@ -348,24 +355,29 @@ export function createRuns(
       return result()
     }
     script.checkQuote(slot, quote)
-    adopt(entry, view.chainRunId, options.origin(), {})
+    if (typeof action === 'object' && (!entry.notes?.syncDrafts || !accepted)) throw new PlaybookError('HUA_PLY_MISSING_INPUT')
+    adopt(entry, view.chainRunId, options.origin(), {}, accepted)
     return result()
   }
 
-  function adopt(entry: Entry, chainRunId: ChainRun['id'], origin: TaskInitiator, update: RunUpdate) {
+  function adopt(entry: Entry, chainRunId: ChainRun['id'], origin: TaskInitiator, update: RunUpdate, accepted?: readonly number[]) {
     const { script, slot, quote, view: { id: runId } } = entry
+    const content = accepted && acceptDraft(reviewDraft(quote.target, chainRunId, script.docs, chains), accepted)
+    entry.accepted = accepted?.slice()
     entry.applying = true
     transition(entry, 'applying', update)
     let receipt
     try {
       authorize(script)
       script.checkQuote(slot, quote)
-      receipt = playbookChains.apply(runId, chainRunId, origin)
+      receipt = content === undefined ? playbookChains.apply(runId, chainRunId, origin)
+        : playbookChains.apply(runId, chainRunId, origin, content)
     } catch (cause) {
       const error = mapRunError(cause)
       if (error.code === 'HUA_PLY_OUTCOME_UNKNOWN' || error.code === 'HUA_PLY_STORAGE_FAILED') uncertain(entry, { cause })
       else {
         entry.applying = false
+        entry.accepted = undefined
         transition(entry, 'awaiting_checkpoint', { errorCode: error.code })
       }
       throw error
@@ -672,7 +684,7 @@ export function createRuns(
   }
 
   return {
-    read(script: ScriptState, focus?: RunView['position']) {
+    read(script: ScriptState, focus?: RunView['position'], suggestions?: boolean) {
       syncScriptAuto(script)
       const view = script.view(focus)
       const versions = [...runs.values()].reverse().flatMap(entry =>
@@ -692,7 +704,10 @@ export function createRuns(
           : quote.target.kind === 'save' ? { documentId: quote.target.documentId, version: quote.target.expectedVersion } : undefined
         return [{ chainRunId: run.chainRunId, stageId, stepId, episodeKey, ...(base && { base }) }]
       })
-      return { ...view, ...(stoppedRun && view.referenceKey && entry?.notes?.referenceKey && { referencesConfirmed: entry.notes.referenceKey === view.referenceKey }),
+      const active = script.active
+      const review = suggestions && active?.notes?.syncDrafts && active.view.state === 'awaiting_checkpoint'
+        && samePosition(active.view.position, view.focus) && reviewDraft(active.quote.target, active.view.chainRunId, script.docs, chains)
+      return { ...view, ...(review && { suggestions: review.changes }), ...(stoppedRun && view.referenceKey && entry?.notes?.referenceKey && { referencesConfirmed: entry.notes.referenceKey === view.referenceKey }),
         ...(history.length && { writingHistory: history }), ...(versions.length && { candidateVersions: versions }), ...(stoppedRun && { stoppedRun }) }
     },
     estimate: (script: ScriptState, step: Step) => structuredClone(estimate(script, step).quote),

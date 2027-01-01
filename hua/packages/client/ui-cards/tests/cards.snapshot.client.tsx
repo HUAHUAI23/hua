@@ -940,7 +940,7 @@ it.each(['Outdated inputs', 'Checkpoints', 'Input changes'])('opens the recorded
   expect(ensureMainSession).toHaveBeenCalledWith({ scriptId })
   expect(list).toHaveBeenLastCalledWith(scope, undefined)
   expect(watch).toHaveBeenCalledWith({ scriptId, scope }, expect.anything())
-  expect(read).toHaveBeenNthCalledWith(1, scriptId, position)
+  expect(read).toHaveBeenNthCalledWith(1, scriptId, position, false)
   expect(episode.dataset.value).toBe('1')
   const steps = within(view.getByRole('navigation', { name: 'Steps' }))
   expect(steps.getByRole('button', { name: /Write/ }).getAttribute('aria-current')).toBe('step')

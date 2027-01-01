@@ -15,9 +15,11 @@ const stepId = z.string().transform(id => brandString<StepId>(id))
 const positive = z.int().positive()
 const position = z.strictObject({ stageId, stepId, episode: positive.nullable() })
 const ref = z.strictObject({ documentId: DocumentIdSchema, version: positive })
+/** 每项对应已核对的间接依据版本，null 表示已删除的集或已移除的资料。 */
+export const reviewedSchema = z.array(ref.extend({ version: positive.nullable() })).nonempty()
 const inputs = z.array(z.union([
   ref.extend({ position: z.null() }),
-  ref.extend({ position, checkpointId, sourceSeq: positive }),
+  ref.extend({ position, checkpointId, sourceSeq: positive, reviewed: reviewedSchema.optional() }),
 ]))
 // 重新打开的稿件沿用同位置历史检查点的完整依据（包括已删除的集）。
 const reopened = z.tuple([z.discriminatedUnion('mode', [

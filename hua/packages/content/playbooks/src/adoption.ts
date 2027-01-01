@@ -3,24 +3,19 @@ import { brandString } from '@deepseek-ai/dsh-brand'
 import type { DocumentReceipt } from '@hua/chains'
 import { DocumentIdSchema } from '@hua/contracts'
 import type { SqliteSession } from '@hua/db'
-import { UUID_V7_PATTERN } from '@hua/ids'
 import { z } from 'zod'
 import { PlaybookError } from './errors.ts'
 import { locate } from './positions.ts'
 import type { ScriptState } from './script.ts'
 import { saveCheckpoint } from './stored-checkpoints.ts'
-import type { CheckpointId, Material, RunId, StageId, StepId } from './types.ts'
+import { materialsSchema } from './stored-runs.ts'
+import type { RunId, StageId, StepId } from './types.ts'
 
-const checkpointId = z.string().regex(UUID_V7_PATTERN).transform(id => brandString<CheckpointId>(id))
 const position = z.object({
   stageId: z.string().transform(id => brandString<StageId>(id)),
   stepId: z.string().transform(id => brandString<StepId>(id)),
   episode: z.int().positive().nullable(),
 })
-const ref = z.object({ documentId: DocumentIdSchema, version: z.int().positive() })
-const materials = z.array(z.union([
-  ref.extend({ position: z.null() }), ref.extend({ position, checkpointId }),
-]))
 const target = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('create'), title: z.string() }),
   z.object({ kind: z.literal('save'), documentId: DocumentIdSchema, expectedVersion: z.int().positive() }),
@@ -42,7 +37,7 @@ export function saveAdoption(db: SqliteSession, work: ScriptState, runId: RunId,
     throw new PlaybookError('HUA_PLY_OUTCOME_UNKNOWN', { runId })
   }
   const slot = locate(work.slots, position.parse(JSON.parse(z.string().parse(run.position_json))))
-  const inputs: Material[] = materials.parse(JSON.parse(z.string().parse(run.inputs_json)))
+  const inputs = materialsSchema.parse(JSON.parse(z.string().parse(run.inputs_json)))
   const cp = work.append(slot, receipt, inputs, runId)
   saveCheckpoint(db, work, cp)
   const update = db.run(`UPDATE script_runs SET state='adopted', checkpoint_id=?, updated_at=?, error_code=NULL

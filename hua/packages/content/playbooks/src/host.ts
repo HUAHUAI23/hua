@@ -478,8 +478,8 @@ export function mountPlaybooksHost(ctx: Context): void {
             return chain
           })
         },
-        apply(playbookRunId, chainRunId, initiator) {
-          return host.playbookChains.apply(playbookRunId, chainRunId, initiator)
+        apply(playbookRunId, chainRunId, initiator, reviewedContent) {
+          return host.playbookChains.apply(playbookRunId, chainRunId, initiator, reviewedContent)
         },
       },
     })

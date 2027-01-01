@@ -2,7 +2,7 @@
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { BasisRef, DocumentScope } from '@hua/documents'
 import type {
-  AutoWriteId, AutoWriteQuote, AutoWriteRequest, AutoWriteView,
+  DraftDecision, AutoWriteId, AutoWriteQuote, AutoWriteRequest, AutoWriteView,
   ScriptHandoff, WritingModel, WorkExport, WorkExportOptions,
   CreateFromTextInput, CreateScriptInput, ScriptChange, Edit, PublishMethodInput, MethodId, MethodSnapshot, MethodPage, Page, PageOf,
   PlaybookChanged, PlaybookCheckpointEvent, PlaybookRunEvent, Position, Quote, QuoteId, RequestId, RunId,
@@ -103,10 +103,11 @@ export interface Playbooks {
   list(scope: DocumentScope, page?: Page): PageOf<ScriptSummary>
   /**
    * @param id - 作品标识。
+   * @param suggestions - 仅在需要审阅更新建议时计算逐处对照。
    * @param focus - 省略时定位活动运行或下一步。
    * @returns 含所选位置的历史、依据变化及操作的视图。
    */
-  read(id: ScriptId, focus?: Position): ScriptView
+  read(id: ScriptId, focus?: Position, suggestions?: boolean): ScriptView
   /**
    * @param id - 作品标识。
    * @returns 全部位置的检查点摘要，不含正文和依据。
@@ -147,7 +148,7 @@ export interface Playbooks {
    * @param action - 仅 PLY 可通过 PlaybookChains 应用，拒绝、取回同修订的历史候选均不写文档。
    * @returns 处理后的作品。同决定重放不追加检查点，反向决定冲突。
    */
-  decide(edit: Edit, runId: RunId, action: 'adopt' | 'reject' | { readonly restore: RunId }): ScriptView
+  decide(edit: Edit, runId: RunId, action: DraftDecision): ScriptView
   /**
    * @param step - 绑定稿件的位置与作品修订。
    * @param draft - 已手改或恢复的 DOC 当前版本。

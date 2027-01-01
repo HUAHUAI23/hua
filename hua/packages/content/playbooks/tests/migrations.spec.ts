@@ -82,7 +82,7 @@ it('reopens the migrated database with the accepted version, local receipt and o
     for (const migration of playbooks.PLAYBOOK_MIGRATIONS.slice(3)) migration.up(db)
   })
   reopened.read(db => {
-    expect(db.all("SELECT version FROM hua_migrations WHERE module = 'playbooks'")).toEqual([{ version: 1 }, { version: 2 }, { version: 3 }, { version: 4 }, { version: 5 }, { version: 6 }, { version: 7 }, { version: 8 }, { version: 9 }, { version: 10 }, { version: 11 }, { version: 12 }, { version: 13 }, { version: 14 }, { version: 15 }])
+    expect(db.all("SELECT version FROM hua_migrations WHERE module = 'playbooks'")).toEqual([{ version: 1 }, { version: 2 }, { version: 3 }, { version: 4 }, { version: 5 }, { version: 6 }, { version: 7 }, { version: 8 }, { version: 9 }, { version: 10 }, { version: 11 }, { version: 12 }, { version: 13 }, { version: 14 }, { version: 15 }, { version: 16 }])
     const common = { deleted_at: null, origin_device_id: reopened.deviceId }
     expect(db.get('SELECT * FROM script_methods')).toMatchObject({ ...method, ...common, rev: 1 })
     expect(db.get('SELECT * FROM scripts')).toMatchObject({ ...script, ...common, revision: 2, rev: 2, supplements_json: '[]', creative_notes: '' })
@@ -157,6 +157,25 @@ it('reserves one slot per script through uncertainty and releases it in every te
   run('queued')
   expect(() => { transition('running') }).toThrow(/UNIQUE/)
   expect(outbox(database)).toEqual(before)
+})
+
+it('每部作品只能由一条带批次清单的运行决定待办', async () => {
+  const { database, script, run, write } = await fixture()
+  const other = uuidv7()
+  write('scripts', { ...script, id: other })
+  function select(id: string) {
+    database.transaction(db => {
+      db.run('UPDATE script_runs SET candidate_json=?, sync_current=1 WHERE id=?', [
+        JSON.stringify({ syncDrafts: [uuidv7()], runId: null, previousRequests: [], authorEdits: [] }), id,
+      ])
+    })
+  }
+  const first = run('rejected')
+  expect(() => database.transaction(db => db.run('UPDATE script_runs SET sync_current=1 WHERE id=?', [first]))).toThrow(/CHECK/)
+  select(first)
+  select(run('rejected', other))
+  const next = run('awaiting_checkpoint')
+  expect(() => { select(next) }).toThrow(/UNIQUE/)
 })
 
 it('scopes request IDs to the script and reserves non-null chain IDs even after completion', async () => {

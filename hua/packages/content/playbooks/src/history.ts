@@ -115,9 +115,14 @@ export function inspectHistory(
       if (latest?.version !== input.version) diffs.set(key(input), change(input, latest?.version ?? null))
       // 工作稿不改变下游读取的采用稿。同一版确认保持不变后，后续稿沿用该决定。
       const upstream = latest?.version === input.version ? latest : saved.cp
+      // 中间稿可能还停在更早的版本。下游稿按每份间接依据上次核对的版本比较。
+      const reviewed = input.reviewed && new Map(input.reviewed.map(ref => [ref.documentId, ref.version]))
       for (const diff of trace(upstream)) {
         if (diff.documentId === input.documentId && diff.currentVersion !== null) continue
-        diffs.set(key(diff), diff)
+        const from = reviewed?.get(diff.documentId)
+        if (from === diff.currentVersion && (from !== null || diff.deletedEpisode || diff.removedMaterial)) continue
+        const next = from == null ? diff : { ...diff, version: from }
+        diffs.set(key(next), next)
       }
       if (latest?.kind === 'reopen' || rolledBack.has(upstream)) rolledBack.add(cp)
     }

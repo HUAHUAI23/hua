@@ -55,7 +55,7 @@ export interface PlaybookChainHost {
   /** 以工作台运行标识登记并派发 `screenplay` 单链 job。 */
   run(playbookRunId: PlaybookRunId, input: ChainRequest<'screenplay'>, binding: PlaybookChainBinding): ChainRun
   /** 仅允许原工作台运行确认其剧本候选，返回唯一文档版本回执。 */
-  apply(playbookRunId: PlaybookRunId, runId: ChainRunId, origin: TaskInitiator): DocumentReceipt
+  apply(playbookRunId: PlaybookRunId, runId: ChainRunId, origin: TaskInitiator, reviewedContent?: string): DocumentReceipt
 }
 
 declare module '@deepseek-ai/cordis' {

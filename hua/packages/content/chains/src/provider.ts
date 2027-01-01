@@ -446,10 +446,10 @@ export function createChains(ctx: Context, routesOrConfig: Routes | ChainSpendCo
         },
       })
     },
-    apply(playbookRunId, id, origin) {
+    apply(playbookRunId, id, origin, reviewedContent) {
       const host = applicationHost(access(id), playbookRunId)
       recoverStoredApplications(store, host, id)
-      const receipt = applyStoredCandidate(store, host, id, { kind: 'all' }, origin, playbookRunId)
+      const receipt = applyStoredCandidate(store, host, id, { kind: 'all' }, origin, playbookRunId, reviewedContent)
       if (receipt.kind !== 'document') throw new ChainError('HUA_CHAIN_OUTPUT_INVALID')
       return receipt
     },

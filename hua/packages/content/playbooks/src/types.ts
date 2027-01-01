@@ -3,6 +3,7 @@ import { SessionId } from '@deepseek-ai/dsh-session/types'
 export { WRITING_SCOPE } from '@hua/documents/types'
 import { defaultMethod } from './default-method.generated.ts'
 export * from './revisions.ts'
+import type { DraftChange } from './revisions.ts'
 import type { WritingReason } from '@hua/chains/types'
 export { writingReasons } from '@hua/chains/types'
 export { previewSections, previewStep, type PreviewSection } from './guidance.ts'
@@ -68,6 +69,8 @@ export interface Edit {
 export type Step = Edit & Position & {
   /** 使用已预览的采用稿，即使上游另有未采用的工作稿。 */
   readonly referenceKey?: string
+  /** 按方法顺序选择受影响的检查点。本次仅估价、派发第一份，逐份决定后继续。 */
+  readonly syncDrafts?: readonly CheckpointId[]
   /** 重跑时不带本步原稿。 */
   readonly fromScratch?: boolean
   /** 仅用于 amend，确认所见的上游变化，保留原稿。 */
@@ -320,7 +323,15 @@ export interface PageOf<T> {
 /** 原文和作品资料无上游位置，其余材料指向使用时的确切检查点。 */
 export type Material = BasisRef & (
   | { readonly position: null }
-  | { readonly position: Position; readonly checkpointId: CheckpointId; readonly pendingVersion?: number | undefined; readonly upstreamKey?: string | undefined }
+  | {
+    readonly position: Position
+    readonly checkpointId: CheckpointId
+    readonly pendingVersion?: number | undefined
+    /** 估价到采纳期间用于检测上游变化。 */
+    readonly upstreamKey?: string | undefined
+    /** 同步时逐份核对过的间接依据。移除的资料和删除的集记为 null。 */
+    readonly reviewed?: readonly { readonly documentId: BasisRef['documentId']; readonly version: number | null }[] | undefined
+  }
 )
 
 /** 费用上限、版本和写入目标均受请求摘要约束。 */
@@ -590,11 +601,30 @@ export interface FollowingStep {
   readonly writable: boolean
 }
 
+/** 接受整份、放弃、恢复旧候选，或只接受批量更新对照中从 1 开始的指定修改。 */
+export type DraftDecision = 'adopt' | 'reject' | { readonly restore: RunId } | { readonly acceptChanges: readonly number[] }
+
+/** 已采用稿件与上游变化。按检查点选择，避免集号变化或同名稿件误选。 */
+export interface AffectedDraft extends BasisRef {
+  readonly checkpointId: CheckpointId
+  readonly position: Position
+  readonly title: string
+  readonly changes: readonly (BasisChange & { readonly title: string })[]
+  /** 稿件有未采用的手改、缺少依据或需先完成前置步骤。 */
+  readonly blocked: boolean
+}
+
 /** 作品及所选位置的独立快照，历史按检查点序号升序。 */
 export interface ScriptView extends ScriptSummary {
   /** 整部作品后续写作的长期要求，空值省略。 */
   readonly creativeNotes?: string
   readonly characters?: readonly WorkCharacter[]
+  /** 所有分集的受影响稿件，按方法顺序排列。 */
+  readonly affectedDrafts?: readonly AffectedDraft[]
+  /** 最近一批仍待处理的检查点。失败、取消和等待确认时包含当前份。 */
+  readonly pendingSync?: readonly CheckpointId[]
+  /** 请求逐处对照时返回，仅限焦点位置正在待审的更新建议。 */
+  readonly suggestions?: readonly DraftChange[]
   readonly characterSync?: readonly CharacterSync[]
   readonly supplements?: readonly WorkMaterial[]
   readonly method: MethodSnapshot

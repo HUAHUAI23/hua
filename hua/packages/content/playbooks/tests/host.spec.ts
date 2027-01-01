@@ -397,6 +397,33 @@ it('报价带入作品知识库目录与常用全文，关闭后不能拿旧报�
   expect(ctx.playbooks.read(work.id).creativeNotes).toBeFalsy()
 })
 
+it('工作台通过 Remote 逐处确认，只将勾选的更新写入一个新版本', async () => {
+  const { state, first, agent, ownerA, work, step } = await openWritingStep(1)
+  const { documents } = first.ctx
+  const write = async (target: Step) => {
+    const quote = await first.invoke<Quote>(ownerA, 'estimate', { step: target })
+    const run = await first.invoke<RunView>(ownerA, 'run', { step: target, quoteId: quote.id, requestId: uuidv7() })
+    await first.waitForWriting(run, agent.id)
+    return run.id
+  }
+  state.llmReply.current = tableDraft
+  const initial = await first.invoke<ScriptView>(ownerA, 'decide', {
+    edit: { scriptId: work.id, expectedRevision: step.expectedRevision }, runId: await write(step), action: 'adopt',
+  })
+  const draft = initial.checkpoints[0]!
+  documents.save(work.source.documentId, '清晨渡口，阿海等人。', { author: 'person', expectedVersion: 1 })
+  const edit = { scriptId: work.id, expectedRevision: initial.revision }
+  state.llmReply.current = tableDraft.replace('雨夜', '清晨').replace('渡河', '等人')
+  const runId = await write({ ...step, ...edit, syncDrafts: [draft.id] })
+  const preview = await first.invoke<ScriptView>(ownerA, 'read', { id: work.id, suggestions: true })
+  expect(preview.suggestions).toHaveLength(2)
+  expect(documents.read(draft.documentId).version).toBe(1)
+  expect(JSON.stringify(first.adapter.requests.at(-1)?.messages)).toContain('只修改当前稿')
+  await first.invoke<ScriptView>(ownerA, 'decide', { edit, runId, action: { acceptChanges: [1] } })
+  expect(documents.read(draft.documentId)).toMatchObject({ version: 2, content: tableDraft.replace('雨夜', '清晨') })
+  expect(first.adapter.requests).toHaveLength(2)
+})
+
 it('跨集重跑在实际模型消息中使用最新原文、所选资料和指定采用稿，重启后保持不变仍可交接', async () => {
   const { state, first, agent, ownerA, work } = await openWritingStep(1, undefined, 2, {
     ...METHOD_DEF, formatVersion: 2, stages: METHOD_DEF.stages.map(stage => ({

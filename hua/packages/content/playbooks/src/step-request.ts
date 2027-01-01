@@ -24,6 +24,10 @@ export function isActiveRunState(state: RunState): boolean {
 
 /** @param step - 明确指定的运行 ID 不可为空，否则不得退回从头写作。 */
 export function checkRunIds(step: Step): void {
+  if (step.syncDrafts !== undefined && (!Array.isArray(step.syncDrafts) || !step.syncDrafts.length
+    || step.fromScratch !== undefined || step.candidate || step.retryFrom || step.continueFrom)) {
+    throw new PlaybookError('HUA_PLY_MISSING_INPUT')
+  }
   if (step.keepChanges !== undefined || (step.fromScratch !== undefined && (typeof step.fromScratch !== 'boolean'
     || step.candidate || step.retryFrom || step.continueFrom))) throw new PlaybookError('HUA_PLY_MISSING_INPUT')
   if (step.retryFrom !== undefined && (!step.retryFrom.trim() || step.authorRequest !== undefined
@@ -180,13 +184,14 @@ export function quoteStep(
   script.checkStep(step)
   const slot = locate(script.slots, step)
   const previous = stopped?.notes ?? (step.candidate ? script.active?.notes : undefined)
+  const syncDrafts = step.syncDrafts ?? previous?.syncDrafts
   const referenceKey = step.referenceKey ?? previous?.referenceKey
   const fromScratch = step.fromScratch ?? stopped?.notes?.fromScratch
   let prepared: ReturnType<ScriptState['prepare']>
   try {
     let candidate: Revision | null | undefined
     if (step.candidate) {
-      candidate = null
+      candidate = syncDrafts ? undefined : null
       if (step.authorRequest?.trim()) {
         const active = script.active
         const chainId = active?.view.chainRunId
@@ -197,7 +202,7 @@ export function quoteStep(
         candidate = reviseCandidate(original, step.candidate.text ?? original, active.notes, active.request)
       }
     }
-    prepared = script.prepare(slot, retry ? retry.authorRequest ?? undefined : step.authorRequest, fromScratch ? null : candidate, opening, referenceKey)
+    prepared = script.prepare(slot, retry ? retry.authorRequest ?? undefined : step.authorRequest, fromScratch ? null : candidate, opening, referenceKey, syncDrafts)
   } catch (cause) {
     throw mapRunError(cause)
   }
@@ -223,6 +228,7 @@ export function quoteStep(
     stageId: slot.position.stageId,
     stepId: slot.position.stepId,
     episode: slot.position.episode,
+    ...(step.syncDrafts && { syncDrafts: step.syncDrafts }),
     ...(step.referenceKey !== undefined && { referenceKey: step.referenceKey }),
     ...(step.fromScratch !== undefined && { fromScratch: step.fromScratch }),
     ...(step.authorRequest !== undefined && { authorRequest: step.authorRequest }),
@@ -247,7 +253,8 @@ export function quoteStep(
   return {
     quote,
     // 无意见重写保留空记录，采纳后不再沿用被替换稿的要求和手改。
-    notes: current || written || step.candidate || fromScratch || referenceKey ? {
+    notes: current || written || step.candidate || fromScratch || referenceKey || syncDrafts ? {
+      ...(syncDrafts && { syncDrafts }),
       ...(referenceKey && { referenceKey }),
       ...(fromScratch && { fromScratch }),
       previousRequests: [...current?.previousRequests ?? [], ...written?.requests ?? []], authorEdits: current?.authorEdits ?? [],

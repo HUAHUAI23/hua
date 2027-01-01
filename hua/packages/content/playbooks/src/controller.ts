@@ -15,7 +15,7 @@ import {
   type ResolvedPlaybookAccess,
 } from './remote-context.ts'
 import type {
-  AutoWriteId, AutoWriteQuote, AutoWriteRequest, AutoWriteView,
+  DraftDecision, AutoWriteId, AutoWriteQuote, AutoWriteRequest, AutoWriteView,
   ScriptHandoff, WritingModel, WorkExport, WorkExportOptions,
   CreateFromTextInput, CreateScriptInput, ScriptChange, Edit, MethodDefinition, PublishMethodInput, MethodId, MethodSnapshot, MethodPage, Page, PageOf,
   PlaybookChanged, PlaybookChangedFrame, PlaybookCheckpointEvent, PlaybookCheckpointFrame, PlaybookResetFrame,
@@ -344,14 +344,15 @@ export class PlaybooksController extends TypertRemoteService implements Omit<Pla
   /**
    * 读取指定作品及焦点位置的独立快照。
    * @param id - 作品标识。
+   * @param suggestions - 仅在需要审阅更新建议时计算逐处对照。
    * @param focus - 可选焦点位置。
    * @returns 归属校验通过的作品视图。
    */
   @Remote
-  read(id: ScriptId, focus?: Position): ScriptView {
+  read(id: ScriptId, focus?: Position, suggestions?: boolean): ScriptView {
     const remoteCtx = this.resolveRemoteContext()
     return this.execute(remoteCtx, 'HUA_PLY_STORAGE_FAILED', () => {
-      const view = this.service.read(id, focus)
+      const view = this.service.read(id, focus, suggestions)
       if (!remoteCtx.canAccess(view.scope)) throw new PlaybookError('HUA_PLY_NOT_FOUND')
       this.scriptScopes.set(view.id, view.scope)
       return view
@@ -495,11 +496,11 @@ export class PlaybooksController extends TypertRemoteService implements Omit<Pla
    * 以 Host 解析的人工发起人身份采纳或拒绝当前待审候选。
    * @param edit - 作品及预期并发修订。
    * @param runId - 当前待审运行标识。
-   * @param action - 采纳或拒绝。
+   * @param action - 整份或逐处采纳、拒绝、恢复候选。
    * @returns 处理后的作品视图。
    */
   @Remote
-  decide(edit: Edit, runId: RunId, action: 'adopt' | 'reject' | { readonly restore: RunId }): ScriptView {
+  decide(edit: Edit, runId: RunId, action: DraftDecision): ScriptView {
     const remoteCtx = this.resolveRemoteContext()
     return this.execute(remoteCtx, 'HUA_PLY_OUTCOME_UNKNOWN', () => {
       this.assertScriptAccessible(remoteCtx, edit.scriptId)
