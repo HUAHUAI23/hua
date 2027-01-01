@@ -457,7 +457,11 @@ test('粘贴一段故事新建作品，完成首阶段各步骤并确认，进�
     await failure.getByRole('button', { name: /^(Retry|重试)$/ }).click()
     await expect(failure).toHaveCount(0)
     await amend.click()
-    await stepNav.locator('..').getByRole('button', { name: /^(Open draft|打开稿件)$/ }).click()
+    await expect(stepNav.locator('..').getByRole('button', { name: /^(Open draft|打开稿件)$/ })).toHaveCount(0)
+    const output = page.getByRole('complementary', { name: /^(Stage outputs|本阶段产出)$/ }).getByRole('button', { name: /v2$/ })
+    await expect(output).toBeInViewport()
+    await shot('stage-outputs')
+    await output.click()
     const adoptedV2 = /^(Adopted|已采用) v2$/
     await expect(panel().locator('header').getByText(adoptedV2)).toBeVisible()
     const history = panel().getByRole('navigation', { name: /^(Revision history|修改记录)$/ })
@@ -1247,6 +1251,15 @@ test('写作时稿件逐段显示，途中插话接着写，停下后内容仍�
     expect(height).toBeLessThanOrEqual(42)
     await captureThemes(page, 'writing-2-text', () => expectWritingAlignment(page))
 
+    const outputs = detail.getByRole('complementary', { name: '本阶段产出' })
+    await detail.getByRole('button', { name: '收起稿件' }).click()
+    await expect(outputs.getByRole('button', { name: /正在写/ })).toBeInViewport()
+    await app.resizeWindow(800, 750)
+    await expect(outputs).toBeInViewport({ ratio: 1 })
+    await outputs.getByRole('button').click()
+    await expect(live).toContainText('第 4 段')
+    await app.resizeWindow(1440, 900)
+
     // 逐段内容不进入会话日志。
     expect(sessionLogs(join(app.home, 'dsh'))).not.toContain('第 4 段')
 
@@ -1308,7 +1321,16 @@ test('写作时稿件逐段显示，途中插话接着写，停下后内容仍�
     await detail.getByRole('button', { name: '收起稿件' }).click()
     await expect(card.getByText('没写完')).toBeVisible()
     await captureThemes(page, 'collapsed', () => expectWritingAlignment(page))
-    await detail.getByRole('button', { name: '打开稿件' }).click()
+    if (!await page.locator('[data-sidebar-collapsed]').count()) await page.locator('[data-sidebar-toggle]').click()
+    await expect(page.locator('[data-sidebar-collapsed]')).toBeAttached()
+    await expect(outputs).toBeInViewport({ ratio: 1 })
+    const pane = detail.getByTestId('playbooks-conversation-pane')
+    await expect.poll(() => pane.evaluate(element => {
+      const chat = element.getBoundingClientRect()
+      const workspace = element.closest('[data-layout]')!.getBoundingClientRect()
+      return chat.width === 680 && Math.abs(chat.left + chat.right - workspace.left - workspace.right) < 2
+    })).toBe(true)
+    await outputs.getByRole('button', { name: /没写完/ }).click()
     await expect(card).toHaveCount(0)
 
     // 接着写完后得到完整稿件，确认后进度卡列出已写好的步骤。
