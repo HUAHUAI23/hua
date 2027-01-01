@@ -65,7 +65,13 @@ export function recoverWriting(place: PlaceStore, view: ScriptView, turn?: numbe
 
 type Draft = NonNullable<ScriptView['writingHistory']>[number]
 
-function DraftResult({ results, draft, version }: { results: Results, draft: Draft, version: number }) {
+function draftSource(base: Draft['base'], t: TranslateFn) {
+  if (!base) return t('blankDraft')
+  if ('version' in base) return base.version
+  return t(base.text === undefined ? 'previousCandidate' : 'editedCandidate')
+}
+
+function DraftResult({ results, draft }: { results: Results, draft: Draft }) {
   const { chainRunId: id, base } = draft
   const { view, actions, sessionId, t, documentCopy } = results
   const active = view.activeRun?.chainRunId === id
@@ -81,7 +87,8 @@ function DraftResult({ results, draft, version }: { results: Results, draft: Dra
       const { content, receipt } = await read(id)
       const before = !base ? '' : 'chainRunId' in base ? base.text ?? (await read(base.chainRunId)).content
         : (await actions.readDraft(base.documentId, base.version)).content
-      return { before, after: content, applied: !!receipt }
+      const after = receipt ? (await actions.readDraft(receipt.documentId, receipt.version)).content : content
+      return { before, after, applied: receipt?.version }
     },
   })
   const retry = useHandler(() => { void query.refetch() })
@@ -92,7 +99,7 @@ function DraftResult({ results, draft, version }: { results: Results, draft: Dra
   if (query.isError) return <div role="alert">{title} · {t('draftError')} <Button onClick={retry}>{t('retry')}</Button></div>
   if (!query.data) return null
   const { before, after, applied } = query.data
-  return <ChangeCard version={version} title={title} t={t} documentCopy={documentCopy} before={before} after={after}
+  return <ChangeCard from={draftSource(base, t)} to={applied ?? t('writingCandidate')} title={title} t={t} documentCopy={documentCopy} before={before} after={after}
     status={applied ? 'applied' : active ? undefined : 'discarded'} />
 }
 
@@ -109,14 +116,11 @@ function DraftResults({ results, turn }: { results: Results, turn: number | unde
   const { place, sessionId, actions, view } = results
   const steps = useSyncExternalStore(place.subscribe, () => place.read().writingSteps)
   const first = sessionId && actions.selectionConversation?.(sessionId)?.chat.getSnapshot()?.navigation.items()[0]?.turn
-  const versions = new Map<ChainRunId, number>()
   return view.writingHistory?.map(draft => {
-    const { chainRunId, base } = draft
-    const version = !base ? 0 : 'chainRunId' in base ? versions.get(base.chainRunId) ?? 1 : base.version
-    versions.set(chainRunId, version + 1)
+    const { chainRunId } = draft
     const saved = steps?.[chainRunId]?.turn ?? -1
     if (turn !== undefined && turn !== (saved < 0 ? first : saved)) return null
-    return <DraftResult key={chainRunId} results={results} draft={draft} version={version} />
+    return <DraftResult key={chainRunId} results={results} draft={draft} />
   })
 }
 
@@ -179,14 +183,16 @@ function SelectionResult({ results, turn, title, before, after }: {
   const { place, sessionId, t, documentCopy } = results
   const key = sessionId ? sessionId + ':' + String(turn) : ''
   const decision = useSyncExternalStore(place.subscribe, () => place.read().selectionResults?.[key])
-  const version = useSyncExternalStore(place.subscribe, () => {
+  const suggestion = useSyncExternalStore(place.subscribe, () => {
+    if (decision) return decision.version - 1
     for (const review of Object.values(place.read().reviews ?? {})) {
       const index = review.resultKeys?.indexOf(key)
-      if (index !== undefined && index >= 0) return index + 2
+      if (index !== undefined && index >= 0) return index + 1
     }
-    return 2
+    return undefined
   })
-  return <ChangeCard selection version={1} target={decision?.version ?? version}
+  const label = suggestion === undefined ? t('suggestionLabel') : t('suggestionLabel') + ' ' + String(suggestion)
+  return <ChangeCard selection from={t('sourceText')} to={label}
     title={title} before={before} after={after} status={decision?.status} t={t} documentCopy={documentCopy} />
 }
 

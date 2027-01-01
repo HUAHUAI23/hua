@@ -49,6 +49,8 @@ export interface Place {
   readonly selectionHintSeen?: boolean
   /** 每部作品最近一次成功交接的工作区，打开选择器时从注册列表核对。 */
   readonly handoffs?: Readonly<Record<ScriptId, string>>
+  /** 以运行 ID 隔离逐处决定，按 Host 的修改顺序记录接受、放弃或未决定。 */
+  readonly updateReviews?: Readonly<Record<string, { readonly runId: string, readonly choices: string }>>
   /** 链运行对应的步骤，episode 保存永久集键。 */
   readonly writingSteps?: Readonly<Record<string, WritingStep>>
   /** 各会话选段建议的最终决定，按轮次区分重复的要求。 */
@@ -137,6 +139,12 @@ function parse(raw: string | null): Place {
     fontSize: typeof value.fontSize === 'number' ? value.fontSize : undefined,
     ...(isRecord(value.handoffs) && { handoffs: Object.fromEntries(
       Object.entries(value.handoffs).filter((entry): entry is [string, string] => typeof entry[1] === 'string'),
+    ) }),
+    ...(isRecord(value.updateReviews) && { updateReviews: Object.fromEntries(
+      Object.entries(value.updateReviews).filter((entry): entry is [string, { runId: string, choices: string }] => {
+        const item = entry[1]
+        return isRecord(item) && typeof item.runId === 'string' && typeof item.choices === 'string' && /^[+?-]+$/.test(item.choices)
+      }),
     ) }),
     ...(isWritingSteps(value.writingSteps) ? { writingSteps: value.writingSteps } : {}),
     ...(isRecord(value.selectionResults) && { selectionResults: Object.fromEntries(

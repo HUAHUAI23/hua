@@ -131,10 +131,10 @@ function setup({ method = STAGED_METHOD, episodes = 2 } = {}) {
   const attach = (element: HTMLDivElement | null) => {
     dock.set(element ? { element, append: () => false, takeDraft } : undefined)
   }
-  const mount = (place: PlaceStore = createPlaceStore(), actions: PlaybooksActions = bench.actions) => render(
+  const mount = (place: PlaceStore = createPlaceStore(), actions: PlaybooksActions = bench.actions, locale: 'zh' | 'en' = 'zh') => render(
     <PlaybooksWorkspace actions={actions} destinations={destinations} dock={dock} documentCopy={documentCopy} place={place} queryClient={createPlaybooksQueryClient()}
       renderSlot={() => <div data-composer-seat=""><div ref={attach} /><textarea data-composer-input="" aria-label="会话" /></div>}
-      SessionProvider={({ children }) => <>{children}</>} t={createTranslator('zh')} />,
+      SessionProvider={({ children }) => <>{children}</>} t={createTranslator(locale)} />,
   )
   const open = async (place?: PlaceStore, actions?: PlaybooksActions) => {
     const panel = mount(place, actions)
@@ -339,7 +339,7 @@ describe('写作', () => {
     const middle = Array.from({ length: 18 }, (_, i) => '场景' + String(i)).join('\n')
     const scroll = vi.spyOn(HTMLElement.prototype, 'scrollIntoView').mockClear()
     render(<ChangeCard title="剧本" before={`天黑风大\n${middle}\n船靠岸`} after={`天亮风小\n${middle}\n船离岸`}
-      status="applied" version={4} documentCopy={documentCopy} t={createTranslator('zh')} />)
+      status="applied" from={4} to={5} documentCopy={documentCopy} t={createTranslator('zh')} />)
     fireEvent.click(screen.getByTestId('writing-change'))
     const dialog = screen.getByTestId('writing-comparison')
     expect(dialog.textContent).toContain('v4 → v5')
@@ -372,7 +372,7 @@ describe('写作', () => {
     const revised = await write('作者开场\n新结尾', {
       ...step, candidate: { runId: first.id, text: '作者开场\n原结尾' }, authorRequest: '换结尾',
     })
-    const check = async (status: string) => {
+    const check = async (status: string, target: string) => {
       const view = playbooks.read(work.id)
       const panel = render(<QueryClientProvider client={createPlaybooksQueryClient()}>
         <WritingResults value={{ view, actions, sessionId: writingSessionId(work.id), place: createPlaceStore(),
@@ -383,14 +383,43 @@ describe('写作', () => {
       expect(card.textContent).toContain(status + '+1−1')
       fireEvent.click(card)
       const comparison = screen.getByTestId('writing-comparison')
+      expect(comparison.textContent).toContain('手改候选稿 → ' + target)
       expect(comparison.textContent).toContain('作者开场')
       expect(comparison.textContent).not.toContain('原开场')
       panel.unmount()
     }
-    await check(zh.viewChanges)
+    await check(zh.viewChanges, '候选稿')
     playbooks.decide(step, revised.id, action)
-    await check(action === 'adopt' ? zh.changeApplied : zh.changeDiscarded)
+    await check(action === 'adopt' ? zh.changeApplied : zh.changeDiscarded, action === 'adopt' ? 'v1' : '候选稿')
     expect(execute).toHaveBeenCalledTimes(2)
+  })
+
+  it('已有稿件连续改写后采用，只有文档底稿和实际写入的结果标版本', async () => {
+    const { work, playbooks, actions, adopt, settle } = setup()
+    await adopt(at.outline)
+    const step = { ...at.outline, scriptId: work.id, expectedRevision: playbooks.read(work.id).revision }
+    const write = async (input: Parameters<typeof playbooks.estimate>[0]) => {
+      const run = playbooks.run(input, playbooks.estimate(input).id, brandString<RequestId>(uuidv7()))
+      await settle(work.id)
+      return run.id
+    }
+    const first = await write({ ...step, authorRequest: '改开场' })
+    const second = await write({ ...step, candidate: { runId: first }, authorRequest: '改中段' })
+    const last = await write({ ...step, candidate: { runId: second }, authorRequest: '改结尾' })
+    playbooks.decide(step, last, 'adopt')
+    render(<QueryClientProvider client={createPlaybooksQueryClient()}>
+      <WritingResults value={{ view: playbooks.read(work.id), actions, sessionId: writingSessionId(work.id), place: createPlaceStore(),
+        t: createTranslator('zh'), documentCopy, open: vi.fn() }}><WritingChanges /></WritingResults>
+    </QueryClientProvider>)
+    await waitFor(() => { expect(screen.getAllByTestId('writing-change')).toHaveLength(4) })
+    const headings = ['空白 → v1', 'v1 → 候选稿', '上一版候选稿 → 候选稿', '上一版候选稿 → v2']
+    for (const [index, card] of screen.getAllByTestId('writing-change').entries()) {
+      fireEvent.click(card)
+      const dialog = screen.getByTestId('writing-comparison')
+      expect(dialog.textContent).toContain(headings[index])
+      expect(dialog.textContent).toContain('稿件 ' + String(index + 1))
+      fireEvent.keyDown(dialog, { key: 'Escape' })
+    }
   })
 
   it('手改候选随修改意见提交，能在版本中取回原稿，重写不传旧稿', async () => {
@@ -1461,6 +1490,181 @@ describe('步骤历史', () => {
     await screen.findByRole('button', { name: zh.keepDraft })
     await waitFor(() => { expect(editor().value).toBe('稿件 2') })
     expect(execute).toHaveBeenCalledTimes(3)
+  })
+
+  async function affectedEpisodes() {
+    const bench = setup()
+    const { playbooks, documents, work, adopt } = bench
+    await adopt(at.outline)
+    await adopt(at.cast)
+    await adopt(at.episode(1))
+    await adopt(at.episode(2))
+    const first = playbooks.read(work.id, at.episode(1)).checkpoints.at(-1)!
+    const text = documents.save(first.documentId, '旧开头\n不变\n旧结尾', { author: 'person', expectedVersion: 1 })
+    playbooks.amend({ ...at.episode(1), scriptId: work.id, expectedRevision: playbooks.read(work.id).revision }, text)
+    const cast = playbooks.read(work.id, at.cast).checkpoints.at(-1)!
+    const updated = documents.save(cast.documentId, '人物有变化', { author: 'person', expectedVersion: 1 })
+    playbooks.amend({ ...at.cast, scriptId: work.id, expectedRevision: playbooks.read(work.id).revision }, updated)
+    const storage = new Map<string, string>()
+    const openStore = () => createPlaceStore({ getItem: key => storage.get(key) ?? null, setItem: (key, value) => { storage.set(key, value) } })
+    const place = openStore()
+    place.write({ open: { scriptId: work.id, title: work.title, position: at.episode(2) } })
+    return { ...bench, first, place, openStore }
+  }
+
+  const updates = () => within(screen.getByTestId('draft-updates'))
+  const updateButton = (name: string) => updates().getByRole<HTMLButtonElement>('button', { name })
+  const enabledUpdateButton = (name: string) => waitFor(() => {
+    const control = updateButton(name)
+    expect(control.disabled).toBe(false)
+    return control
+  })
+  const showUpdates = async (count = 2) => {
+    fireEvent.click(await screen.findByRole('button', { name: String(count) + ' 份待更新' }))
+  }
+
+  it.each([
+    ['zh', '2 份待更新', '第 1 集 · 分集正文', '第 2 集 · 分集正文'],
+    ['en', '2 to update', 'Ep 1 · 分集正文', 'Ep 2 · 分集正文'],
+  ] as const)('待更新按钮带图标，清单按当前集号和步骤名标注稿件（%s）', async (locale, count, first, second) => {
+    const { mount, place, actions } = await affectedEpisodes()
+    mount(place, actions, locale)
+    const trigger = await screen.findByRole('button', { name: count })
+    fireEvent.click(trigger)
+    expect(updates().getByText(first)).toBeTruthy()
+    expect(updates().getByText(second)).toBeTruthy()
+    expect(trigger.querySelector('svg[aria-hidden="true"]')).toBeTruthy()
+  })
+
+  it('按集选择更新，重开后保留逐处决定，卡片只比较实际采用的版本', async () => {
+    const { place, mount, work, first, execute, playbooks, documents, settle, openStore, actions } = await affectedEpisodes()
+    const panel = mount(place)
+    await showUpdates()
+    const boxes = updates().getAllByRole<HTMLInputElement>('checkbox')
+    expect(boxes.map(box => box.checked)).toEqual([true, true])
+    expect(boxes[0]?.parentElement?.textContent).toMatch(/第 1 集.*v1 → v2/)
+    expect(boxes[1]?.parentElement?.textContent).toContain('第 2 集')
+    fireEvent.click(boxes[1]!)
+    execute.mockImplementationOnce(async request => {
+      if (request.chain !== 'screenplay') throw new Error('unused')
+      const { source, continuity = [] } = request.intent
+      return {
+        status: 'succeeded', usage: { currency: 'CNY', amount: 1, metrics: { calls: 1 } }, diagnostics: [],
+        candidate: { chain: 'screenplay', content: '新开头\n不变\n新结尾', basisRefs: [...(source ? [source] : []), ...continuity] },
+      }
+    })
+    fireEvent.click(await enabledUpdateButton(zh.updateSelected))
+    await waitFor(() => { expect(playbooks.read(work.id).pendingSync).toEqual([playbooks.read(work.id).affectedDrafts![0]!.checkpointId]) })
+    await settle(work.id)
+    fireEvent.click(await enabledUpdateButton(zh.dropPassage))
+    expect(documents.read(first.documentId).version).toBe(2)
+    panel.unmount()
+    mount(openStore())
+    await showUpdates()
+    await updates().findByText('第 2 / 2 处')
+    fireEvent.click(await enabledUpdateButton(zh.acceptPassage))
+    fireEvent.click(await enabledUpdateButton(zh.updateCheck))
+    await waitFor(() => { expect(documents.read(first.documentId)).toMatchObject({ version: 3, content: '旧开头\n不变\n新结尾' }) })
+    const conversation = render(<QueryClientProvider client={createPlaybooksQueryClient()}>
+      <WritingResults value={{ view: playbooks.read(work.id), actions, sessionId: writingSessionId(work.id), place: openStore(),
+        t: createTranslator('zh'), documentCopy, open: vi.fn() }}><WritingChanges /></WritingResults>
+    </QueryClientProvider>)
+    const card = await screen.findByText(/v3 · 已应用/)
+    fireEvent.click(card)
+    expect(screen.getByTestId('writing-comparison').textContent).toContain('v2 → v3')
+    expect(screen.getByTestId('writing-comparison').textContent).not.toContain('新开头')
+    expect(screen.getByTestId('writing-comparison').textContent).toContain('新结尾')
+    conversation.unmount()
+    await showUpdates(1)
+    fireEvent.click(await enabledUpdateButton(zh.keepDraft))
+    await waitFor(() => { expect(screen.queryByText(/份待更新/)).toBeNull() })
+    expect(execute).toHaveBeenCalledTimes(5)
+  })
+
+  it.each([
+    ['失败', '取消勾选', zh.acceptAll, [2]],
+    ['失败', '保留勾选', zh.discardCandidate, [1, 2]],
+    ['停止后重开', '取消勾选', zh.discardCandidate, [1, 2]],
+  ] as const)('首集%s，%s第二集，行内重试后点「%s」只生成首集', async (reason, selection, decision, affected) => {
+    const { place, mount, work, execute, actions, playbooks, settle, openStore } = await affectedEpisodes()
+    const run = vi.spyOn(actions, 'run')
+    const focusReady = Promise.withResolvers<undefined>()
+    if (reason === '失败') {
+      execute.mockResolvedValueOnce({ status: 'failed', errorCode: 'HUA_CHAIN_OUTPUT_INVALID',
+        usage: { currency: 'CNY', amount: 1, metrics: { calls: 1 } }, diagnostics: [] })
+    } else {
+      execute.mockImplementationOnce(() => new Promise<ChainCompletion>(() => {}))
+      const read = actions.readScript.bind(actions)
+      actions.readScript = async (id, position, suggestions) => {
+        if (position?.episode === 1) await focusReady.promise
+        return read(id, position, suggestions)
+      }
+    }
+    const panel = mount(place)
+    await showUpdates()
+    const launch = await enabledUpdateButton(zh.updateSelected)
+    fireEvent.click(launch)
+    fireEvent.click(launch)
+    if (reason === '失败') {
+      await waitFor(() => { expect(execute).toHaveBeenCalledTimes(5) })
+      await settle(work.id, 'failed')
+    } else {
+      await waitFor(() => { expect(updateButton(zh.writingCancel).disabled).toBe(true) })
+      const active = playbooks.read(work.id).activeRun!
+      expect(active.position.episode).toBe(1)
+      const cancel = vi.spyOn(actions, 'cancel')
+      focusReady.resolve(undefined)
+      fireEvent.click(await enabledUpdateButton(zh.writingCancel))
+      await waitFor(() => { expect(playbooks.read(work.id).activeRun).toBeNull() })
+      expect(cancel).toHaveBeenCalledExactlyOnceWith(active.id)
+      panel.unmount()
+      mount(openStore())
+      await showUpdates()
+      await updates().findByText(zh.updateStopped)
+    }
+    const retry = await enabledUpdateButton(zh.retry)
+    const pending = playbooks.read(work.id).pendingSync
+    expect(pending).toHaveLength(2)
+    expect(execute).toHaveBeenCalledTimes(5)
+    const boxes = updates().getAllByRole<HTMLInputElement>('checkbox')
+    if (selection === '取消勾选') fireEvent.click(boxes[1]!)
+    fireEvent.click(retry)
+    await waitFor(() => { expect(execute).toHaveBeenCalledTimes(6) })
+    await settle(work.id)
+    const decide = await enabledUpdateButton(decision)
+    expect(boxes.map(box => box.checked)).toEqual([true, false])
+    fireEvent.click(decide)
+    await waitFor(() => { expect(screen.queryByTestId('draft-updates')).toBeNull() })
+    const view = playbooks.read(work.id)
+    expect(view.pendingSync).toBeUndefined()
+    expect(view.affectedDrafts?.map(item => item.position.episode)).toEqual(affected)
+    expect(run.mock.calls.map(([step]) => step.episode)).toEqual([1, 1])
+    expect(run.mock.calls.map(([step]) => step.syncDrafts)).toEqual([pending, pending?.slice(0, 1)])
+    expect(execute).toHaveBeenCalledTimes(6)
+  })
+
+  it('确认后才派发下一集，失败后只重试该集，放弃后仍提示上游变化', async () => {
+    const { place, mount, work, first, execute, playbooks, documents, settle } = await affectedEpisodes()
+    mount(place)
+    await showUpdates()
+    fireEvent.click(await enabledUpdateButton(zh.updateSelected))
+    await waitFor(() => { expect(playbooks.read(work.id).pendingSync).toHaveLength(2) })
+    await settle(work.id)
+    const accept = await enabledUpdateButton(zh.acceptAll)
+    expect(execute).toHaveBeenCalledTimes(5)
+    execute.mockResolvedValueOnce({ status: 'failed', errorCode: 'HUA_CHAIN_OUTPUT_INVALID',
+      usage: { currency: 'CNY', amount: 1, metrics: { calls: 1 } }, diagnostics: [] })
+    fireEvent.click(accept)
+    await waitFor(() => { expect(execute).toHaveBeenCalledTimes(6) })
+    await settle(work.id, 'failed')
+    expect(documents.read(first.documentId).version).toBe(3)
+    fireEvent.click(await enabledUpdateButton(zh.retry))
+    await waitFor(() => { expect(execute).toHaveBeenCalledTimes(7) })
+    await settle(work.id)
+    fireEvent.click(await enabledUpdateButton(zh.discardCandidate))
+    await waitFor(() => { expect(playbooks.read(work.id).pendingSync).toBeUndefined() })
+    expect(playbooks.read(work.id).affectedDrafts?.map(item => item.position.episode)).toEqual([2])
+    expect(documents.read(first.documentId).version).toBe(3)
   })
 
   it('上游已更新可保持不变，原稿、进度不变且不生成', async () => {

@@ -7,10 +7,14 @@ import { formatMessage, type TranslateFn } from './locales.ts'
 import { useHandler } from './useHandler.ts'
 import styles from './workspace.module.css'
 
-/** @param props - 当次写作前后的正文和当前决定，打开对照不修改稿件。
+function comparisonLabel(side: string | number) {
+  return typeof side === 'number' ? 'v' + String(side) : side
+}
+
+/** @param props - 对照两侧的数字只表示文档版本，其他稿件传本地化名称。
  * @returns 对话里的稿件变更入口和只读对照。
  */
-export function ChangeCard({ title, before, after, status, t, documentCopy, selection, version, target = version + 1 }: {
+export function ChangeCard({ title, before, after, status, t, documentCopy, selection, from, to }: {
   readonly title: string
   readonly before: string
   readonly after: string
@@ -18,8 +22,8 @@ export function ChangeCard({ title, before, after, status, t, documentCopy, sele
   readonly t: TranslateFn
   readonly documentCopy: DocumentCopy
   readonly selection?: boolean
-  readonly version: number
-  readonly target?: number
+  readonly from: string | number
+  readonly to: string | number
 }) {
   const [visible, show] = useState(false)
   const open = useHandler(() => { show(true) })
@@ -32,7 +36,7 @@ export function ChangeCard({ title, before, after, status, t, documentCopy, sele
     <button className={styles.changeCard} onClick={open} type="button" aria-haspopup="dialog"
       data-testid={selection ? 'selection-change' : 'writing-change'}>
       <span className={styles.changeTitle} title={title}>{title}</span>
-      <span>{label}</span>
+      <span>{status === 'applied' && typeof to === 'number' && <>v{to} · </>}{label}</span>
       <span className={styles.cardRow}>
         {selection && <span>{t('suggestionLabel')}</span>}
         <span className={styles.added}>+{diff.stats.added}</span>
@@ -40,7 +44,7 @@ export function ChangeCard({ title, before, after, status, t, documentCopy, sele
         {summary}
       </span>
     </button>
-    {visible && <Dialog onClose={close} title={title} description={`v${String(version)} → v${String(target)}`} t={t} size="lg" testId="writing-comparison">
+    {visible && <Dialog onClose={close} title={title} description={`${comparisonLabel(from)} → ${comparisonLabel(to)}`} t={t} size="lg" testId="writing-comparison">
       <Comparison diff={diff} count={count} t={t} documentCopy={documentCopy} />
     </Dialog>}
   </>
@@ -71,7 +75,10 @@ function Line({ row }: { row: SplitDiffRow }) {
   </div>
 }
 
-function Comparison({ diff, count, t, documentCopy }: {
+/** @param props - 同一份稿件或一处修改的逐行差异及文案。
+ * @returns 可跳转、可展开上下文的版本对照。
+ */
+export function Comparison({ diff, count, t, documentCopy }: {
   diff: VersionDiffModel, count: number, t: TranslateFn, documentCopy: DocumentCopy
 }) {
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set())

@@ -24,6 +24,7 @@ import { primaryAction, samePosition, stepItems } from './progress.ts'
 import { useWritingModels, type PlaybookNavigateTarget, type PlaybooksActions } from './queries.ts'
 import { StageActionBar } from './StageActionBar.tsx'
 import { StageRunNotices } from './StageRunNotices.tsx'
+import { DraftUpdates } from './DraftUpdates.tsx'
 import { StepRail } from './StepRail.tsx'
 import { isWriting, useLiveWritingSource } from './liveWriting.ts'
 import { useHandler } from './useHandler.ts'
@@ -623,6 +624,8 @@ export function ScriptDetailShell({
 
       <div className={steps.length ? styles.rail : undefined}>
         {steps.length > 0 && <StepRail onSelect={selectStep} steps={steps} t={t} unfinished={!!stoppedId} />}
+        {view?.affectedDrafts?.length ? <DraftUpdates key={view.id} view={view} actions={actions} place={place}
+          disabled={updating || !connected} reload={reload} t={t} documentCopy={documentCopy} /> : null}
         {step && <span className={styles.stepCount}>{formatMessage(t('stepOf'), { current: step.no, total: steps.length })}</span>}
       </div>
 

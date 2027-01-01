@@ -272,6 +272,7 @@ for (const doneOffline of [false, true]) {
         const card = detail.getByTestId('writing-change')
         await expect(card).toHaveCount(1)
         await card.click()
+        await expect(page.getByTestId('writing-comparison')).toContainText('空白 → 候选稿')
         await expect(page.getByTestId('writing-comparison')).toContainText(ending)
         await page.keyboard.press('Escape')
         expect(requests).toBe(1)

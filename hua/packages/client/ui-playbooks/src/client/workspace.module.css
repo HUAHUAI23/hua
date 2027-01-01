@@ -2023,3 +2023,41 @@
   .compareAfter { grid-column: 2; }
   .compareHead > span { padding-inline-start: 3em; color: var(--dsw-alias-label-secondary); }
 }
+
+.updateList {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  font-size: 13px;
+}
+
+.updateList + .updateList { margin-block-start: 20px; }
+
+.updateRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.updateRow label {
+  display: flex;
+  flex: 1 1 200px;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--dsw-alias-label-primary);
+}
+
+.updateReason {
+  display: block;
+  margin-block-start: 4px;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.updateList button[aria-pressed='true'] {
+  background: var(--dsw-alias-bg-layer-1);
+  color: var(--dsw-alias-label-primary);
+}
