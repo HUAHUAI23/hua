@@ -373,7 +373,7 @@
 | WUX-3 | 故事资料改为单窗口 [#1332](https://github.com/HUAHUAI23/hua/issues/1332) | 4 | — |
 | WUX-4 | 收起稿件后显示本阶段产出 [#1333](https://github.com/HUAHUAI23/hua/issues/1333) | 3 | — |
 | WUX-5 | 对话中显示稿件变更 [#1334](https://github.com/HUAHUAI23/hua/issues/1334) | 4 | — |
-| WUX-6 | 去掉独立文档窗口 [#1335](https://github.com/HUAHUAI23/hua/issues/1335) | 3.5 | WUX-3、WUX-5 |
+| WUX-6 | 去掉独立文档窗口 [#1335](https://github.com/HUAHUAI23/hua/issues/1335) | 3.5 | WUX-3 |
 | WUX-7 | 作品人物设定的存储、自动整理与写作参考 [#1336](https://github.com/HUAHUAI23/hua/issues/1336) | 4 | — |
 | WUX-8 | 文字创作的人物窗口 [#1337](https://github.com/HUAHUAI23/hua/issues/1337) | 3.5 | WUX-3、WUX-7 |
 | WUX-9 | 批量更新受影响的稿件（服务） [#1338](https://github.com/HUAHUAI23/hua/issues/1338) | 4 | WUX-10 |
