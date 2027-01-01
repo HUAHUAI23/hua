@@ -9,6 +9,7 @@ import { waitForEditorLayout, withApp } from './fixtures.ts'
 import {
   collectInvocations,
   createScriptedLlmServer,
+  lighthouseCharacters,
   type ScriptedLlmReply,
   type ScriptedMessageBlock,
 } from './fixtures/three-shot-llm.ts'
@@ -836,6 +837,7 @@ test('同一创作主线全部由人手动操作画布与成片，不经助手�
 
   let writeCount = 0
   let assistantChatCalls = 0
+  const characterDrafts: string[] = []
   let manualVideo2Polling = false
   let manualVideo2Armed = false
   const manualVideo2Gate = Promise.withResolvers<void>()
@@ -1088,7 +1090,9 @@ test('同一创作主线全部由人手动操作画布与成片，不经助手�
       await captureWalkthroughStep(app.page, 'manual-10-new-workspace-isolated')
 
       expect(writeCount).toBe(3)
-      // 只允许写作工作台的请求及其完成通知。
+      // 连续确认时未派发的整理可合并，最后一稿必须整理，每稿最多一次。
+      expect(characterDrafts.at(-1)).toBe(EPISODE_SCRIPTS[2])
+      expect(new Set(characterDrafts).size).toBe(characterDrafts.length)
       expect(assistantChatCalls).toBe(0)
     } finally {
       manualVideo2Gate.resolve()
@@ -1097,8 +1101,13 @@ test('同一创作主线全部由人手动操作画布与成片，不经助手�
     mediaImport: true,
     saveMovie: true,
     patch: BROWSE_WORKSPACES,
-    llm: options => createScriptedLlmServer({ apiKey: options.apiKey }, blocks => {
+    llm: options => createScriptedLlmServer({ apiKey: options.apiKey }, (blocks, tools) => {
       const joined = blocks.map(block => block.text ?? '').join('\n')
+      const characters = lighthouseCharacters(blocks, tools, EPISODE_SCRIPTS)
+      if (characters) {
+        characterDrafts.push(characters.source)
+        return characters.reply
+      }
       if (joined.includes(EPISODE_INSTRUCTION)) {
         const draft = EPISODE_SCRIPTS[writeCount] ?? EPISODE_SCRIPTS[2]
         writeCount += 1

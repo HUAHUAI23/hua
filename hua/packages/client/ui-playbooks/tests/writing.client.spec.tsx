@@ -410,6 +410,47 @@ describe('写作', () => {
     await waitFor(() => { expect(primary().textContent).toBe(zh.barPrerequisite.replace('{step}', missing)) })
   })
 
+  it.each(['估价前', '派发前', '并发编辑', '结算后编辑', '结果未知'])('确认并继续遇到人物整理结算：%s', async phase => {
+    const { open, settle, work, playbooks, actions, execute } = setup()
+    await open()
+    fireEvent.click(primary())
+    await waitFor(() => { expect(execute).toHaveBeenCalledOnce() })
+    await settle(work.id)
+    const decide = vi.spyOn(actions, 'decide')
+    const run = vi.spyOn(actions, 'run')
+    // 测试工作台不启动后台模型，用同一作品的真实修订模拟人物入库与并发编辑。
+    const estimate = vi.spyOn(actions, 'estimate').mockImplementationOnce(async step => {
+      const quoted = phase === '派发前' || phase === '结果未知' ? playbooks.estimate(step) : undefined
+      if (phase !== '并发编辑') {
+        playbooks.update(step, { kind: 'addCharacter', profile: { name: '林岚' } })
+        vi.spyOn(actions, 'readScript').mockImplementation(async (id, focus) => ({
+          ...playbooks.read(id, focus), characterSync: [],
+        }))
+      }
+      if (phase === '并发编辑' || phase === '结算后编辑') {
+        playbooks.update({ scriptId: work.id, expectedRevision: playbooks.read(work.id).revision },
+          { kind: 'setCreativeNotes', text: '改为第一人称' })
+      }
+      return quoted ?? playbooks.estimate(step)
+    })
+    if (phase === '结果未知') run.mockRejectedValueOnce(new Error('HUA_PLY_OUTCOME_UNKNOWN'))
+    fireEvent.click(await screen.findByRole('button', { name: '确认并继续：人物设定' }))
+    if (phase !== '估价前' && phase !== '派发前') {
+      const alert = await screen.findByRole('alert')
+      expect(alert.textContent).toBe(phase === '结果未知' ? zh.errorOutcomeUnknown : zh.errorRevisionConflict)
+      expect(estimate).toHaveBeenCalledOnce()
+      expect(execute).toHaveBeenCalledOnce()
+    } else {
+      await waitFor(() => { expect(execute).toHaveBeenCalledTimes(2) })
+      expect(estimate).toHaveBeenCalledTimes(2)
+      expect(playbooks.read(work.id).activeRun?.position).toEqual(at.cast)
+      expect(new Set(run.mock.calls.map(call => call[2])).size).toBe(1)
+      expect(screen.queryByRole('alert')).toBeNull()
+    }
+    expect(decide).toHaveBeenCalledOnce()
+    expect(playbooks.read(work.id, at.outline).checkpoints).toHaveLength(1)
+  })
+
   it('采用失败显示在原步骤，下一步启动失败显示在下一步', async () => {
     const { open, settle, work, playbooks, actions } = setup()
     const failure = Object.assign(new Error('disk full'), { code: 'HUA_PLY_STORAGE_FAILED' })

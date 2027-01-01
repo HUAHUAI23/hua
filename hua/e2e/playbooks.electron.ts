@@ -8,7 +8,7 @@ import { expect, test, type Page } from 'playwright/test'
 import { captureThemes, cutShots, expectShotSequence, openFirstSession, sendOrdinaryMessage, useChinese } from './helpers/creation.ts'
 import { withApp } from './fixtures.ts'
 import { THREE_SHOT_VIDEO_MODEL_KEY } from './fixtures/three-shot-video-chain.ts'
-import { collectInvocations, createScriptedLlmServer, type ScriptedLlmReply, type ScriptedMessageBlock } from './fixtures/three-shot-llm.ts'
+import { collectInvocations, createScriptedLlmServer, lighthouseCharacters, type ScriptedLlmReply, type ScriptedMessageBlock } from './fixtures/three-shot-llm.ts'
 
 const prompts = {
   publish: '发布逐集写作方法',
@@ -1620,7 +1620,8 @@ test('产品 profile 中新建作品、写作并采用，助手可用工作台�
       const db = new DatabaseSync(join(home, 'hua.db'), { readOnly: true })
       try {
         return {
-          scripts: db.prepare('SELECT id, title, revision FROM scripts').all() as { id: string; title: string; revision: number }[],
+          scripts: db.prepare(`SELECT id, title, revision, json_extract(characters_json, '$.cards[0].name') AS character
+            FROM scripts`).all() as { id: string; title: string; revision: number; character: string | null }[],
           checkpoints: db.prepare('SELECT id, script_id, episode_no, seq, author FROM script_checkpoints').all(),
           runs: db.prepare('SELECT id, state FROM script_runs').all() as { id: string; state: string }[],
         }
@@ -1628,8 +1629,9 @@ test('产品 profile 中新建作品、写作并采用，助手可用工作台�
         db.close()
       }
     }
+    // 采用与人物整理分别提交一次修订，整理也可能在放弃第二集后才结算。
+    await expect.poll(() => stored().scripts).toEqual([{ id: expect.any(String), title, revision: 4, character: '林岚' }])
     const before = stored()
-    expect(before.scripts).toEqual([{ id: expect.any(String), title, revision: 3 }])
     expect(before.checkpoints).toEqual([expect.objectContaining({ episode_no: 1, seq: 1 })])
     expect(before.runs.map(({ state }) => state).sort()).toEqual(['adopted', 'rejected'])
     expect(model.writes).toHaveLength(2)
@@ -1648,7 +1650,7 @@ test('产品 profile 中新建作品、写作并采用，助手可用工作台�
     // 重启后的助手读到同一检查点，直接续写下一集，工作区跟随到该集。
     await send(prompts.read)
     expect(await toolResult('read')).toMatchObject({
-      status: 'script', scriptId: target.scriptId, revision: 3, checkpointId: (before.checkpoints[0] as { id: string }).id,
+      status: 'script', scriptId: target.scriptId, revision: target.revision, checkpointId: (before.checkpoints[0] as { id: string }).id,
     })
     await send(prompts.run)
     await expect.poll(() => model.writes.length).toBe(3)
@@ -1664,7 +1666,8 @@ test('产品 profile 中新建作品、写作并采用，助手可用工作台�
     await expect(page.getByTestId('writing-documents')).toHaveCount(0)
     await expect(page.getByTestId('writing-episodes')).toHaveCount(0)
   }, {
-    llm: options => createScriptedLlmServer({ apiKey: options.apiKey }, blocks => model.reply(blocks, options.defaultReply)),
+    llm: options => createScriptedLlmServer({ apiKey: options.apiKey }, (blocks, tools) =>
+      lighthouseCharacters(blocks, tools, scripts)?.reply ?? model.reply(blocks, options.defaultReply)),
   })
 })
 
