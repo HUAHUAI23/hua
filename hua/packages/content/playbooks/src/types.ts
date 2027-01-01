@@ -613,6 +613,14 @@ export interface ScriptView extends ScriptSummary {
   readonly previousDrafts: readonly (BasisRef & { readonly position: Position })[]
   /** 交付步骤仍有效的已采纳版本，按集号排列，不分集时集号为 null。 */
   readonly finalDrafts: readonly (BasisRef & { readonly episode: number | null })[]
+  /** 按生成顺序记录各步已写好的稿件，集键不随删集改变。只有提交了手改候选才另存底稿。 */
+  readonly writingHistory?: readonly {
+    readonly chainRunId: ChainRun['id']
+    readonly stageId: StageId
+    readonly stepId: StepId
+    readonly episodeKey: number | null
+    readonly base?: BasisRef | { readonly chainRunId: ChainRun['id']; readonly text?: string }
+  }[]
   /** 当前位置被替换的候选，按生成时间倒序。正文由对应的链保留。 */
   readonly candidateVersions?: readonly { readonly runId: RunId; readonly chainRunId: ChainRun['id']; readonly revision: number }[]
   readonly activeRun: RunView | null

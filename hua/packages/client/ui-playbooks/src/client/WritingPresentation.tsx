@@ -5,15 +5,13 @@ import { writingReasons, type WritingReason, type ChainRunId } from '@hua/chains
 import type { Position, RunView, ScriptView } from '@hua/playbooks/types'
 import { Button } from '@hua/ui-kit/client'
 import { useQuery } from '@tanstack/react-query'
-import { brandString } from '@deepseek-ai/dsh-brand'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { TranslateFn as DocumentCopy } from '@hua/ui-documents/client'
 import { formatMessage, type TranslateFn } from './locales.ts'
 import type { PlaybooksActions } from './queries.ts'
 import { ChangeCard } from './ChangeCard.tsx'
-import { samePosition } from './progress.ts'
-import { selectionRule, suggestedText } from './selectionMessage.tsx'
-import type { PlaceStore, WritingStep } from './place.ts'
+import { selectionRule, selectionSuggestion } from './selectionMessage.tsx'
+import type { PlaceStore } from './place.ts'
 import { useHandler } from './useHandler.ts'
 import styles from './workspace.module.css'
 
@@ -31,7 +29,7 @@ interface Results {
 export const WritingResults = createContext<Results | undefined>(undefined)
 
 /**
- * @param place - 只保存定位信息和版本引用。
+ * @param place - 只保存定位信息。
  * @param run - 运行帧或重启后读到的活动运行。
  * @param view - 用于将显示集号转换为永久集键。
  * @param turn - 写完时的最后一轮，首条消息前的稿件显示在引导页。
@@ -46,24 +44,33 @@ export function rememberWriting(place: PlaceStore, run: Pick<RunView, 'scriptId'
   if (known && (!ready || known.turn !== undefined)) return
   const episode = position.episode === null ? null : view.episodeKeys[position.episode - 1]
   if (episode === undefined) return
-  const active = view.activeRun
-  const prior = active && active.chainRunId !== chainRunId && active.state === 'awaiting_checkpoint'
-    && samePosition(active.position, position) ? active.chainRunId : undefined
-  const here = samePosition(view.focus, position)
-  const replaced = prior ?? (here ? view.candidateVersions?.find(item =>
-    item.chainRunId !== chainRunId && item.revision === view.revision)?.chainRunId : undefined)
-  const saved = here ? view.checkpoints.at(-1) : view.previousDrafts.find(item => samePosition(item.position, position))
-  const base = known?.base ?? (replaced ? { chainRunId: replaced }
-    : saved && { documentId: saved.documentId, version: saved.version })
-  const step = { ...position, episode, scriptId, ...(base && { base }), ...(ready && { turn: turn ?? -1 }) }
+  const step = { ...position, episode, scriptId, ...(ready && { turn: turn ?? -1 }) }
   place.write({ writingSteps: { ...steps, [chainRunId]: step } })
 }
 
-function DraftResult({ results, step, id }: { results: Results, step: WritingStep | undefined, id: ChainRunId }) {
+/** @param place - 本机会话中的稿件位置。
+ * @param view - 打开、重连或收到更新后读取的作品。
+ * @param turn - 未收到完成帧时，将稿件放在当前最后一轮。
+ */
+export function recoverWriting(place: PlaceStore, view: ScriptView, turn?: number) {
+  const steps = place.read().writingSteps
+  const missing = view.writingHistory?.filter(item => steps?.[item.chainRunId]?.turn === undefined)
+  if (!missing?.length) return
+  const writingSteps = { ...steps }
+  for (const { chainRunId, stageId, stepId, episodeKey } of missing) {
+    writingSteps[chainRunId] = { scriptId: view.id, stageId, stepId, episode: episodeKey, turn: turn ?? -1 }
+  }
+  place.write({ writingSteps })
+}
+
+type Draft = NonNullable<ScriptView['writingHistory']>[number]
+
+function DraftResult({ results, draft, version }: { results: Results, draft: Draft, version: number }) {
+  const { chainRunId: id, base } = draft
   const { view, actions, sessionId, t, documentCopy } = results
   const active = view.activeRun?.chainRunId === id
   const query = useQuery({
-    queryKey: ['hua', 'playbooks', 'change', sessionId, id, active, step?.base],
+    queryKey: ['hua', 'playbooks', 'change', sessionId, id, active, base !== undefined],
     enabled: !!sessionId,
     queryFn: async () => {
       const read = async (key: ChainRunId) => {
@@ -72,22 +79,20 @@ function DraftResult({ results, step, id }: { results: Results, step: WritingSte
         return { content: outcome.candidate.content, receipt: outcome.receipts.find(item => item.kind === 'document') }
       }
       const { content, receipt } = await read(id)
-      const base = step?.base ?? (receipt && receipt.version > 1
-        ? { documentId: receipt.documentId, version: receipt.version - 1 } : undefined)
-      const before = !base ? '' : 'chainRunId' in base ? (await read(base.chainRunId)).content
+      const before = !base ? '' : 'chainRunId' in base ? base.text ?? (await read(base.chainRunId)).content
         : (await actions.readDraft(base.documentId, base.version)).content
       return { before, after: content, applied: !!receipt }
     },
   })
   const retry = useHandler(() => { void query.refetch() })
-  const stage = view.method.stages.find(item => item.id === step?.stageId)
-  const name = stage?.steps.find(item => item.id === step?.stepId)?.title ?? view.title
-  const episode = step?.episode == null ? 0 : view.episodeKeys.indexOf(step.episode) + 1
+  const stage = view.method.stages.find(item => item.id === draft.stageId)
+  const name = stage?.steps.find(item => item.id === draft.stepId)?.title ?? view.title
+  const episode = draft.episodeKey === null ? 0 : view.episodeKeys.indexOf(draft.episodeKey) + 1
   const title = episode ? formatMessage(t('episodeNumberLabel'), { episode }) + ' · ' + name : name
   if (query.isError) return <div role="alert">{title} · {t('draftError')} <Button onClick={retry}>{t('retry')}</Button></div>
   if (!query.data) return null
   const { before, after, applied } = query.data
-  return <ChangeCard title={title} t={t} documentCopy={documentCopy} before={before} after={after}
+  return <ChangeCard version={version} title={title} t={t} documentCopy={documentCopy} before={before} after={after}
     status={applied ? 'applied' : active ? undefined : 'discarded'} />
 }
 
@@ -104,9 +109,14 @@ function DraftResults({ results, turn }: { results: Results, turn: number | unde
   const { place, sessionId, actions, view } = results
   const steps = useSyncExternalStore(place.subscribe, () => place.read().writingSteps)
   const first = sessionId && actions.selectionConversation?.(sessionId)?.chat.getSnapshot()?.navigation.items()[0]?.turn
-  return Object.entries(steps ?? {}).map(([id, step]) => {
-    if (step.scriptId !== view.id || step.turn === undefined || (turn !== undefined && turn !== (step.turn < 0 ? first : step.turn))) return null
-    return <DraftResult key={id} results={results} step={step} id={brandString<ChainRunId>(id)} />
+  const versions = new Map<ChainRunId, number>()
+  return view.writingHistory?.map(draft => {
+    const { chainRunId, base } = draft
+    const version = !base ? 0 : 'chainRunId' in base ? versions.get(base.chainRunId) ?? 1 : base.version
+    versions.set(chainRunId, version + 1)
+    const saved = steps?.[chainRunId]?.turn ?? -1
+    if (turn !== undefined && turn !== (saved < 0 ? first : saved)) return null
+    return <DraftResult key={chainRunId} results={results} draft={draft} version={version} />
   })
 }
 
@@ -118,7 +128,7 @@ function notice(source: unknown) {
   if (!source || typeof source !== 'object' || !('kind' in source) || source.kind !== 'tool-jobs'
     || !('form' in source) || source.form !== 'notice' || !('summary' in source) || typeof source.summary !== 'string') return
   const auto = /^hua-playbook-auto-write playbook_auto_write (\S+) \[status: failed, (\w+) /.exec(source.summary)
-  if (auto?.[1] && auto[2] && isWritingReason(auto[2])) return { id: auto[1], key: auto[2], auto: true, completed: false }
+  if (auto?.[1] && auto[2] && isWritingReason(auto[2])) return { id: auto[1], key: auto[2], auto: true }
   const match = /^hua-chain screenplay (\S+) \[status: (completed|failed|killed)(?:, ([^\]]+))?(?:\]|…)$/.exec(source.summary)
   if (!match) return
   const [, id, status, detail] = match
@@ -128,7 +138,7 @@ function notice(source: unknown) {
     : reason && isWritingReason(reason) ? reason
     : detail?.includes('interru') ? 'writeInterrupted'
     : detail?.includes('unknown') || detail === 'HUA_CHAIN_OUTCOME_UNKNOWN' ? 'writeUnknown' : 'writeFailed'
-  return { id, key, auto: false, completed: status === 'completed' } as const
+  return { id, key, auto: false } as const
 }
 
 function ResultCard({ results: { view, place, t, open }, result }: {
@@ -167,8 +177,17 @@ function SelectionResult({ results, turn, title, before, after }: {
   results: Results, turn: number, title: string, before: string, after: string
 }) {
   const { place, sessionId, t, documentCopy } = results
-  const status = useSyncExternalStore(place.subscribe, () => sessionId && place.read().selectionResults?.[sessionId + ':' + String(turn)])
-  return <ChangeCard selection title={title} before={before} after={after} status={status} t={t} documentCopy={documentCopy} />
+  const key = sessionId ? sessionId + ':' + String(turn) : ''
+  const decision = useSyncExternalStore(place.subscribe, () => place.read().selectionResults?.[key])
+  const version = useSyncExternalStore(place.subscribe, () => {
+    for (const review of Object.values(place.read().reviews ?? {})) {
+      const index = review.resultKeys?.indexOf(key)
+      if (index !== undefined && index >= 0) return index + 2
+    }
+    return 2
+  })
+  return <ChangeCard selection version={1} target={decision?.version ?? version}
+    title={title} before={before} after={after} status={decision?.status} t={t} documentCopy={documentCopy} />
 }
 
 function Reply({ nodes, turn, children, results, node }: {
@@ -187,8 +206,9 @@ function Reply({ nodes, turn, children, results, node }: {
     const request = block && selectionRule.match(block.text, 0)?.data
     if (request && request.intent !== 'ask') {
       const reply = closing.blocks.map(item => item.kind === 'text' ? item.text : '').join('').trim()
-      const after = request.intent === 'rewrite' ? reply : suggestedText(reply)
-      if (after) return <SelectionResult results={results} turn={turn} title={request.title} before={request.original} after={after} />
+      const result = selectionSuggestion(request, reply)
+      if (result.kind === 'unchanged') return null
+      if (result.kind === 'suggestion') return <SelectionResult results={results} turn={turn} title={request.title} before={request.original} after={result.text} />
     }
   }
   if (steering.length || tools.some(tool => tool.root.name !== 'check_task')) return children
@@ -211,11 +231,8 @@ export function WritingPresentation({ node, nodes, children }: { node: ChatNode,
     if (!result) return children
     const { id, key } = result
     if (key) return <ResultCard results={results} result={{ id, key, auto: result.auto }} />
-    if (!result.completed) return null
-    // 离开作品时写完，可能只有会话中的成功通知，没有收到运行帧。
-    const stored = results.place.read().writingSteps?.[id]
-    if (stored && (stored.turn !== undefined || stored.scriptId !== results.view.id)) return null
-    return <DraftResult results={results} step={stored} id={brandString<ChainRunId>(id)} />
+    // 成功记录按链运行统一显示在轮次末尾，通知与运行帧的到达顺序不影响卡片数。
+    return null
   }
   const { location } = node
   if (location.kind !== 'turn' && location.kind !== 'step') return children

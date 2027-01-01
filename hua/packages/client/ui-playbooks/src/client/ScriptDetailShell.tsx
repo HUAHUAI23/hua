@@ -33,7 +33,7 @@ import { useWriting } from './useWriting.ts'
 import { ScriptOutputsCard } from './ScriptOutputsCard.tsx'
 import { WorkspaceSplit } from './WorkspaceSplit.tsx'
 import { EpisodeActions, EpisodeGate } from './WorkActions.tsx'
-import { WritingChanges, WritingResults, rememberWriting } from './WritingPresentation.tsx'
+import { WritingChanges, WritingResults, recoverWriting, rememberWriting } from './WritingPresentation.tsx'
 import { WritingCard } from './WritingCard.tsx'
 import styles from './workspace.module.css'
 
@@ -170,6 +170,7 @@ export function ScriptDetailShell({
     },
     onView: view => {
       currentView.current = view
+      recoverWriting(place, view, lastTurn())
       if (view.activeRun) rememberWriting(place, view.activeRun, view, lastTurn())
       setSyncedView(view)
       const requested = lastFocus.current

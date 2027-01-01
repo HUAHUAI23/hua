@@ -9,6 +9,8 @@ import { brandString } from '@deepseek-ai/dsh-brand'
 import { WRITING_SCOPE, writingSessionId } from '@hua/playbooks/types'
 import type { CheckpointId, Position, RequestId, RunId, ScriptId } from '@hua/playbooks'
 import { UnconfirmedReferences } from '../src/client/handoffLibraries.ts'
+import { ChangeCard } from '../src/client/ChangeCard.tsx'
+import { WritingChanges, WritingResults } from '../src/client/WritingPresentation.tsx'
 import { HandoffDialog } from '../src/client/HandoffDialog.tsx'
 import { QueryClientProvider } from '@tanstack/react-query'
 import { findDocumentOwner } from '../src/client/document-owner.ts'
@@ -323,6 +325,64 @@ describe('写作', () => {
     const latest = playbooks.read(work.id, at.outline).checkpoints.at(-1)!
     expect(documents.read(latest.documentId).content).toBe('渡船靠岸。')
     expect(execute).toHaveBeenCalledTimes(1)
+  })
+
+  it('长稿对照折叠未改行，逐处跳转并只强调实际变动的文字', () => {
+    const middle = Array.from({ length: 18 }, (_, i) => '场景' + String(i)).join('\n')
+    const scroll = vi.spyOn(HTMLElement.prototype, 'scrollIntoView').mockClear()
+    render(<ChangeCard title="剧本" before={`天黑风大\n${middle}\n船靠岸`} after={`天亮风小\n${middle}\n船离岸`}
+      status="applied" version={4} documentCopy={documentCopy} t={createTranslator('zh')} />)
+    fireEvent.click(screen.getByTestId('writing-change'))
+    const dialog = screen.getByTestId('writing-comparison')
+    expect(dialog.textContent).toContain('v4 → v5')
+    expect(Array.from(dialog.querySelectorAll('mark'), mark => mark.textContent)).toEqual(['黑', '大', '亮', '小', '靠', '离'])
+    expect(dialog.textContent).not.toContain('场景8')
+    fireEvent.click(button('diffExpandLines'))
+    expect(dialog.textContent).toContain('场景8')
+    expect(button(zh.previousChange).disabled).toBe(true)
+    fireEvent.click(button(zh.nextChange))
+    expect(button(zh.nextChange).disabled).toBe(true)
+    expect(dialog.textContent).toContain('2 / 2')
+    fireEvent.click(button(zh.previousChange))
+    expect(dialog.textContent).toContain('1 / 2')
+    expect(scroll).toHaveBeenCalledTimes(2)
+  })
+
+  it.each(['adopt', 'reject'] as const)('手改第一行再改第二行，%s 后重新打开只算第二行', async action => {
+    const { work, playbooks, actions, execute, settle } = setup()
+    const step = { ...work.focus, scriptId: work.id, expectedRevision: work.revision }
+    const write = async (content: string, edit: Parameters<typeof playbooks.estimate>[0]) => {
+      execute.mockResolvedValueOnce({
+        status: 'succeeded', usage: { currency: 'CNY', amount: 1, metrics: { calls: 1 } }, diagnostics: [],
+        candidate: { chain: 'screenplay', content, basisRefs: [work.source] },
+      })
+      const run = playbooks.run(edit, playbooks.estimate(edit).id, brandString<RequestId>(uuidv7()))
+      await settle(work.id)
+      return run
+    }
+    const first = await write('原开场\n原结尾', step)
+    const revised = await write('作者开场\n新结尾', {
+      ...step, candidate: { runId: first.id, text: '作者开场\n原结尾' }, authorRequest: '换结尾',
+    })
+    const check = async (status: string) => {
+      const view = playbooks.read(work.id)
+      const panel = render(<QueryClientProvider client={createPlaybooksQueryClient()}>
+        <WritingResults value={{ view, actions, sessionId: writingSessionId(work.id), place: createPlaceStore(),
+          t: createTranslator('zh'), documentCopy, open: vi.fn() }}><WritingChanges /></WritingResults>
+      </QueryClientProvider>)
+      await waitFor(() => { expect(screen.getAllByTestId('writing-change')).toHaveLength(2) })
+      const card = screen.getAllByTestId('writing-change')[1]!
+      expect(card.textContent).toContain(status + '+1−1')
+      fireEvent.click(card)
+      const comparison = screen.getByTestId('writing-comparison')
+      expect(comparison.textContent).toContain('作者开场')
+      expect(comparison.textContent).not.toContain('原开场')
+      panel.unmount()
+    }
+    await check(zh.viewChanges)
+    playbooks.decide(step, revised.id, action)
+    await check(action === 'adopt' ? zh.changeApplied : zh.changeDiscarded)
+    expect(execute).toHaveBeenCalledTimes(2)
   })
 
   it('手改候选随修改意见提交，能在版本中取回原稿，重写不传旧稿', async () => {

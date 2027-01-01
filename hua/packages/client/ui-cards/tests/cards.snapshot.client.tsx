@@ -1048,6 +1048,7 @@ it('cold-replays writing notices once while keeping other jobs and mixed replies
       stages: [{ stageId: 'drafts', completed: 0, total: 1, batch: { index: 1, from: 1, to: 1 },
         locked: false, redo: false, resume: position, steps: [{ position, state: 'ready' }] }],
       activeRun: { id: runId, position, scriptId, chainRunId: chainId(1), state: 'awaiting_checkpoint' },
+      writingHistory: [{ stageId: position.stageId, stepId: position.stepId, episodeKey: 1, chainRunId: chainId(1) }],
       following: null, checkpoints: [], changes: [], waiting: [], actions: [],
     },
   })

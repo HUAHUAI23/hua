@@ -4,7 +4,7 @@ import { createPortal } from 'react-dom'
 import { Button, TopicButton } from '@hua/ui-kit/client'
 import { passageChanges } from '@hua/playbooks/types'
 import { PassageDock } from './conversationDock.tsx'
-import { selectionMessage, selectionRule, suggestedText, type SelectionIntent } from './selectionMessage.tsx'
+import { selectionMessage, selectionRule, selectionSuggestion, type SelectionIntent } from './selectionMessage.tsx'
 import { formatMessage, type TranslateFn } from './locales.ts'
 import type { PlaceStore } from './place.ts'
 import { selectedPassage, selectionReply, selectionTurn, type Passage, type SelectionConversation } from './selection.ts'
@@ -113,7 +113,7 @@ export function SelectionEditor({ children, identity, title, source, free, disab
     if (ended?.resultKeys) {
       const selectionResults = { ...place.read().selectionResults }
       ended.resultKeys.forEach((key, index) => {
-        if (key) selectionResults[key] = accepted?.index === index ? 'applied' : 'discarded'
+        if (key) selectionResults[key] = { version: index + 2, status: accepted?.index === index ? 'applied' : 'discarded' }
       })
       place.write({ reviews: next, selectionResults })
     } else place.write({ reviews: next })
@@ -153,18 +153,18 @@ export function SelectionEditor({ children, identity, title, source, free, disab
     const review = quoteReview ?? place.read().reviews?.[identity]
     if (!review || request !== review.pending || (!quoteReview && review.source !== source) || review.key !== identity) return
     const next = { ...review, pending: undefined }
-    const replacement = request.intent === 'auto' ? suggestedText(reply) : request.intent === 'rewrite' ? reply : undefined
-    if (!reply || replacement === '') {
+    const result = selectionSuggestion({ intent: request.intent, original, proposal }, reply)
+    if (result.kind === 'failed') {
       update(next)
       fail(true)
-    } else if (replacement === undefined || replacement === original || replacement === proposal) {
-      update({ ...next, unchanged: replacement !== undefined })
+    } else if (result.kind !== 'suggestion') {
+      update({ ...next, unchanged: result.kind === 'unchanged' })
     } else {
       const instruction = selectionRule.match(request.prompt, 0)?.data.instruction ?? review.instruction
       const turn = selectionTurn(conversation?.chat.getSnapshot(), request.prompt, request.after, request.steeringOffset)
       const key = turn !== undefined && conversation?.sessionId ? conversation.sessionId + ':' + String(turn) : ''
       const resultKeys = [...(review.resultKeys ?? review.versions.map(() => '')), key]
-      update({ ...next, instruction, decisions: undefined, resultKeys, versions: [...review.versions, replacement], index: review.versions.length, unchanged: false })
+      update({ ...next, instruction, decisions: undefined, resultKeys, versions: [...review.versions, result.text], index: review.versions.length, unchanged: false })
     }
   })
   type Register = SelectionConversation['registerMessageReference']

@@ -1891,3 +1891,79 @@
 
 .added { color: var(--dsw-alias-state-success-primary); }
 .removed { color: var(--dsw-alias-state-error-primary); }
+
+.comparison {
+  container-type: inline-size;
+  display: grid;
+  min-width: 0;
+  gap: 8px;
+  color: var(--dsw-alias-label-primary);
+  font-size: 13px;
+}
+
+.compareBar, .compareNavigation {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.compareNavigation { margin-inline-start: auto; }
+.compareHead { display: none; }
+.compareBody { max-height: 50dvh; overflow: auto; }
+
+.compareBefore, .compareAfter {
+  display: grid;
+  grid-template-columns: 3em minmax(0, 1fr);
+  padding: 4px 10px 4px 0;
+  line-height: 1.65;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.compareBefore > span:first-child, .compareAfter > span:first-child {
+  text-align: end;
+  padding-inline-end: 10px;
+  color: var(--dsw-alias-label-secondary);
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+}
+
+.compareBefore { --compare-color: var(--dsw-alias-state-error-primary); }
+.compareAfter { --compare-color: var(--dsw-alias-state-success-primary); }
+.compareRow:is([data-diff-kind='changed'], [data-diff-kind='added'], [data-diff-kind='removed']) > div {
+  background: color-mix(in srgb, var(--compare-color) 13%, transparent);
+}
+
+.compareRow mark {
+  background: color-mix(in srgb, var(--compare-color) 30%, transparent);
+  color: inherit;
+}
+
+.compareExpand {
+  display: block;
+  width: 100%;
+  padding: 6px;
+  background: var(--dsw-alias-bg-layer-1);
+  color: var(--dsw-alias-label-secondary);
+  cursor: pointer;
+}
+@media (hover: hover) {
+  .compareExpand:hover { color: var(--dsw-alias-label-primary); }
+}
+
+@container (width < 640px) {
+  .compareRow[data-diff-kind='same'] .compareAfter { display: none; }
+  .compareRow:is([data-diff-kind='removed'], [data-diff-kind='changed']) .compareBefore > span:first-child::before { content: '− '; }
+  .compareRow:is([data-diff-kind='added'], [data-diff-kind='changed']) .compareAfter > span:first-child::before { content: '+ '; }
+}
+
+@container (width >= 640px) {
+  .compareRow, .compareHead {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 2px;
+  }
+  .compareAfter { grid-column: 2; }
+  .compareHead > span { padding-inline-start: 3em; color: var(--dsw-alias-label-secondary); }
+}

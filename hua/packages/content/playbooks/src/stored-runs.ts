@@ -71,12 +71,12 @@ export function acknowledgeWritingNotice(database: HuaDb, id: RunId, session: Se
 
 const candidateSchema = z.strictObject({
   referenceKey: z.string().regex(/^[a-f0-9]{64}$/).optional(), fromScratch: z.boolean().optional(),
-  runId: runIdSchema.nullable(), previousRequests: z.array(z.string()), authorEdits: z.array(z.string()),
+  runId: runIdSchema.nullable(), text: z.string().optional(), previousRequests: z.array(z.string()), authorEdits: z.array(z.string()),
 })
 
 function parseCandidate(value: string | null) {
   if (value === null) return { restoreRunId: null, notes: undefined }
-  const { runId, ...notes } = candidateSchema.parse(JSON.parse(value))
+  const { runId, text: _text, ...notes } = candidateSchema.parse(JSON.parse(value))
   return { restoreRunId: runId, notes }
 }
 
@@ -297,7 +297,10 @@ export function insertQueuedRun(
     stepId: quote.step.stepId,
     episode: quote.step.episode, episodeKey: entry.episodeKey,
   })
-  const candidate = entry.notes && { ...entry.notes, runId: quote.step.candidate?.runId ?? null }
+  const candidate = entry.notes && {
+    ...entry.notes, runId: quote.step.candidate?.runId ?? null,
+    ...(quote.step.authorRequest?.trim() && { text: quote.step.candidate?.text }),
+  }
   const inputsJson = JSON.stringify(materialsSchema.parse(quote.materials))
   const targetJson = JSON.stringify(targetSchema.parse(quote.target))
   db.run(`INSERT INTO script_runs (
@@ -420,6 +423,26 @@ export function unfinishedRun(db: SqliteSession, scriptId: ScriptId, position: R
     AND json_extract(position_json,'$.stageId')=? AND json_extract(position_json,'$.stepId')=?
     AND json_extract(position_json,'$.episodeKey') IS ?`, [scriptId, updated_at, position.stageId, position.stepId, position.episodeKey])
   return adopted ? undefined : { runId, state, text, chainRunId: found.data.chain_run_id, referenceKey: parseCandidate(found.data.candidate_json).notes?.referenceKey }
+}
+
+/** @param db - 当前读事务。
+ * @param scriptId - 已授权的作品。
+ * @returns 已完成的链与提交时的底稿，不依赖完成通知是否已收取。
+ */
+export function writingHistory(db: SqliteSession, scriptId: ScriptId) {
+  return db.all(`SELECT r.chain_run_id, r.position_json, r.target_json, prior.chain_run_id AS prior_chain,
+      json_extract(r.candidate_json,'$.text') AS edited
+    FROM script_runs r LEFT JOIN script_runs prior
+      ON prior.id=json_extract(r.candidate_json,'$.runId') AND prior.script_id=r.script_id
+    WHERE r.script_id=? AND r.state IN ('awaiting_checkpoint','adopted','rejected') AND r.chain_run_id IS NOT NULL
+    ORDER BY r.created_at, r.id`, [scriptId]).map(row => {
+    const { stageId, stepId, episodeKey } = runPositionSchema.parse(JSON.parse(z.string().parse(row.position_json)))
+    const target = targetSchema.parse(JSON.parse(z.string().parse(row.target_json)))
+    const base = row.prior_chain !== null
+      ? { chainRunId: chainRunIdSchema.parse(row.prior_chain), ...(row.edited !== null && { text: z.string().parse(row.edited) }) }
+      : target.kind === 'save' ? { documentId: target.documentId, version: target.expectedVersion } : undefined
+    return { chainRunId: chainRunIdSchema.parse(row.chain_run_id), stageId, stepId, episodeKey, ...(base && { base }) }
+  })
 }
 
 /** @param db - 当前读事务。

@@ -5,7 +5,7 @@ import type { FollowingStep, RunView, ScriptView } from '@hua/playbooks/types'
 import { expect, it, vi } from 'vitest'
 import { en, episodeLabel, zh } from '../src/client/locales.ts'
 import { clampPanelWidth, createPlaceStore, PANEL_WIDTH } from '../src/client/place.ts'
-import { rememberWriting } from '../src/client/WritingPresentation.tsx'
+import { recoverWriting, rememberWriting } from '../src/client/WritingPresentation.tsx'
 import { primaryAction, stepItems } from '../src/client/progress.ts'
 import { at, STAGED_METHOD } from './workbench.client.ts'
 
@@ -24,7 +24,7 @@ function view(change: Partial<ScriptView>): ScriptView {
     ...change,
   } as Partial<ScriptView> as ScriptView
 }
-const running = (state: RunView['state'], position = at.outline) => ({ id: uuidv7(), position, state }) as Partial<RunView> as RunView
+const running = (state: RunView['state'], position: RunView['position'] = at.outline) => ({ id: uuidv7(), position, state }) as Partial<RunView> as RunView
 const done = (focus: ScriptView['focus'], following: ScriptView['following'], actions: ScriptView['actions'] = ['estimate']) => {
   const base = view({ focus, following, actions })
   return { ...base, stages: base.stages.map(stage => ({
@@ -104,7 +104,7 @@ it('本机记录可往返，损坏或不可用时从空记录开始', () => {
   expect([10, 45.4, 90].map(clampPanelWidth)).toEqual([30, 45, 70])
 })
 
-it('写完后按原轮次和永久集键恢复变更，重复帧与集号变化不会替换对照基准', () => {
+it('写完后按原轮次和永久集键恢复变更，重连补齐离开时写好的稿件且不覆盖原轮次', () => {
   let raw: string | null = null
   const storage = { getItem: () => raw, setItem: (_key: string, value: string) => { raw = value } }
   const place = createPlaceStore(storage)
@@ -120,8 +120,16 @@ it('写完后按原轮次和永久集键恢复变更，重复帧与集号变化�
   expect(place.read().writingSteps?.[chainRunId]?.turn).toBeUndefined()
   rememberWriting(place, { ...run, state: 'awaiting_checkpoint' }, priorView, 3)
   rememberWriting(place, { ...run, state: 'adopted' }, { ...priorView, episodeKeys: [7, 8] }, 4)
-  place.write({ selectionResults: { 'a:3': 'applied', 'b:3': 'discarded' } })
+  const history = { ...priorView, writingHistory: [
+    { ...position, chainRunId: prior, episodeKey: 4 }, { ...position, chainRunId, episodeKey: 7 },
+  ] }
+  rememberWriting(place, { ...run, chainRunId: prior, state: 'running' }, priorView, 3)
+  recoverWriting(place, history, 5)
+  recoverWriting(place, history, 6)
+  const selectionResults = { 'a:3': { version: 2, status: 'applied' }, 'b:3': { version: 3, status: 'discarded' } } as const
+  place.write({ selectionResults })
   const restored = createPlaceStore(storage).read()
-  expect(restored.writingSteps?.[chainRunId]).toEqual({ ...run.position, scriptId, episode: 7, turn: 3, base: { chainRunId: prior } })
-  expect(restored.selectionResults).toEqual({ 'a:3': 'applied', 'b:3': 'discarded' })
+  expect(restored.writingSteps?.[chainRunId]).toEqual({ ...run.position, scriptId, episode: 7, turn: 3 })
+  expect(restored.writingSteps?.[prior]).toEqual({ ...position, scriptId, episode: 4, turn: 5 })
+  expect(restored.selectionResults).toEqual(selectionResults)
 })
