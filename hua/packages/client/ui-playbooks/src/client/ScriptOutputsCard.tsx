@@ -29,14 +29,16 @@ export function ScriptOutputsCard({ actions, view, step, t, hasManuscript, versi
     const position = { stageId, stepId, episode: spec?.episode ?? null }
     const current = samePosition(position, view.focus)
     const run = samePosition(position, view.activeRun?.position) ? view.activeRun : null
-    return { spec, position, current, run }
+    const runLabel = run?.state === 'awaiting_checkpoint' ? t('writingCandidate')
+      : isWriting(run) ? t('episodeStateWriting') : undefined
+    return { spec, position, current, runLabel }
   })
   const drafts = useQueries({
-    queries: entries.map(({ spec, position, current, run }) => {
+    queries: entries.map(({ spec, position, current, runLabel }) => {
       const key = spec && view.episodeKeys[spec.episode - 1]
       return {
         queryKey: ['hua', 'playbooks', 'output', view.id, view.revision, position, key],
-        enabled: !current && !run,
+        enabled: !current && runLabel === undefined,
         // 直接修改文档不会更新作品修订号，与正文面板一样定期重读。
         refetchInterval: 10_000,
         queryFn: async () => {
@@ -52,14 +54,12 @@ export function ScriptOutputsCard({ actions, view, step, t, hasManuscript, versi
     }),
   })
   const errors = drafts.filter(draft => draft.isEnabled && draft.isError)
-  const rows = entries.map(({ spec, position, current, run }, index) => {
+  const rows = entries.map(({ spec, position, current, runLabel }, index) => {
     const draft = current ? { adopted: view.checkpoints.at(-1)?.version, version, unfinished: !!view.unfinished }
       : drafts[index]?.data
-    const meta = run?.state === 'awaiting_checkpoint' ? t('writingCandidate')
-      : isWriting(run) ? t('episodeStateWriting')
-      : draft?.version === undefined ? (draft?.unfinished ? t('incomplete') : undefined)
+    const meta = runLabel ?? (draft?.version === undefined ? (draft?.unfinished ? t('incomplete') : undefined)
       : draft.version === draft.adopted ? `v${draft.version}`
-      : formatMessage(t('pendingDraft'), { version: draft.version })
+      : formatMessage(t('pendingDraft'), { version: draft.version }))
     if (!meta || (current && !hasManuscript)) return null
     const title = spec ? `${episodeLabel(t, spec)} · ${step.title}` : step.title
     return (

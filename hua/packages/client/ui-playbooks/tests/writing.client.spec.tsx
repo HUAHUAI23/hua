@@ -1867,6 +1867,35 @@ describe('位置与资料', () => {
     await waitFor(() => { expect(editor().value).toBe('稿件 2') })
   })
 
+  it.each(['unknown', 'applying'] as const)('第二集重写处于 %s 时可从第一集的本阶段产出打开已有正文', async state => {
+    const { mount, adopt, actions, work, playbooks, execute, settle } = setup({ method: SAMPLE_METHOD_DEF })
+    await adopt(at.episode(1))
+    await adopt(at.episode(2))
+    execute.mockResolvedValueOnce({
+      status: 'unknown', errorCode: 'HUA_CHAIN_OUTCOME_UNKNOWN',
+      diagnostics: [{ code: 'TIMEOUT', message: '超时' }], usage: { currency: 'CNY', amount: 0, metrics: { calls: 1 } },
+    })
+    const step = { ...at.episode(2), scriptId: work.id, expectedRevision: playbooks.read(work.id).revision }
+    playbooks.run(step, playbooks.estimate(step).id, brandString<RequestId>(uuidv7()))
+    await settle(work.id, 'unknown')
+    if (state === 'applying') {
+      actions.readScript = async (id, focus) => {
+        const view = playbooks.read(id, focus)
+        return { ...view, activeRun: { ...view.activeRun!, state } }
+      }
+    }
+    mount()
+    fireEvent.click(await screen.findByTestId(`playbook-script-card-${work.id}`))
+    await waitFor(() => { expect(editor().value).toBe('稿件 2') })
+    await selectEpisode(/标题 1 · Episode Drafting · 已完成/)
+    await waitFor(() => { expect(editor().value).toBe('稿件 1') })
+    fireEvent.click(button(zh.manuscriptClose))
+    const outputs = within(await screen.findByLabelText(zh.stageOutputs))
+    fireEvent.click(await outputs.findByRole('button', { name: /标题 2.*v1/ }))
+    await waitFor(() => { expect(editor().value).toBe('稿件 2') })
+    expect(execute).toHaveBeenCalledTimes(3)
+  })
+
   it.each(['手改', '中断'])('本阶段产出可从第一集打开第二集的%s稿', async kind => {
     const { open, adopt, actions, work, playbooks } = setup({ method: SAMPLE_METHOD_DEF })
     await adopt(at.episode(1))
