@@ -362,10 +362,6 @@ export function ScriptDetailShell({
     navigate(position)
     if (reveal) openPanel()
   })
-  const openOutput = useHandler((position: Position) => {
-    if (samePosition(position, focused?.focus)) openPanel()
-    else openManuscript(position)
-  })
   const closePanel = useHandler(() => {
     setExpanded(false)
     savePanel({ ...panel, closed: true })
@@ -592,7 +588,7 @@ export function ScriptDetailShell({
         outputs={panel.closed && focused && step && (
           <ScriptOutputsCard actions={actions} view={focused} step={step} t={t}
             hasManuscript={hasManuscript} version={manuscript.data?.current.version ?? manuscript.saved?.version}
-            onOpen={openOutput} />
+            onOpen={openManuscript} />
         )}
         onResize={resizePanel}
         resizeLabel={t('manuscriptResize')}

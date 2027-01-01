@@ -759,6 +759,7 @@ describe('写作过程', () => {
     const { write, place, mount } = await writing({ closed: true })
     await write({ text: '第一段' })
     fireEvent.click(button(zh.manuscriptClose))
+    expect(within(screen.getByLabelText(zh.stageOutputs)).getByText(zh.episodeStateWriting)).toBeTruthy()
     expect(screen.queryByTestId('live-manuscript')).toBeNull()
     await waitFor(() => { expect(card().getByText('3 字符')).toBeTruthy() })
 
@@ -1753,6 +1754,17 @@ describe('稿件', () => {
     expect(place.read().panel.closed).toEqual({ [second.work.id]: '' })
   })
 
+  it.each([zh.tabVersions, zh.tabBasis])('从%s收起再点击本阶段产出时直接显示当前稿件正文', async tab => {
+    const { open, adopt } = setup()
+    await adopt(at.outline)
+    await open()
+    fireEvent.click(steps()[0]!)
+    fireEvent.click(await screen.findByRole('tab', { name: new RegExp(tab) }))
+    fireEvent.click(button(zh.manuscriptClose))
+    fireEvent.click(within(screen.getByLabelText(zh.stageOutputs)).getByRole('button', { name: /故事梗概.*v1/ }))
+    await waitFor(() => { expect(editor().value).toBe('稿件 1') })
+  })
+
   it('收起、放大和调整宽度时会话保持挂载，Esc 退出放大', async () => {
     const { open, adopt } = setup()
     await adopt(at.outline)
@@ -1837,6 +1849,49 @@ describe('位置与资料', () => {
     expect(rows[0]?.hasAttribute('aria-current')).toBe(false)
     expect(place.read().panel.closed[work.id]).toBe('')
     expect(run).not.toHaveBeenCalled()
+  })
+
+  it('本阶段产出从第一集打开第二集待确认的候选稿', async () => {
+    const { open, adopt, settle, work, execute } = setup({ method: SAMPLE_METHOD_DEF })
+    await adopt(at.episode(1))
+    await open()
+    fireEvent.click(primary())
+    await waitFor(() => { expect(execute).toHaveBeenCalledTimes(2) })
+    await settle(work.id)
+    await waitFor(() => { expect(editor().value).toBe('稿件 2') })
+    await selectEpisode(/标题 1 · Episode Drafting · 已完成/)
+    await waitFor(() => { expect(editor().value).toBe('稿件 1') })
+    fireEvent.click(button(zh.manuscriptClose))
+    const outputs = within(await screen.findByLabelText(zh.stageOutputs))
+    fireEvent.click(outputs.getByRole('button', { name: /标题 2.*候选稿/ }))
+    await waitFor(() => { expect(editor().value).toBe('稿件 2') })
+  })
+
+  it.each(['手改', '中断'])('本阶段产出可从第一集打开第二集的%s稿', async kind => {
+    const { open, adopt, actions, work, playbooks } = setup({ method: SAMPLE_METHOD_DEF })
+    await adopt(at.episode(1))
+    if (kind === '手改') {
+      await adopt(at.episode(2))
+      const saved = playbooks.read(work.id, at.episode(2)).checkpoints.at(-1)!
+      await actions.saveSource(saved.documentId, '第二集修改', saved.version)
+    } else {
+      const runId = brandString<RunId>(uuidv7())
+      actions.readScript = async (id, focus) => {
+        const view = playbooks.read(id, focus)
+        return view.focus.episode === 2
+          ? { ...view, unfinished: { runId, state: 'interrupted', text: '第二集开头', continuable: true } }
+          : view
+      }
+    }
+    await open()
+    await selectEpisode(/标题 1 · Episode Drafting · 已完成/)
+    await waitFor(() => { expect(editor().value).toBe('稿件 1') })
+    fireEvent.click(button(zh.manuscriptClose))
+    const outputs = within(await screen.findByLabelText(zh.stageOutputs))
+    const name = kind === '手改' ? /标题 2.*有修改 v2 · 未采用/ : /标题 2.*没写完/
+    fireEvent.click(await outputs.findByRole('button', { name }))
+    if (kind === '手改') await waitFor(() => { expect(editor().value).toBe('第二集修改') })
+    else expect((await screen.findByTestId('unfinished-manuscript')).textContent).toBe('第二集开头')
   })
 
   it('本阶段产出只列当前步骤同一批的稿件，点击另一集直接打开正文', async () => {

@@ -462,8 +462,11 @@ test('粘贴一段故事新建作品，完成首阶段各步骤并确认，进�
     await expect(output).toBeInViewport()
     await shot('stage-outputs')
     await output.click()
+    await expect(panel().getByRole('tab', { name: /^(Text|正文)$/ })).toHaveAttribute('aria-selected', 'true')
+    await expect(panel().locator('[contenteditable="true"]')).toContainText('林岚决定出海')
     const adoptedV2 = /^(Adopted|已采用) v2$/
     await expect(panel().locator('header').getByText(adoptedV2)).toBeVisible()
+    await panel().getByRole('tab', { name: /^(Versions|版本)$/ }).click()
     const history = panel().getByRole('navigation', { name: /^(Revision history|修改记录)$/ })
     await expect(history.getByRole('button', { name: /^v2 ·/ }).getByText(adoptedV2)).toBeVisible()
 
