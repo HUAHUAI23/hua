@@ -218,15 +218,17 @@ export function followingStep(
  * @param valid - 仍然有效的检查点所在位置，不含待审候选。
  * @param changes - 已采纳稿件的依据变化。
  * @param episode - 所选分集，决定各阶段列出哪一集的步骤。
+ * @param finished - 计算进度时保留尚待核对上游的已完成步骤。
  * @returns 各阶段进度与第一处缺口。
  */
 export function progression(
   slots: readonly Slot[], valid: ReadonlySet<Slot>, changes: ReadonlyMap<Slot, readonly BasisChange[]>, episode: number | null,
+  finished = valid,
 ): StageProgress[] {
   const stages: StageProgress[] = []
   for (const [stageId, group] of Map.groupBy(slots, slot => slot.position.stageId)) {
     const first = group.find(slot => !valid.has(slot))
-    const completed = group.reduce((count, slot) => count + Number(valid.has(slot)), 0)
+    const completed = group.reduce((count, slot) => count + Number(finished.has(slot)), 0)
     const resume = first ?? group.at(-1) ?? invalid()
     const shown = episode ?? resume.position.episode ?? 1
     const states = group.map(slot => ({ position: slot.position, state: stepState(slot, valid, changes) }))

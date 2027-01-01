@@ -105,6 +105,8 @@ export interface ChainIntents {
       readonly work?: { readonly title: string; readonly episodeCount?: number }
       /** 顺序与 continuity 一致。 */
       readonly references?: readonly WritingReference[]
+      /** 与 continuity 同序。作者明确沿用采用稿时，另锁定未采用的工作稿版本。 */
+      readonly referenceHeads?: readonly number[]
       readonly current?: WritingRevision
       readonly written?: WrittenOpening
     }

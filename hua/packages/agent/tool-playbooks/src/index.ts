@@ -84,6 +84,8 @@ const edit = { scriptId: text, expectedRevision: integer } as const
 const step = { ...edit, position: { ...position, required: true } } as const
 const runInput = {
   ...step, authorRequest: { type: 'string', description: '本轮写作要求。' },
+  referenceKey: { type: 'string', description: '先用 playbook_read 的 references 查看参考与版本。有 pendingVersion 时让作者选择，采用修改先逐份 playbook_amend 再重读，仍用已采用稿才传该次预览的 referenceKey。' },
+  fromScratch: { type: 'boolean', description: '仅作者明确要求从头重写时传 true，默认基于本步最新采用稿重跑。' },
   candidateRunId: { type: 'string', description: '替换待审稿时传当前运行 ID。带要求时在原稿上修改，不带要求时从头重写。' },
   candidateText: { type: 'string', description: '仅在作者手改后随修改意见传入完整候选正文。' },
   continueRunId: { type: 'string', description: '停下的运行 ID，保留它已写出的正文，按 authorRequest 从断点接着写。插话时先用 check_task 确认 continuable 为 true 才可停下续写，结果有 candidateRunId 时一并传入。' },
@@ -150,6 +152,8 @@ function estimate(ctx: Context, args: InferArgs<typeof runInput>, exec: ToolExec
         runId: brandString<RunId>(args.candidateRunId), ...(args.candidateText !== undefined && { text: args.candidateText }),
       } }),
       ...(args.continueRunId !== undefined && { continueFrom: brandString<RunId>(args.continueRunId) }),
+      ...(args.referenceKey !== undefined && { referenceKey: args.referenceKey }),
+      ...(args.fromScratch !== undefined && { fromScratch: args.fromScratch }),
       ...(args.authorRequest !== undefined && { authorRequest: args.authorRequest }),
     })
   }, undefined, exec.agent ? { owner: exec.agent } : undefined)
@@ -685,15 +689,18 @@ function register(ctx: Context): void {
     checkpoint, (args, scope) => reopen(args, scope, 'redo'))
 
   instant('playbook_amend', '仅按作者明确指示将手改稿的确切 DOC 版本确认为检查点。', 'draft',
-    { ...step, draft: basis }, (args, scope) => {
+    { ...step, draft: basis, keepChanges: { type: 'string', description: '作者选择保持不变时传 script 返回的 keepChanges 和当前采用稿版本，确认已知的上游变化，不改正文。' } }, (args, scope) => {
       const scriptId = brandString<ScriptId>(args.scriptId)
       const location = focus(args.position)
       scoped(scope, ctx.playbooks.read(scriptId, location))
-      const work = ctx.playbooks.amend({ scriptId, expectedRevision: args.expectedRevision, ...location }, document(args.draft))
+      const work = ctx.playbooks.amend({
+        scriptId, expectedRevision: args.expectedRevision, ...location,
+        ...(args.keepChanges !== undefined && { keepChanges: args.keepChanges }),
+      }, document(args.draft))
       const cp = work.checkpoints.at(-1)
       if (!cp) throw new PlaybookError('HUA_PLY_OUTCOME_UNKNOWN')
       return { status: 'amended', scriptId, revision: work.revision, position: { ...work.focus }, ...receipt(cp) }
-    }, args => `确认改稿 ${args.draft.documentId} v${args.draft.version}，作品 ${args.scriptId} r${args.expectedRevision}，${JSON.stringify(args.position)}。`)
+    }, args => `${args.keepChanges ? '保持不变' : '确认改稿'} ${args.draft.documentId} v${args.draft.version}，作品 ${args.scriptId} r${args.expectedRevision}，${JSON.stringify(args.position)}。`)
 
 }
 

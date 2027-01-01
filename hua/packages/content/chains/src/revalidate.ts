@@ -91,10 +91,14 @@ function checkInputs(
   const refs = sources(request)
   if (!isDeepStrictEqual(refs, context.documents.map(({ content: _content, ...source }) => source))) stale()
   const documents = targets.documents.list(scope)
-  for (const { documentId, version } of refs) {
+  const heads = request.chain === 'screenplay' ? request.intent.step?.referenceHeads : undefined
+  const continuity = request.chain === 'screenplay' ? request.intent.continuity ?? [] : []
+  if (heads && heads.length !== continuity.length) stale()
+  for (const [index, { documentId, version }] of refs.entries()) {
     const doc = documents.find(value => value.id === documentId)
     if (!doc) throw new ChainError('HUA_CHAIN_FORBIDDEN')
-    if (doc.currentVersion !== version) stale()
+    const expected = heads?.[index - (refs.length - continuity.length)] ?? version
+    if (expected < version || doc.currentVersion !== expected) stale()
   }
   if (request.chain === 'screenplay' || request.chain === 'storyboard') {
     const { target } = request.intent

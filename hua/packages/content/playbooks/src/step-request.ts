@@ -24,6 +24,8 @@ export function isActiveRunState(state: RunState): boolean {
 
 /** @param step - 明确指定的运行 ID 不可为空，否则不得退回从头写作。 */
 export function checkRunIds(step: Step): void {
+  if (step.keepChanges !== undefined || (step.fromScratch !== undefined && (typeof step.fromScratch !== 'boolean'
+    || step.candidate || step.retryFrom || step.continueFrom))) throw new PlaybookError('HUA_PLY_MISSING_INPUT')
   if (step.retryFrom !== undefined && (!step.retryFrom.trim() || step.authorRequest !== undefined
     || step.continueFrom !== undefined || step.candidate !== undefined)) throw new PlaybookError('HUA_PLY_MISSING_INPUT')
   if ((step.continueFrom !== undefined && !step.continueFrom.trim()) || (step.candidate && !step.candidate.runId.trim())) {
@@ -191,7 +193,7 @@ export function quoteStep(
         candidate = reviseCandidate(original, step.candidate.text ?? original, active.notes, active.request)
       }
     }
-    prepared = script.prepare(slot, retry ? retry.authorRequest ?? undefined : step.authorRequest, candidate, opening)
+    prepared = script.prepare(slot, retry ? retry.authorRequest ?? undefined : step.authorRequest, step.fromScratch ? null : candidate, opening, step.referenceKey)
   } catch (cause) {
     throw mapRunError(cause)
   }
@@ -217,12 +219,14 @@ export function quoteStep(
     stageId: slot.position.stageId,
     stepId: slot.position.stepId,
     episode: slot.position.episode,
+    ...(step.referenceKey !== undefined && { referenceKey: step.referenceKey }),
+    ...(step.fromScratch !== undefined && { fromScratch: step.fromScratch }),
     ...(step.authorRequest !== undefined && { authorRequest: step.authorRequest }),
     ...(step.candidate && { candidate: step.candidate }),
     ...(step.continueFrom !== undefined && { continueFrom: step.continueFrom }),
     ...(step.retryFrom !== undefined && { retryFrom: step.retryFrom }),
   }
-  const checkpoint = step.candidate ? 'required' : slot.definition.checkpoint ?? 'required'
+  const checkpoint = step.candidate || slot.history.length ? 'required' : slot.definition.checkpoint ?? 'required'
   const requestDigest = canonicalDigest([edit, request, materials, ceiling, checkpoint, ...(route ? [route] : [])])
   const id = brandString<QuoteId>(requestDigest)
   const quote: Quote = deepFreeze(structuredClone({
@@ -239,7 +243,7 @@ export function quoteStep(
   return {
     quote,
     // 无意见重写保留空记录，采纳后不再沿用被替换稿的要求和手改。
-    notes: current || written || step.candidate ? {
+    notes: current || written || step.candidate || step.fromScratch ? {
       previousRequests: [...current?.previousRequests ?? [], ...written?.requests ?? []], authorEdits: current?.authorEdits ?? [],
     } : undefined,
     request: deepFreeze(structuredClone(request)),

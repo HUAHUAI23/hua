@@ -20,7 +20,10 @@ const inputs = z.array(z.union([
   ref.extend({ position, checkpointId, sourceSeq: positive }),
 ]))
 // 重新打开的稿件沿用同位置历史检查点的完整依据（包括已删除的集）。
-const reopened = z.tuple([z.strictObject({ sourceId: checkpointId, mode: z.enum(['continue', 'redo']) })])
+const reopened = z.tuple([z.discriminatedUnion('mode', [
+  z.strictObject({ sourceId: checkpointId, mode: z.enum(['continue', 'redo']) }),
+  z.strictObject({ sourceId: checkpointId, mode: z.literal('keep'), keptChanges: z.string().regex(/^[a-f0-9]{64}$/) }),
+])])
 const record = z.strictObject({
   id: checkpointId, stage_id: stageId, step_id: stepId, episode_no: z.int().nonnegative(),
   seq: positive, parent_id: checkpointId.nullable(), document_id: DocumentIdSchema, version: positive,
@@ -92,6 +95,7 @@ function restore(work: ScriptState, rows: ReadonlyMap<string, Stored>): void {
     }
     const source = reopen && slot.history.find(cp => cp.id === reopen.sourceId)
     if (reopen && !source) throw new PlaybookError('HUA_PLY_STORAGE_FAILED')
+    if (reopen?.mode === 'keep' && (source !== parent || source?.version !== row.version)) throw new PlaybookError('HUA_PLY_STORAGE_FAILED')
     const refs = source?.inputs ?? materials?.map((input): Checkpoint['inputs'][number] => {
       if (input.position === null) return input
       const { sourceSeq, ...material } = input
@@ -108,7 +112,8 @@ function restore(work: ScriptState, rows: ReadonlyMap<string, Stored>): void {
     slot.history.push({
       id: row.id, position: slot.position, seq: row.seq, parentId: row.parent_id,
       documentId: row.document_id, version: row.version, inputs: refs,
-      ...(reopen ? { kind: 'reopen', ...reopen } as const
+      ...(reopen?.mode === 'keep' ? { kind: 'amend', keptChanges: reopen.keptChanges } as const
+        : reopen ? { kind: 'reopen', ...reopen } as const
         : row.author === 'person' ? { kind: 'amend' } as const : { kind: 'adopt', ...run } as const),
     })
   }
@@ -137,7 +142,8 @@ export function saveCheckpoint(db: SqliteSession, work: ScriptState, cp: Checkpo
     id: cp.id, script_id: work.id, stage_id: cp.position.stageId, step_id: cp.position.stepId,
     episode_no: storageKey(work, cp.position.episode), seq: cp.seq, parent_id: cp.parentId,
     document_id: cp.documentId, version: cp.version, inputs_json: JSON.stringify(cp.kind === 'reopen'
-      ? reopened.parse([{ sourceId: cp.sourceId, mode: cp.mode }]) : inputs.parse(materials)),
+      ? reopened.parse([{ sourceId: cp.sourceId, mode: cp.mode }]) : cp.kind === 'amend' && cp.keptChanges
+        ? reopened.parse([{ sourceId: cp.parentId, mode: 'keep', keptChanges: cp.keptChanges }]) : inputs.parse(materials)),
     author: cp.kind === 'adopt' ? 'agent' : 'person',
   })
   db.writeSyncable('scripts', { id: work.id, revision: work.revision, characters_json: JSON.stringify(work.cast) })

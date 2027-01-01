@@ -722,6 +722,29 @@ export function playbooksContract(create: (options: FakePlaybooksOptions) => Pla
     expect(onCheckpoint).toHaveBeenCalledTimes(3)
   })
 
+  it('从头重跑仍锁住原稿，预览过期后须重新选择采用稿', async () => {
+    const { service, ready, step, documents, execute, work } = setup()
+    const one = service.decide(step, (await ready()).id, 'adopt')
+    const next = { ...edit(one), episode: 2 }
+    const two = service.decide(next, (await ready(next)).id, 'adopt')
+    const first = service.handoff(work.id, 1)
+    documents.save(first.documentId, '待采用版本', { expectedVersion: 1, ...person })
+    const rewrite = { ...edit(two), episode: 2, authorRequest: '换一个开头', fromScratch: true }
+    const preview = service.read(work.id, rewrite)
+    expect(() => service.estimate(rewrite)).toThrow(error('HUA_PLY_STALE_INPUT'))
+    documents.save(first.documentId, '新版待采用版本', { expectedVersion: 2, ...person })
+    expect(() => service.estimate({ ...rewrite, referenceKey: preview.referenceKey! })).toThrow(error('HUA_PLY_STALE_INPUT'))
+    const confirmed = { ...rewrite, referenceKey: service.read(work.id, rewrite).referenceKey! }
+    const run = await ready(confirmed)
+    const intent = execute.mock.calls.at(-1)![0].intent
+    expect(intent).toMatchObject({ target: { kind: 'save', expectedVersion: 1 }, authorRequest: '换一个开头' })
+    expect(intent).not.toHaveProperty('step.current')
+    expect(documents.read(two.checkpoints[0]!.documentId).version).toBe(1)
+    documents.save(first.documentId, '又有变化', { expectedVersion: 3, ...person })
+    expect(() => service.decide(confirmed, run.id, 'adopt')).toThrow(error('HUA_PLY_STALE_INPUT'))
+    service.decide(confirmed, run.id, 'reject')
+  })
+
   it('分集连写支持跨批次推进、承接上游缺稿暂停与恢复，并拒绝并发修改', async () => {
     const outlineStage = brandString<StageId>('outline')
     const beatStep = brandString<StepId>('beat')

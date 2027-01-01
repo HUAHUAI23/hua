@@ -283,7 +283,7 @@ it('无运行记录时按采纳版本交接，第二集改稿和恢复均追加�
   const original = service.read(id, step).checkpoints[0]!
   expect(original).toMatchObject({ ...second, kind: 'adopt' })
   expect(original).not.toHaveProperty('runId')
-  expect(service.list(scope).items[0]?.progress.completed).toBe(1)
+  expect(service.list(scope).items[0]?.progress.completed).toBe(3)
   expect(service.read(id, step).actions).toEqual(['amend'])
   expect(() => service.handoff(id, 2)).toThrow(expect.objectContaining({ code: 'HUA_PLY_STALE_INPUT' }))
   expect(() => service.amend({ ...step, expectedRevision: 3 }, draft))
@@ -299,7 +299,7 @@ it('无运行记录时按采纳版本交接，第二集改稿和恢复均追加�
   expect(checkpoint).toHaveBeenCalledExactlyOnceWith(event)
   expect(onCheckpoint).toHaveBeenCalledExactlyOnceWith(event)
   expect(service.handoff(id, 2)).toEqual(draft)
-  expect(service.list(scope).items[0]?.progress.completed).toBe(2)
+  expect(service.list(scope).items[0]?.progress.completed).toBe(3)
   expect(service.read(id).focus.episode).toBe(3)
   const restoredVersion = docs.restoreVersion(second.documentId, 1, { author: 'person', expectedVersion: 2 })
   const latest = { ...second, version: restoredVersion.version }
@@ -413,7 +413,7 @@ it('列表与焦点切换复用依据，DOC 变更和历史墓碑在作品修订
   const first = service.handoff(id, 1)
   const read = vi.spyOn(docs, 'read')
   const summary = service.list(scope).items[0]!
-  expect(summary.progress.completed).toBe(1)
+  expect(summary.progress.completed).toBe(3)
   expect(read).toHaveBeenCalled()
   read.mockClear()
   expect(service.read(id, step).actions).toEqual(['amend'])
@@ -421,8 +421,8 @@ it('列表与焦点切换复用依据，DOC 变更和历史墓碑在作品修订
   expect(read).not.toHaveBeenCalled()
 
   docs.save(first.documentId, '改稿', { expectedVersion: 1, author: 'person' })
-  expect(service.list(scope).items[0]).toMatchObject({ revision: summary.revision, progress: { completed: 0 } })
-  expect(service.read(id, step).changes).toContainEqual(expect.objectContaining({ ...first, currentVersion: 2 }))
+  expect(service.list(scope).items[0]).toMatchObject({ revision: summary.revision, progress: { completed: 3 } })
+  expect(service.read(id, step).changes).not.toContainEqual(expect.objectContaining({ ...first }))
   database.transaction(db => db.run('UPDATE document_versions SET deleted_at=1 WHERE document_id=? AND version=1', [first.documentId]))
   expect(service.read(id, step).changes).toContainEqual(expect.objectContaining({ ...first, currentVersion: null }))
 })

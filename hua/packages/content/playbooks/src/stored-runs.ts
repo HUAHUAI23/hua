@@ -28,7 +28,7 @@ const runPositionSchema = positionSchema.extend({ episodeKey: positive.nullable(
 const basisSchema = z.strictObject({ documentId: DocumentIdSchema, version: positive })
 const materialsSchema = z.array(z.union([
   basisSchema.extend({ position: z.null() }),
-  basisSchema.extend({ position: positionSchema, checkpointId: checkpointIdSchema }),
+  basisSchema.extend({ position: positionSchema, checkpointId: checkpointIdSchema, pendingVersion: positive.optional(), upstreamKey: z.string().regex(/^[a-f0-9]{64}$/).optional() }),
 ]))
 const targetSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('create'), title: z.string() }),

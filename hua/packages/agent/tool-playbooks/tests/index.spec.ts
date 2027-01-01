@@ -261,6 +261,31 @@ it('采纳与手改分别确认，重读和交接不能把历史摘要替换成�
   })
 })
 
+it('助手预览参考后可确认保留原稿，过期确认不能覆盖新变化', async () => {
+  const { ctx, service, invoke, create, documents, doc } = await host()
+  const { scriptId, step } = await create()
+  vi.spyOn(ctx.approval, 'request').mockResolvedValue('allowed-once')
+  const read = { id: scriptId, position: step.position }
+  expect(await invoke('read', { ...read, view: 'references' })).toMatchObject({
+    meta: { items: [{ documentId: doc.id, version: 1 }], referenceKey: service.read(scriptId).referenceKey },
+  })
+  await invoke('run', { ...step, requestId: 'keep' })
+  const runId = service.read(scriptId).activeRun!.id
+  await vi.waitFor(async () => {
+    expect(await invoke('check_task', { taskId: runId })).toMatchObject({ meta: { status: 'awaiting_checkpoint' } })
+  })
+  await invoke('decide', { scriptId, expectedRevision: 2, runId, action: 'adopt' })
+  const draft = service.handoff(scriptId, 1)
+  documents.save(doc.id, '变化一', { author: 'person', expectedVersion: 1 })
+  const confirm = { ...step, expectedRevision: 3, draft, keepChanges: service.read(scriptId, step.position).keepChanges! }
+  expect(await invoke('read', { ...read, view: 'script' })).toMatchObject({ meta: { keepChanges: confirm.keepChanges } })
+  documents.save(doc.id, '变化二', { author: 'person', expectedVersion: 2 })
+  expect(await invoke('amend', confirm)).toMatchObject({ isError: true })
+  expect(await invoke('amend', { ...confirm, keepChanges: service.read(scriptId, step.position).keepChanges! }))
+    .toMatchObject({ meta: { status: 'amended', document: draft } })
+  expect(service.handoff(scriptId, 1)).toEqual(draft)
+})
+
 it('切换历史结果需单次确认，审批期间的手改优先，重做不派发模型', async () => {
   const { ctx, service, invoke, create, documents, execute } = await host()
   const { scriptId, step } = await create()

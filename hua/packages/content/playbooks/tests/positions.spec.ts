@@ -204,7 +204,10 @@ describe('内存工作台的方法和位置', () => {
     expect(states(episode(2))).toEqual([['done', 'done'], ['ready']])
 
     docs.save(ideaDoc, '手改', { expectedVersion: 1, author: 'person' })
-    expect(states(episode(1))).toEqual([['edited', 'redo'], ['done']])
+    expect(states(episode(1))).toEqual([['edited', 'done'], ['done']])
+    expect(work.view(second).references).toMatchObject([{ documentId: ideaDoc, version: 1, pendingVersion: 2 }])
+    work.amend({ ...first, scriptId: work.id, expectedRevision: work.revision }, { documentId: ideaDoc, version: 2 })
+    expect(states(episode(1))).toEqual([['done', 'redo'], ['done']])
     expect(work.view().stages.map(item => item.redo)).toEqual([true, false])
   })
 

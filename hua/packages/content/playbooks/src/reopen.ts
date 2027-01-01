@@ -1,7 +1,7 @@
 /** 沿检查点保存的输入计算影响。步骤顺序只决定恢复后的焦点。 */
 import { DocumentError } from '@hua/documents'
 import { PlaybookError } from './errors.ts'
-import { inspectHistory, sameBasis } from './history.ts'
+import { sameBasis } from './history.ts'
 import { locate, type Slot } from './positions.ts'
 import type { ScriptState } from './script.ts'
 import { canonicalDigest } from './step-request.ts'
@@ -56,12 +56,12 @@ export function planReopen(work: ScriptState, target: ReopenTarget) {
   }
   if (!sameBasis(original.basisRefs, source.inputs)) throw new PlaybookError('HUA_PLY_STALE_INPUT')
   const affected = dependents(work.slots, slot).map(manuscript)
-  const { valid, trace } = inspectHistory(work.slots, work.docs, work.method.scope, work.input.source)
+  const { valid, trace } = work.inspectState()
   const staleInputs = trace(source).some(change => change.documentId !== source.documentId)
   const next = work.slots.slice(work.slots.indexOf(slot) + 1).find(item =>
     !valid.has(item) || affected.some(doc => doc.position === item.position))
   const resume = target.mode === 'redo' || staleInputs || !next ? slot.position : next.position
-  const versions = [work.input.source, ...work.slots.flatMap(item => item.history.slice(-1))].map(ref => {
+  const versions = [work.input.source, ...work.supplements, ...work.slots.flatMap(item => item.history.slice(-1))].map(ref => {
     const doc = docs.get(ref.documentId)
     return [ref.documentId, doc?.currentVersion, doc?.title]
   })
