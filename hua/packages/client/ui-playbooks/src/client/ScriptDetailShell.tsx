@@ -16,6 +16,7 @@ import { extractPlaybookErrorCode, isSamePlaybookScope, mapPlaybookErrorKey } fr
 import { EpisodeScopePicker } from './EpisodeScopePicker.tsx'
 import { formatMessage, type TranslateFn } from './locales.ts'
 import { ManuscriptPanel, type ManuscriptTab } from './ManuscriptPanel.tsx'
+import { RerunDialog } from './RerunDialog.tsx'
 import { CheckpointDialog } from './CheckpointDialog.tsx'
 import { MaterialEntries } from './MaterialsDialog.tsx'
 import type { PlaceStore } from './place.ts'
@@ -122,6 +123,7 @@ export function ScriptDetailShell({
   const [panel, setPanel] = useState(() => place.read().panel)
   const [dismissed, setDismissed] = useState<string>()
   const [expanded, setExpanded] = useState(false)
+  const [rerunOpen, setRerunOpen] = useState(false)
   const [historyOpen, setHistoryOpen] = useState(false)
   const [tab, setTab] = useState<ManuscriptTab>('text')
   const [contextError, setContextError] = useState(false)
@@ -348,9 +350,11 @@ export function ScriptDetailShell({
   const locked = updating || activeRun !== undefined
   const followAutoWrite = useHandler(() => { away.current = false })
   const action = focused && primaryAction(
-    manuscript.dirty && !activeRun && step?.status === 'done'
+    manuscript.dirty && !activeRun && (step?.status === 'done' || step?.status === 'redo')
       ? { ...focused, actions: [...focused.actions, 'amend'] } : focused,
-    { candidate: writing.candidate !== undefined, draftStale: manuscript.data?.basis?.stale === true },
+    { candidate: writing.candidate !== undefined, draftStale: manuscript.data?.basis?.stale === true
+      && !focused.checkpoints.at(-1)?.inputs.every(input => manuscript.data?.current.basisRefs.some(ref =>
+        ref.documentId === input.documentId && ref.version === input.version)) },
   )
 
   const openManuscript = useHandler((position: Position, reveal = true) => {
@@ -395,14 +399,22 @@ export function ScriptDetailShell({
     const draft = passageHint ? undefined : target?.takeDraft?.()
     if (await writing.write(draft?.text || undefined)) draft?.clear()
   }
-  const send = useHandler(() => { void write() })
+  const openRerun = useHandler(() => { writing.dismiss(); setRerunOpen(true) })
+  const closeRerun = useHandler(() => { setRerunOpen(false) })
+  const send = useHandler(() => {
+    if (focused?.references?.some(ref => ref.position && ref.pendingVersion)) openRerun()
+    else void write()
+  })
   const resume = useHandler(async () => {
     const runId = view?.unfinished?.runId
     const draft = passageHint ? undefined : target?.takeDraft?.()
     if (runId && await writing.continueFrom(runId, draft?.text || undefined)) draft?.clear()
   })
   const continueWritten = useHandler(() => { void resume() })
-  const rewrite = useHandler(() => { void writing.write() })
+  const rewrite = useHandler(() => {
+    if (!activeRun && focused?.referenceKey && focused.checkpoints.length) openRerun()
+    else void writing.write()
+  })
   const handoff = useHandler(() => { setHandoffOpen(true) })
   const closeHandoff = useHandler(() => { setHandoffOpen(false) })
   const ready = useHandler(() => {
@@ -630,12 +642,13 @@ export function ScriptDetailShell({
           resume={resumePrimary}
           gate={action.kind === 'gate' && <EpisodeGate actions={actions} count={action.count} disabled={locked}
             key={focused.id + ':' + String(action.count)} onUpdated={enterEpisodes} script={focused} t={t} />}
-          busy={writing.busy || (manuscript.busy && action.kind === 'amend')}
+          busy={writing.busy || (manuscript.busy && !!focused.checkpoints.length)}
           canHandoff={focused.actions.includes('handoff') && !activeRun}
           canRewrite={connected && step?.status === 'done' && focused.actions.includes('estimate') && !manuscript.dirty}
           disabled={failed || (writing.candidateEdited && action.kind === 'confirm') || (!connected && (resumePrimary !== undefined || action.kind === 'write' || action.kind === 'confirm'))}
           exportButton={<WorkExportButton actions={actions} key={focused.id} script={focused} t={t} />}
           notice={connected ? writing.candidateEdited ? t('candidateEdited') : undefined : sessionNotice}
+          onKeep={writing.keep}
           onHistory={showHistory}
           onHandoff={handoff}
           onPrimary={runPrimary}
@@ -649,6 +662,9 @@ export function ScriptDetailShell({
 
       {handoffOpen && focused && <HandoffDialog actions={actions} key={focused.id + ':' + String(focused.revision)}
         onClose={closeHandoff} onReady={ready} t={t} destinations={destinations} place={place} view={focused} />}
+      {rerunOpen && focused && step && !focused.activeRun && <RerunDialog key={positionKey} view={focused}
+        step={step.title} writing={writing} t={t} hasDraft={hasDraft} onClose={closeRerun}
+        disabled={!connected || failed || manuscript.dirty || manuscript.busy || autoRunning} />}
       {historyOpen && focused ? (
         <CheckpointDialog actions={actions} key={focused.id} dirty={manuscript.dirty}
           hasDraft={hasDraft}

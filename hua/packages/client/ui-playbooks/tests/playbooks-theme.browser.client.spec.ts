@@ -160,6 +160,12 @@ const actions = {
     episodes: ['夜渡', '旧信', '灯塔', '归途', '风暴', '清晨'].map((title, i) => ({ title, episode: i + 1 })),
     supplements, previousDrafts,
     finalDrafts: [], episodeKeys: [1, 2, 3, 4, 5, 6], activeRun: null, waiting: [], changes: [], actions: ['estimate'],
+    referenceKey: 'preview',
+    references: [
+      { ...source, position: null, title: '雾港来信' },
+      { ...supplements[0], position: null },
+      { ...previousDrafts[0], title: stage.steps[0].title, pendingVersion: 2 },
+    ],
     following: { position: { ...focus, stepId: stage.steps[2].id }, missing: null },
   }),
   createScript: unused,
@@ -308,6 +314,10 @@ describe.skipIf(!chromium)('PlaybooksWorkspace real theme browser acceptance', (
           await page.waitForSelector('[data-testid="playbooks-conversation-pane"] :text-is("步骤模型 · Qwen3.5-Plus")')
           expect(await page.evaluate(() => document.querySelectorAll('[data-testid="playbooks-conversation-pane"] textarea').length)).toBe(0)
           await captureWriting('text')
+          await page.click('footer button:text-is("重跑")')
+          await page.waitForSelector('[data-testid="rerun-step"] button:text-is("采用修改并重跑")')
+          await captureWriting('rerun')
+          await page.click('[role="dialog"] button[aria-label="关闭"]')
           await page.click('footer button:text-is("创作历史")')
           await page.waitForSelector('[data-testid="writing-checkpoints"] button:text-is("下载")')
           const row = await page.evaluate(() => {

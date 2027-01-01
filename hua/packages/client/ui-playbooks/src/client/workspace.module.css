@@ -1719,3 +1719,24 @@
   white-space: nowrap;
   text-overflow: ellipsis;
 }
+
+.rerunReferences {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.rerunReferences summary {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.rerunReferences[open] summary span {
+  display: none;
+}
+
+.rerunReferences ol {
+  margin: 8px 0 0;
+  padding-inline-start: 24px;
+}

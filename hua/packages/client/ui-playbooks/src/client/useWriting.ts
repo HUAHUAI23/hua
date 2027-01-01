@@ -50,6 +50,8 @@ export interface Writing {
   readonly reconnect: () => void
   readonly dismiss: () => void
   readonly write: (request?: string) => Promise<boolean>
+  readonly rerun: (request: string, fromScratch: boolean, adoptChanges: boolean) => Promise<boolean>
+  readonly keep: () => void
   readonly retry: (runId: RunId) => Promise<boolean>
   /** 保留停下的运行已写出的正文，按要求从断点接着写。 */
   readonly continueFrom: (runId: RunId, request?: string) => Promise<boolean>
@@ -194,7 +196,7 @@ export function useWriting({ actions, place, sessionId, view, reload, navigate }
 
   async function start(target: ScriptView, position: Position, options: {
     request?: string | undefined
-    source?: { continueFrom: RunId } | { retryFrom: RunId }
+    source?: { continueFrom: RunId } | { retryFrom: RunId } | { referenceKey: string; fromScratch: boolean }
     requestId?: RequestId
   }): Promise<void> {
     const { request, source, requestId = brandString<RequestId>(uuidv7()) } = options
@@ -273,6 +275,39 @@ export function useWriting({ actions, place, sessionId, view, reload, navigate }
       return submit(view.focus, async () => {
         setLast(undefined)
         await start(view, view.focus, { request })
+      })
+    },
+    keep: () => {
+      const draft = view?.checkpoints.at(-1)
+      const keepChanges = view?.keepChanges
+      if (!view || !keepChanges || !draft || busy || run) return
+      void submit(view.focus, async () => {
+        await actions.amend({ scriptId: view.id, expectedRevision: view.revision, ...view.focus, keepChanges },
+          { documentId: draft.documentId, version: draft.version })
+      })
+    },
+    rerun: async (request, fromScratch, adoptChanges) => {
+      if (!view || busy || run) return false
+      return submit(view.focus, async () => {
+        const references = view.references ?? []
+        let next = view
+        if (adoptChanges) {
+          for (const ref of references) {
+            if (!ref.position || !ref.pendingVersion) continue
+            next = await actions.amend({ scriptId: view.id, expectedRevision: next.revision, ...ref.position },
+              { documentId: ref.documentId, version: ref.pendingVersion })
+          }
+          const refreshed = await actions.readScript(view.id, view.focus)
+          if (refreshed.revision !== next.revision || refreshed.references?.length !== references.length
+            || references.some((ref, index) => {
+              const actual = refreshed.references?.[index]
+              const version = ref.position ? ref.pendingVersion ?? ref.version : ref.version
+              return actual?.documentId !== ref.documentId || actual.version !== version || (actual.position && actual.pendingVersion)
+            })) throw new Error('HUA_PLY_STALE_INPUT')
+          next = refreshed
+        }
+        if (!next.referenceKey) throw new Error('HUA_PLY_STALE_INPUT')
+        await start(next, view.focus, request.trim(), { referenceKey: next.referenceKey, fromScratch })
       })
     },
     retry: async runId => {

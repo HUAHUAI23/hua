@@ -494,7 +494,10 @@ describe('写作', () => {
     fireEvent.change(await screen.findByLabelText('会话'), { target: { value: '暂不发送' } })
     const bar = within(screen.getByRole('toolbar', { name: zh.barLabel }))
     expect(bar.getByRole('button', { name: zh.stepHistory }).querySelector('svg')).toBeTruthy()
-    fireEvent.click(bar.getByRole('button', { name: zh.rewrite }))
+    await waitFor(() => { expect(button(zh.rerun).disabled).toBe(false) })
+    fireEvent.click(bar.getByRole('button', { name: zh.rerun }))
+    const preview = within(await screen.findByTestId('rerun-step'))
+    fireEvent.click(preview.getByRole('button', { name: zh.rerun }))
     await waitFor(() => { expect(run).toHaveBeenCalledTimes(1) })
     expect(run.mock.calls[0]![0].authorRequest).toBeUndefined()
     await settle(work.id)
@@ -1313,6 +1316,50 @@ describe('步骤历史', () => {
     expect(execute).toHaveBeenCalledTimes(2)
   })
 
+  it.each([true, false])('上游有工作稿时核对版本和附加要求，采用修改为 %s', async adoptChanges => {
+    const { mount, work, adopt, playbooks, documents, execute, actions } = setup()
+    await adopt(at.outline)
+    await adopt(at.cast)
+    const prior = playbooks.read(work.id, at.outline).checkpoints[0]!
+    documents.save(prior.documentId, '新梗概', { author: 'person', expectedVersion: 1 })
+    const place = createPlaceStore()
+    place.write({ open: { scriptId: work.id, title: work.title, position: at.cast } })
+    const run = vi.spyOn(actions, 'run')
+    mount(place)
+    await waitFor(() => { expect(editor().value).toBe('稿件 2') })
+    fireEvent.click(button(zh.rerun))
+    const preview = within(await screen.findByTestId('rerun-step'))
+    expect(preview.getByRole('list').textContent).toContain('故事梗概 v1 · 有未采用的修改 v2')
+    fireEvent.change(preview.getByLabelText(zh.rerunRequest), { target: { value: '保留伏笔' } })
+    fireEvent.click(preview.getByLabelText(zh.fromScratch))
+    fireEvent.click(preview.getByRole('button', { name: adoptChanges ? zh.adoptAndRerun : zh.useAdopted }))
+    await waitFor(() => { expect(run).toHaveBeenCalledTimes(1) })
+    expect(run.mock.calls[0]![0]).toMatchObject({ authorRequest: '保留伏笔', fromScratch: true })
+    await waitFor(() => { expect(execute).toHaveBeenCalledTimes(3) })
+    const intent = execute.mock.calls[2]![0].intent
+    expect(intent).toMatchObject({ continuity: [{ documentId: prior.documentId, version: adoptChanges ? 2 : 1 }] })
+    expect(intent).not.toHaveProperty('step.current')
+  })
+
+  it('上游已更新可保持不变，原稿、进度不变且不生成', async () => {
+    const { mount, work, adopt, playbooks, documents, execute } = setup()
+    await adopt(at.outline)
+    await adopt(at.cast)
+    const prior = playbooks.read(work.id, at.outline).checkpoints[0]!
+    documents.save(prior.documentId, '新梗概', { author: 'person', expectedVersion: 1 })
+    playbooks.amend({ ...at.outline, scriptId: work.id, expectedRevision: playbooks.read(work.id).revision },
+      { documentId: prior.documentId, version: 2 })
+    const place = createPlaceStore()
+    place.write({ open: { scriptId: work.id, title: work.title, position: at.cast } })
+    mount(place)
+    await waitFor(() => { expect(editor().value).toBe('稿件 2') })
+    fireEvent.click(button(zh.keepDraft))
+    await waitFor(() => { expect(playbooks.read(work.id, at.cast).changes).toEqual([]) })
+    expect(playbooks.read(work.id, at.cast).progress.completed).toBe(2)
+    expect(execute).toHaveBeenCalledTimes(2)
+    expect(editor().value).toBe('稿件 2')
+  })
+
   it('只按实际引用列出影响，不包含仅按顺序解锁的后续步骤', async () => {
     const planning = STAGED_METHOD.stages[0]!
     const independent = { ...planning.steps[1]!, context: [{ kind: 'source' as const }] }
@@ -1723,6 +1770,7 @@ describe('稿件', () => {
     await adopt(second)
     const id = playbooks.read(work.id, first).checkpoints[0]!.documentId
     documents.save(id, '第一集改稿', { expectedVersion: 1, author: 'person' })
+    playbooks.amend({ ...first, scriptId: work.id, expectedRevision: playbooks.read(work.id).revision }, { documentId: id, version: 2 })
     await open()
     await choose('writing-episode', /^第 2 集/)
     fireEvent.click(await screen.findByRole('tab', { name: `${zh.tabBasis} · 1` }))
@@ -1743,7 +1791,7 @@ describe('稿件', () => {
       kind: 'deleteEpisode', episode: 1, confirmed: true,
     })
     await open()
-    expect(primary().textContent).toBe('重写：Script Draft')
+    expect(primary().textContent).toBe('重跑「Script Draft」')
     fireEvent.click(await screen.findByRole('tab', { name: new RegExp(zh.tabBasis) }))
     const deleted = await screen.findAllByRole<HTMLButtonElement>('button', { name: new RegExp(zh.basisDeletedEpisode) })
     expect(deleted.every(item => item.disabled)).toBe(true)
